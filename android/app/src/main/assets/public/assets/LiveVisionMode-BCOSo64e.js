@@ -1,5 +1,5 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, l as executeAutomationAction, D as getCustomApiKey, y as getLockedAssistantLanguage, E as connectDirectLiveSession, C as recordDiagnosticEvent, h as haptics, F as resolveWsUrl, L as LiveAudioEngine, O as EASE_OUT_EXPO, S as SPRING_SNAPPY, t as detectLanguageSwitchCommand, u as setLockedAssistantLanguage } from "./index-BhbcQgnF.js";
+import { i as isNativeApp, l as executeAutomationAction, D as getCustomApiKey, y as getLockedAssistantLanguage, E as connectDirectLiveSession, C as recordDiagnosticEvent, h as haptics, F as resolveWsUrl, L as LiveAudioEngine, O as EASE_OUT_EXPO, S as SPRING_SNAPPY, t as detectLanguageSwitchCommand, u as setLockedAssistantLanguage } from "./index-DliEDwm-.js";
 import { X, a3 as EyeOff, a4 as Flashlight, a5 as FlashlightOff, n as SwitchCamera, o as RotateCcw, M as MicOff, f as Mic, a2 as PhoneOff, a6 as Aperture } from "./vendor-icons-DLIY_j40.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";

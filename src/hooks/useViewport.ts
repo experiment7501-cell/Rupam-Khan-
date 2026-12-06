@@ -17,6 +17,8 @@ export interface ViewportState {
   isCommandCenterShell: boolean;
   /** True when mobile soft keyboard (IME) is open and shrinking the visual viewport */
   isKeyboardOpen: boolean;
+  /** True immediately on mobile editable focus and until IME collapse finishes (prevents dock pop/overlap glitches) */
+  shouldHideBottomDock: boolean;
   /** True during keyboard open OR immediate editable input focus/tap window (releases native mic for IME voice typing) */
   shouldYieldMicForInput: boolean;
 }
@@ -59,7 +61,9 @@ function isEditableElement(target: EventTarget | null): boolean {
 function computeViewport(
   baselineHeight: number,
   isKeyboardOpenPrev: boolean,
-  isFocusYieldActive: boolean
+  isFocusYieldActive: boolean,
+  dockSuppressedForInput: boolean,
+  isDockRestorePending: boolean
 ): ViewportState {
   if (typeof window === 'undefined') {
     return {
@@ -72,6 +76,7 @@ function computeViewport(
       isWideDesktop: true,
       isCommandCenterShell: true,
       isKeyboardOpen: false,
+      shouldHideBottomDock: false,
       shouldYieldMicForInput: false,
     };
   }
@@ -83,12 +88,16 @@ function computeViewport(
   const isDesktop = !isMobile && width >= 1024;
   const isWideDesktop = !isMobile && width >= 1280;
 
-  // Detect IME using hysteresis against the largest visual height observed in this orientation
+  // Detect IME using hysteresis: require >110px drop to open, keep open until <=24px so dock never pops mid-collapse
   const dropPx = baselineHeight - visualHeight;
   const isKeyboardOpen = isMobile
     ? isKeyboardOpenPrev
-      ? dropPx > 75
-      : dropPx > 120
+      ? dropPx > 24
+      : dropPx > 110
+    : false;
+
+  const shouldHideBottomDock = isMobile
+    ? isKeyboardOpen || dockSuppressedForInput || isDockRestorePending
     : false;
 
   return {
@@ -101,13 +110,20 @@ function computeViewport(
     isWideDesktop,
     isCommandCenterShell: !isMobile,
     isKeyboardOpen,
+    shouldHideBottomDock,
     shouldYieldMicForInput: isKeyboardOpen || (isMobile && isFocusYieldActive),
   };
 }
 
-function syncDocumentAppHeight(visualHeight: number): void {
+function syncDocumentAppHeight(innerHeight: number, visualHeight: number): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.style.setProperty('--app-height', `${visualHeight}px`);
+  // When Android adjustResize / interactive-widget already resizes window.innerHeight synchronously
+  // with visualViewport, let CSS height: 100% handle layout natively without 1-frame JS lag.
+  if (Math.abs(innerHeight - visualHeight) <= 4) {
+    document.documentElement.style.removeProperty('--app-height');
+  } else {
+    document.documentElement.style.setProperty('--app-height', `${visualHeight}px`);
+  }
   // Prevent Android WebView / Chromium focus-scrolling from shoving the header off-screen
   if (window.scrollY !== 0 || window.scrollX !== 0) {
     window.scrollTo(0, 0);
@@ -127,13 +143,48 @@ export function useViewport(): ViewportState {
   const isKeyboardOpenRef = useRef(false);
   const focusYieldActiveRef = useRef(false);
   const focusYieldTimerRef = useRef<number | null>(null);
+  const dockSuppressedForInputRef = useRef(false);
+  const dockSuppressFallbackTimerRef = useRef<number | null>(null);
+  const isDockRestorePendingRef = useRef(false);
+  const dockRestoreTimerRef = useRef<number | null>(null);
+  const blurCheckTimerRef = useRef<number | null>(null);
 
   const [viewport, setViewport] = useState<ViewportState>(() =>
-    computeViewport(baselineHeightRef.current, false, false)
+    computeViewport(baselineHeightRef.current, false, false, false, false)
   );
 
   useEffect(() => {
     let rafId: number | null = null;
+
+    const clearDockTimers = () => {
+      if (dockSuppressFallbackTimerRef.current !== null) {
+        window.clearTimeout(dockSuppressFallbackTimerRef.current);
+        dockSuppressFallbackTimerRef.current = null;
+      }
+      if (dockRestoreTimerRef.current !== null) {
+        window.clearTimeout(dockRestoreTimerRef.current);
+        dockRestoreTimerRef.current = null;
+      }
+      if (blurCheckTimerRef.current !== null) {
+        window.clearTimeout(blurCheckTimerRef.current);
+        blurCheckTimerRef.current = null;
+      }
+    };
+
+    const scheduleDockRestore = (delayMs = 120) => {
+      if (dockRestoreTimerRef.current !== null) {
+        window.clearTimeout(dockRestoreTimerRef.current);
+      }
+      isDockRestorePendingRef.current = true;
+      dockRestoreTimerRef.current = window.setTimeout(() => {
+        dockRestoreTimerRef.current = null;
+        if (!isKeyboardOpenRef.current) {
+          isDockRestorePendingRef.current = false;
+          dockSuppressedForInputRef.current = false;
+        }
+        commitUpdate();
+      }, delayMs);
+    };
 
     const commitUpdate = () => {
       const { width, height, visualHeight } = getVisualDimensions();
@@ -148,24 +199,42 @@ export function useViewport(): ViewportState {
         }
       }
 
-      syncDocumentAppHeight(visualHeight);
+      syncDocumentAppHeight(height, visualHeight);
+
+      const prevKeyboardOpen = isKeyboardOpenRef.current;
+      const next = computeViewport(
+        baselineHeightRef.current,
+        prevKeyboardOpen,
+        focusYieldActiveRef.current,
+        dockSuppressedForInputRef.current,
+        isDockRestorePendingRef.current
+      );
+      isKeyboardOpenRef.current = next.isKeyboardOpen;
+
+      // Once soft keyboard actually opens, cancel hardware-keyboard fallback timer
+      if (next.isKeyboardOpen && dockSuppressFallbackTimerRef.current !== null) {
+        window.clearTimeout(dockSuppressFallbackTimerRef.current);
+        dockSuppressFallbackTimerRef.current = null;
+      }
+
+      // If keyboard transitioned from open -> closed (e.g. IME hide button while input stayed focused),
+      // wait briefly for IME fade-out to finish before restoring bottom dock.
+      if (prevKeyboardOpen && !next.isKeyboardOpen) {
+        dockSuppressedForInputRef.current = false;
+        scheduleDockRestore(120);
+        // Keep dock hidden during this settle frame
+        next.shouldHideBottomDock = next.isMobile;
+      }
 
       setViewport((prev) => {
-        const next = computeViewport(
-          baselineHeightRef.current,
-          isKeyboardOpenRef.current,
-          focusYieldActiveRef.current
-        );
-        isKeyboardOpenRef.current = next.isKeyboardOpen;
+        // Only trigger React re-renders on semantic state transitions (never on intermediate IME pixel frames)
         if (
-          prev.width === next.width &&
-          prev.height === next.height &&
-          prev.visualHeight === next.visualHeight &&
           prev.isMobile === next.isMobile &&
           prev.isTablet === next.isTablet &&
           prev.isDesktop === next.isDesktop &&
           prev.isWideDesktop === next.isWideDesktop &&
           prev.isKeyboardOpen === next.isKeyboardOpen &&
+          prev.shouldHideBottomDock === next.shouldHideBottomDock &&
           prev.shouldYieldMicForInput === next.shouldYieldMicForInput
         ) {
           return prev;
@@ -197,25 +266,53 @@ export function useViewport(): ViewportState {
 
     const onFocusIn = (e: FocusEvent) => {
       if (isEditableElement(e.target)) {
+        clearDockTimers();
+        isDockRestorePendingRef.current = false;
+        dockSuppressedForInputRef.current = true;
+        // Fallback if input focus doesn't open an IME (e.g. external hardware keyboard)
+        dockSuppressFallbackTimerRef.current = window.setTimeout(() => {
+          dockSuppressFallbackTimerRef.current = null;
+          if (!isKeyboardOpenRef.current) {
+            dockSuppressedForInputRef.current = false;
+            commitUpdate();
+          }
+        }, 1100);
         triggerFocusMicYield(1400);
-        window.setTimeout(() => syncDocumentAppHeight(getVisualDimensions().visualHeight), 60);
-        window.setTimeout(() => syncDocumentAppHeight(getVisualDimensions().visualHeight), 220);
+        window.setTimeout(() => {
+          const d = getVisualDimensions();
+          syncDocumentAppHeight(d.height, d.visualHeight);
+        }, 60);
       }
     };
 
     const onFocusOut = () => {
-      if (!isEditableElement(document.activeElement)) {
-        if (focusYieldTimerRef.current !== null) {
-          window.clearTimeout(focusYieldTimerRef.current);
-          focusYieldTimerRef.current = null;
-        }
-        focusYieldActiveRef.current = false;
-        scheduleUpdate();
+      if (blurCheckTimerRef.current !== null) {
+        window.clearTimeout(blurCheckTimerRef.current);
       }
+      blurCheckTimerRef.current = window.setTimeout(() => {
+        blurCheckTimerRef.current = null;
+        if (!isEditableElement(document.activeElement)) {
+          if (focusYieldTimerRef.current !== null) {
+            window.clearTimeout(focusYieldTimerRef.current);
+            focusYieldTimerRef.current = null;
+          }
+          focusYieldActiveRef.current = false;
+          if (dockSuppressFallbackTimerRef.current !== null) {
+            window.clearTimeout(dockSuppressFallbackTimerRef.current);
+            dockSuppressFallbackTimerRef.current = null;
+          }
+          dockSuppressedForInputRef.current = false;
+          if (!isKeyboardOpenRef.current) {
+            scheduleDockRestore(90);
+          }
+          commitUpdate();
+        }
+      }, 24);
     };
 
     const onWindowScroll = () => {
-      syncDocumentAppHeight(getVisualDimensions().visualHeight);
+      const d = getVisualDimensions();
+      syncDocumentAppHeight(d.height, d.visualHeight);
     };
 
     commitUpdate();
@@ -233,6 +330,7 @@ export function useViewport(): ViewportState {
       if (focusYieldTimerRef.current !== null) {
         window.clearTimeout(focusYieldTimerRef.current);
       }
+      clearDockTimers();
       window.removeEventListener('resize', scheduleUpdate);
       window.removeEventListener('scroll', onWindowScroll);
       document.removeEventListener('focusin', onFocusIn, true);

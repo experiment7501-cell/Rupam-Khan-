@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/googleContacts-BjdWHxQa.js","assets/vendor-firebase-tmRaF8-O.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DLIY_j40.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-Cw2DMr7R.js","assets/web-Bge8mMOw.js","assets/LiveVoiceMode-Cvtg6UD9.js","assets/LiveVisionMode-8cmdA90O.js","assets/SettingsSheetContent-DIP8Fs1i.js","assets/GoogleContactsSheet-BCE5roTH.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/googleContacts-BhIQ1m0H.js","assets/vendor-firebase-tmRaF8-O.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DLIY_j40.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-ChKSCx3E.js","assets/web-G-2iPRws.js","assets/LiveVoiceMode-CrdG3HVB.js","assets/LiveVisionMode-BCOSo64e.js","assets/SettingsSheetContent-CU5lRaWP.js","assets/GoogleContactsSheet-DXpadHqt.js"])))=>i.map(i=>d[i]);
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
 import { A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, a as Copy, F as FileUp, b as ClipboardPaste, c as CircleAlert, d as Film, e as Camera, X, L as LoaderCircle, P as Paperclip, M as MicOff, f as Mic, g as Square, h as Send, R as Radio, V as Volume2, i as ChevronRight, j as Phone, k as MessageSquare, l as Video, Z as Zap, m as ZapOff, n as SwitchCamera, o as RotateCcw, I as Image$1, p as Clock, q as Pencil, G as Globe, r as CircleCheck, s as ShieldAlert, t as CircleX, u as Settings, U as Users, E as ExternalLink, T as Trash2, v as ArrowDown, w as Timer, x as Smartphone, y as Share, z as SquarePlus, W as WifiOff, H as House, B as Languages, J as Sun, K as Moon, N as RefreshCw, O as TriangleAlert, Q as History, Y as Brain } from "./vendor-icons-DLIY_j40.js";
@@ -24488,7 +24488,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BjdWHxQa.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -24922,7 +24922,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BjdWHxQa.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -25126,7 +25126,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BjdWHxQa.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -25461,7 +25461,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BjdWHxQa.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -25565,7 +25565,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BjdWHxQa.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -26257,7 +26257,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BjdWHxQa.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -26336,7 +26336,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BjdWHxQa.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -26401,7 +26401,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BjdWHxQa.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BhIQ1m0H.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -26467,7 +26467,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BjdWHxQa.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BhIQ1m0H.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -32222,7 +32222,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
   return { isListening, isSupported, start, stop, toggle };
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-Cw2DMr7R.js"), true ? __vite__mapDeps([6,2,3,4,5]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-ChKSCx3E.js"), true ? __vite__mapDeps([6,2,3,4,5]) : void 0).then((m) => new m.AppWeb())
 });
 var Style;
 (function(Style2) {
@@ -32238,7 +32238,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-Bge8mMOw.js"), true ? __vite__mapDeps([7,2,3,4,5]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-G-2iPRws.js"), true ? __vite__mapDeps([7,2,3,4,5]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -32392,7 +32392,7 @@ function isEditableElement(target) {
   }
   return target.isContentEditable;
 }
-function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive) {
+function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive, dockSuppressedForInput, isDockRestorePending) {
   if (typeof window === "undefined") {
     return {
       width: 1280,
@@ -32404,6 +32404,7 @@ function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive)
       isWideDesktop: true,
       isCommandCenterShell: true,
       isKeyboardOpen: false,
+      shouldHideBottomDock: false,
       shouldYieldMicForInput: false
     };
   }
@@ -32414,7 +32415,8 @@ function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive)
   const isDesktop = !isMobile && width >= 1024;
   const isWideDesktop = !isMobile && width >= 1280;
   const dropPx = baselineHeight - visualHeight;
-  const isKeyboardOpen = isMobile ? isKeyboardOpenPrev ? dropPx > 75 : dropPx > 120 : false;
+  const isKeyboardOpen = isMobile ? isKeyboardOpenPrev ? dropPx > 24 : dropPx > 110 : false;
+  const shouldHideBottomDock = isMobile ? isKeyboardOpen || dockSuppressedForInput || isDockRestorePending : false;
   return {
     width,
     height,
@@ -32425,12 +32427,17 @@ function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive)
     isWideDesktop,
     isCommandCenterShell: !isMobile,
     isKeyboardOpen,
+    shouldHideBottomDock,
     shouldYieldMicForInput: isKeyboardOpen || isMobile && isFocusYieldActive
   };
 }
-function syncDocumentAppHeight(visualHeight) {
+function syncDocumentAppHeight(innerHeight, visualHeight) {
   if (typeof document === "undefined") return;
-  document.documentElement.style.setProperty("--app-height", `${visualHeight}px`);
+  if (Math.abs(innerHeight - visualHeight) <= 4) {
+    document.documentElement.style.removeProperty("--app-height");
+  } else {
+    document.documentElement.style.setProperty("--app-height", `${visualHeight}px`);
+  }
   if (window.scrollY !== 0 || window.scrollX !== 0) {
     window.scrollTo(0, 0);
   }
@@ -32448,11 +32455,44 @@ function useViewport() {
   const isKeyboardOpenRef = reactExports.useRef(false);
   const focusYieldActiveRef = reactExports.useRef(false);
   const focusYieldTimerRef = reactExports.useRef(null);
+  const dockSuppressedForInputRef = reactExports.useRef(false);
+  const dockSuppressFallbackTimerRef = reactExports.useRef(null);
+  const isDockRestorePendingRef = reactExports.useRef(false);
+  const dockRestoreTimerRef = reactExports.useRef(null);
+  const blurCheckTimerRef = reactExports.useRef(null);
   const [viewport, setViewport] = reactExports.useState(
-    () => computeViewport(baselineHeightRef.current, false, false)
+    () => computeViewport(baselineHeightRef.current, false, false, false, false)
   );
   reactExports.useEffect(() => {
     let rafId = null;
+    const clearDockTimers = () => {
+      if (dockSuppressFallbackTimerRef.current !== null) {
+        window.clearTimeout(dockSuppressFallbackTimerRef.current);
+        dockSuppressFallbackTimerRef.current = null;
+      }
+      if (dockRestoreTimerRef.current !== null) {
+        window.clearTimeout(dockRestoreTimerRef.current);
+        dockRestoreTimerRef.current = null;
+      }
+      if (blurCheckTimerRef.current !== null) {
+        window.clearTimeout(blurCheckTimerRef.current);
+        blurCheckTimerRef.current = null;
+      }
+    };
+    const scheduleDockRestore = (delayMs = 120) => {
+      if (dockRestoreTimerRef.current !== null) {
+        window.clearTimeout(dockRestoreTimerRef.current);
+      }
+      isDockRestorePendingRef.current = true;
+      dockRestoreTimerRef.current = window.setTimeout(() => {
+        dockRestoreTimerRef.current = null;
+        if (!isKeyboardOpenRef.current) {
+          isDockRestorePendingRef.current = false;
+          dockSuppressedForInputRef.current = false;
+        }
+        commitUpdate();
+      }, delayMs);
+    };
     const commitUpdate = () => {
       const { width, height, visualHeight } = getVisualDimensions();
       if (Math.abs(width - baselineWidthRef.current) > 48) {
@@ -32464,15 +32504,27 @@ function useViewport() {
           baselineHeightRef.current = maxCandidate;
         }
       }
-      syncDocumentAppHeight(visualHeight);
+      syncDocumentAppHeight(height, visualHeight);
+      const prevKeyboardOpen = isKeyboardOpenRef.current;
+      const next = computeViewport(
+        baselineHeightRef.current,
+        prevKeyboardOpen,
+        focusYieldActiveRef.current,
+        dockSuppressedForInputRef.current,
+        isDockRestorePendingRef.current
+      );
+      isKeyboardOpenRef.current = next.isKeyboardOpen;
+      if (next.isKeyboardOpen && dockSuppressFallbackTimerRef.current !== null) {
+        window.clearTimeout(dockSuppressFallbackTimerRef.current);
+        dockSuppressFallbackTimerRef.current = null;
+      }
+      if (prevKeyboardOpen && !next.isKeyboardOpen) {
+        dockSuppressedForInputRef.current = false;
+        scheduleDockRestore(120);
+        next.shouldHideBottomDock = next.isMobile;
+      }
       setViewport((prev) => {
-        const next = computeViewport(
-          baselineHeightRef.current,
-          isKeyboardOpenRef.current,
-          focusYieldActiveRef.current
-        );
-        isKeyboardOpenRef.current = next.isKeyboardOpen;
-        if (prev.width === next.width && prev.height === next.height && prev.visualHeight === next.visualHeight && prev.isMobile === next.isMobile && prev.isTablet === next.isTablet && prev.isDesktop === next.isDesktop && prev.isWideDesktop === next.isWideDesktop && prev.isKeyboardOpen === next.isKeyboardOpen && prev.shouldYieldMicForInput === next.shouldYieldMicForInput) {
+        if (prev.isMobile === next.isMobile && prev.isTablet === next.isTablet && prev.isDesktop === next.isDesktop && prev.isWideDesktop === next.isWideDesktop && prev.isKeyboardOpen === next.isKeyboardOpen && prev.shouldHideBottomDock === next.shouldHideBottomDock && prev.shouldYieldMicForInput === next.shouldYieldMicForInput) {
           return prev;
         }
         return next;
@@ -32499,23 +32551,50 @@ function useViewport() {
     };
     const onFocusIn = (e) => {
       if (isEditableElement(e.target)) {
+        clearDockTimers();
+        isDockRestorePendingRef.current = false;
+        dockSuppressedForInputRef.current = true;
+        dockSuppressFallbackTimerRef.current = window.setTimeout(() => {
+          dockSuppressFallbackTimerRef.current = null;
+          if (!isKeyboardOpenRef.current) {
+            dockSuppressedForInputRef.current = false;
+            commitUpdate();
+          }
+        }, 1100);
         triggerFocusMicYield(1400);
-        window.setTimeout(() => syncDocumentAppHeight(getVisualDimensions().visualHeight), 60);
-        window.setTimeout(() => syncDocumentAppHeight(getVisualDimensions().visualHeight), 220);
+        window.setTimeout(() => {
+          const d = getVisualDimensions();
+          syncDocumentAppHeight(d.height, d.visualHeight);
+        }, 60);
       }
     };
     const onFocusOut = () => {
-      if (!isEditableElement(document.activeElement)) {
-        if (focusYieldTimerRef.current !== null) {
-          window.clearTimeout(focusYieldTimerRef.current);
-          focusYieldTimerRef.current = null;
-        }
-        focusYieldActiveRef.current = false;
-        scheduleUpdate();
+      if (blurCheckTimerRef.current !== null) {
+        window.clearTimeout(blurCheckTimerRef.current);
       }
+      blurCheckTimerRef.current = window.setTimeout(() => {
+        blurCheckTimerRef.current = null;
+        if (!isEditableElement(document.activeElement)) {
+          if (focusYieldTimerRef.current !== null) {
+            window.clearTimeout(focusYieldTimerRef.current);
+            focusYieldTimerRef.current = null;
+          }
+          focusYieldActiveRef.current = false;
+          if (dockSuppressFallbackTimerRef.current !== null) {
+            window.clearTimeout(dockSuppressFallbackTimerRef.current);
+            dockSuppressFallbackTimerRef.current = null;
+          }
+          dockSuppressedForInputRef.current = false;
+          if (!isKeyboardOpenRef.current) {
+            scheduleDockRestore(90);
+          }
+          commitUpdate();
+        }
+      }, 24);
     };
     const onWindowScroll = () => {
-      syncDocumentAppHeight(getVisualDimensions().visualHeight);
+      const d = getVisualDimensions();
+      syncDocumentAppHeight(d.height, d.visualHeight);
     };
     commitUpdate();
     window.addEventListener("resize", scheduleUpdate, { passive: true });
@@ -32530,6 +32609,7 @@ function useViewport() {
       if (focusYieldTimerRef.current !== null) {
         window.clearTimeout(focusYieldTimerRef.current);
       }
+      clearDockTimers();
       window.removeEventListener("resize", scheduleUpdate);
       window.removeEventListener("scroll", onWindowScroll);
       document.removeEventListener("focusin", onFocusIn, true);
@@ -32768,7 +32848,7 @@ const CommandInputBar = React.memo(
               placeholder: isListening ? "Listening to your voice command..." : "Command JARVIS, ask anything, or automate your PC & Android...",
               "aria-label": "Command or message JARVIS",
               enterKeyHint: "send",
-              className: "w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#E85D2A] dark:caret-[#F07A5B] placeholder-[#7D7369] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
+              className: "w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#7D7369] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1F1B18]/[0.05] dark:bg-white/[0.06] border border-[#1F1B18]/[0.07] dark:border-white/[0.08] text-[10px] font-mono text-[#7A7066] dark:text-[#9A8E80] shrink-0 select-none", children: "Ctrl K" })
@@ -35052,7 +35132,7 @@ const ChatMessageItem = React.memo(
                 },
                 rows: 2,
                 "aria-label": "Edit message",
-                className: "w-full rounded-2xl clay-inset px-3.5 py-2.5 text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#C94B30] dark:caret-[#F07A5B] outline-none resize-none leading-relaxed custom-scrollbar"
+                className: "w-full rounded-2xl clay-inset px-3.5 py-2.5 text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] outline-none resize-none leading-relaxed custom-scrollbar"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-2", children: [
@@ -35511,7 +35591,7 @@ const ChatComposer = React.memo(
             enterKeyHint: "send",
             autoCorrect: "on",
             autoCapitalize: "sentences",
-            className: "flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#C94B30] dark:caret-[#F07A5B] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar",
+            className: "flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar",
             rows: 1,
             disabled: isListening
           }
@@ -35711,7 +35791,7 @@ const ChatWorkspace = React.memo(
           onScroll: handleScroll,
           className: `flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 custom-scrollbar ${messages.length === 0 && !isProcessing ? "py-0" : "py-5 space-y-5"}`,
           children: [
-            messages.length === 0 && !isProcessing ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-h-full flex flex-col items-center justify-center text-center px-6 py-4", children: [
+            messages.length === 0 && !isProcessing ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-h-full flex flex-col items-center justify-start pt-[clamp(28px,10svh,96px)] sm:pt-4 sm:justify-center text-center px-6 pb-4", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-14 h-14 rounded-2xl clay-card flex items-center justify-center mb-4 text-[#C94B30] dark:text-[#F07A5B]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 22 }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "font-display text-xl font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Start a conversation" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E] max-w-xs mt-1.5 leading-relaxed", children: "Ask anything in Hindi, Bengali, or English, attach photos or videos, or swipe right to use Voice Hub." })
@@ -36989,14 +37069,14 @@ const DesktopTelemetryPanel = React.memo(
 );
 DesktopTelemetryPanel.displayName = "DesktopTelemetryPanel";
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-Cvtg6UD9.js"), true ? __vite__mapDeps([8,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-CrdG3HVB.js"), true ? __vite__mapDeps([8,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-8cmdA90O.js"), true ? __vite__mapDeps([9,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-BCOSo64e.js"), true ? __vite__mapDeps([9,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DIP8Fs1i.js"), true ? __vite__mapDeps([10,2,4,3,5]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-CU5lRaWP.js"), true ? __vite__mapDeps([10,2,4,3,5]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-BCE5roTH.js"), true ? __vite__mapDeps([11,2,0,1,3,4,5]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-DXpadHqt.js"), true ? __vite__mapDeps([11,2,0,1,3,4,5]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
 const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";
@@ -39233,7 +39313,7 @@ function JarvisShell() {
         }
       )
     ] }),
-    !viewport.isCommandCenterShell && !viewport.isKeyboardOpen && /* @__PURE__ */ jsxRuntimeExports.jsx(
+    !viewport.isCommandCenterShell && !viewport.shouldHideBottomDock && /* @__PURE__ */ jsxRuntimeExports.jsx(
       motion.div,
       {
         initial: false,

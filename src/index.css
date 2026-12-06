@@ -39,8 +39,8 @@
 
   #root {
     width: 100%;
-    height: var(--app-height, 100dvh);
-    max-height: var(--app-height, 100dvh);
+    height: var(--app-height, 100%);
+    max-height: var(--app-height, 100%);
     overflow: hidden;
     background-color: var(--cotton-bg);
     color: var(--cotton-ink);
@@ -53,6 +53,18 @@
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
     text-rendering: optimizeLegibility;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'] {
+    caret-color: #16a34a;
+  }
+
+  .dark input,
+  .dark textarea,
+  .dark [contenteditable='true'] {
+    caret-color: #22c55e;
   }
 
   button,

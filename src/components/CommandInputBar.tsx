@@ -172,7 +172,7 @@ export const CommandInputBar: React.FC<CommandInputBarProps> = React.memo(
                 }
                 aria-label="Command or message JARVIS"
                 enterKeyHint="send"
-                className="w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#E85D2A] dark:caret-[#F07A5B] placeholder-[#7D7369] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
+                className="w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#7D7369] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
               />
               <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1F1B18]/[0.05] dark:bg-white/[0.06] border border-[#1F1B18]/[0.07] dark:border-white/[0.08] text-[10px] font-mono text-[#7A7066] dark:text-[#9A8E80] shrink-0 select-none">
                 Ctrl K

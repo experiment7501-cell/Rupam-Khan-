@@ -4,4 +4,6 @@
     <color name="colorPrimaryDark">#13100E</color>
     <color name="colorAccent">#F07A5B</color>
     <color name="cottonBackground">#191512</color>
+    <color name="cursorEmerald">#22C55E</color>
+    <color name="cursorHighlightEmerald">#4022C55E</color>
 </resources>

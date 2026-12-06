@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
+    <!-- Transparent PopupWindow style for WebView/EditText cursor & selection handles -->
+    <style name="JarvisTextSelectHandleWindow" parent="android:Widget.PopupWindow">
+        <item name="android:popupBackground">@android:color/transparent</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:popupElevation">0dp</item>
+    </style>
+
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
+        <item name="colorControlActivated">@color/cursorEmerald</item>
+        <item name="android:colorControlActivated">@color/cursorEmerald</item>
+        <item name="android:textColorHighlight">@color/cursorHighlightEmerald</item>
+        <item name="android:textCursorDrawable">@drawable/jarvis_text_cursor</item>
+        <item name="android:textSelectHandle">@drawable/jarvis_text_select_handle_middle</item>
+        <item name="android:textSelectHandleLeft">@drawable/jarvis_text_select_handle_left</item>
+        <item name="android:textSelectHandleRight">@drawable/jarvis_text_select_handle_right</item>
+        <item name="android:textSelectHandleWindowStyle">@style/JarvisTextSelectHandleWindow</item>
         <item name="android:windowBackground">@color/cottonBackground</item>
     </style>
 
@@ -15,14 +33,24 @@
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
-        <item name="colorControlActivated">@color/colorAccent</item>
+        <item name="colorControlActivated">@color/cursorEmerald</item>
+        <item name="android:colorControlActivated">@color/cursorEmerald</item>
+        <item name="android:textColorHighlight">@color/cursorHighlightEmerald</item>
+        <item name="android:textCursorDrawable">@drawable/jarvis_text_cursor</item>
+        <item name="android:textSelectHandle">@drawable/jarvis_text_select_handle_middle</item>
+        <item name="android:textSelectHandleLeft">@drawable/jarvis_text_select_handle_left</item>
+        <item name="android:textSelectHandleRight">@drawable/jarvis_text_select_handle_right</item>
+        <item name="android:textSelectHandleWindowStyle">@style/JarvisTextSelectHandleWindow</item>
         <item name="android:windowBackground">@color/cottonBackground</item>
         <item name="android:statusBarColor">@color/cottonBackground</item>
         <item name="android:navigationBarColor">@color/cottonBackground</item>
     </style>
 
+    <!-- Never use android:background on a Theme style (it leaks splash drawable into WebView handle PopupWindows) -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/cottonBackground</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:windowBackground">@drawable/splash</item>
         <item name="android:statusBarColor">@color/cottonBackground</item>
         <item name="android:navigationBarColor">@color/cottonBackground</item>
     </style>

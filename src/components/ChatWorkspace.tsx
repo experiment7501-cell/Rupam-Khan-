@@ -376,7 +376,7 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                   }}
                   rows={2}
                   aria-label="Edit message"
-                  className="w-full rounded-2xl clay-inset px-3.5 py-2.5 text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#C94B30] dark:caret-[#F07A5B] outline-none resize-none leading-relaxed custom-scrollbar"
+                  className="w-full rounded-2xl clay-inset px-3.5 py-2.5 text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] outline-none resize-none leading-relaxed custom-scrollbar"
                 />
                 <div className="flex items-center justify-end gap-2">
                   <button
@@ -924,7 +924,7 @@ const ChatComposer: React.FC<ChatComposerProps> = React.memo(
             enterKeyHint="send"
             autoCorrect="on"
             autoCapitalize="sentences"
-            className="flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#C94B30] dark:caret-[#F07A5B] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar"
+            className="flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar"
             rows={1}
             disabled={isListening}
           />
@@ -1141,7 +1141,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
           }`}
         >
           {messages.length === 0 && !isProcessing ? (
-            <div className="min-h-full flex flex-col items-center justify-center text-center px-6 py-4">
+            <div className="min-h-full flex flex-col items-center justify-start pt-[clamp(28px,10svh,96px)] sm:pt-4 sm:justify-center text-center px-6 pb-4">
               <div className="w-14 h-14 rounded-2xl clay-card flex items-center justify-center mb-4 text-[#C94B30] dark:text-[#F07A5B]">
                 <MessageSquare size={22} />
               </div>

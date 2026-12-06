@@ -2912,8 +2912,8 @@ function JarvisShell() {
         )}
       </div>
 
-      {/* Smooth GPU-Driven Mobile Dock with Zero React Re-Renders During Scrub (Hidden on >= 768px & while typing) */}
-      {!viewport.isCommandCenterShell && !viewport.isKeyboardOpen && (
+      {/* Smooth GPU-Driven Mobile Dock with Zero React Re-Renders During Scrub (Hidden on >= 768px & immediately when typing) */}
+      {!viewport.isCommandCenterShell && !viewport.shouldHideBottomDock && (
         <motion.div
           initial={false}
           animate={{
