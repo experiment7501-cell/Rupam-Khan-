@@ -73,11 +73,14 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
       }
     }, [isOpen, dragY]);
 
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
     const triggerSafeClose = () => {
       if (closeLockRef.current) return;
       closeLockRef.current = true;
       haptics.light();
-      onClose();
+      onCloseRef.current();
     };
 
     useEffect(() => {
@@ -85,12 +88,15 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
           e.preventDefault();
-          triggerSafeClose();
+          if (closeLockRef.current) return;
+          closeLockRef.current = true;
+          haptics.light();
+          onCloseRef.current();
         }
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    });
+    }, [isOpen]);
 
     const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       // Strictly track only the primary finger on the drag handle/header bar
@@ -168,17 +174,16 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
             {/* Single Composited Backdrop Fade */}
             <motion.div
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: { duration: 0.18, ease: SHEET_EASE } }}
-              exit={{ opacity: 0, transition: { duration: 0.16, ease: SHEET_EASE } }}
+              animate={{ opacity: 1, transition: { duration: 0.16, ease: SHEET_EASE } }}
+              exit={{ opacity: 0, transition: { duration: 0.14, ease: SHEET_EASE } }}
               onClick={triggerSafeClose}
               className={`absolute inset-0 transform-gpu ${
                 isWater ? 'water-backdrop' : 'bg-[#1F1B18]/40 dark:bg-black/65'
               }`}
             />
 
-            {/* Single Pure-GPU Transform + Opacity Sheet (Zero Framer drag="y" scroll conflict) */}
+            {/* Outer GPU Enter/Exit Motion Layer (Decoupled from dragY so pull-down never fights spring exit) */}
             <motion.div
-              style={{ y: dragY }}
               initial={
                 prefersReduced
                   ? { opacity: 0 }
@@ -195,7 +200,11 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
                         y: 0,
                         scale: 1,
                         opacity: 1,
-                        transition: { duration: 0.24, ease: SHEET_EASE },
+                        transition: {
+                          duration: 0.24,
+                          ease: SHEET_EASE,
+                          opacity: { duration: 0.14, ease: 'easeOut' },
+                        },
                       }
                     : {
                         y: 0,
@@ -212,20 +221,29 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
                         y: dropletVector.dy,
                         scale: 0.94,
                         opacity: 0,
-                        transition: { duration: 0.18, ease: SHEET_EASE },
+                        transition: {
+                          duration: 0.16,
+                          ease: SHEET_EASE,
+                          opacity: { duration: 0.12, ease: 'easeIn' },
+                        },
                       }
                     : {
                         y: '100%',
                         opacity: 0.94,
-                        transition: { duration: 0.2, ease: SHEET_EASE },
+                        transition: { duration: 0.18, ease: SHEET_EASE },
                       }
               }
-              className={`relative w-full sm:max-w-xl lg:max-w-2xl flex flex-col overflow-hidden transform-gpu ${maxHeightClass} ${
-                isWater
-                  ? 'water-glass-sheet rounded-[28px]'
-                  : 'bg-[#F6F2EA] dark:bg-[#191512] clay-card rounded-t-3xl sm:rounded-3xl'
-              }`}
+              className="relative w-full sm:max-w-xl lg:max-w-2xl flex flex-col transform-gpu"
             >
+              {/* Inner Pull-to-Dismiss Sheet Surface */}
+              <motion.div
+                style={{ y: dragY }}
+                className={`relative w-full flex flex-col overflow-hidden transform-gpu ${maxHeightClass} ${
+                  isWater
+                    ? 'water-glass-sheet rounded-[28px]'
+                    : 'bg-[#F6F2EA] dark:bg-[#191512] clay-card rounded-t-3xl sm:rounded-3xl'
+                }`}
+              >
               {/* Drag Handle + Header (Isolated single-pointer pull-down gesture) */}
               <div
                 onPointerDown={handleHeaderPointerDown}
@@ -287,6 +305,7 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = React.memo(
                   style={{ height: 'env(safe-area-inset-bottom, 0px)' }}
                 />
               )}
+              </motion.div>
             </motion.div>
           </div>
         )}

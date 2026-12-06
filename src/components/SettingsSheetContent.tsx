@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Users, ChevronRight, ChevronDown, ChevronUp, Monitor, Languages } from 'lucide-react';
+import { Users, PhoneCall, ChevronRight, ChevronDown, ChevronUp, Monitor, Languages } from 'lucide-react';
 import type {
   AppSettings,
   AssistantLanguage,
@@ -55,20 +55,20 @@ const SettingToggleRow: React.FC<SettingToggleRowProps> = React.memo(
       }}
       className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-4 text-left hover:bg-[#1F1B18]/[0.025] dark:hover:bg-[#F4EEE6]/[0.045] transition-colors"
     >
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">{title}</p>
-        <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] mt-0.5">{description}</p>
+        <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] mt-0.5 leading-snug">{description}</p>
       </div>
       <span
         className={`w-12 h-7 rounded-full p-1 transition-colors duration-150 shrink-0 flex items-center justify-start ${
-          checked ? 'clay-btn-teal' : 'clay-inset'
+          checked ? 'clay-btn-teal' : 'clay-switch-off'
         }`}
       >
         <motion.span
           initial={false}
           animate={{ x: checked ? 20 : 0 }}
           transition={SPRING_SNAPPY}
-          className="w-5 h-5 rounded-full bg-[#FFFDF9] dark:bg-[#F4EEE6] shadow-sm transform-gpu"
+          className="w-5 h-5 rounded-full bg-[#FFFDF9] dark:bg-[#F4EEE6] shadow-[0_1px_3px_rgba(31,27,24,0.28)] transform-gpu"
         />
       </span>
     </button>
@@ -111,6 +111,7 @@ export interface SettingsSheetContentProps {
   onDeleteNavigationGuide: (id: string) => void;
   onClearNavigationGuides: () => void;
   onOpenContacts?: () => void;
+  onOpenAutonomousCommunication?: () => void;
 }
 
 const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
@@ -131,6 +132,7 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
   onDeleteNavigationGuide,
   onClearNavigationGuides,
   onOpenContacts,
+  onOpenAutonomousCommunication,
 }) => {
   const isDesktopPc = !isAndroidDevice();
   const [showHapticsSlider, setShowHapticsSlider] = useState(false);
@@ -199,34 +201,62 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
     <div className="space-y-5 pb-2">
       <PWAInstallButton variant="card" />
 
-      {/* Contacts (Mobile & Android only — omitted on PC version) */}
-      {!isDesktopPc && onOpenContacts && (
+      {/* Directory & Communication */}
+      {((!isDesktopPc && onOpenContacts) || onOpenAutonomousCommunication) && (
         <section className="space-y-2">
-          <SectionLabel>Directory</SectionLabel>
-          <div className="rounded-3xl clay-card overflow-hidden">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                onOpenContacts();
-              }}
-              className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#1F1B18]/[0.025] dark:hover:bg-[#F4EEE6]/[0.045] transition-colors"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0">
-                  <Users size={17} />
+          <SectionLabel>Directory &amp; Communication</SectionLabel>
+          <div className="rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden">
+            {!isDesktopPc && onOpenContacts && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  onOpenContacts();
+                }}
+                className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#1F1B18]/[0.025] dark:hover:bg-[#F4EEE6]/[0.045] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+                    <Users size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                      Contacts
+                    </p>
+                    <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] truncate">
+                      Sync, resync, or unsync phone contacts for calls &amp; WhatsApp
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
-                    Contacts
-                  </p>
-                  <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] truncate">
-                    Sync, resync, or unsync phone contacts for calls &amp; WhatsApp
-                  </p>
+                <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
+              </button>
+            )}
+
+            {onOpenAutonomousCommunication && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  onOpenAutonomousCommunication();
+                }}
+                className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#1F1B18]/[0.025] dark:hover:bg-[#F4EEE6]/[0.045] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+                    <PhoneCall size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                      Autonomous Communication
+                    </p>
+                    <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] truncate">
+                      Manage autonomous calls, messaging replies &amp; language rules
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
-            </button>
+                <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -364,14 +394,14 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
                   }
                 }}
                 className={`w-12 h-7 rounded-full p-1 transition-colors duration-150 shrink-0 flex items-center justify-start ${
-                  settings.haptics ? 'clay-btn-teal' : 'clay-inset'
+                  settings.haptics ? 'clay-btn-teal' : 'clay-switch-off'
                 }`}
               >
                 <motion.span
                   initial={false}
                   animate={{ x: settings.haptics ? 20 : 0 }}
                   transition={SPRING_SNAPPY}
-                  className="w-5 h-5 rounded-full bg-[#FFFDF9] dark:bg-[#F4EEE6] shadow-sm transform-gpu"
+                  className="w-5 h-5 rounded-full bg-[#FFFDF9] dark:bg-[#F4EEE6] shadow-[0_1px_3px_rgba(31,27,24,0.28)] transform-gpu"
                 />
               </button>
             </div>

@@ -10,7 +10,7 @@ import {
 import { syncNativeAndroidAutoBackupOnStartup } from '../components/DataBackupRestoreCard';
 
 interface UseNativeAndroidOptions {
-  overlay: 'none' | 'voice' | 'camera' | 'settings' | 'history' | 'contacts';
+  overlay: 'none' | 'voice' | 'camera' | 'settings' | 'history' | 'contacts' | 'autonomous';
   activePane: 'hub' | 'chat';
   isDark?: boolean;
   onCloseOverlay: () => void;

@@ -53,16 +53,16 @@ class AutoPilotSettingsActivity : ComponentActivity() {
         val repo = UserConfigRepository.getInstance(applicationContext)
         val voiceOverride = VoiceOverrideController.getInstance(applicationContext)
         setContent {
-            val darkHudScheme = darkColorScheme(
-                primary = Color(0xFF38BDF8),
-                secondary = Color(0xFF2DD4BF),
-                background = Color(0xFF0A0F1A),
-                surface = Color(0xFF111827),
-                onPrimary = Color(0xFF030712),
-                onBackground = Color(0xFFF3F4F6),
-                onSurface = Color(0xFFE5E7EB)
+            val jarvisWarmScheme = darkColorScheme(
+                primary = Color(0xFFDC593B),
+                secondary = Color(0xFF337B7B),
+                background = Color(0xFF191512),
+                surface = Color(0xFF241E1A),
+                onPrimary = Color(0xFFFFFDF9),
+                onBackground = Color(0xFFF4EEE6),
+                onSurface = Color(0xFFF4EEE6)
             )
-            MaterialTheme(colorScheme = darkHudScheme) {
+            MaterialTheme(colorScheme = jarvisWarmScheme) {
                 AutoPilotSettingsScreen(
                     repository = repo,
                     voiceOverrideController = voiceOverride,
@@ -99,7 +99,7 @@ fun AutoPilotSettingsScreen(
     )
 
     Scaffold(
-        containerColor = Color(0xFF0A0F1A)
+        containerColor = Color(0xFF191512)
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -116,24 +116,24 @@ fun AutoPilotSettingsScreen(
             ) {
                 Column {
                     Text(
-                        text = "JARVIS AUTONOMOUS ENGINE",
-                        color = Color(0xFF38BDF8),
+                        text = "JARVIS",
+                        color = Color(0xFF63BEB9),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Auto-Pilot & Call Handler",
-                        color = Color.White,
+                        text = "Autonomous Communication",
+                        color = Color(0xFFF4EEE6),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Button(
                     onClick = onClose,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D26))
                 ) {
-                    Text("Done", color = Color.White)
+                    Text("Done", color = Color(0xFFF4EEE6))
                 }
             }
 
@@ -176,10 +176,10 @@ fun AutoPilotSettingsScreen(
                 }
             }
 
-            // Section 1: User Identity & Dynamic Greeting Personalization
+            // Section 1: User Identity & Greeting Personalization
             Surface(
-                color = Color(0xFF111827),
-                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF241E1A),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -187,8 +187,8 @@ fun AutoPilotSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "1. USER IDENTITY & DYNAMIC TEMPLATES",
-                        color = Color(0xFF38BDF8),
+                        text = "IDENTITY & GREETING",
+                        color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -201,13 +201,13 @@ fun AutoPilotSettingsScreen(
                                 repository.updateIdentity(it.trim(), honorificInput, assistantInput.trim())
                             }
                         },
-                        label = { Text("Your Name ({{USER_NAME}})") },
+                        label = { Text("Your Name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Honorific ({{HONORIFIC}})",
-                        color = Color(0xFF9CA3AF),
+                        text = "Preferred Honorific",
+                        color = Color(0xFFA89C8E),
                         fontSize = 12.sp
                     )
                     FlowRow(
@@ -220,8 +220,8 @@ fun AutoPilotSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .background(
-                                        if (selected) Color(0xFF0284C7) else Color(0xFF1F2937),
-                                        RoundedCornerShape(8.dp)
+                                        if (selected) Color(0xFF337B7B) else Color(0xFF352D26),
+                                        RoundedCornerShape(10.dp)
                                     )
                                     .clickable {
                                         val nextHon = if (preset == "None") "" else preset
@@ -230,7 +230,7 @@ fun AutoPilotSettingsScreen(
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text(preset, color = Color.White, fontSize = 12.sp)
+                                Text(preset, color = Color(0xFFF4EEE6), fontSize = 12.sp)
                             }
                         }
                     }
@@ -242,26 +242,26 @@ fun AutoPilotSettingsScreen(
                                 repository.updateIdentity(nameInput.trim(), honorificInput, it.trim())
                             }
                         },
-                        label = { Text("Assistant Name ({{ASSISTANT_NAME}})") },
+                        label = { Text("Assistant Name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                            .background(Color(0xFF171310), RoundedCornerShape(12.dp))
                             .padding(10.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Live Greeting Preview (Hindi/Hinglish Opening):",
-                                color = Color(0xFF38BDF8),
+                                text = "Opening Greeting Preview",
+                                color = Color(0xFF63BEB9),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = "\"${config.buildOpeningCallGreeting("hi-IN")}\"",
-                                color = Color(0xFFE2E8F0),
+                                color = Color(0xFFF4EEE6),
                                 fontSize = 12.sp
                             )
                         }
@@ -269,10 +269,10 @@ fun AutoPilotSettingsScreen(
                 }
             }
 
-            // Section 2: Auto-Pilot & Call Handler Controls
+            // Section 2: Autonomous Message & Call Controls
             Surface(
-                color = Color(0xFF111827),
-                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF241E1A),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -280,8 +280,8 @@ fun AutoPilotSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "2. AUTONOMOUS MESSAGE & CALL CONTROLS",
-                        color = Color(0xFF38BDF8),
+                        text = "MESSAGE & CALL CONTROLS",
+                        color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -292,10 +292,10 @@ fun AutoPilotSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Message Auto-Pilot Mode", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Autonomous Messaging", color = Color(0xFFF4EEE6), fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Monitor notifications, scroll chat history & reply",
-                                color = Color(0xFF9CA3AF),
+                                "Monitor notifications and reply with context",
+                                color = Color(0xFFA89C8E),
                                 fontSize = 12.sp
                             )
                         }
@@ -319,11 +319,11 @@ fun AutoPilotSettingsScreen(
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFull) Color(0xFF0284C7) else Color(0xFF1F2937)
+                                containerColor = if (isFull) Color(0xFF337B7B) else Color(0xFF352D26)
                             ),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Full Auto-Reply", fontSize = 12.sp, color = Color.White)
+                            Text("Full Auto-Reply", fontSize = 12.sp, color = Color(0xFFF4EEE6))
                         }
                         Button(
                             onClick = {
@@ -332,11 +332,11 @@ fun AutoPilotSettingsScreen(
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (!isFull) Color(0xFF0284C7) else Color(0xFF1F2937)
+                                containerColor = if (!isFull) Color(0xFF337B7B) else Color(0xFF352D26)
                             ),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Ask Before Reply", fontSize = 12.sp, color = Color.White)
+                            Text("Ask Before Reply", fontSize = 12.sp, color = Color(0xFFF4EEE6))
                         }
                     }
 
@@ -346,10 +346,10 @@ fun AutoPilotSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Autonomous Call Assistant", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Autonomous Inbound Calls", color = Color(0xFFF4EEE6), fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Pre-answer silent recorder + live multilingual AI conversation",
-                                color = Color(0xFF9CA3AF),
+                                "Answer unanswered calls and save a summary",
+                                color = Color(0xFFA89C8E),
                                 fontSize = 12.sp
                             )
                         }
@@ -366,10 +366,10 @@ fun AutoPilotSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Auto-Answer Ring Delay", color = Color.White, fontSize = 13.sp)
+                            Text("Auto-Answer Ring Delay", color = Color(0xFFF4EEE6), fontSize = 13.sp)
                             Text(
-                                "${config.pickupDelaySeconds}s (calibrated for ~30s carrier ring)",
-                                color = Color(0xFF38BDF8),
+                                "${config.pickupDelaySeconds}s",
+                                color = Color(0xFF63BEB9),
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -386,10 +386,10 @@ fun AutoPilotSettingsScreen(
                 }
             }
 
-            // Section 3: App Whitelist Checklist
+            // Section 3: Monitored Messaging Apps
             Surface(
-                color = Color(0xFF111827),
-                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF241E1A),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -397,8 +397,8 @@ fun AutoPilotSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "3. MESSAGE AUTO-PILOT APP WHITELIST",
-                        color = Color(0xFF38BDF8),
+                        text = "MONITORED MESSAGING APPS",
+                        color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -424,19 +424,16 @@ fun AutoPilotSettingsScreen(
                                     repository.updateAutoPilotControls(whitelistedPackages = next)
                                 }
                             )
-                            Column {
-                                Text(label, color = Color.White, fontSize = 13.sp)
-                                Text(pkg, color = Color(0xFF6B7280), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                            }
+                            Text(label, color = Color(0xFFF4EEE6), fontSize = 13.sp)
                         }
                     }
                 }
             }
 
-            // Section 4: OEM Deep-Link Setup Wizard Shortcut
+            // Section 4: Device Permissions
             Surface(
-                color = Color(0xFF111827),
-                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF241E1A),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -445,31 +442,31 @@ fun AutoPilotSettingsScreen(
                 ) {
                     val oemInfo = remember { OemCompatibilityWizard.inspectDeviceCompatibility(context) }
                     Text(
-                        text = "4. OEM BACKGROUND & PERMISSION PROTECTION (${oemInfo.manufacturer.uppercase()})",
-                        color = Color(0xFF38BDF8),
+                        text = "DEVICE PERMISSIONS (${oemInfo.manufacturer.uppercase()})",
+                        color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = oemInfo.guidanceSummary,
-                        color = Color(0xFF9CA3AF),
+                        color = Color(0xFFA89C8E),
                         fontSize = 12.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { OemCompatibilityWizard.openVendorAutoStartSettings(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D26)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("OEM Auto-Start", fontSize = 12.sp, color = Color.White)
+                            Text("Background Auto-Start", fontSize = 12.sp, color = Color(0xFFF4EEE6))
                         }
                         Button(
                             onClick = { OemCompatibilityWizard.openNotificationListenerSettings(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D26)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Notification Access", fontSize = 12.sp, color = Color.White)
+                            Text("Notification Access", fontSize = 12.sp, color = Color(0xFFF4EEE6))
                         }
                     }
                 }

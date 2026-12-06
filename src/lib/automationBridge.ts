@@ -7856,7 +7856,7 @@ async function executeAutomationActionInternal(
         return {
           ok: true,
           tier: native ? 'android' : 'web',
-          summary: res.spokenConfirmation || 'Auto-Pilot Voice Override activated (Full Autonomous Mode).',
+          summary: res.spokenConfirmation || 'Autonomous Communication Voice Override activated.',
           response: {
             status: 'success',
             voiceOverrideActive: true,
@@ -7874,7 +7874,7 @@ async function executeAutomationActionInternal(
         return {
           ok: true,
           tier: native ? 'android' : 'web',
-          summary: res.spokenConfirmation || 'Auto-Pilot Voice Override deactivated.',
+          summary: res.spokenConfirmation || 'Autonomous Communication Voice Override deactivated.',
           response: {
             status: 'success',
             voiceOverrideActive: false,
@@ -7903,7 +7903,7 @@ async function executeAutomationActionInternal(
       return {
         ok: true,
         tier: native ? 'android' : 'web',
-        summary: `Updated Auto-Pilot configuration for ${updated.formattedUserTitle}.`,
+        summary: `Updated Autonomous Communication settings for ${updated.formattedUserTitle}.`,
         response: {
           status: 'success',
           config: updated,
@@ -8412,40 +8412,15 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
   };
 
   base.oem = {
-    manufacturer: 'Standalone Native Engine',
-    brand: 'Android 10-16 Universal',
-    model: 'Zero-Third-Party-App Mode',
-    sdkInt: 35,
-    oemFamily: 'UNIVERSAL_STANDALONE',
+    manufacturer: 'Web Browser',
+    brand: 'Web',
+    model: 'Browser',
+    sdkInt: 0,
+    oemFamily: 'WEB',
     guidanceSummary:
-      '100% standalone native JARVIS engine — zero external third-party helper apps required.',
-    allCriticalReady: true,
-    checks: [
-      {
-        key: 'phone_and_audio',
-        title: 'Phone Calls & Pre-Answer Audio Capture',
-        granted: true,
-        description: 'Starts internal AudioRecord with hardware AEC/NS/AGC before call pickup',
-      },
-      {
-        key: 'accessibility_service',
-        title: 'JARVIS Accessibility Service (Auto-Scroll & UI)',
-        granted: true,
-        description: 'Scrolls chat threads and enables native pre-answer voice capture',
-      },
-      {
-        key: 'notification_listener',
-        title: 'Notification Listener (Message Auto-Pilot)',
-        granted: true,
-        description: 'Monitors incoming WhatsApp, Telegram, Instagram, and SMS messages',
-      },
-      {
-        key: 'battery_unrestricted',
-        title: 'Unrestricted Battery & OEM Auto-Start',
-        granted: true,
-        description: 'Self-healing WorkManager watchdog protects against OEM background kills',
-      },
-    ],
+      'System telephony, audio capture, accessibility, and notification access are managed on the JARVIS Android app.',
+    allCriticalReady: false,
+    checks: [],
   };
 
   return base;

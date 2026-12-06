@@ -6,10 +6,9 @@ import {
   UserCheck,
   MapPin,
   Languages,
-  Send,
   Volume2,
   Bot,
-  Sparkles,
+  PhoneCall,
 } from 'lucide-react';
 import {
   subscribeLiveCallHudState,
@@ -18,10 +17,10 @@ import {
   connectActiveAiCallSession,
   takeOverActiveAiCall,
   endActiveAiCall,
-  injectCallerTurnWithBargeIn,
   type AutonomousCallRuntimeSnapshot,
 } from '../lib/automationBridge';
 import { isNativeApp } from '../lib/apiConfig';
+import { haptics } from '../lib/haptics';
 
 interface LiveAutonomousCallHudProps {
   onSpeakText?: (text: string) => void;
@@ -29,9 +28,7 @@ interface LiveAutonomousCallHudProps {
 
 export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ onSpeakText }) => {
   const [runtime, setRuntime] = useState<AutonomousCallRuntimeSnapshot | null>(null);
-  const [callerInput, setCallerInput] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [isSubmittingTurn, setIsSubmittingTurn] = useState(false);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -99,6 +96,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
   };
 
   const handleLetJarvisHandle = async () => {
+    haptics.medium();
     const next = await letJarvisHandleIncomingCall();
     setRuntime({ ...next });
     if (next.lastSpokenAssistantLine && onSpeakText) {
@@ -107,6 +105,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
   };
 
   const handleConnectOutbound = async () => {
+    haptics.medium();
     const next = await connectActiveAiCallSession();
     setRuntime({ ...next });
     if (next.lastSpokenAssistantLine && onSpeakText) {
@@ -115,234 +114,165 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
   };
 
   const handleTakeOver = async () => {
+    haptics.medium();
     const next = await takeOverActiveAiCall();
     setRuntime({ ...next });
   };
 
   const handleEndCall = async () => {
+    haptics.medium();
     const next = await endActiveAiCall();
     setRuntime({ ...next });
   };
 
-  const handleSendCallerTurn = async (textOverride?: string) => {
-    const utterance = (textOverride ?? callerInput).trim();
-    if (!utterance || isSubmittingTurn) return;
-    setIsSubmittingTurn(true);
-    setCallerInput('');
-    try {
-      const next = await injectCallerTurnWithBargeIn(utterance);
-      setRuntime({ ...next });
-      if (next.lastSpokenAssistantLine && onSpeakText) {
-        onSpeakText(next.lastSpokenAssistantLine);
-      }
-    } finally {
-      setIsSubmittingTurn(false);
-    }
-  };
-
   const aiStatusLabel = isUserTakenOver
-    ? 'User Control Active (AI Silenced)'
+    ? 'You are in control'
     : isRinging
       ? isOutbound
-        ? 'Dialing / Ringing (Silent Pre-Warm · Waiting for STATE_ACTIVE)'
-        : `Incoming Ringing (${runtime.countdownRemainingSec}s to Auto-Pickup)`
+        ? 'Connecting call'
+        : `Auto-answering in ${runtime.countdownRemainingSec}s`
       : runtime.aiVoiceState === 'SPEAKING'
-        ? 'Speaking (JARVIS Original AI Voice)'
-        : 'Listening (Instant Barge-In Armed)';
+        ? 'JARVIS speaking'
+        : 'JARVIS listening';
 
   return (
-    <div className="fixed bottom-4 right-4 left-4 md:left-auto md:w-[430px] z-50 rounded-2xl bg-slate-950/95 text-slate-100 border border-cyan-500/40 shadow-2xl backdrop-blur-md overflow-hidden">
-      {/* Top Call Header Bar */}
-      <div className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div
+      className="fixed bottom-4 right-4 left-4 md:left-auto md:w-[420px] z-[85] rounded-3xl clay-card overflow-hidden"
+      style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
+      {/* Top Call Header */}
+      <div className="px-4 py-3.5 border-b border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div
-            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-              isOutbound
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+              isOutbound ? 'clay-btn-primary' : 'clay-btn-teal'
             }`}
           >
-            {isOutbound ? (
-              <PhoneOutgoing className="w-4 h-4" />
-            ) : (
-              <PhoneIncoming className="w-4 h-4" />
-            )}
+            {isOutbound ? <PhoneOutgoing size={17} /> : <PhoneIncoming size={17} />}
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
-                {isOutbound ? 'Outbound AI Call' : 'Incoming AI Call'}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2C6769] dark:text-[#63BEB9]">
+                {isOutbound ? 'Outbound Call' : 'Incoming Call'}
               </span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
+              <span className="text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]">
                 · SIM {runtime.simSlot || 1}
               </span>
             </div>
-            <p className="text-sm font-semibold text-white truncate">
-              {runtime.callerName || 'Caller'}{' '}
-              <span className="text-xs font-mono text-slate-400">{runtime.phoneNumber}</span>
+            <p className="text-sm font-display font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+              {runtime.callerName || 'Caller'}
             </p>
+            {runtime.phoneNumber && (
+              <p className="text-[11px] font-mono text-[#6B6259] dark:text-[#A89C8E] truncate">
+                {runtime.phoneNumber}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="text-right shrink-0">
-          <span className="font-mono tabular-nums text-sm font-semibold text-cyan-300">
+          <span className="font-mono tabular-nums text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
             {formatTimer(elapsedSec)}
           </span>
-          <p className="text-[10px] text-slate-400">
-            {runtime.bargeInCount ? `${runtime.bargeInCount} Barge-In` : 'Duplex Audio'}
-          </p>
+          <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] mt-0.5">{aiStatusLabel}</p>
         </div>
       </div>
 
-      {/* Pre-Call Geo-Location & Telecom Circle Language Badges */}
-      <div className="px-4 py-2.5 bg-slate-900/50 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="inline-flex items-center gap-1.5 text-slate-200">
-          <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <span className="font-medium">{runtime.telecomCircle || 'India'}</span>
+      {/* Region & Active Language Bar */}
+      <div className="px-4 py-2.5 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="inline-flex items-center gap-1.5 text-[#5E544B] dark:text-[#D4C9BC]">
+          <MapPin size={13} className="text-[#2C6769] dark:text-[#63BEB9] shrink-0" />
+          <span className="font-medium">{runtime.telecomCircle || 'Regional'}</span>
         </div>
 
         <div className="inline-flex items-center gap-1.5">
-          <Languages className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          {runtime.languageSwitchedMidCall ? (
-            <span className="text-amber-300 font-medium">
-              Switched: {runtime.languageLabel || runtime.detectedLanguage}
-            </span>
-          ) : (
-            <span className="text-cyan-300 font-medium">
-              Pre-set: {runtime.languageLabel || runtime.preResolvedLanguage}
-            </span>
-          )}
+          <Languages size={13} className="text-[#C94B30] dark:text-[#F07A5B] shrink-0" />
+          <span className="font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
+            {runtime.languageLabel || runtime.detectedLanguage || runtime.preResolvedLanguage}
+          </span>
         </div>
       </div>
 
-      {/* Outbound Conversation Goal Banner */}
+      {/* Outbound Call Objective */}
       {isOutbound && runtime.conversationGoal && (
-        <div className="px-4 py-2 bg-cyan-950/40 border-b border-cyan-500/20 text-xs text-cyan-200">
-          <span className="font-semibold text-cyan-400">Call Goal: </span>
+        <div className="px-4 py-2.5 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] text-xs text-[#5E544B] dark:text-[#D4C9BC]">
+          <span className="font-semibold text-[#2C6769] dark:text-[#63BEB9]">Objective: </span>
           {runtime.conversationGoal}
         </div>
       )}
 
-      {/* Live AI Voice Status Indicator */}
-      <div className="px-4 py-2 bg-slate-950 border-b border-slate-800/80 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-2 min-w-0">
-          <Volume2 className="w-3.5 h-3.5 text-cyan-400 shrink-0 animate-pulse" />
-          <span className="text-slate-300 truncate">{aiStatusLabel}</span>
-        </div>
-        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-          {runtime.resolutionSource || 'TELECOM_CIRCLE_GEO'}
-        </span>
+      {/* Live Voice Status Row */}
+      <div className="px-4 py-2 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex items-center gap-2 text-xs text-[#6B6259] dark:text-[#A89C8E]">
+        <Volume2
+          size={14}
+          className={`shrink-0 text-[#2C6769] dark:text-[#63BEB9] ${
+            !isRinging && !isUserTakenOver ? 'animate-pulse' : ''
+          }`}
+        />
+        <span className="truncate">{aiStatusLabel}</span>
       </div>
 
-      {/* Real-Time Dual-Speaker Scrolling Transcript */}
-      <div className="px-4 py-3 max-h-44 overflow-y-auto space-y-2 bg-slate-950">
+      {/* Live Dual-Speaker Transcript */}
+      <div className="px-4 py-3 max-h-44 overflow-y-auto custom-scrollbar space-y-2">
         {!runtime.transcript || runtime.transcript.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">
+          <div className="rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#6B6259] dark:text-[#A89C8E]">
             {isRinging
-              ? 'Strictly silent during DIALING/RINGING. Pre-warmed STT, LLM & JARVIS original TTS voice ready for STATE_ACTIVE...'
-              : 'Waiting for first conversation turn...'}
-          </p>
+              ? 'Waiting for the call to connect...'
+              : 'Live conversation transcript will appear here.'}
+          </div>
         ) : (
-          runtime.transcript.map((turn, idx) => (
-            <div
-              key={`${turn.timestampMs}-${idx}`}
-              className={`p-2.5 rounded-xl text-xs leading-relaxed ${
-                turn.speaker === 'JARVIS'
-                  ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-100'
-                  : 'bg-slate-800/90 border border-slate-700 text-slate-200'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-0.5">
-                <span className="font-semibold text-[11px] uppercase tracking-wider text-cyan-300">
-                  {turn.speaker === 'JARVIS' ? 'JARVIS (Original AI Voice)' : runtime.callerName || 'Caller'}
-                </span>
-                <span className="font-mono text-[10px] text-slate-400">{turn.languageCode}</span>
+          runtime.transcript.map((turn, idx) => {
+            const isJarvis = turn.speaker === 'JARVIS';
+            return (
+              <div
+                key={`${turn.timestampMs}-${idx}`}
+                className={`p-3 rounded-2xl text-xs leading-relaxed ${
+                  isJarvis
+                    ? 'clay-surface-soft border border-[#2C6769]/22 dark:border-[#63BEB9]/26 text-[#1F1B18] dark:text-[#F4EEE6]'
+                    : 'clay-inset text-[#3A342E] dark:text-[#DED4C8]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-0.5">
+                  <span
+                    className={`font-semibold text-[11px] ${
+                      isJarvis
+                        ? 'text-[#2C6769] dark:text-[#63BEB9]'
+                        : 'text-[#6B6259] dark:text-[#A89C8E]'
+                    }`}
+                  >
+                    {isJarvis ? 'JARVIS' : runtime.callerName || 'Caller'}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#7A7066] dark:text-[#9A8E80]">
+                    {turn.languageCode}
+                  </span>
+                </div>
+                <p>{turn.text}</p>
               </div>
-              <p>{turn.text}</p>
-            </div>
-          ))
+            );
+          })
         )}
         <div ref={transcriptEndRef} />
       </div>
 
-      {/* Live Caller Reply / Instant Barge-In & Mid-Call Language Switch Simulator */}
-      {!isRinging && !isUserTakenOver && (
-        <div className="px-4 py-2.5 bg-slate-900/80 border-t border-slate-800 space-y-2">
-          <div className="flex items-center gap-1.5">
-            <input
-              type="text"
-              value={callerInput}
-              onChange={(e) => setCallerInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleSendCallerTurn();
-                }
-              }}
-              placeholder="Simulate caller speech (triggers instant Barge-In)..."
-              className="flex-1 px-2.5 py-1.5 rounded-lg text-xs bg-slate-950 border border-slate-700 text-slate-100 placeholder:text-slate-500"
-            />
-            <button
-              type="button"
-              disabled={isSubmittingTurn || !callerInput.trim()}
-              onClick={() => void handleSendCallerTurn()}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40 transition-colors inline-flex items-center gap-1 shrink-0"
-            >
-              <Send className="w-3 h-3" />
-              <span>Speak</span>
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                void handleSendCallerTurn('अरे भाई आज हिंदी में बात करो, मीटिंग 6 बजे है')
-              }
-              className="px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-            >
-              Test Hindi Switch (Barge-In)
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void handleSendCallerTurn('হ্যাঁ, আমি বিকেল ৫টার মিটিংয়ে থাকব')
-              }
-              className="px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-            >
-              Test Bengali Reply
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void handleSendCallerTurn('Hello please speak in English, confirm the schedule tomorrow')
-              }
-              className="px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-            >
-              Test English Switch
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Bottom Thumb-Zone Action Controls */}
-      <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-2">
+      {/* Bottom Tactile Action Bar */}
+      <div className="px-4 py-3.5 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between gap-2.5">
         {isRinging ? (
           isOutbound ? (
             <button
               type="button"
               onClick={() => void handleConnectOutbound()}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-cyan-600 text-white hover:bg-cyan-500 transition-colors"
+              className="flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Recipient Answered (STATE_ACTIVE)</span>
+              <PhoneCall size={15} />
+              <span>Mark Connected</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => void handleLetJarvisHandle()}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
+              className="flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
-              <Bot className="w-3.5 h-3.5" />
+              <Bot size={15} />
               <span>Let JARVIS Handle</span>
             </button>
           )
@@ -351,9 +281,9 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
             <button
               type="button"
               onClick={() => void handleTakeOver()}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-500 transition-colors"
+              className="flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
-              <UserCheck className="w-3.5 h-3.5" />
+              <UserCheck size={15} />
               <span>Take Over Call</span>
             </button>
           )
@@ -362,9 +292,9 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
         <button
           type="button"
           onClick={() => void handleEndCall()}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-500 transition-colors shrink-0"
+          className="min-h-[44px] px-4 rounded-2xl clay-btn-danger text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
         >
-          <PhoneOff className="w-3.5 h-3.5" />
+          <PhoneOff size={15} />
           <span>End Call</span>
         </button>
       </div>

@@ -74,7 +74,6 @@ import {
   type BridgeHealthResult,
   type BridgeHardwareStats,
 } from './lib/automationBridge';
-import { AutoPilotHudPanel } from './components/AutoPilotHudPanel';
 import { LiveAutonomousCallHud } from './components/LiveAutonomousCallHud';
 import { isNativeApp } from './lib/apiConfig';
 import {
@@ -208,6 +207,11 @@ const LazySettingsSheetContent = lazy(() => import('./components/SettingsSheetCo
 const LazyGoogleContactsSheet = lazy(() =>
   import('./components/GoogleContactsSheet').then((m) => ({ default: m.GoogleContactsSheet }))
 );
+const LazyAutonomousCommunicationSheet = lazy(() =>
+  import('./components/AutonomousCommunicationSheet').then((m) => ({
+    default: m.AutonomousCommunicationSheet,
+  }))
+);
 
 const STORAGE_MESSAGES_KEY = 'jarvis_messages_v2';
 const STORAGE_SETTINGS_KEY = 'jarvis_settings_v5';
@@ -237,7 +241,26 @@ const QUICK_SUGGESTIONS: SuggestionItem[] = [
 ];
 
 type ActivePane = 'hub' | 'chat';
-type ActiveOverlay = 'none' | 'voice' | 'camera' | 'settings' | 'history' | 'contacts';
+type ActiveOverlay =
+  | 'none'
+  | 'voice'
+  | 'camera'
+  | 'settings'
+  | 'history'
+  | 'contacts'
+  | 'autonomous';
+
+function stripMarkdownPreview(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:>+|#{1,6}|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/(\*\*|__|\*|_|~~)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function createId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2025,6 +2048,10 @@ function JarvisShell() {
     [showMemoryToast]
   );
   const handleOpenContactsBlank = useCallback(() => handleOpenContacts(), [handleOpenContacts]);
+  const handleOpenAutonomousCommunication = useCallback(
+    () => openOverlay('autonomous'),
+    [openOverlay]
+  );
   const handleOpenHistory = useCallback(() => openOverlay('history'), [openOverlay]);
   const handleCycleLanguage = useCallback(
     (nextLang?: AssistantLanguage) => {
@@ -2366,13 +2393,12 @@ function JarvisShell() {
   }, [memories, conversationLedger, navigationGuides]);
   const savedUserName = useMemo(() => extractUserNameFromMemories(memories), [memories]);
 
-  const latestAiMessage = useMemo(
-    () =>
-      [...messages]
-        .reverse()
-        .find((m) => m.role === 'ai' && !m.isError && m.text.trim())?.text,
-    [messages]
-  );
+  const latestAiMessage = useMemo(() => {
+    const raw = [...messages]
+      .reverse()
+      .find((m) => m.role === 'ai' && !m.isError && m.text.trim())?.text;
+    return raw ? stripMarkdownPreview(raw) : undefined;
+  }, [messages]);
 
   const handleToggleWakeWord = useCallback(
     () => updateSetting('wakeWord', !settingsRef.current.wakeWord),
@@ -2560,6 +2586,7 @@ function JarvisShell() {
         !isEditable &&
         overlay !== 'settings' &&
         overlay !== 'contacts' &&
+        overlay !== 'autonomous' &&
         overlay !== 'history'
       ) {
         e.preventDefault();
@@ -2573,7 +2600,12 @@ function JarvisShell() {
       }
 
       if (e.key === 'Escape') {
-        if (overlay === 'settings' || overlay === 'contacts' || overlay === 'history') {
+        if (
+          overlay === 'settings' ||
+          overlay === 'contacts' ||
+          overlay === 'autonomous' ||
+          overlay === 'history'
+        ) {
           e.preventDefault();
           closeOverlay();
         } else if (dictationRef.current.isListening) {
@@ -2635,9 +2667,6 @@ function JarvisShell() {
             </button>
 
             <div className="flex items-center gap-1.5">
-              <AutoPilotHudPanel
-                onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
-              />
               <PWAInstallButton variant="compact" />
               <ReminderNotificationBell
                 variant="mobile"
@@ -2952,10 +2981,6 @@ function JarvisShell() {
                     </button>
                   )}
                 </div>
-
-                <AutoPilotHudPanel
-                  onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
-                />
 
                 <ReminderNotificationBell
                   variant="desktop"
@@ -3315,6 +3340,7 @@ function JarvisShell() {
             onDeleteNavigationGuide={handleDeleteNavigationGuide}
             onClearNavigationGuides={handleClearNavigationGuides}
             onOpenContacts={viewport.isCommandCenterShell ? undefined : handleOpenContactsBlank}
+            onOpenAutonomousCommunication={handleOpenAutonomousCommunication}
           />
         </Suspense>
       </MobileBottomSheet>
@@ -3326,6 +3352,18 @@ function JarvisShell() {
             isOpen={overlay === 'contacts'}
             onClose={closeOverlay}
             initialQuery={contactsInitialQuery}
+          />
+        </Suspense>
+      )}
+
+      {/* Lazy-Loaded Autonomous Communication Sheet (Opened from Settings) */}
+      {overlay === 'autonomous' && (
+        <Suspense fallback={null}>
+          <LazyAutonomousCommunicationSheet
+            isOpen={overlay === 'autonomous'}
+            onClose={closeOverlay}
+            onBackToSettings={handleOpenSettings}
+            onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
           />
         </Suspense>
       )}
@@ -3389,7 +3427,9 @@ function JarvisShell() {
                       })}
                     </span>
                   </div>
-                  <p className="text-xs text-[#5E544B] dark:text-[#D4C9BC] line-clamp-2 leading-relaxed">{m.text}</p>
+                  <p className="text-xs text-[#5E544B] dark:text-[#D4C9BC] line-clamp-2 leading-relaxed">
+                    {stripMarkdownPreview(m.text)}
+                  </p>
                 </button>
               ))}
           </div>
