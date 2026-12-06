@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-C1iql1Xq.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-D755iyGz.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-CxOIFPwV.js","assets/googleContacts-DptoSX3G.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-xrBZn3GS.js","assets/LiveVoiceMode-CBwesxEU.js","assets/LiveVisionMode-MWuvJPJe.js","assets/SettingsSheetContent-DFK-a1sV.js","assets/GoogleContactsSheet-Bb3sMaxH.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-0cM8o9Xr.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-D755iyGz.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-B1CB8PX7.js","assets/googleContacts-BrGpCSS5.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-Dt9fS-n5.js","assets/LiveVoiceMode-Bc-D7N6g.js","assets/LiveVisionMode-Djx8VC16.js","assets/SettingsSheetContent-yddfsEId.js","assets/GoogleContactsSheet-B-_CbWzJ.js"])))=>i.map(i=>d[i]);
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
 import { A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, a as Copy, F as FileUp, b as ClipboardPaste, c as CircleAlert, d as Film, e as Camera, X, L as LoaderCircle, P as Paperclip, M as MicOff, f as Mic, g as Square, h as Send, R as Radio, V as Volume2, i as ChevronRight, j as Phone, k as MessageSquare, l as Video, Z as Zap, m as ZapOff, n as SwitchCamera, o as RotateCcw, I as Image$1, p as Clock, q as Pencil, G as Globe, r as CircleCheck, s as ShieldAlert, t as CircleX, u as Settings, U as Users, E as ExternalLink, T as Trash2, v as ArrowDown, w as Timer, x as Smartphone, y as Share, z as SquarePlus, W as WifiOff, H as House, B as Languages, J as Sun, K as Moon, N as RefreshCw, O as Minus, Q as Plus, Y as ChevronLeft, _ as ChevronDown, $ as ArrowLeft, a0 as VolumeX, a1 as TriangleAlert, a2 as History, a3 as Brain } from "./vendor-icons-D755iyGz.js";
@@ -14453,17 +14453,17 @@ const automationToolDeclarations = [
   },
   {
     name: "send_telegram",
-    description: 'Replies to or sends a Telegram message immediately with ZERO confirmation on BOTH Android Telegram and PC Telegram (Desktop/Web) without needing phonebook contacts (`search_contacts` is NOT required). When `recipient` is provided, JARVIS automatically checks the active Telegram chat and visible Telegram contacts/chats list first (using phonetic & spelling-tolerant matching like "Prabhat" -> "Provat"); if not found in the visible list, it automatically searches inside Telegram Search, selects the closest matching personal contact/chat, and sends immediately. Also supports replying in the currently open Telegram chat (`mode: "open_chat"` or omit `recipient`) and replying hands-free to incoming Android Telegram notifications (`mode: "notification"`). Set `target: "pc"` when messaging/replying on PC/computer/laptop Telegram.',
+    description: 'Replies to or sends a Telegram message on BOTH Android Telegram and PC Telegram (Desktop/Web) without needing phonebook contacts (`search_contacts` is NOT required). When `recipient` is provided, JARVIS runs a strict 4-Gate verified lookup: (1) checks active open chat header, (2) scans and scrolls Main Chats preferring the most recent matching chat, (3) navigates to Telegram Contacts and scrolls across contacts if not in Main Chats, and (4) falls back to Telegram Personal Search ONLY (ignoring Global Search strangers/channels and message-text hits), then verifies the opened chat header before typing/sending. If multiple similar contacts tie (`status: "ambiguous"`), stop and ask the user which exact contact they meant. If no verified match is found (`status: "not_found"`), inform the user safely that no message was sent (NEVER claim it succeeded). Also supports `mode: "open_chat"` (omit `recipient`) and `mode: "notification"`. Set `target: "pc"` for PC/laptop Telegram.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         message: {
           type: Type.STRING,
-          description: 'Reply or message text to send immediately on Telegram. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.'
+          description: 'Reply or message text to send on Telegram. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.'
         },
         recipient: {
           type: Type.STRING,
-          description: "Optional Telegram contact display name (matched phonetically against visible Telegram contacts/chats first, then Telegram Search), @username, or phone number. Omit when replying to the currently open Telegram chat or latest incoming Telegram notification."
+          description: "Optional Telegram contact display name (verified against Main Chats first, then Telegram Contacts, then Safe Personal Search), @username, or phone number. Omit when replying to the currently open Telegram chat or latest incoming Telegram notification."
         },
         mode: {
           type: Type.STRING,
@@ -17277,7 +17277,7 @@ function isSafeToAutoRetry(actionName, result, attemptIndex, maxRetries) {
   if (attemptIndex >= maxRetries) return false;
   const status = String(((_a = result.response) == null ? void 0 : _a.status) ?? "").toLowerCase();
   const summaryLower = (result.summary || "").toLowerCase();
-  if (status === "accessibility_required" || status === "permission_required" || status === "sign_in_required" || status === "not_installed" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || summaryLower.includes("not installed") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline")) {
+  if (status === "accessibility_required" || status === "permission_required" || status === "sign_in_required" || status === "not_installed" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || status === "ambiguous" || status === "not_found" || status === "header_mismatch" || status === "channel_readonly" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || summaryLower.includes("not installed") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline") || summaryLower.includes("multiple matching telegram") || summaryLower.includes("no message was sent") || summaryLower.includes("read-only broadcast channel")) {
     return false;
   }
   const retryableActions = /* @__PURE__ */ new Set([
@@ -17327,7 +17327,9 @@ async function evaluatePostActionOutcome(actionName, args, result, mode, attempt
   const summary = result.summary || "";
   const summaryLower = summary.toLowerCase();
   if (!result.ok || status === "error" || status === "failed" || status === "timeout") {
-    const reason = String(resp.message || resp.error || summary || "Action failed verification.").trim();
+    const baseReason = String(resp.message || resp.error || summary || "Action failed verification.").trim();
+    const candidateList = Array.isArray(resp.candidates) ? resp.candidates.filter((c) => typeof c === "string" && c.trim().length > 0) : [];
+    const reason = actionName === "send_telegram" && status === "ambiguous" && candidateList.length > 0 && !baseReason.toLowerCase().includes(candidateList[0].toLowerCase()) ? `${baseReason} Matching candidates: ${candidateList.join(", ")}.` : baseReason;
     trace.push(`Outcome failed after ${attempts} attempt${attempts === 1 ? "" : "s"}: ${reason}`);
     return {
       mode,
@@ -22646,7 +22648,7 @@ const JARVIS_TOOL_REGISTRY = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ["android_apk", "android_accessibility"],
-    purpose: "Sends or replies to a Telegram message on Android or PC Telegram."
+    purpose: "Sends or replies to Telegram messages after verified Main Chats -> Contacts -> Safe Personal Search & Header Lock on Android or PC."
   },
   {
     name: "make_call",
@@ -23386,7 +23388,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-C1iql1Xq.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-0cM8o9Xr.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23399,7 +23401,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-CxOIFPwV.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-B1CB8PX7.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -25150,6 +25152,7 @@ const FAST_BRIDGE_ACTIONS = /* @__PURE__ */ new Set([
 ]);
 function getBridgeActionTimeoutMs(action) {
   if (action === "run_custom_script") return 22e3;
+  if (action === "send_telegram") return 24e3;
   if (FAST_BRIDGE_ACTIONS.has(action)) return 6500;
   return 12e3;
 }
@@ -25183,6 +25186,7 @@ function normalizeBridgeParams(action, params) {
   return out;
 }
 async function executeBridgeCommand(action, params = {}) {
+  var _a, _b;
   const normalized = normalizeBridgeUrl(getBridgeUrl());
   const baseUrl = normalized.ok ? normalized.value : DEFAULT_LOCAL_BRIDGE_URL;
   const token = getBridgeToken();
@@ -25249,16 +25253,36 @@ async function executeBridgeCommand(action, params = {}) {
       ok: false,
       tier: "pc_bridge",
       summary: errMsg,
-      response: { status: "error", message: errMsg }
+      response: {
+        status: String(((_a = data.data) == null ? void 0 : _a.status) || "error"),
+        message: errMsg,
+        ...data.data ? { data: data.data } : {}
+      }
     };
   }
   const summary = data.message || `Executed ${action} on local PC.`;
+  if (action === "send_telegram" && data.data && data.data.sent === false) {
+    const safeStopStatus = String(data.data.status || "not_found");
+    return {
+      ok: false,
+      tier: "pc_bridge",
+      summary,
+      response: {
+        status: safeStopStatus,
+        message: summary,
+        ...data.data.matchedContact ? { matchedContact: data.data.matchedContact } : {},
+        ...data.data.matchStage ? { matchStage: data.data.matchStage } : {},
+        ...Array.isArray(data.data.candidates) ? { candidates: data.data.candidates } : {},
+        data: data.data
+      }
+    };
+  }
   return {
     ok: true,
     tier: "pc_bridge",
     summary,
     response: {
-      status: "success",
+      status: String(((_b = data.data) == null ? void 0 : _b.status) || "success"),
       message: summary,
       ...data.data ? { data: data.data } : {}
     },
@@ -26498,7 +26522,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-DptoSX3G.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -26932,7 +26956,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-DptoSX3G.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -27136,7 +27160,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-DptoSX3G.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BrGpCSS5.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -27171,9 +27195,11 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               tier: "android",
               summary: res.message,
               response: {
-                status: "success",
+                status: res.status || "sent",
                 app: "Telegram",
                 recipient: recipient || void 0,
+                matchedContact: res.matchedContact || recipient || void 0,
+                matchStage: res.matchStage || void 0,
                 candidateNames,
                 mode,
                 text,
@@ -27197,14 +27223,18 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
             };
           }
           const isNotInstalled = /not installed/i.test(res.message || "");
+          const outcomeStatus = isNotInstalled ? "not_installed" : res.status || "error";
           return {
             ok: false,
             tier: "android",
             summary: res.message || "Could not send Telegram reply automatically.",
             response: {
-              status: isNotInstalled ? "not_installed" : "error",
+              status: outcomeStatus,
               appName: "Telegram",
               recipient: recipient || void 0,
+              matchedContact: res.matchedContact || void 0,
+              matchStage: res.matchStage || void 0,
+              candidates: Array.isArray(res.candidates) && res.candidates.length > 0 ? res.candidates : void 0,
               mode,
               text,
               message: res.message
@@ -27471,7 +27501,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-DptoSX3G.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -27575,7 +27605,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-DptoSX3G.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28267,7 +28297,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-DptoSX3G.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BrGpCSS5.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -28346,7 +28376,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-DptoSX3G.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BrGpCSS5.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -28411,7 +28441,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-DptoSX3G.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BrGpCSS5.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -28477,7 +28507,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-DptoSX3G.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BrGpCSS5.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -35173,7 +35203,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-xrBZn3GS.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-Dt9fS-n5.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -42600,14 +42630,14 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-CBwesxEU.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-Bc-D7N6g.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-MWuvJPJe.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-Djx8VC16.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DFK-a1sV.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-yddfsEId.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-Bb3sMaxH.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-B-_CbWzJ.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
 const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";

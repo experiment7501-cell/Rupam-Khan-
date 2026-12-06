@@ -30,20 +30,23 @@ import ipaddress
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 OS_NAME = platform.system().lower()
 IS_WINDOWS = OS_NAME.startswith("win")
 IS_MAC = OS_NAME == "darwin"
-BRIDGE_VERSION = "4.2"
+BRIDGE_VERSION = "4.4"
 
 
 def _get_bridge_data_dir() -> Path:
@@ -1153,10 +1156,12 @@ _TELEGRAM_BROWSER_TOKENS = ("chrome", "microsoft edge", "edge", "firefox", "brav
 _TELEGRAM_NON_CLIENT_TOKENS = ("visual studio code", "cursor", "jarvis", ".py", ".ts", ".java", "powershell", "command prompt")
 _TELEGRAM_UI_IGNORE_LABELS = {
     "telegram", "telegram desktop", "telegram web", "search", "chats", "contacts",
-    "all chats", "unread", "personal", "archived chats", "saved messages",
+    "all chats", "unread", "personal", "archived chats", "saved messages", "replies",
     "global search", "messages", "chats and contacts", "recent", "clear", "close",
-    "menu", "open navigation", "new message", "type a message", "write a message...",
-    "broadcast", "channel", "group",
+    "menu", "open navigation", "open navigation menu", "main menu", "new message",
+    "type a message", "write a message...", "new group", "new secret chat",
+    "new channel", "invite friends", "people nearby", "add contact", "mute", "unmute",
+    "subscribe", "join", "broadcast", "channel", "group",
 }
 
 
@@ -1279,26 +1284,60 @@ def _extract_primary_telegram_title(raw_text: str) -> str:
     if not raw_text:
         return ""
     first_line = raw_text.splitlines()[0].strip()
+    if "," in first_line:
+        comma_head = first_line.split(",", 1)[0].strip()
+        if comma_head:
+            first_line = comma_head
     for sep in (" • ", " | ", " — ", " - "):
         idx = first_line.find(sep)
         if idx > 1:
             first_line = first_line[:idx].strip()
-    # Strip trailing timestamp patterns like "12:45 PM" or "Yesterday"
     tokens = first_line.split()
     if len(tokens) >= 2 and tokens[-1].upper() in ("AM", "PM", "YESTERDAY"):
         tokens = tokens[:-2] if tokens[-1].upper() in ("AM", "PM") and len(tokens) >= 3 else tokens[:-1]
         first_line = " ".join(tokens)
+    lower = first_line.lower()
+    for suffix in (" last seen recently", " last seen within", " online", " typing...", " typing"):
+        idx = lower.find(suffix)
+        if idx > 1:
+            first_line = first_line[:idx].strip()
+            break
     return first_line.strip()
+
+
+def _is_telegram_non_person_label(norm_title: str) -> bool:
+    if not norm_title or norm_title in _TELEGRAM_UI_IGNORE_LABELS:
+        return True
+    for prefix in ("no results", "nothing found", "no contacts", "add contact", "search for "):
+        if norm_title.startswith(prefix):
+            return True
+    return False
+
+
+def _telegram_tokens_match(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if len(b) >= 3 and a.startswith(b):
+        return True
+    if len(a) >= 3 and b.startswith(a):
+        return True
+    pa = _build_telegram_phonetic_key(a)
+    pb = _build_telegram_phonetic_key(b)
+    if pa and pa == pb:
+        return True
+    if len(pa) >= 4 and len(pb) >= 4 and _compute_edit_distance(pa, pb) <= 1:
+        return True
+    return min(len(a), len(b)) >= 4 and _compute_edit_distance(a, b) <= 1
 
 
 def _score_telegram_name_match(title: str, primary: str, candidates: list[str]) -> int:
     clean_title = _extract_primary_telegram_title(title)
     if not clean_title:
         return 0
-    norm_title = "".join(ch for ch in clean_title.lower() if ch.isalnum() or ch.isspace()).strip()
-    if not norm_title or norm_title in _TELEGRAM_UI_IGNORE_LABELS:
-        return 0
-    if norm_title.startswith("no results") or norm_title.startswith("nothing found"):
+    norm_title = " ".join("".join(ch if (ch.isalnum() or ch.isspace()) else " " for ch in clean_title.lower()).split())
+    if _is_telegram_non_person_label(norm_title):
         return 0
 
     title_tokens = [t for t in norm_title.split() if t]
@@ -1309,7 +1348,7 @@ def _score_telegram_name_match(title: str, primary: str, candidates: list[str]) 
     pool = candidates if candidates else ([primary] if primary else [])
     best = 0
     for idx, cand in enumerate(pool):
-        norm_c = "".join(ch for ch in (cand or "").lstrip("@").lower() if ch.isalnum() or ch.isspace()).strip()
+        norm_c = " ".join("".join(ch if (ch.isalnum() or ch.isspace()) else " " for ch in (cand or "").lstrip("@").lower()).split())
         if not norm_c:
             continue
         penalty = min(4, idx)
@@ -1323,31 +1362,39 @@ def _score_telegram_name_match(title: str, primary: str, candidates: list[str]) 
             score = 100 - penalty
         elif title_phon and title_phon == cand_phon:
             score = 95 - penalty
-        elif len(cand_tokens) == 1 and title_first == cand_first:
-            score = 94 - penalty
-        elif len(cand_tokens) == 1 and title_first_phon and title_first_phon == cand_first_phon:
-            score = 91 - penalty
-        elif norm_title.startswith(norm_c + " ") or norm_title.startswith(norm_c):
-            score = 90 - penalty
-        elif f" {norm_c} " in f" {norm_title} ":
-            score = 86 - penalty
+        elif len(cand_tokens) == 1:
+            if title_first == cand_first:
+                score = 94 - penalty
+            elif title_first_phon and title_first_phon == cand_first_phon:
+                score = 91 - penalty
+            elif norm_title.startswith(norm_c + " ") or norm_title.startswith(norm_c):
+                score = 90 - penalty
+            elif f" {norm_c} " in f" {norm_title} " or norm_title.endswith(" " + norm_c):
+                score = 86 - penalty
+            else:
+                for tok in title_tokens:
+                    if _telegram_tokens_match(tok, cand_first):
+                        score = max(score, 87 - penalty)
+                        break
+                if score == 0 and len(title_first) >= 3 and len(cand_first) >= 3:
+                    ed = _compute_edit_distance(title_first, cand_first)
+                    if ed == 1:
+                        score = max(score, 87 - penalty)
+                    elif ed == 2 and max(len(title_first), len(cand_first)) >= 5:
+                        score = max(score, 80 - penalty)
+                if score == 0 and len(title_first_phon) >= 3 and len(cand_first_phon) >= 3:
+                    ped = _compute_edit_distance(title_first_phon, cand_first_phon)
+                    if ped == 1:
+                        score = max(score, 86 - penalty)
         else:
-            if len(title_first) >= 3 and len(cand_first) >= 3:
-                ed = _compute_edit_distance(title_first, cand_first)
-                if ed == 1:
-                    score = max(score, 87 - penalty)
-                elif ed == 2 and max(len(title_first), len(cand_first)) >= 5:
-                    score = max(score, 80 - penalty)
-            if len(title_first_phon) >= 3 and len(cand_first_phon) >= 3:
-                ped = _compute_edit_distance(title_first_phon, cand_first_phon)
-                if ped == 1:
-                    score = max(score, 86 - penalty)
-            if len(norm_title) >= 4 and len(norm_c) >= 4:
-                fed = _compute_edit_distance(norm_title, norm_c)
-                if fed <= 1:
-                    score = max(score, 88 - penalty)
-                elif fed == 2 and max(len(norm_title), len(norm_c)) >= 6:
-                    score = max(score, 79 - penalty)
+            # Multi-word name coverage: prevent "Rahul Singh" matching when user specified "Rahul Kumar"
+            matched_tokens = sum(1 for ct in cand_tokens if any(_telegram_tokens_match(tt, ct) for tt in title_tokens))
+            if matched_tokens == len(cand_tokens):
+                score = 96 - penalty
+            elif matched_tokens > 0:
+                score = 76
+            elif len(norm_title) >= 4 and len(norm_c) >= 4 and _compute_edit_distance(norm_title, norm_c) <= 1:
+                score = 88 - penalty
 
         if score > best:
             best = score
@@ -1358,7 +1405,6 @@ def _extract_telegram_window_chat_title(win_title: str) -> str:
     raw = (win_title or "").strip()
     if not raw:
         return ""
-    # Strip leading unread count like "(2) Provat - Telegram"
     if raw.startswith("(") and ")" in raw[:8]:
         raw = raw.split(")", 1)[1].strip()
     for suffix in (
@@ -1367,7 +1413,6 @@ def _extract_telegram_window_chat_title(win_title: str) -> str:
     ):
         if raw.lower().endswith(suffix.lower()):
             raw = raw[: -len(suffix)].strip()
-    # Strip trailing unread count like "Provat (3)"
     if raw.endswith(")") and " (" in raw:
         base_part, tail = raw.rsplit(" (", 1)
         if tail[:-1].isdigit():
@@ -1377,27 +1422,17 @@ def _extract_telegram_window_chat_title(win_title: str) -> str:
     return raw
 
 
-def _find_telegram_ui_contact_row(
-    win: dict,
-    primary: str,
-    candidates: list[str],
-    search_mode: bool = False,
-) -> tuple[dict | None, bool]:
-    """
-    Scans the left chat/contact pane of the Telegram window via Windows UI Automation.
-    Returns (best_matching_row_dict_or_None, explicit_no_results_detected).
-    """
+def _dump_telegram_window_uia(win: dict) -> list[dict]:
     if not IS_WINDOWS or "hwnd" not in win:
-        return None, False
-
+        return []
     hwnd = int(win["hwnd"])
     wx = int(win.get("x", 0))
     wy = int(win.get("y", 0))
     ww = max(300, int(win.get("width", 1000)))
     wh = max(300, int(win.get("height", 700)))
-    left_pane_max_x = wx + int(ww * 0.48)
-    min_y = wy + 62
-    max_y = wy + wh - 24
+    max_x = wx + ww
+    min_y = wy + 30
+    max_y = wy + wh - 10
 
     ps_script = f"""
 Add-Type -AssemblyName UIAutomationClient
@@ -1406,7 +1441,7 @@ $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]{hwnd}
 if (-not $root) {{ Write-Output '[]'; exit }}
 $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
 $out = @()
-$limit = [Math]::Min($all.Count, 220)
+$limit = [Math]::Min($all.Count, 280)
 for ($i = 0; $i -lt $limit; $i++) {{
     try {{
         $el = $all.Item($i)
@@ -1415,15 +1450,17 @@ for ($i = 0; $i -lt $limit; $i++) {{
         $name = [string]$c.Name
         if ([string]::IsNullOrWhiteSpace($name)) {{ continue }}
         $r = $c.BoundingRectangle
-        if ($r.Width -lt 36 -or $r.Height -lt 14 -or $r.Height -gt 130) {{ continue }}
+        if ($r.Width -lt 16 -or $r.Height -lt 12 -or $r.Height -gt 140) {{ continue }}
         $cx = [int]($r.X + ($r.Width / 2))
         $cy = [int]($r.Y + ($r.Height / 2))
-        if ($cx -lt {wx} -or $cx -gt {left_pane_max_x} -or $cy -lt {min_y} -or $cy -gt {max_y}) {{ continue }}
+        if ($cx -lt {wx} -or $cx -gt {max_x} -or $cy -lt {min_y} -or $cy -gt {max_y}) {{ continue }}
         $out += @{{
             name = $name
             cx = $cx
             cy = $cy
+            x = [int]$r.X
             y = [int]$r.Y
+            w = [int]$r.Width
             h = [int]$r.Height
             type = [string]$c.ControlType.ProgrammaticName
         }}
@@ -1435,22 +1472,55 @@ ConvertTo-Json -InputObject $out -Compress
         res = run_powershell(ps_script, timeout=2)
         raw_out = (res.stdout or "").strip()
         if not raw_out:
-            return None, False
+            return []
         parsed = json.loads(raw_out)
         if isinstance(parsed, dict):
-            items = [parsed]
-        elif isinstance(parsed, list):
-            items = parsed
-        else:
-            return None, False
+            return [parsed]
+        return parsed if isinstance(parsed, list) else []
     except Exception:
-        return None, False
+        return []
+
+
+def _scan_telegram_left_pane_uia(
+    win: dict,
+    primary: str,
+    candidates: list[str],
+    search_mode: bool = False,
+    explicit_handle: bool = False,
+    scroll_pass: int = 0,
+    items: list[dict] | None = None,
+) -> dict:
+    """
+    Analyzes the left pane of Telegram Desktop / Web from Windows UIA items.
+    Strictly enforces Global Search & Messages section cutoffs in Search mode
+    and returns candidate list (ordered best-first) + viewport signature + UI triggers.
+    """
+    if items is None:
+        items = _dump_telegram_window_uia(win)
+
+    wx = int(win.get("x", 0))
+    wy = int(win.get("y", 0))
+    ww = max(300, int(win.get("width", 1000)))
+    wh = max(300, int(win.get("height", 700)))
+    left_pane_max_x = wx + int(ww * 0.48)
+    min_y = wy + 62
+    max_y = wy + wh - 20
 
     global_header_y = 999999
     messages_header_y = 999999
     no_results = False
+    contacts_trigger: dict | None = None
+    menu_trigger: dict | None = None
+    back_trigger: dict | None = None
+    in_contacts_view = False
 
+    left_items: list[dict] = []
     for item in items:
+        cx = int(item.get("cx") or 0)
+        cy = int(item.get("cy") or 0)
+        if cx < wx or cx > left_pane_max_x or cy < min_y or cy > max_y:
+            continue
+        left_items.append(item)
         nm = str(item.get("name") or "").strip().lower()
         iy = int(item.get("y") or 0)
         if "no results" in nm or "nothing found" in nm or "no contacts" in nm:
@@ -1459,41 +1529,218 @@ ConvertTo-Json -InputObject $out -Compress
             global_header_y = min(global_header_y, iy)
         elif nm == "messages" or nm.startswith("messages ("):
             messages_header_y = min(messages_header_y, iy)
+        if nm == "contacts" and int(item.get("w") or 0) >= 32:
+            if cy <= wy + 160 and int(item.get("x") or 0) <= wx + int(ww * 0.35):
+                in_contacts_view = True
+            elif contacts_trigger is None:
+                contacts_trigger = item
+        if nm in ("open navigation menu", "main menu", "open menu", "menu", "navigation") and cy <= wy + 165:
+            menu_trigger = item
+        if nm in ("back", "go back", "close", "close search") and cy <= wy + 165 and cx <= wx + int(ww * 0.42):
+            back_trigger = item
+        if nm in ("add contact", "invite friends", "new contact"):
+            in_contacts_view = True
 
-    best_row: dict | None = None
-    best_effective_score = -1
-    min_required = 74 if search_mode else 86
+    scored_rows: list[dict] = []
+    visible_titles: list[str] = []
+    needle_lower = primary.lstrip("@").strip().lower()
 
-    for item in items:
+    for item in left_items:
         raw_name = str(item.get("name") or "").strip()
         cy = int(item.get("cy") or 0)
         cx = int(item.get("cx") or 0)
-        if search_mode and cy > messages_header_y + 10:
-            # Skip message text search matches below "Messages" section header
+        w_val = int(item.get("w") or 0)
+        if w_val < 36:
+            continue
+        title = _extract_primary_telegram_title(raw_name)
+        norm_title = " ".join("".join(ch if (ch.isalnum() or ch.isspace()) else " " for ch in title.lower()).split())
+        if not norm_title or _is_telegram_non_person_label(norm_title):
+            continue
+        if norm_title not in visible_titles and len(visible_titles) < 24:
+            visible_titles.append(norm_title)
+
+        if search_mode and cy > messages_header_y + 4:
+            continue
+
+        below_global = search_mode and cy >= global_header_y
+        exact_handle_in_global = False
+        if below_global and explicit_handle and needle_lower:
+            raw_lower = raw_name.lower()
+            exact_handle_in_global = (f"@{needle_lower}" in raw_lower) or (norm_title == needle_lower)
+
+        if below_global and not exact_handle_in_global:
             continue
 
         raw_score = _score_telegram_name_match(raw_name, primary, candidates)
-        if raw_score < min_required:
+        if exact_handle_in_global:
+            raw_score = max(raw_score, 99)
+        if raw_score < 86:
             continue
 
-        effective = raw_score
-        if search_mode:
-            if cy < global_header_y:
-                effective += 18  # Personal Chats & Contacts priority boost
-            else:
-                effective += 4
+        # Deduplicate overlapping UIA elements on the same visual row
+        dup_found = False
+        for existing in scored_rows:
+            if abs(existing["centerY"] - cy) < 26 or (
+                existing["normTitle"] == norm_title and abs(existing["centerY"] - cy) < 60
+            ):
+                if raw_score > existing["score"]:
+                    existing["score"] = raw_score
+                    existing["effectiveScore"] = raw_score + (12 if (search_mode and not below_global) else 0)
+                dup_found = True
+                break
+        if dup_found:
+            continue
 
-        if effective > best_effective_score:
-            best_effective_score = effective
-            best_row = {
-                "title": _extract_primary_telegram_title(raw_name),
-                "centerX": cx,
-                "centerY": cy,
-                "score": raw_score,
-                "effectiveScore": effective,
-            }
+        eff_score = raw_score + (12 if (search_mode and not below_global) else 0)
+        scored_rows.append({
+            "title": title,
+            "normTitle": norm_title,
+            "centerX": cx,
+            "centerY": cy,
+            "score": raw_score,
+            "effectiveScore": eff_score,
+            "scrollPass": scroll_pass,
+        })
 
-    return best_row, no_results
+    sig_parts = visible_titles[:4] + ([visible_titles[-1]] if len(visible_titles) > 4 else [])
+    return {
+        "rows": scored_rows,
+        "noResults": no_results,
+        "globalHeaderY": global_header_y,
+        "messagesHeaderY": messages_header_y,
+        "contactsTrigger": contacts_trigger,
+        "menuTrigger": menu_trigger,
+        "backTrigger": back_trigger,
+        "inContactsView": in_contacts_view,
+        "signature": "|".join(sig_parts),
+    }
+
+
+def _find_telegram_ui_contact_row(
+    win: dict,
+    primary: str,
+    candidates: list[str],
+    search_mode: bool = False,
+) -> tuple[dict | None, bool]:
+    scan = _scan_telegram_left_pane_uia(win, primary, candidates, search_mode=search_mode)
+    rows = scan.get("rows") or []
+    if not rows:
+        return None, bool(scan.get("noResults"))
+    rows_sorted = sorted(rows, key=lambda r: (-r["effectiveScore"], -r["score"], r["centerY"]))
+    return rows_sorted[0], bool(scan.get("noResults"))
+
+
+def _dedupe_and_rank_pc_rows(all_rows: list[dict], prefer_recency: bool) -> list[dict]:
+    by_norm: dict[str, dict] = {}
+    for row in all_rows:
+        nk = row["normTitle"]
+        prev = by_norm.get(nk)
+        if prev is None or row["score"] > prev["score"]:
+            by_norm[nk] = row
+    unique = list(by_norm.values())
+    if prefer_recency:
+        unique.sort(key=lambda r: (0 if r["score"] >= 98 else 1, r["scrollPass"], r["centerY"], -r["score"]))
+    else:
+        unique.sort(key=lambda r: (-r["effectiveScore"], -r["score"], r["centerY"]))
+    return unique
+
+
+def _has_pc_ambiguous_tie(ranked: list[dict]) -> bool:
+    if len(ranked) < 2:
+        return False
+    a, b = ranked[0], ranked[1]
+    if a["normTitle"] == b["normTitle"]:
+        return False
+    if a["score"] >= 98 and b["score"] < 92:
+        return False
+    return abs(int(a["effectiveScore"]) - int(b["effectiveScore"])) <= 6
+
+
+def _scroll_telegram_left_pane(win: dict, wheel_delta: int = -480) -> None:
+    wx = int(win.get("x", 0))
+    wy = int(win.get("y", 0))
+    ww = max(300, int(win.get("width", 1000)))
+    wh = max(300, int(win.get("height", 700)))
+    lx = wx + int(ww * 0.22)
+    ly = wy + int(wh * 0.48)
+    if pyautogui is not None:
+        pyautogui.moveTo(lx, ly, duration=0.04)
+        pyautogui.scroll(int(wheel_delta))
+    elif IS_WINDOWS:
+        user32 = ctypes.windll.user32
+        user32.SetCursorPos(lx, ly)
+        time.sleep(0.03)
+        user32.mouse_event(0x0800, 0, 0, int(wheel_delta), 0)
+    time.sleep(0.24)
+
+
+def _verify_pc_telegram_right_header(
+    win: dict,
+    primary: str,
+    expected_title: str,
+    candidates: list[str],
+) -> tuple[bool, str, bool]:
+    """
+    Gate 4 Header Lock & Read-Only Channel Check on PC Telegram Desktop / Web.
+    Returns (header_verified, resolved_header_title, is_readonly_channel).
+    """
+    check_pool = list(candidates)
+    if expected_title and expected_title not in check_pool:
+        check_pool.append(expected_title)
+    check_primary = primary or expected_title
+
+    # Check window title bar first
+    win_chat_title = _extract_telegram_window_chat_title(win.get("title") or "")
+    if win_chat_title and _score_telegram_name_match(win_chat_title, check_primary, check_pool) >= 86:
+        title_ok = True
+        resolved = win_chat_title
+    else:
+        title_ok = False
+        resolved = ""
+
+    if not IS_WINDOWS or "hwnd" not in win:
+        return title_ok, (resolved or expected_title or check_primary), False
+
+    items = _dump_telegram_window_uia(win)
+    wx = int(win.get("x", 0))
+    wy = int(win.get("y", 0))
+    ww = max(300, int(win.get("width", 1000)))
+    wh = max(300, int(win.get("height", 700)))
+    right_min_x = wx + int(ww * 0.40)
+    header_max_y = wy + min(145, int(wh * 0.22))
+    bottom_min_y = wy + wh - 115
+
+    best_hdr_score = 0
+    best_hdr_title = resolved
+    readonly_channel = False
+    saw_composer = False
+
+    for item in items:
+        cx = int(item.get("cx") or 0)
+        cy = int(item.get("cy") or 0)
+        if cx < right_min_x:
+            continue
+        nm = str(item.get("name") or "").strip()
+        nm_lower = nm.lower()
+        tp = str(item.get("type") or "").lower()
+
+        if cy <= header_max_y:
+            sc = _score_telegram_name_match(nm, check_primary, check_pool)
+            if sc > best_hdr_score:
+                best_hdr_score = sc
+                best_hdr_title = _extract_primary_telegram_title(nm) or best_hdr_title
+
+        if cy >= bottom_min_y:
+            if nm_lower in ("mute", "unmute", "subscribe", "join", "join channel"):
+                readonly_channel = True
+            if nm_lower.startswith("write a message") or nm_lower == "message" or "edit" in tp:
+                saw_composer = True
+
+    if saw_composer:
+        readonly_channel = False
+
+    verified = title_ok or best_hdr_score >= 86
+    return verified, (best_hdr_title or expected_title or check_primary), readonly_channel
 
 
 def _score_telegram_window(win: dict) -> int:
@@ -1585,6 +1832,52 @@ def _clear_focused_search_input() -> None:
     time.sleep(0.05)
 
 
+def _press_escape_in_telegram() -> None:
+    if pyautogui is not None:
+        pyautogui.press("escape")
+    elif IS_WINDOWS:
+        win32_press_vk(0x1B)
+    time.sleep(0.22)
+
+
+def _open_pc_telegram_contacts(win: dict, is_web_client: bool, initial_scan: dict) -> bool:
+    if initial_scan.get("inContactsView"):
+        return True
+    trigger = initial_scan.get("contactsTrigger")
+    if trigger:
+        _click_screen_point(trigger["centerX" if "centerX" in trigger else "cx"], trigger["centerY" if "centerY" in trigger else "cy"])
+        time.sleep(0.45)
+        check = _scan_telegram_left_pane_uia(win, "", [], search_mode=False)
+        if check.get("inContactsView"):
+            return True
+
+    menu_btn = initial_scan.get("menuTrigger")
+    if menu_btn:
+        _click_screen_point(menu_btn["cx"], menu_btn["cy"])
+    else:
+        mx = int(win["x"] + 28)
+        my = int(win["y"] + (116 if is_web_client else 58))
+        _click_screen_point(mx, my)
+    time.sleep(0.42)
+
+    menu_scan = _scan_telegram_left_pane_uia(win, "", [], search_mode=False)
+    contacts_btn = menu_scan.get("contactsTrigger")
+    if contacts_btn:
+        _click_screen_point(contacts_btn["cx"], contacts_btn["cy"])
+        time.sleep(0.45)
+        return True
+
+    # Fallback: scan full UIA items for "Contacts" in drawer overlay
+    for item in _dump_telegram_window_uia(win):
+        if str(item.get("name") or "").strip().lower() == "contacts":
+            _click_screen_point(int(item["cx"]), int(item["cy"]))
+            time.sleep(0.45)
+            return True
+
+    _press_escape_in_telegram()
+    return False
+
+
 def send_pc_telegram_message(params: dict) -> tuple[str, dict]:
     message = str(params.get("message") or params.get("text") or params.get("reply") or "").strip()
     if not message:
@@ -1619,118 +1912,223 @@ def send_pc_telegram_message(params: dict) -> tuple[str, dict]:
     is_web_client = any(b in title_lower for b in _TELEGRAM_BROWSER_TOKENS)
 
     clean_recipient = recipient.lstrip("@").strip()
+    explicit_handle = recipient.startswith("@") or (" " not in recipient and "_" in recipient and len(clean_recipient) >= 4)
     candidate_names = _build_telegram_candidate_names(clean_recipient, params.get("candidateNames"))
-    match_stage = "current_open_chat"
-    matched_contact = clean_recipient
 
-    # 1. Check if the currently active Telegram chat header already matches the recipient phonetically
-    active_chat_title = _extract_telegram_window_chat_title(win.get("title") or "")
-    active_chat_score = (
-        _score_telegram_name_match(active_chat_title, clean_recipient, candidate_names)
-        if (clean_recipient and active_chat_title)
-        else 0
-    )
-    already_in_recipient_chat = bool(
-        clean_recipient and (
-            active_chat_score >= 86
-            or (clean_recipient.lower() in title_lower and not title_lower.startswith("telegram"))
+    def _safe_stop_payload(status_code: str, msg_text: str, stage: str, cands: list[str] | None = None) -> tuple[str, dict]:
+        return msg_text, {
+            "recipient": recipient,
+            "matchedContact": "",
+            "matchStage": stage,
+            "status": status_code,
+            "candidates": cands or [],
+            "candidateNames": candidate_names[:6],
+            "windowTitle": win.get("title", ""),
+            "sent": False,
+            "isWebClient": is_web_client,
+        }
+
+    def _complete_send_with_gate4(expected_title: str, stage: str) -> tuple[str, dict]:
+        time.sleep(0.32)
+        refreshed = _find_telegram_window() or win
+        hdr_ok, hdr_title, is_readonly = _verify_pc_telegram_right_header(
+            refreshed, clean_recipient, expected_title, candidate_names
         )
-    )
-    if already_in_recipient_chat and active_chat_title:
-        matched_contact = active_chat_title
-        match_stage = "active_chat_header"
-
-    # 2. Check visible Telegram chats & contacts list FIRST before opening Search
-    if clean_recipient and not already_in_recipient_chat:
-        visible_row, _ = _find_telegram_ui_contact_row(
-            win, clean_recipient, candidate_names, search_mode=False
-        )
-        if visible_row is not None:
-            _click_screen_point(visible_row["centerX"], visible_row["centerY"])
-            time.sleep(0.28)
-            matched_contact = visible_row["title"] or clean_recipient
-            match_stage = "visible_contact_list"
-        else:
-            # 3. Fallback to Telegram Search and match contact phonetically
-            if is_web_client:
-                # Click Telegram Web top-left Search field safely (avoid Chrome Ctrl+K address bar shortcut)
-                search_x = int(win["x"] + win["width"] * 0.14)
-                search_y = int(win["y"] + min(155, max(105, int(win["height"] * 0.14))))
-                _click_screen_point(search_x, search_y)
-                time.sleep(0.16)
-                _clear_focused_search_input()
-            else:
-                if pyautogui is not None:
-                    pyautogui.hotkey("command" if IS_MAC else "ctrl", "k")
-                elif IS_WINDOWS:
-                    win32_hotkey(["ctrl", "k"])
-                time.sleep(0.22)
-                _clear_focused_search_input()
-
-            search_queries: list[str] = [clean_recipient]
-            for cand in candidate_names[1:]:
-                if cand.lower() != clean_recipient.lower() and cand not in search_queries:
-                    search_queries.append(cand)
-                    if len(search_queries) >= 2:
-                        break
-
-            paste_unicode_text(search_queries[0], press_enter=False)
-            time.sleep(0.62)
-
-            search_row, no_results = _find_telegram_ui_contact_row(
-                win, clean_recipient, candidate_names, search_mode=True
+        if is_readonly:
+            return _safe_stop_payload(
+                "channel_readonly",
+                "That Telegram chat is a read-only broadcast channel and cannot receive messages.",
+                stage,
             )
-            if search_row is not None:
-                _click_screen_point(search_row["centerX"], search_row["centerY"])
-                time.sleep(0.30)
-                matched_contact = search_row["title"] or clean_recipient
-                match_stage = "telegram_search_contact_match"
-            elif no_results and len(search_queries) > 1:
-                _clear_focused_search_input()
-                paste_unicode_text(search_queries[1], press_enter=False)
-                time.sleep(0.58)
-                retry_row, _ = _find_telegram_ui_contact_row(
-                    win, clean_recipient, candidate_names, search_mode=True
+        if clean_recipient and not hdr_ok:
+            return _safe_stop_payload(
+                "header_mismatch",
+                f'Safety stop: Opened PC Telegram chat header did not match "{clean_recipient}". No message was sent.',
+                stage,
+            )
+
+        composer_x = int(refreshed["x"] + refreshed["width"] * 0.60)
+        composer_y = int(refreshed["y"] + refreshed["height"] - max(28, min(46, int(refreshed["height"] * 0.045))))
+        _click_screen_point(composer_x, composer_y)
+        time.sleep(0.14)
+        paste_unicode_text(message, press_enter=True)
+        final_label = hdr_title or expected_title or clean_recipient or refreshed.get("title", "Telegram")
+        return f"Sent Telegram message to {final_label} on PC ({stage}).", {
+            "recipient": recipient,
+            "matchedContact": final_label,
+            "matchStage": stage,
+            "status": "sent",
+            "candidateNames": candidate_names[:6],
+            "windowTitle": refreshed.get("title", ""),
+            "sent": True,
+            "isWebClient": is_web_client,
+        }
+
+    # Mode without explicit recipient: reply in currently open chat
+    if not clean_recipient:
+        return _complete_send_with_gate4("", "current_open_chat")
+
+    # ---------------------------------------------------------------------
+    # GATE 0: Check if the currently active chat already matches
+    # ---------------------------------------------------------------------
+    hdr_ok, hdr_title, is_readonly = _verify_pc_telegram_right_header(win, clean_recipient, "", candidate_names)
+    if hdr_ok and not is_readonly:
+        return _complete_send_with_gate4(hdr_title or clean_recipient, "active_chat_header")
+
+    # Clean out any leftover search text or Contacts overlay before Gate 1
+    initial_scan = _scan_telegram_left_pane_uia(win, clean_recipient, candidate_names, search_mode=False)
+    if initial_scan.get("inContactsView") or initial_scan.get("backTrigger"):
+        _press_escape_in_telegram()
+        initial_scan = _scan_telegram_left_pane_uia(win, clean_recipient, candidate_names, search_mode=False)
+
+    # ---------------------------------------------------------------------
+    # GATE 1: Scan & Scroll up to 4 Screens of Main Chats (Recency Priority)
+    # ---------------------------------------------------------------------
+    main_pool: list[dict] = []
+    prev_sig = ""
+    for scroll_pass in range(4):
+        scan = initial_scan if scroll_pass == 0 else _scan_telegram_left_pane_uia(
+            win, clean_recipient, candidate_names, search_mode=False, explicit_handle=explicit_handle, scroll_pass=scroll_pass
+        )
+        rows = scan.get("rows") or []
+        main_pool.extend(rows)
+        if rows:
+            ranked_page = _dedupe_and_rank_pc_rows(rows, prefer_recency=True)
+            top = ranked_page[0]
+            if top["score"] >= 88:
+                _click_screen_point(top["centerX"], top["centerY"])
+                return _complete_send_with_gate4(
+                    top["title"],
+                    "main_chats_recent" if scroll_pass == 0 else "main_chats_scrolled",
                 )
-                if retry_row is not None:
-                    _click_screen_point(retry_row["centerX"], retry_row["centerY"])
-                    time.sleep(0.30)
-                    matched_contact = retry_row["title"] or search_queries[1]
-                    match_stage = "telegram_search_phonetic_match"
-                else:
-                    if pyautogui is not None:
-                        pyautogui.press("enter")
-                    elif IS_WINDOWS:
-                        win32_press_vk(0x0D)
-                    time.sleep(0.32)
-                    matched_contact = search_queries[1]
-                    match_stage = "telegram_search_phonetic_top_select"
-            else:
-                if pyautogui is not None:
-                    pyautogui.press("enter")
-                elif IS_WINDOWS:
-                    win32_press_vk(0x0D)
-                time.sleep(0.32)
-                match_stage = "telegram_search_top_select"
+        sig = scan.get("signature") or ""
+        if sig and sig == prev_sig:
+            break
+        prev_sig = sig
+        if scroll_pass < 3:
+            _scroll_telegram_left_pane(win, -520)
 
-    # 4. Focus the active chat message composer safely without pressing Escape
-    # and stay left of the far-right mic/send icon
-    composer_x = int(win["x"] + win["width"] * 0.60)
-    composer_y = int(win["y"] + win["height"] - max(28, min(46, int(win["height"] * 0.045))))
-    _click_screen_point(composer_x, composer_y)
-    time.sleep(0.14)
+    if main_pool:
+        _scroll_telegram_left_pane(win, 2400)
+        chosen_main = _dedupe_and_rank_pc_rows(main_pool, prefer_recency=True)[0]
+        for seek in range(4):
+            seek_scan = _scan_telegram_left_pane_uia(
+                win, clean_recipient, candidate_names, search_mode=False, explicit_handle=explicit_handle, scroll_pass=seek
+            )
+            hit = next((r for r in (seek_scan.get("rows") or []) if r["normTitle"] == chosen_main["normTitle"]), None)
+            if hit:
+                _click_screen_point(hit["centerX"], hit["centerY"])
+                return _complete_send_with_gate4(hit["title"], "main_chats_recent")
+            if seek < 3:
+                _scroll_telegram_left_pane(win, -520)
+    _scroll_telegram_left_pane(win, 2400)
 
-    paste_unicode_text(message, press_enter=True)
-    target_label = matched_contact or recipient or win.get("title", "Telegram")
-    return f"Sent Telegram message to {target_label} on PC ({match_stage}).", {
-        "recipient": recipient,
-        "matchedContact": matched_contact,
-        "matchStage": match_stage,
-        "candidateNames": candidate_names[:6],
-        "windowTitle": win.get("title", ""),
-        "sent": True,
-        "isWebClient": is_web_client,
-    }
+    # ---------------------------------------------------------------------
+    # GATE 2: Navigate to Telegram Contacts & Scroll up to 5 Screens
+    # ---------------------------------------------------------------------
+    contacts_opened = _open_pc_telegram_contacts(win, is_web_client, initial_scan)
+    if contacts_opened:
+        contacts_pool: list[dict] = []
+        prev_sig = ""
+        for scroll_pass in range(5):
+            c_scan = _scan_telegram_left_pane_uia(
+                win, clean_recipient, candidate_names, search_mode=False, explicit_handle=explicit_handle, scroll_pass=scroll_pass
+            )
+            contacts_pool.extend(c_scan.get("rows") or [])
+            sig = c_scan.get("signature") or ""
+            if sig and sig == prev_sig:
+                break
+            prev_sig = sig
+            if scroll_pass < 4:
+                _scroll_telegram_left_pane(win, -520)
+
+        ranked_contacts = _dedupe_and_rank_pc_rows(contacts_pool, prefer_recency=False)
+        if ranked_contacts:
+            if _has_pc_ambiguous_tie(ranked_contacts):
+                cand_list = [r["title"] for r in ranked_contacts[:4]]
+                _press_escape_in_telegram()
+                return _safe_stop_payload(
+                    "ambiguous",
+                    f'Multiple matching Telegram contacts found ({", ".join(cand_list)}). Please specify the exact full name before sending.',
+                    "telegram_contacts",
+                    cand_list,
+                )
+
+            chosen_contact = ranked_contacts[0]
+            _scroll_telegram_left_pane(win, 2800)
+            for seek in range(5):
+                s_scan = _scan_telegram_left_pane_uia(
+                    win, clean_recipient, candidate_names, search_mode=False, explicit_handle=explicit_handle, scroll_pass=seek
+                )
+                hit = next((r for r in (s_scan.get("rows") or []) if r["normTitle"] == chosen_contact["normTitle"]), None)
+                if hit:
+                    _click_screen_point(hit["centerX"], hit["centerY"])
+                    return _complete_send_with_gate4(hit["title"], "telegram_contacts")
+                if seek < 4:
+                    _scroll_telegram_left_pane(win, -520)
+
+        _press_escape_in_telegram()
+
+    # ---------------------------------------------------------------------
+    # GATE 3: Safe Personal Search Fallback (Strictly ABOVE Global Search & Messages)
+    # ZERO blind Enter key fallback!
+    # ---------------------------------------------------------------------
+    if is_web_client:
+        search_x = int(win["x"] + win["width"] * 0.14)
+        search_y = int(win["y"] + min(155, max(105, int(win["height"] * 0.14))))
+        _click_screen_point(search_x, search_y)
+        time.sleep(0.16)
+        _clear_focused_search_input()
+    else:
+        if pyautogui is not None:
+            pyautogui.hotkey("command" if IS_MAC else "ctrl", "k")
+        elif IS_WINDOWS:
+            win32_hotkey(["ctrl", "k"])
+        time.sleep(0.22)
+        _clear_focused_search_input()
+
+    search_queries: list[str] = [clean_recipient]
+    for cand in candidate_names[1:]:
+        if cand.lower() != clean_recipient.lower() and cand not in search_queries:
+            search_queries.append(cand)
+            if len(search_queries) >= 2:
+                break
+
+    for q_idx, q_str in enumerate(search_queries):
+        if q_idx > 0:
+            _clear_focused_search_input()
+        paste_unicode_text(q_str, press_enter=False)
+        time.sleep(0.65)
+
+        s_scan = _scan_telegram_left_pane_uia(
+            win, clean_recipient, candidate_names, search_mode=True, explicit_handle=explicit_handle, scroll_pass=q_idx
+        )
+        s_rows = s_scan.get("rows") or []
+        if s_rows:
+            ranked_search = _dedupe_and_rank_pc_rows(s_rows, prefer_recency=False)
+            if _has_pc_ambiguous_tie(ranked_search):
+                cand_list = [r["title"] for r in ranked_search[:4]]
+                _press_escape_in_telegram()
+                return _safe_stop_payload(
+                    "ambiguous",
+                    f'Multiple matching personal Telegram search results found ({", ".join(cand_list)}). Please specify the exact full name before sending.',
+                    "telegram_personal_search",
+                    cand_list,
+                )
+
+            winner = ranked_search[0]
+            _click_screen_point(winner["centerX"], winner["centerY"])
+            return _complete_send_with_gate4(
+                winner["title"],
+                "telegram_personal_search" if q_idx == 0 else "telegram_personal_search_phonetic",
+            )
+
+    _press_escape_in_telegram()
+    return _safe_stop_payload(
+        "not_found",
+        f'Could not find a verified Telegram chat or contact for "{clean_recipient}" in Main Chats, Telegram Contacts, or Personal Search on PC. No message was sent.',
+        "not_found",
+    )
 
 
 def resolve_user_path(raw_path: str) -> Path:
@@ -2245,8 +2643,677 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
         )
         return summary, info, None
 
+    elif action == "inspect_project_tree":
+        subpath = str(params.get("subpath") or "")
+        result = inspect_project_tree(subpath)
+        return (
+            f"Listed {result.get('count', 0)} item(s) under {result.get('subpath', '.')}.",
+            result,
+            None,
+        )
+
+    elif action == "search_project_code":
+        query = str(params.get("query") or "")
+        max_results = params.get("max_results", params.get("maxResults", 25))
+        result = search_project_code(query, max_results)
+        return (
+            f"Found {result.get('count', 0)} match(es) for '{query[:60]}'.",
+            result,
+            None,
+        )
+
+    elif action == "read_code_slice":
+        file_path = str(params.get("file_path") or params.get("filePath") or "")
+        start_line = params.get("start_line", params.get("startLine", 1))
+        end_line = params.get("end_line", params.get("endLine", 120))
+        result = read_code_slice(file_path, start_line, end_line)
+        return (
+            f"Read lines {result.get('startLine')}-{result.get('endLine')} of {result.get('filePath')}.",
+            result,
+            None,
+        )
+
+    elif action == "sync_reminders":
+        result = handle_sync_reminders(params)
+        return (
+            f"Synced {result.get('count', 0)} active reminder(s) with PC Bridge.",
+            result,
+            None,
+        )
+
+    elif action == "cancel_reminder":
+        rem_id = str(params.get("id") or "").strip()
+        result = handle_cancel_reminder(rem_id)
+        return (
+            f"Cancelled reminder {rem_id} on PC Bridge.",
+            result,
+            None,
+        )
+
+    elif action == "claim_reminder_instance":
+        inst_id = str(params.get("instanceId") or params.get("instance_id") or "").strip()
+        result = handle_claim_reminder_instance(inst_id, params)
+        return (
+            f"Claimed reminder instance {inst_id}.",
+            result,
+            None,
+        )
+
     else:
         raise ValueError(f"Unknown bridge action: {action}")
+
+
+# ============================================================================
+# Durable Background Reminder Store & Native Desktop Toast Scheduler
+# ============================================================================
+
+_REMINDER_LOCK = threading.Lock()
+_REMINDER_STATE_CACHE: dict | None = None
+_REMINDER_UI_FOCUSED = False
+_REMINDER_UI_HEARTBEAT_TS = 0.0
+_REMINDER_DAEMON_STARTED = False
+_REMINDER_CATCHUP_WINDOW_SEC = 120.0
+_REMINDER_UI_FOCUS_GRACE_SEC = 15.0
+
+
+def _get_reminders_file() -> Path:
+    data_dir = _get_bridge_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / "reminders.json"
+
+
+def _load_bridge_reminders_unlocked(force_disk: bool = False) -> dict:
+    global _REMINDER_STATE_CACHE
+    if _REMINDER_STATE_CACHE is not None and not force_disk:
+        return _REMINDER_STATE_CACHE
+    fpath = _get_reminders_file()
+    if fpath.exists() and fpath.is_file():
+        try:
+            raw = json.loads(fpath.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                _REMINDER_STATE_CACHE = {
+                    "reminders": raw.get("reminders") if isinstance(raw.get("reminders"), list) else [],
+                    "claimedInstanceIds": raw.get("claimedInstanceIds") if isinstance(raw.get("claimedInstanceIds"), list) else [],
+                }
+                return _REMINDER_STATE_CACHE
+        except Exception:
+            pass
+    _REMINDER_STATE_CACHE = {"reminders": [], "claimedInstanceIds": []}
+    return _REMINDER_STATE_CACHE
+
+
+def _save_bridge_reminders_unlocked(state: dict) -> None:
+    global _REMINDER_STATE_CACHE
+    try:
+        fpath = _get_reminders_file()
+        tmp = fpath.with_suffix(".tmp")
+        claimed = state.get("claimedInstanceIds") or []
+        if len(claimed) > 400:
+            claimed = claimed[-400:]
+        reminders_clean = (state.get("reminders") or [])[:250]
+        _REMINDER_STATE_CACHE = {
+            "reminders": reminders_clean,
+            "claimedInstanceIds": claimed,
+        }
+        payload = {
+            "reminders": reminders_clean,
+            "claimedInstanceIds": claimed,
+            "updatedAt": time.time(),
+        }
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, fpath)
+    except Exception:
+        pass
+
+
+def handle_sync_reminders(params: dict) -> dict:
+    global _REMINDER_UI_FOCUSED, _REMINDER_UI_HEARTBEAT_TS
+    incoming = params.get("reminders")
+    claimed_in = params.get("claimedInstanceIds")
+    ui_focused = bool(params.get("uiFocused", False))
+
+    with _REMINDER_LOCK:
+        _REMINDER_UI_FOCUSED = ui_focused
+        _REMINDER_UI_HEARTBEAT_TS = time.time()
+        state = _load_bridge_reminders_unlocked()
+        claimed_set = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+        if isinstance(claimed_in, list):
+            for cid in claimed_in:
+                if cid:
+                    claimed_set.add(str(cid))
+
+        cleaned_reminders = []
+        if isinstance(incoming, list):
+            for item in incoming[:250]:
+                if not isinstance(item, dict):
+                    continue
+                rid = str(item.get("id") or "").strip()
+                title = str(item.get("title") or "").strip()[:180]
+                try:
+                    epoch_ms = int(item.get("triggerEpochMs") or 0)
+                except Exception:
+                    epoch_ms = 0
+                if not rid or not title or epoch_ms <= 0:
+                    continue
+                inst_id = str(item.get("instanceId") or f"{rid}_{epoch_ms}")
+                cleaned_reminders.append({
+                    "id": rid,
+                    "title": title,
+                    "notes": str(item.get("notes") or "")[:300],
+                    "kind": str(item.get("kind") or "reminder"),
+                    "priority": str(item.get("priority") or "normal"),
+                    "triggerEpochMs": epoch_ms,
+                    "instanceId": inst_id,
+                })
+        else:
+            cleaned_reminders = state.get("reminders", [])
+
+        state["reminders"] = cleaned_reminders
+        state["claimedInstanceIds"] = list(claimed_set)[-400:]
+        _save_bridge_reminders_unlocked(state)
+        return {"count": len(cleaned_reminders), "uiFocused": ui_focused}
+
+
+def handle_cancel_reminder(reminder_id: str) -> dict:
+    with _REMINDER_LOCK:
+        state = _load_bridge_reminders_unlocked()
+        before = len(state.get("reminders", []))
+        state["reminders"] = [r for r in state.get("reminders", []) if str(r.get("id")) != reminder_id]
+        _save_bridge_reminders_unlocked(state)
+        return {"id": reminder_id, "removed": before - len(state["reminders"])}
+
+
+def handle_claim_reminder_instance(instance_id: str, params: dict) -> dict:
+    global _REMINDER_UI_FOCUSED, _REMINDER_UI_HEARTBEAT_TS
+    with _REMINDER_LOCK:
+        if "uiFocused" in params:
+            _REMINDER_UI_FOCUSED = bool(params.get("uiFocused"))
+            _REMINDER_UI_HEARTBEAT_TS = time.time()
+        state = _load_bridge_reminders_unlocked()
+        claimed = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+        if instance_id:
+            claimed.add(instance_id)
+        state["claimedInstanceIds"] = list(claimed)[-400:]
+        _save_bridge_reminders_unlocked(state)
+        return {"instanceId": instance_id, "claimed": True}
+
+
+def _fire_desktop_reminder_notification(reminder: dict) -> None:
+    kind = str(reminder.get("kind") or "reminder").lower()
+    priority = str(reminder.get("priority") or "normal").lower()
+    is_urgent = kind == "alarm" or priority == "urgent"
+    heading = "JARVIS Alarm" if kind == "alarm" else ("JARVIS Timer" if kind == "timer" else "JARVIS Reminder")
+    title = str(reminder.get("title") or "Scheduled Reminder").strip()
+    notes = str(reminder.get("notes") or "").strip()
+    body = f"{title} — {notes}" if notes else title
+
+    try:
+        if IS_WINDOWS:
+            safe_heading = _xml_escape(heading)
+            safe_body = _xml_escape(body)
+            audio_event = "ms-winsoundevent:Notification.Looping.Alarm" if is_urgent else "ms-winsoundevent:Notification.Reminder"
+            ps_toast = f"""
+try {{
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+  $template = @"
+<toast duration="long">
+  <visual>
+    <binding template="ToastGeneric">
+      <text>{safe_heading}</text>
+      <text>{safe_body}</text>
+    </binding>
+  </visual>
+  <audio src="{audio_event}" />
+</toast>
+"@
+  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $xml.LoadXml($template)
+  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+  $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Microsoft.Windows.Explorer')
+  $notifier.Show($toast)
+}} catch {{
+  Add-Type -AssemblyName System.Windows.Forms
+  $n = New-Object System.Windows.Forms.NotifyIcon
+  $n.Icon = [System.Drawing.SystemIcons]::Information
+  $n.BalloonTipTitle = '{heading.replace("'", "''")}'
+  $n.BalloonTipText = '{body.replace("'", "''")}'
+  $n.Visible = $true
+  $n.ShowBalloonTip(8000)
+  Start-Sleep -Milliseconds 1500
+  $n.Dispose()
+}}
+"""
+            try:
+                run_powershell(ps_toast, timeout=10)
+            except Exception:
+                try:
+                    import winsound
+                    winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+                except Exception:
+                    pass
+        elif IS_MAC:
+            esc_title = body.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+            esc_head = heading.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+            sound_name = "Ping" if is_urgent else "Glass"
+            subprocess.Popen([
+                "osascript",
+                "-e",
+                f'display notification "{esc_title}" with title "{esc_head}" sound name "{sound_name}"',
+            ])
+        else:
+            if shutil.which("notify-send"):
+                urgency = "critical" if is_urgent else "normal"
+                subprocess.Popen(["notify-send", "-u", urgency, heading, body])
+    except Exception:
+        pass
+
+
+def _reminder_daemon_loop() -> None:
+    while True:
+        time.sleep(2.0)
+        now_sec = time.time()
+        now_ms = int(now_sec * 1000)
+        to_fire: list[dict] = []
+
+        with _REMINDER_LOCK:
+            ui_actively_focused = _REMINDER_UI_FOCUSED and ((now_sec - _REMINDER_UI_HEARTBEAT_TS) < _REMINDER_UI_FOCUS_GRACE_SEC)
+            state = _load_bridge_reminders_unlocked()
+            reminders = state.get("reminders", [])
+            if not reminders:
+                continue
+            claimed_set = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+            changed = False
+            remaining = []
+
+            for rem in reminders:
+                inst_id = str(rem.get("instanceId") or "")
+                epoch_ms = int(rem.get("triggerEpochMs") or 0)
+                if not inst_id or epoch_ms <= 0:
+                    changed = True
+                    continue
+                if inst_id in claimed_set:
+                    changed = True
+                    continue
+
+                overdue_sec = (now_ms - epoch_ms) / 1000.0
+                if overdue_sec < 0:
+                    remaining.append(rem)
+                    continue
+
+                if overdue_sec >= _REMINDER_CATCHUP_WINDOW_SEC:
+                    # Missed by > 2 minutes while PC was sleeping/off: claim silently without toast spam
+                    claimed_set.add(inst_id)
+                    changed = True
+                    continue
+
+                if ui_actively_focused:
+                    # Desktop UI is actively focused: defer to UI foreground alert so no duplicate toast fires
+                    remaining.append(rem)
+                    continue
+
+                # Claim lock and fire native OS toast notification
+                claimed_set.add(inst_id)
+                changed = True
+                to_fire.append(rem)
+
+            if changed:
+                state["reminders"] = remaining
+                state["claimedInstanceIds"] = list(claimed_set)[-400:]
+                _save_bridge_reminders_unlocked(state)
+
+        for rem in to_fire:
+            threading.Thread(
+                target=_fire_desktop_reminder_notification,
+                args=(rem,),
+                name="jarvis-reminder-toast",
+                daemon=True,
+            ).start()
+
+
+def _start_reminder_daemon() -> None:
+    global _REMINDER_DAEMON_STARTED
+    if _REMINDER_DAEMON_STARTED:
+        return
+    _REMINDER_DAEMON_STARTED = True
+    t = threading.Thread(target=_reminder_daemon_loop, name="jarvis-reminder-daemon", daemon=True)
+    t.start()
+
+
+# ============================================================================
+# Strictly Read-Only JARVIS Self-Codebase Inspector (Zero Write / Secret Safe)
+# ============================================================================
+
+_INSPECT_MAX_SEARCH_RESULTS = 25
+_INSPECT_MAX_SLICE_LINES = 150
+_INSPECT_MAX_TREE_ENTRIES = 200
+_INSPECT_MAX_FILE_BYTES = 512 * 1024
+_INSPECT_MAX_SEARCH_FILES = 800
+
+_INSPECT_BLOCKED_DIRS = {
+    "node_modules", ".git", "dist", "build", ".next", ".vercel", ".aistudio",
+    ".gradle", ".idea", ".vscode", "__pycache__", ".venv", "venv", "coverage",
+    "captures", "intermediates", "outputs", "generated",
+}
+
+_INSPECT_BLOCKED_FILES = {
+    ".env", ".envrc", "google-services.json", "local.properties",
+    "debug.keystore", "release.keystore", "package-lock.json", "bun.lock",
+    "bun.lockb", "yarn.lock", "pnpm-lock.yaml", "config.json",
+    "bridge.log", "bridge.pid",
+}
+
+_INSPECT_BLOCKED_EXTS = {
+    ".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".crt", ".cer",
+    ".der", ".sqlite", ".sqlite3", ".db", ".wasm", ".onnx", ".data", ".png",
+    ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svgz", ".mp3", ".mp4",
+    ".wav", ".ogg", ".m4a", ".webm", ".zip", ".tar", ".gz", ".7z", ".rar",
+    ".apk", ".aab", ".jar", ".dex", ".so", ".dll", ".exe", ".bin", ".pdf",
+    ".ttf", ".otf", ".woff", ".woff2", ".lock",
+}
+
+_INSPECT_BLOCKED_SUBSTRINGS = (
+    "secret", "credential", "keystore", "id_rsa", "id_ed25519",
+    "service-account", "firebase-adminsdk",
+)
+
+_SECRET_REDACTION_PATTERNS = [
+    (re.compile(r"AIza[0-9A-Za-z_-]{20,}"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED_SECRET_KEY]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"\bya29\.[A-Za-z0-9._-]{16,}"), "[REDACTED_OAUTH_TOKEN]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE), "Bearer [REDACTED_TOKEN]"),
+    (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+]
+
+
+def _redact_inspect_secrets(text: str) -> str:
+    out = text
+    for pattern, replacement in _SECRET_REDACTION_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
+
+
+def _resolve_jarvis_project_root() -> str | None:
+    """Finds and canonicalizes the validated JARVIS repository root directory."""
+    candidates: list[Path] = []
+    env_root = (os.environ.get("JARVIS_PROJECT_ROOT") or str(_SAVED_CFG.get("projectRoot") or "")).strip()
+    if env_root:
+        candidates.append(Path(env_root))
+    script_dir = Path(__file__).resolve().parent
+    candidates.append(script_dir.parent)
+    candidates.append(script_dir)
+    candidates.append(Path.cwd())
+
+    for cand in candidates:
+        try:
+            real = os.path.realpath(str(cand))
+            p = Path(real)
+            if (p / "package.json").is_file() and (p / "src").is_dir():
+                return real
+        except Exception:
+            continue
+    return None
+
+
+def _check_blocked_rel_path(rel_path: str) -> str | None:
+    normalized = rel_path.replace("\\", "/").strip("/")
+    if not normalized or normalized == ".":
+        return None
+    segments = [s for s in normalized.split("/") if s]
+    for idx, seg in enumerate(segments):
+        lower = seg.lower()
+        if seg in ("..", "."):
+            return "Path traversal segment is not permitted."
+        if lower in _INSPECT_BLOCKED_DIRS:
+            return f"Access to restricted directory '{seg}' is blocked."
+        if lower == ".env" or lower.startswith(".env.") or lower.endswith(".env"):
+            return "Access to .env secret files is strictly blocked."
+        if lower in _INSPECT_BLOCKED_FILES:
+            return f"Access to restricted file '{seg}' is blocked."
+        for bad in _INSPECT_BLOCKED_SUBSTRINGS:
+            if bad in lower:
+                return f"Access to sensitive credential file '{seg}' is blocked."
+        if idx == len(segments) - 1:
+            _, ext = os.path.splitext(lower)
+            if ext and ext in _INSPECT_BLOCKED_EXTS:
+                return f"Binary or sensitive extension '{ext}' is blocked."
+    return None
+
+
+def _safe_resolve_project_path(raw_subpath: str = "") -> tuple[str, str, str]:
+    root = _resolve_jarvis_project_root()
+    if not root:
+        raise PermissionError(
+            "JARVIS project root not found on this PC. Set JARVIS_PROJECT_ROOT or run the bridge from companion/ inside the JARVIS project."
+        )
+
+    sub = (raw_subpath or "").strip()
+    if "\x00" in sub:
+        raise PermissionError("Null byte in path is not permitted.")
+    if os.path.isabs(sub) or sub.startswith("/") or sub.startswith("\\") or re.match(r"^[a-zA-Z]:[\\/]", sub):
+        raise PermissionError("Absolute paths are not permitted; use a relative project path.")
+
+    normalized = sub.replace("\\", "/").lstrip("/")
+    blocked_reason = _check_blocked_rel_path(normalized)
+    if blocked_reason:
+        raise PermissionError(blocked_reason)
+
+    root_with_sep = root if root.endswith(os.sep) else (root + os.sep)
+    candidate = os.path.abspath(os.path.join(root, normalized or "."))
+    if candidate != root and not candidate.startswith(root_with_sep):
+        raise PermissionError("Path traversal outside JARVIS project root is blocked.")
+
+    if not os.path.exists(candidate):
+        raise FileNotFoundError(f"Path does not exist: {normalized or '.'}")
+
+    real_target = os.path.realpath(candidate)
+    if real_target != root and not real_target.startswith(root_with_sep):
+        raise PermissionError("Symlink escape outside JARVIS project root is blocked.")
+
+    rel_path = os.path.relpath(real_target, root).replace("\\", "/")
+    post_blocked = _check_blocked_rel_path(rel_path)
+    if post_blocked:
+        raise PermissionError(post_blocked)
+
+    return root, real_target, ("." if rel_path == "." else rel_path)
+
+
+def _is_binary_bytes(raw_bytes: bytes) -> bool:
+    return b"\x00" in raw_bytes[:4096]
+
+
+def inspect_project_tree(subpath: str = "") -> dict:
+    root, target_abs, target_rel = _safe_resolve_project_path(subpath)
+    if os.path.isfile(target_abs):
+        size = os.path.getsize(target_abs)
+        return {
+            "ok": True,
+            "subpath": target_rel,
+            "entries": [{"path": target_rel, "type": "file", "sizeBytes": size}],
+            "count": 1,
+            "truncated": False,
+        }
+
+    entries: list[dict] = []
+    truncated = False
+
+    def _walk(dir_abs: str, depth: int) -> None:
+        nonlocal truncated
+        if depth > 2 or len(entries) >= _INSPECT_MAX_TREE_ENTRIES:
+            if len(entries) >= _INSPECT_MAX_TREE_ENTRIES:
+                truncated = True
+            return
+        try:
+            with os.scandir(dir_abs) as it:
+                items = list(it)
+        except Exception:
+            return
+        items.sort(key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
+        for item in items:
+            if len(entries) >= _INSPECT_MAX_TREE_ENTRIES:
+                truncated = True
+                break
+            if item.is_symlink():
+                continue
+            child_rel = os.path.relpath(item.path, root).replace("\\", "/")
+            if _check_blocked_rel_path(child_rel) is not None:
+                continue
+            if item.is_dir(follow_symlinks=False):
+                entries.append({"path": child_rel, "type": "dir"})
+                if depth < 2:
+                    _walk(item.path, depth + 1)
+            elif item.is_file(follow_symlinks=False):
+                try:
+                    size = item.stat(follow_symlinks=False).st_size
+                except Exception:
+                    size = 0
+                entries.append({"path": child_rel, "type": "file", "sizeBytes": size})
+
+    _walk(target_abs, 0)
+    return {
+        "ok": True,
+        "subpath": target_rel,
+        "entries": entries,
+        "count": len(entries),
+        "truncated": truncated,
+    }
+
+
+def search_project_code(query: str, max_results: int = _INSPECT_MAX_SEARCH_RESULTS) -> dict:
+    clean_query = (query or "").strip()
+    if not clean_query:
+        raise ValueError("Search query cannot be empty.")
+    if len(clean_query) > 120:
+        raise ValueError("Search query exceeds 120 characters.")
+    try:
+        cap = max(1, min(_INSPECT_MAX_SEARCH_RESULTS, int(max_results)))
+    except Exception:
+        cap = _INSPECT_MAX_SEARCH_RESULTS
+
+    root, _, _ = _safe_resolve_project_path("")
+
+    compiled_re = None
+    has_unsafe_quantifier = bool(re.search(r"(\([^)]*[+*][^)]*\)[+*])|(\{[^}]*\}[+*])", clean_query))
+    if not has_unsafe_quantifier:
+        try:
+            compiled_re = re.compile(clean_query, re.IGNORECASE)
+        except Exception:
+            compiled_re = None
+    lower_query = clean_query.lower()
+
+    matches: list[dict] = []
+    scanned_files = 0
+    truncated = False
+
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        if len(matches) >= cap or scanned_files >= _INSPECT_MAX_SEARCH_FILES:
+            truncated = True
+            break
+
+        # Prune blocked directories in-place
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            d_abs = os.path.join(dirpath, d)
+            if os.path.islink(d_abs):
+                continue
+            d_rel = os.path.relpath(d_abs, root).replace("\\", "/")
+            if _check_blocked_rel_path(d_rel) is None:
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            if len(matches) >= cap or scanned_files >= _INSPECT_MAX_SEARCH_FILES:
+                truncated = True
+                break
+            f_abs = os.path.join(dirpath, fname)
+            if os.path.islink(f_abs):
+                continue
+            f_rel = os.path.relpath(f_abs, root).replace("\\", "/")
+            if _check_blocked_rel_path(f_rel) is not None:
+                continue
+            try:
+                size = os.path.getsize(f_abs)
+                if size == 0 or size > _INSPECT_MAX_FILE_BYTES:
+                    continue
+                with open(f_abs, "rb") as fh:
+                    raw = fh.read()
+            except Exception:
+                continue
+            if _is_binary_bytes(raw):
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+
+            scanned_files += 1
+            for line_idx, line_text in enumerate(text.splitlines(), start=1):
+                hit = bool(compiled_re.search(line_text)) if compiled_re else (lower_query in line_text.lower())
+                if hit:
+                    matches.append({
+                        "file": f_rel,
+                        "line": line_idx,
+                        "preview": _redact_inspect_secrets(line_text.strip())[:220],
+                    })
+                    if len(matches) >= cap:
+                        truncated = True
+                        break
+
+    return {
+        "ok": True,
+        "query": clean_query,
+        "matchMode": "regex_insensitive" if compiled_re else "literal_insensitive",
+        "matches": matches,
+        "count": len(matches),
+        "scannedFiles": scanned_files,
+        "truncated": truncated,
+    }
+
+
+def read_code_slice(file_path: str, start_line: int = 1, end_line: int = 120) -> dict:
+    clean_file = (file_path or "").strip()
+    if not clean_file:
+        raise ValueError("file_path is required.")
+    _, target_abs, target_rel = _safe_resolve_project_path(clean_file)
+    if not os.path.isfile(target_abs):
+        raise FileNotFoundError(f"Target is not a regular file: {target_rel}")
+    size = os.path.getsize(target_abs)
+    if size > _INSPECT_MAX_FILE_BYTES:
+        raise ValueError(f"File exceeds {_INSPECT_MAX_FILE_BYTES} byte read cap ({size} bytes).")
+    with open(target_abs, "rb") as fh:
+        raw = fh.read()
+    if _is_binary_bytes(raw):
+        raise PermissionError("Binary file inspection is blocked.")
+    text = raw.decode("utf-8", errors="replace")
+    all_lines = text.splitlines()
+    total_lines = len(all_lines)
+
+    try:
+        s_line = max(1, min(max(1, total_lines), int(start_line)))
+    except Exception:
+        s_line = 1
+    try:
+        raw_end = int(end_line)
+    except Exception:
+        raw_end = s_line + _INSPECT_MAX_SLICE_LINES - 1
+    e_line = max(s_line, min(total_lines, min(raw_end, s_line + _INSPECT_MAX_SLICE_LINES - 1))) if total_lines > 0 else 0
+
+    numbered = [
+        f"{line_no}: {_redact_inspect_secrets(all_lines[line_no - 1])}"
+        for line_no in range(s_line, e_line + 1)
+    ] if total_lines > 0 else []
+
+    return {
+        "ok": True,
+        "filePath": target_rel,
+        "startLine": s_line,
+        "endLine": e_line,
+        "totalLines": total_lines,
+        "lineCapEnforced": _INSPECT_MAX_SLICE_LINES,
+        "truncated": e_line < total_lines,
+        "content": "\n".join(numbered),
+    }
 
 
 # ============================================================================
@@ -2395,6 +3462,39 @@ MCP_TOOLS = [
             "required": ["message"],
         },
     },
+    {
+        "name": "inspect_project_tree",
+        "description": "STRICTLY READ-ONLY: List directories and source files inside the validated JARVIS project root (respecting secret/artifact denylist).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"subpath": {"type": "string"}},
+        },
+    },
+    {
+        "name": "search_project_code",
+        "description": "STRICTLY READ-ONLY: Search JARVIS source files for a text/regex pattern (hard-capped at 25 matches, secrets/binaries blocked).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "read_code_slice",
+        "description": "STRICTLY READ-ONLY: Read a bounded line slice (max 150 lines) from a validated JARVIS project source file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file_path": {"type": "string"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["file_path"],
+        },
+    },
 ]
 
 
@@ -2457,6 +3557,8 @@ def get_bridge_capabilities() -> dict:
         "clipboard": bool(pyperclip or IS_WINDOWS or IS_MAC),
         "systemStats": bool(psutil is not None),
         "telegramMessaging": True,
+        "selfCodeInspection": bool(_resolve_jarvis_project_root()),
+        "remindersSync": True,
         "mcp": True,
     }
 
@@ -2642,6 +3744,7 @@ def _write_pid_file() -> None:
 
 if __name__ == "__main__":
     _write_pid_file()
+    _start_reminder_daemon()
     lan_ips = get_local_lan_ips()
     print(f"JARVIS Local OS Bridge & PC Home MCP v{BRIDGE_VERSION} listening on http://{HOST}:{PORT}")
     if HOST in ("0.0.0.0", "::", "") and lan_ips:

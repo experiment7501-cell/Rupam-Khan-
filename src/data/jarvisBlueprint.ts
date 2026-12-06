@@ -480,7 +480,7 @@ export const JARVIS_TOOL_REGISTRY: readonly BlueprintToolEntry[] = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ['android_apk', 'android_accessibility'],
-    purpose: 'Sends or replies to a Telegram message on Android or PC Telegram.',
+    purpose: 'Sends or replies to Telegram messages after verified Main Chats -> Contacts -> Safe Personal Search & Header Lock on Android or PC.',
   },
   {
     name: 'make_call',

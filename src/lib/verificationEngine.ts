@@ -525,11 +525,18 @@ function isSafeToAutoRetry(
     status === 'voice_confirmation_required' ||
     status === 'awaiting_user_confirmation' ||
     status === 'disambiguate' ||
+    status === 'ambiguous' ||
+    status === 'not_found' ||
+    status === 'header_mismatch' ||
+    status === 'channel_readonly' ||
     Boolean(result.response?.requiresAccessibility) ||
     Boolean(result.response?.permissionRequired) ||
     summaryLower.includes('not installed') ||
     summaryLower.includes('enable jarvis screen control') ||
-    summaryLower.includes('desktop bridge is offline')
+    summaryLower.includes('desktop bridge is offline') ||
+    summaryLower.includes('multiple matching telegram') ||
+    summaryLower.includes('no message was sent') ||
+    summaryLower.includes('read-only broadcast channel')
   ) {
     return false;
   }
@@ -611,10 +618,20 @@ async function evaluatePostActionOutcome(
   const summary = result.summary || '';
   const summaryLower = summary.toLowerCase();
 
-  // Case A: Explicit Failure
+  // Case A: Explicit Failure (or Verified Safety Stop on ambiguous / not_found / channel_readonly / header_mismatch)
   if (!result.ok || status === 'error' || status === 'failed' || status === 'timeout') {
-    const reason =
+    const baseReason =
       String(resp.message || resp.error || summary || 'Action failed verification.').trim();
+    const candidateList = Array.isArray(resp.candidates)
+      ? resp.candidates.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [];
+    const reason =
+      actionName === 'send_telegram' &&
+      status === 'ambiguous' &&
+      candidateList.length > 0 &&
+      !baseReason.toLowerCase().includes(candidateList[0].toLowerCase())
+        ? `${baseReason} Matching candidates: ${candidateList.join(', ')}.`
+        : baseReason;
     trace.push(`Outcome failed after ${attempts} attempt${attempts === 1 ? '' : 's'}: ${reason}`);
     return {
       mode,

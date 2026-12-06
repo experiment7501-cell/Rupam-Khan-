@@ -138,19 +138,19 @@ const automationToolDeclarations: FunctionDeclaration[] = [
   {
     name: 'send_telegram',
     description:
-      'Replies to or sends a Telegram message immediately with ZERO confirmation on BOTH Android Telegram and PC Telegram (Desktop/Web) without needing phonebook contacts (`search_contacts` is NOT required). When `recipient` is provided, JARVIS automatically checks the active Telegram chat and visible Telegram contacts/chats list first (using phonetic & spelling-tolerant matching like "Prabhat" -> "Provat"); if not found in the visible list, it automatically searches inside Telegram Search, selects the closest matching personal contact/chat, and sends immediately. Also supports replying in the currently open Telegram chat (`mode: "open_chat"` or omit `recipient`) and replying hands-free to incoming Android Telegram notifications (`mode: "notification"`). Set `target: "pc"` when messaging/replying on PC/computer/laptop Telegram.',
+      'Replies to or sends a Telegram message on BOTH Android Telegram and PC Telegram (Desktop/Web) without needing phonebook contacts (`search_contacts` is NOT required). When `recipient` is provided, JARVIS runs a strict 4-Gate verified lookup: (1) checks active open chat header, (2) scans and scrolls Main Chats preferring the most recent matching chat, (3) navigates to Telegram Contacts and scrolls across contacts if not in Main Chats, and (4) falls back to Telegram Personal Search ONLY (ignoring Global Search strangers/channels and message-text hits), then verifies the opened chat header before typing/sending. If multiple similar contacts tie (`status: "ambiguous"`), stop and ask the user which exact contact they meant. If no verified match is found (`status: "not_found"`), inform the user safely that no message was sent (NEVER claim it succeeded). Also supports `mode: "open_chat"` (omit `recipient`) and `mode: "notification"`. Set `target: "pc"` for PC/laptop Telegram.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         message: {
           type: Type.STRING,
           description:
-            'Reply or message text to send immediately on Telegram. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.',
+            'Reply or message text to send on Telegram. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.',
         },
         recipient: {
           type: Type.STRING,
           description:
-            'Optional Telegram contact display name (matched phonetically against visible Telegram contacts/chats first, then Telegram Search), @username, or phone number. Omit when replying to the currently open Telegram chat or latest incoming Telegram notification.',
+            'Optional Telegram contact display name (verified against Main Chats first, then Telegram Contacts, then Safe Personal Search), @username, or phone number. Omit when replying to the currently open Telegram chat or latest incoming Telegram notification.',
         },
         mode: {
           type: Type.STRING,

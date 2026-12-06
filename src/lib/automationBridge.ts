@@ -323,7 +323,15 @@ export interface AndroidAutomationPluginInterface {
     text: string;
     mode?: string;
     autoSend?: boolean;
-  }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      matchedContact?: string;
+      matchStage?: string;
+      candidates?: string[];
+    }
+  >;
   openWhatsAppStatus(options?: { contactName?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
   openInstagramStories(options?: { username?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
   controlStoryViewer(options: { action: string; count?: number }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
@@ -1806,6 +1814,7 @@ const FAST_BRIDGE_ACTIONS = new Set([
 
 function getBridgeActionTimeoutMs(action: string): number {
   if (action === 'run_custom_script') return 22000;
+  if (action === 'send_telegram') return 24000;
   if (FAST_BRIDGE_ACTIONS.has(action)) return 6500;
   return 12000;
 }
@@ -1933,17 +1942,37 @@ export async function executeBridgeCommand(
       ok: false,
       tier: 'pc_bridge',
       summary: errMsg,
-      response: { status: 'error', message: errMsg },
+      response: {
+        status: String(data.data?.status || 'error'),
+        message: errMsg,
+        ...(data.data ? { data: data.data } : {}),
+      },
     };
   }
 
   const summary = data.message || `Executed ${action} on local PC.`;
+  if (action === 'send_telegram' && data.data && data.data.sent === false) {
+    const safeStopStatus = String(data.data.status || 'not_found');
+    return {
+      ok: false,
+      tier: 'pc_bridge',
+      summary,
+      response: {
+        status: safeStopStatus,
+        message: summary,
+        ...(data.data.matchedContact ? { matchedContact: data.data.matchedContact } : {}),
+        ...(data.data.matchStage ? { matchStage: data.data.matchStage } : {}),
+        ...(Array.isArray(data.data.candidates) ? { candidates: data.data.candidates } : {}),
+        data: data.data,
+      },
+    };
+  }
   return {
     ok: true,
     tier: 'pc_bridge',
     summary,
     response: {
-      status: 'success',
+      status: String(data.data?.status || 'success'),
       message: summary,
       ...(data.data ? { data: data.data } : {}),
     },
@@ -4084,9 +4113,11 @@ async function executeAutomationActionInternal(
               tier: 'android',
               summary: res.message,
               response: {
-                status: 'success',
+                status: res.status || 'sent',
                 app: 'Telegram',
                 recipient: recipient || undefined,
+                matchedContact: res.matchedContact || recipient || undefined,
+                matchStage: res.matchStage || undefined,
                 candidateNames,
                 mode,
                 text,
@@ -4110,14 +4141,18 @@ async function executeAutomationActionInternal(
             };
           }
           const isNotInstalled = /not installed/i.test(res.message || '');
+          const outcomeStatus = isNotInstalled ? 'not_installed' : (res.status || 'error');
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not send Telegram reply automatically.',
             response: {
-              status: isNotInstalled ? 'not_installed' : 'error',
+              status: outcomeStatus,
               appName: 'Telegram',
               recipient: recipient || undefined,
+              matchedContact: res.matchedContact || undefined,
+              matchStage: res.matchStage || undefined,
+              candidates: Array.isArray(res.candidates) && res.candidates.length > 0 ? res.candidates : undefined,
               mode,
               text,
               message: res.message,

@@ -1,5 +1,5 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence, R as React } from "./vendor-motion-DP5w9-55.js";
-import { U as getPiperEngineSnapshot, V as subscribePiperEngine, W as checkPiperModelCached, X as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, P as EASE_OUT_EXPO, Y as removeCachedPiperVoiceModel, Z as EASE_FLUID, _ as ClayEmptyState, $ as ClaySelect, a0 as MEMORY_CATEGORY_LABELS, E as getCustomApiKey, a1 as setCustomApiKey, a2 as clearCustomApiKey, i as isNativeApp, N as getAutoScreenVisionEnabled, a3 as getNativePermissionsStatus, M as subscribeNativeScreenShareState, a4 as openNativeAccessibilitySettings, a5 as openNativeOverlaySettings, a6 as openNativeWriteSettingsPermission, a7 as requestNativeUnrestrictedBattery, a8 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, a9 as setAutoScreenVisionEnabled, aa as isAndroidDevice, ab as getBridgeUrl, ac as getBridgeToken, ad as testLocalBridgeHealth, ae as DEFAULT_LOCAL_BRIDGE_URL, af as __vitePreload, ag as setBridgeUrl, ah as setBridgeToken, ai as normalizeBridgeUrl, aj as getHapticsIntensity, ak as PWAInstallButton, al as ASSISTANT_LANGUAGE_META, am as ALLOWED_ASSISTANT_LANGUAGES, an as getHapticsIntensityLabel, ao as DataBackupRestoreCard, ap as IconJarvisCore, aq as setHapticsIntensity } from "./index-lYLSSa8p.js";
+import { U as getPiperEngineSnapshot, V as subscribePiperEngine, W as checkPiperModelCached, X as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, P as EASE_OUT_EXPO, Y as removeCachedPiperVoiceModel, Z as EASE_FLUID, _ as ClayEmptyState, $ as ClaySelect, a0 as MEMORY_CATEGORY_LABELS, E as getCustomApiKey, a1 as setCustomApiKey, a2 as clearCustomApiKey, i as isNativeApp, N as getAutoScreenVisionEnabled, a3 as getNativePermissionsStatus, M as subscribeNativeScreenShareState, a4 as openNativeAccessibilitySettings, a5 as openNativeOverlaySettings, a6 as openNativeWriteSettingsPermission, a7 as requestNativeUnrestrictedBattery, a8 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, a9 as setAutoScreenVisionEnabled, aa as isAndroidDevice, ab as getBridgeUrl, ac as getBridgeToken, ad as testLocalBridgeHealth, ae as DEFAULT_LOCAL_BRIDGE_URL, af as __vitePreload, ag as setBridgeUrl, ah as setBridgeToken, ai as normalizeBridgeUrl, aj as getHapticsIntensity, ak as PWAInstallButton, al as ASSISTANT_LANGUAGE_META, am as ALLOWED_ASSISTANT_LANGUAGES, an as getHapticsIntensityLabel, ao as DataBackupRestoreCard, ap as IconJarvisCore, aq as setHapticsIntensity } from "./index-CaYTPszR.js";
 import { N as RefreshCw, V as Volume2, ac as Cpu, ad as Cloud, C as Check, D as Download, T as Trash2, Q as Plus, ae as Compass, X, q as Pencil, a3 as Brain, af as KeyRound, a8 as EyeOff, ag as Eye, S as ShieldCheck, a5 as Monitor, a6 as MonitorOff, ah as Hand, ai as Layers, aj as SlidersHorizontal, ak as BatteryCharging, al as Terminal, am as ChevronUp, _ as ChevronDown, an as Wifi, ao as Laptop, a as Copy, L as LoaderCircle, r as CircleCheck, c as CircleAlert, ap as FileCode2, U as Users, i as ChevronRight, B as Languages } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
@@ -2133,7 +2133,7 @@ const LocalBridgeCard = () => {
     haptics.medium();
     try {
       const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT } = await __vitePreload(async () => {
-        const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Cxj1so0f.js");
+        const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Bx_TUjce.js");
         return { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 };
       }, true ? [] : void 0);
       const ps1Content = buildPowerShellInstallerContent({
@@ -2157,7 +2157,7 @@ const LocalBridgeCard = () => {
   const handleDownloadRawPythonScript = async () => {
     haptics.light();
     const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT } = await __vitePreload(async () => {
-      const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Cxj1so0f.js");
+      const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Bx_TUjce.js");
       return { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 };
     }, true ? [] : void 0);
     const blob = new Blob([JARVIS_OS_BRIDGE_PYTHON_SCRIPT], { type: "text/x-python;charset=utf-8" });
