@@ -70,6 +70,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.google.android.youtube" />
@@ -86,6 +90,26 @@
         <package android:name="com.google.android.apps.nbu.paisa.user" />
         <package android:name="com.phonepe.app" />
         <package android:name="net.one97.paytm" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.google.android.keep" />
+        <package android:name="com.samsung.android.app.notes" />
+        <package android:name="com.miui.notes" />
+        <package android:name="com.coloros.note" />
+        <package android:name="com.oplus.notes" />
+        <package android:name="com.oneplus.note" />
+        <package android:name="com.vivo.notes" />
+        <package android:name="com.android.notes" />
+        <package android:name="com.bbk.notes" />
+        <package android:name="com.huawei.notepad" />
+        <package android:name="com.hihonor.notepad" />
+        <package android:name="com.nothing.notes" />
+        <package android:name="com.motorola.moto.notes" />
+        <package android:name="org.fossify.notes" />
+        <package android:name="com.simplemobiletools.notes.pro" />
+        <package android:name="com.simplemobiletools.notes" />
+        <package android:name="com.microsoft.office.onenote" />
+        <package android:name="com.evernote" />
+        <package android:name="md.obsidian" />
     </queries>
 
     <application

@@ -32,7 +32,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import type { AutomationLogEntry, ChatMediaAttachment, Message } from '../types';
-import { isSafeNativeLaunchUri } from '../lib/automationBridge';
+import { isSafeNativeLaunchUri, isSafeWebLaunchUrl } from '../lib/automationBridge';
 import { haptics } from '../lib/haptics';
 import { formatFileSize } from '../lib/mediaAttachments';
 import { EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
@@ -510,7 +510,9 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                         Boolean(log.launchAction) &&
                         !isInAppAction &&
                         log.status === 'success' &&
-                        isSafeNativeLaunchUri(log.launchAction?.uri);
+                        (isSafeNativeLaunchUri(log.launchAction?.uri) ||
+                          (actionType === 'web_url' && isSafeWebLaunchUrl(log.launchAction?.uri)));
+                      const isWebTabAction = actionType === 'web_url' && isSafeWebLaunchUrl(log.launchAction?.uri);
 
                       return (
                         <div
@@ -586,6 +588,7 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                             <div className="pt-1">
                               <a
                                 href={log.launchAction.uri}
+                                {...(isWebTabAction ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                                 onClick={() => haptics.medium()}
                                 className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition-transform active:scale-[0.98] ${
                                   log.launchAction.requiresTap

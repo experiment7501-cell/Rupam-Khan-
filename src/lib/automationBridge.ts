@@ -29,6 +29,7 @@ import {
 import {
   recordDiagnosticEvent,
   registerDiagnosticBridgeProvider,
+  registerNotesIssueSink,
 } from './diagnosticCollector';
 import {
   registerSelfInspectorBridgeTransport,
@@ -361,7 +362,62 @@ export interface AndroidAutomationPluginInterface {
   shareText(options: { title?: string; text: string }): Promise<NativeAndroidResult>;
   closeApp(options: { appName: string; packageName?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
   clearRecentApps(): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
-  systemControl(options: { action: string; value?: number; text?: string }): Promise<NativeAndroidResult>;
+  detectNotesApp(): Promise<
+    NativeAndroidResult & {
+      installed?: boolean;
+      packageName?: string;
+      appName?: string;
+    }
+  >;
+  saveNoteToExternalApp(options: {
+    title?: string;
+    body: string;
+    returnToPrevious?: boolean;
+  }): Promise<
+    NativeAndroidResult & {
+      status?: string;
+      packageName?: string;
+      appName?: string;
+      requiresAccessibility?: boolean;
+    }
+  >;
+  recordBackgroundIssue(options: {
+    fingerprint: string;
+    category: string;
+    severity: string;
+    source: string;
+    message: string;
+    timestamp: string;
+  }): Promise<NativeAndroidResult & { pendingCount?: number }>;
+  flushBackgroundIssuesToNotes(options?: {
+    force?: boolean;
+    noteTitle?: string;
+    noteBody?: string;
+    fingerprints?: string[];
+  }): Promise<
+    NativeAndroidResult & {
+      deferred?: boolean;
+      savedCount?: number;
+      status?: string;
+      packageName?: string;
+      appName?: string;
+      requiresAccessibility?: boolean;
+    }
+  >;
+  systemControl(options: {
+    action: string;
+    value?: number;
+    text?: string;
+    title?: string;
+  }): Promise<
+    NativeAndroidResult & {
+      clipboard?: string;
+      status?: string;
+      packageName?: string;
+      appName?: string;
+      requiresAccessibility?: boolean;
+    }
+  >;
   uiAutomation(options: {
     command: string;
     target?: string;
@@ -561,6 +617,66 @@ export function isSafeNativeLaunchUri(uri?: string | null): boolean {
   if (/[\r\n\0]/.test(trimmed)) return false;
   const lower = trimmed.toLowerCase();
   return SAFE_NATIVE_LAUNCH_SCHEMES.some((scheme) => lower.startsWith(scheme));
+}
+
+export function isSafeWebLaunchUrl(uri?: string | null): boolean {
+  if (!uri || typeof uri !== 'string') return false;
+  const trimmed = uri.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\r\n\0]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+let cachedBraveBrowser: boolean | null = null;
+if (typeof navigator !== 'undefined') {
+  const navWithBrave = navigator as Navigator & {
+    brave?: { isBrave?: () => Promise<boolean> };
+  };
+  if (typeof navWithBrave.brave?.isBrave === 'function') {
+    void navWithBrave.brave
+      .isBrave()
+      .then((res) => {
+        cachedBraveBrowser = Boolean(res);
+      })
+      .catch(() => {
+        cachedBraveBrowser = false;
+      });
+  }
+}
+
+export async function detectBraveBrowser(): Promise<boolean> {
+  if (isNativeApp()) return false;
+  if (cachedBraveBrowser !== null) return cachedBraveBrowser;
+  if (typeof navigator === 'undefined') return false;
+  const navWithBrave = navigator as Navigator & {
+    brave?: { isBrave?: () => Promise<boolean> };
+    userAgentData?: { brands?: Array<{ brand?: string }> };
+  };
+  if (typeof navWithBrave.brave?.isBrave === 'function') {
+    try {
+      const detected = Boolean(await navWithBrave.brave.isBrave());
+      cachedBraveBrowser = detected;
+      return detected;
+    } catch {
+      // fall through to client hints / UA check
+    }
+  }
+  const brands = navWithBrave.userAgentData?.brands;
+  if (Array.isArray(brands) && brands.some((b) => /brave/i.test(String(b.brand || '')))) {
+    cachedBraveBrowser = true;
+    return true;
+  }
+  const ua = navigator.userAgent || '';
+  if (/\bbrave\b/i.test(ua)) {
+    cachedBraveBrowser = true;
+    return true;
+  }
+  cachedBraveBrowser = false;
+  return false;
 }
 
 export function isAndroidDevice(): boolean {
@@ -1311,6 +1427,7 @@ const TIER_MAP: Record<string, AutomationTier> = {
   android_ui_automation: 'android',
   android_inspect_screen: 'android',
   run_android_os_action: 'android',
+  save_note: 'android',
   open_pc_app: 'pc_bridge',
   close_pc_app: 'pc_bridge',
   window_control: 'pc_bridge',
@@ -1367,6 +1484,7 @@ const ACTION_DISPLAY_LABELS: Record<string, string> = {
   android_ui_automation: 'Automating Android screen interaction',
   android_inspect_screen: 'Reading live Android screen',
   run_android_os_action: 'Running Android OS control',
+  save_note: 'Saving note to external Notes app',
   open_pc_app: 'Launching PC application',
   close_pc_app: 'Closing PC application',
   window_control: 'Controlling PC window',
@@ -2078,7 +2196,7 @@ const KNOWN_ANDROID_APPS: Record<string, AndroidAppSpec> = {
     displayName: 'YouTube',
     packageName: 'com.google.android.youtube',
     launchMode: 'browsable_intent',
-    scheme: 'vnd.youtube',
+    scheme: 'https',
     hostPath: 'www.youtube.com/',
   },
   'youtube music': {
@@ -2249,6 +2367,16 @@ const KNOWN_ANDROID_APPS: Record<string, AndroidAppSpec> = {
   keep: {
     displayName: 'Google Keep',
     packageName: 'com.google.android.keep',
+    launchMode: 'os_launcher_only',
+  },
+  'samsung notes': {
+    displayName: 'Samsung Notes',
+    packageName: 'com.samsung.android.app.notes',
+    launchMode: 'os_launcher_only',
+  },
+  'mi notes': {
+    displayName: 'Xiaomi Notes',
+    packageName: 'com.miui.notes',
     launchMode: 'os_launcher_only',
   },
   notes: {
@@ -3029,6 +3157,65 @@ function triggerExternalLink(url: string, newTab = true): void {
   document.body.removeChild(a);
 }
 
+function buildBraveYouTubeUrl(rawUrl: string, fallbackUrl = 'https://m.youtube.com/'): string {
+  const normalized = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallbackUrl;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'youtu.be') {
+      const vid = parsed.pathname.slice(1).split('/')[0];
+      if (!vid) return fallbackUrl;
+      const watchParams = new URLSearchParams(parsed.search);
+      watchParams.set('v', vid);
+      return `https://m.youtube.com/watch?${watchParams.toString()}${parsed.hash || ''}`;
+    }
+    if (host === 'music.youtube.com') {
+      parsed.protocol = 'https:';
+      return parsed.toString();
+    }
+    if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') {
+      parsed.protocol = 'https:';
+      parsed.hostname = 'm.youtube.com';
+      return parsed.toString();
+    }
+  } catch {
+    // ignore malformed URL and use fallback
+  }
+  return fallbackUrl;
+}
+
+function openWebTabInBrowser(url: string): boolean {
+  if (!isSafeWebLaunchUrl(url)) return false;
+  try {
+    // Note: Do NOT pass 'noopener,noreferrer' in windowFeatures because HTML spec requires
+    // window.open(..., 'noopener') to return null even when opening succeeded.
+    const popup = window.open(url, '_blank');
+    if (popup) {
+      try {
+        popup.opener = null;
+      } catch {
+        // ignore cross-origin opener restriction
+      }
+      if (!popup.closed) {
+        return true;
+      }
+    }
+  } catch {
+    // fallback to anchor click when user activation is active
+  }
+  const hasActivation =
+    typeof navigator !== 'undefined' &&
+    Boolean(
+      (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive
+    );
+  if (hasActivation) {
+    triggerExternalLink(url, true);
+    return true;
+  }
+  return false;
+}
+
 type MatchedNativeUrl =
   | { type: 'youtube_search'; query: string }
   | { type: 'youtube_video'; videoId: string }
@@ -3236,7 +3423,8 @@ async function openAndroidAppSmart(
   // 1. Inside Native Android APK -> Invoke Capacitor PackageManager plugin directly
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.openApp({ appName: canonicalKey, packageName: pkg });
+      const effectivePkg = canonicalKey === 'notes' && !explicitPackage?.trim() ? undefined : pkg;
+      const res = await AndroidAutomation.openApp({ appName: canonicalKey, packageName: effectivePkg });
       if (res.success) {
         return {
           ok: true,
@@ -3279,8 +3467,43 @@ async function openAndroidAppSmart(
     }
   }
 
-  // 2. Android browser fallback for browsable intents
+  // 2. Android browser fallback: Brave Browser opens YouTube directly in a tab (never blocked intent://)
   if (androidContext) {
+    if ((canonicalKey === 'youtube' || canonicalKey === 'youtube music') && (await detectBraveBrowser())) {
+      const directYtUrl =
+        canonicalKey === 'youtube music' ? 'https://music.youtube.com/' : 'https://m.youtube.com/';
+      const tabOpened = openWebTabInBrowser(directYtUrl);
+      if (!tabOpened) {
+        recordDiagnosticEvent({
+          category: 'webview_error',
+          severity: 'warn',
+          source: 'brave_youtube_tab',
+          message: `Brave Browser deferred automatic YouTube tab open for ${displayName}; 1-tap tab fallback surfaced.`,
+        });
+      }
+      return {
+        ok: true,
+        tier: 'web',
+        summary: tabOpened
+          ? `Opened ${displayName} in a Brave browser tab.`
+          : `Tap "Open ${displayName} in Brave" below to open inside a Brave tab.`,
+        response: {
+          status: tabOpened ? 'success' : 'needs_tap',
+          browser: 'brave',
+          directBraveTab: true,
+          url: directYtUrl,
+          requiresTap: !tabOpened,
+        },
+        launchAction: {
+          uri: directYtUrl,
+          label: `Open ${displayName} in Brave`,
+          appName: displayName,
+          requiresTap: !tabOpened,
+          actionType: 'web_url',
+        },
+      };
+    }
+
     if (safeLaunchAction) {
       triggerExternalLink(safeLaunchAction.uri, false);
       const summary = `Opening ${displayName}.`;
@@ -3496,6 +3719,29 @@ registerDiagnosticBridgeProvider({
   getNativePermissions: async () => {
     const perms = await getNativePermissionsStatus();
     return perms ? ({ ...perms } as Record<string, unknown>) : null;
+  },
+});
+
+registerNotesIssueSink({
+  recordNativeIssue: async (issue) => {
+    if (!isNativeApp()) return;
+    await AndroidAutomation.recordBackgroundIssue(issue);
+  },
+  flushIssuesToNotes: async (payload) => {
+    if (!isNativeApp()) {
+      return { success: false, deferred: true, message: 'Native Android APK required for external Notes sync.' };
+    }
+    const res = await AndroidAutomation.flushBackgroundIssuesToNotes({
+      force: payload.force,
+      noteTitle: payload.noteTitle,
+      noteBody: payload.noteBody,
+      fingerprints: payload.fingerprints,
+    });
+    return {
+      success: Boolean(res?.success),
+      deferred: Boolean(res?.deferred),
+      message: res?.message,
+    };
   },
 });
 
@@ -3718,19 +3964,55 @@ async function executeAutomationActionInternal(
         };
       }
 
-      // Strict Native App Interception: On Android, intercept known app domains
-      // or YouTube links and launch the NATIVE app instead of the browser!
+      // Strict Native App Interception on Android; inside Brave Browser route YouTube links directly to Brave tabs
       const androidContext = androidDevice;
       const matched = matchNativeAppFromUrl(rawUrl);
       if (matched && androidContext) {
         if (matched.type === 'youtube_search') {
-          return executeAutomationAction('search_youtube', { query: matched.query }, callbacks);
+          return executeAutomationActionInternal('search_youtube', { query: matched.query }, callbacks);
         }
         if (matched.type === 'youtube_video') {
+          if (await detectBraveBrowser()) {
+            const braveWatchUrl = buildBraveYouTubeUrl(
+              rawUrl,
+              `https://m.youtube.com/watch?v=${encodeURIComponent(matched.videoId)}`
+            );
+            const tabOpened = openWebTabInBrowser(braveWatchUrl);
+            if (!tabOpened) {
+              recordDiagnosticEvent({
+                category: 'webview_error',
+                severity: 'warn',
+                source: 'brave_youtube_tab',
+                message: 'Brave Browser deferred async YouTube watch tab open; surfaced 1-tap Brave tab action.',
+              });
+            }
+            return {
+              ok: true,
+              tier: 'web',
+              summary: tabOpened
+                ? 'Opened YouTube video inside a Brave browser tab.'
+                : 'Tap "Open YouTube in Brave" below to watch in Brave.',
+              response: {
+                status: tabOpened ? 'success' : 'needs_tap',
+                browser: 'brave',
+                directBraveTab: true,
+                videoId: matched.videoId,
+                url: braveWatchUrl,
+                requiresTap: !tabOpened,
+              },
+              launchAction: {
+                uri: braveWatchUrl,
+                label: 'Open YouTube in Brave',
+                appName: 'YouTube',
+                requiresTap: !tabOpened,
+                actionType: 'web_url',
+              },
+            };
+          }
           const fallbackEncoded = encodeURIComponent(buildJarvisSelfFallbackUrl('YouTube'));
           const ytVideoUri = `intent://www.youtube.com/watch?v=${encodeURIComponent(
             matched.videoId
-          )}#Intent;scheme=vnd.youtube;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
+          )}#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
           triggerExternalLink(ytVideoUri, false);
           const summary = 'Tap "Open in YouTube App" below to watch in native YouTube.';
           return {
@@ -3745,6 +4027,48 @@ async function executeAutomationActionInternal(
               packageName: 'com.google.android.youtube',
               requiresTap: true,
               actionType: 'native_uri',
+            },
+          };
+        }
+        if (
+          matched.type === 'app' &&
+          (matched.appName === 'youtube' || matched.appName === 'youtube music') &&
+          (await detectBraveBrowser())
+        ) {
+          const isYtMusic = matched.appName === 'youtube music';
+          const displayYtName = isYtMusic ? 'YouTube Music' : 'YouTube';
+          const braveUrl = buildBraveYouTubeUrl(
+            rawUrl,
+            isYtMusic ? 'https://music.youtube.com/' : 'https://m.youtube.com/'
+          );
+          const tabOpened = openWebTabInBrowser(braveUrl);
+          if (!tabOpened) {
+            recordDiagnosticEvent({
+              category: 'webview_error',
+              severity: 'warn',
+              source: 'brave_youtube_tab',
+              message: `Brave Browser deferred async ${displayYtName} link open; surfaced 1-tap Brave tab action.`,
+            });
+          }
+          return {
+            ok: true,
+            tier: 'web',
+            summary: tabOpened
+              ? `Opened ${displayYtName} inside a Brave browser tab.`
+              : `Tap "Open ${displayYtName} in Brave" below to open inside Brave.`,
+            response: {
+              status: tabOpened ? 'success' : 'needs_tap',
+              browser: 'brave',
+              directBraveTab: true,
+              url: braveUrl,
+              requiresTap: !tabOpened,
+            },
+            launchAction: {
+              uri: braveUrl,
+              label: `Open ${displayYtName} in Brave`,
+              appName: displayYtName,
+              requiresTap: !tabOpened,
+              actionType: 'web_url',
             },
           };
         }
@@ -3801,9 +4125,48 @@ async function executeAutomationActionInternal(
       }
 
       if (androidDevice) {
+        if (await detectBraveBrowser()) {
+          const braveYtUrl = query
+            ? `https://m.youtube.com/results?search_query=${encodeURIComponent(query)}`
+            : 'https://m.youtube.com/';
+          const tabOpened = openWebTabInBrowser(braveYtUrl);
+          if (!tabOpened) {
+            recordDiagnosticEvent({
+              category: 'webview_error',
+              severity: 'warn',
+              source: 'brave_youtube_tab',
+              message: `Brave Browser deferred async YouTube search tab for "${query || 'home'}".`,
+            });
+          }
+          return {
+            ok: true,
+            tier: 'web',
+            summary: tabOpened
+              ? `Opened YouTube${query ? ` for "${query}"` : ''} in a Brave browser tab.`
+              : `Tap "Open YouTube in Brave" below to search${query ? ` "${query}"` : ''} inside Brave.`,
+            response: {
+              status: tabOpened ? 'success' : 'needs_tap',
+              browser: 'brave',
+              directBraveTab: true,
+              query,
+              url: braveYtUrl,
+              requiresTap: !tabOpened,
+            },
+            launchAction: {
+              uri: braveYtUrl,
+              label: 'Open YouTube in Brave',
+              appName: 'YouTube',
+              requiresTap: !tabOpened,
+              actionType: 'web_url',
+            },
+          };
+        }
+
         const encoded = encodeURIComponent(query);
         const fallbackEncoded = encodeURIComponent(buildJarvisSelfFallbackUrl('YouTube'));
-        const intentUri = `intent://www.youtube.com/results?search_query=${encoded}#Intent;scheme=vnd.youtube;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
+        const intentUri = query
+          ? `intent://www.youtube.com/results?search_query=${encoded}#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`
+          : `intent://www.youtube.com/#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
         triggerExternalLink(intentUri, false);
         const summary = `Opening YouTube for "${query}".`;
         return {
@@ -4630,31 +4993,123 @@ async function executeAutomationActionInternal(
     }
 
     case 'copy_to_clipboard': {
-      const text = String(args.text || '');
-      try {
-        await navigator.clipboard.writeText(text);
-        return {
-          ok: true,
-          tier: 'web',
-          summary: 'Copied text to clipboard.',
-          response: { status: 'success', copiedLength: text.length },
-        };
-      } catch {
-        // Fallback if running on desktop with PC bridge active
-        if (!androidDevice) {
-          const bridgeClip = await executeBridgeCommand('pc_clipboard', {
-            operation: 'set',
-            text,
-          });
-          if (bridgeClip.ok) return bridgeClip;
-        }
+      const text = String(args.text ?? args.content ?? args.value ?? '');
+      if (!text) {
         return {
           ok: false,
-          tier: 'web',
-          summary: 'Clipboard write blocked by browser permissions.',
-          response: { status: 'error', message: 'Clipboard write failed.' },
+          tier: native ? 'android' : 'web',
+          summary: 'No text provided to copy to clipboard.',
+          response: { status: 'error', message: 'Empty clipboard payload.' },
         };
       }
+
+      // Tier 1: Native Android APK ClipboardManager (immune to WebView user-activation expiry)
+      if (native) {
+        try {
+          const nativeRes = await AndroidAutomation.systemControl({
+            action: 'clipboard_set',
+            text,
+          });
+          if (nativeRes.success) {
+            return {
+              ok: true,
+              tier: 'android',
+              summary: nativeRes.message || 'Copied text to Android clipboard.',
+              response: { status: 'success', native: true, copiedLength: text.length },
+            };
+          }
+        } catch {
+          // continue to browser fallbacks
+        }
+      }
+
+      // Tier 2: Audit Permissions API + Modern Async Clipboard API
+      let permissionState = 'unknown';
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        try {
+          const perm = await navigator.permissions.query({ name: 'clipboard-write' as PermissionName });
+          permissionState = perm.state || 'unknown';
+        } catch {
+          permissionState = 'unsupported';
+        }
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return {
+            ok: true,
+            tier: 'web',
+            summary: 'Copied text to clipboard.',
+            response: { status: 'success', permissionState, copiedLength: text.length },
+          };
+        } catch {
+          // continue to legacy execCommand fallback
+        }
+      }
+
+      // Tier 3: Legacy offscreen textarea + document.execCommand('copy') fallback (survives async context in Brave/WebView)
+      if (typeof document !== 'undefined') {
+        const prevActive = document.activeElement as HTMLElement | null;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        ta.style.opacity = '0';
+        ta.style.fontSize = '16px';
+        document.body.appendChild(ta);
+        try {
+          ta.focus({ preventScroll: true });
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          const execOk = typeof document.execCommand === 'function' && document.execCommand('copy');
+          if (execOk) {
+            return {
+              ok: true,
+              tier: 'web',
+              summary: 'Copied text to clipboard.',
+              response: { status: 'success', fallback: 'execCommand', permissionState, copiedLength: text.length },
+            };
+          }
+        } catch {
+          // continue to PC Bridge / failure reporting
+        } finally {
+          document.body.removeChild(ta);
+          try {
+            prevActive?.focus?.({ preventScroll: true });
+          } catch {
+            // ignore restore error
+          }
+        }
+      }
+
+      // Tier 4: Desktop PC Companion Bridge fallback when on PC
+      if (!androidDevice) {
+        const bridgeClip = await executeBridgeCommand('pc_clipboard', {
+          operation: 'set',
+          text,
+        });
+        if (bridgeClip.ok) return bridgeClip;
+      }
+
+      const clipErrMsg =
+        permissionState === 'denied'
+          ? 'Clipboard write permission is blocked in browser site settings.'
+          : 'Clipboard write blocked by browser permissions (expired user activation).';
+      recordDiagnosticEvent({
+        category: 'tool_error',
+        source: 'clipboard_write',
+        message: clipErrMsg,
+        details: { permissionState, isAndroid: androidDevice, isNative: native },
+      });
+      return {
+        ok: false,
+        tier: native ? 'android' : 'web',
+        summary: clipErrMsg,
+        response: { status: 'permission_required', permissionState, message: clipErrMsg },
+      };
     }
 
     case 'set_alarm': {
@@ -4998,6 +5453,12 @@ async function executeAutomationActionInternal(
         'inspect_screen',
         'scroll_down',
         'scroll_up',
+        'scroll_left',
+        'scroll_right',
+        'scroll_to_top',
+        'scroll_top',
+        'scroll_to_bottom',
+        'scroll_bottom',
         'swipe_up',
         'swipe_down',
         'swipe_left',
@@ -5030,21 +5491,43 @@ async function executeAutomationActionInternal(
         'split_screen',
         'power_dialog',
         'enter',
+        'select_all',
+        'copy',
+        'cut',
+        'paste',
+        'clear_text',
+        'clear',
+        'backspace',
+        'delete_char',
+        'dismiss_keyboard',
+        'hide_keyboard',
+        'close_keyboard',
         'close_app',
         'close_recent_app',
         'clear_recent_apps',
         'clear_all_apps',
       ]);
 
-      // Normalize natural aliases (e.g. "next_reel" -> "swipe_up")
+      // Normalize natural aliases & cross-dispatch supported actions cleanly
       let command = rawCmd;
-      if (command === 'press') command = 'click';
+      if (command === 'press' || command === 'tap_text') command = 'click';
       else if (command === 'double_click') command = 'double_tap';
       else if (command === 'see_screen' || command === 'read_screen' || command === 'capture_screen') command = 'inspect_screen';
       else if (command === 'next_reel' || command === 'next_short' || command === 'next_video') command = 'swipe_up';
       else if (command === 'prev_reel' || command === 'previous_reel' || command === 'prev_short') command = 'swipe_down';
-      else if (command === 'scroll') command = rawDir === 'up' ? 'scroll_up' : 'scroll_down';
-      else if (command === 'swipe') {
+      else if (command === 'press_back' || command === 'go_back') command = 'back';
+      else if (command === 'go_home' || command === 'home_screen') command = 'home';
+      else if (command === 'recent_apps' || command === 'overview' || command === 'app_switcher') command = 'recents';
+      else if (command === 'scroll') {
+        command =
+          rawDir === 'up'
+            ? 'scroll_up'
+            : rawDir === 'left'
+              ? 'scroll_left'
+              : rawDir === 'right'
+                ? 'scroll_right'
+                : 'scroll_down';
+      } else if (command === 'swipe') {
         command =
           rawDir === 'down'
             ? 'swipe_down'
@@ -5055,12 +5538,42 @@ async function executeAutomationActionInternal(
                 : 'swipe_up';
       }
 
+      if (command === 'toggle_flashlight' || command === 'flashlight') {
+        return executeAutomationAction('android_system_control', { command: 'flashlight_toggle' }, callbacks);
+      }
+      if (command === 'volume_up' || command === 'volume_down') {
+        return executeAutomationAction('android_system_control', { command }, callbacks);
+      }
+      if (command === 'open_app') {
+        return executeAutomationAction('open_android_app', { app_name: target || rawApp || text }, callbacks);
+      }
+      if (command === 'open_url') {
+        return executeAutomationAction('open_url', { url: target || text }, callbacks);
+      }
+      if (command === 'save_note' || command === 'create_note') {
+        return executeAutomationAction('save_note', { title: target, content: text || target }, callbacks);
+      }
+      if (command === 'share_text') {
+        return executeAutomationAction(
+          'android_system_control',
+          { command: 'share_text', text: text || target },
+          callbacks
+        );
+      }
+
       if (!validCommands.has(command)) {
+        const unsupportedMsg = `Unsupported screen automation command: "${rawCmd || 'empty'}".`;
+        recordDiagnosticEvent({
+          category: 'tool_error',
+          severity: 'warn',
+          source: 'android_ui_automation',
+          message: unsupportedMsg,
+        });
         return {
           ok: false,
           tier: 'android',
-          summary: `Unsupported screen automation command: "${rawCmd || 'empty'}".`,
-          response: { status: 'error', message: `Unsupported UI command: ${rawCmd}` },
+          summary: unsupportedMsg,
+          response: { status: 'unsupported_command', message: unsupportedMsg },
         };
       }
 
@@ -5115,6 +5628,14 @@ async function executeAutomationActionInternal(
               count,
               submit,
             });
+            if (!uiRes.success) {
+              recordDiagnosticEvent({
+                category: 'tool_error',
+                severity: 'warn',
+                source: 'android_ui_automation',
+                message: `Native UI command "${command}" failed: ${uiRes.message || 'unknown'}`,
+              });
+            }
             return {
               ok: uiRes.success,
               tier: 'android',
@@ -5152,6 +5673,11 @@ async function executeAutomationActionInternal(
           };
         } catch (err) {
           const errMsg = `Screen control error: ${(err as Error)?.message || command}`;
+          recordDiagnosticEvent({
+            category: 'tool_error',
+            source: 'android_ui_automation',
+            message: errMsg,
+          });
           return {
             ok: false,
             tier: 'android',
@@ -5173,7 +5699,33 @@ async function executeAutomationActionInternal(
 
     case 'run_android_os_action':
     case 'android_system_control': {
-      const action = String(args.command || args.action || 'settings').trim().toLowerCase();
+      const action = String(args.command || args.action || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+      if (!action) {
+        const missingMsg = 'No Android system command provided.';
+        recordDiagnosticEvent({
+          category: 'tool_error',
+          severity: 'warn',
+          source: 'android_system_control',
+          message: missingMsg,
+        });
+        return {
+          ok: false,
+          tier: 'android',
+          summary: missingMsg,
+          response: { status: 'unsupported_command', message: missingMsg },
+        };
+      }
+      if (action === 'save_note' || action === 'create_note' || action === 'add_note') {
+        return executeAutomationAction('save_note', args, callbacks);
+      }
+      if (action === 'clipboard_set' || action === 'copy_to_clipboard') {
+        return executeAutomationAction(
+          'copy_to_clipboard',
+          { text: args.text ?? args.content ?? args.value ?? '' },
+          callbacks
+        );
+      }
+
       const rawValueStr =
         args.value !== undefined && args.value !== null ? String(args.value).trim() : '';
       let numericVal: number | undefined;
@@ -5231,20 +5783,33 @@ async function executeAutomationActionInternal(
             };
           }
 
-          const clipText = String(args.text || '').trim();
+          const rawClip = args.text ?? args.content ?? (action === 'share_text' ? args.value ?? '' : '');
+          const clipText = String(rawClip || '').trim();
+          const titleArg = String(args.title || '').trim();
           const res = await AndroidAutomation.systemControl({
             action,
             ...(numericVal !== undefined ? { value: numericVal } : {}),
             ...(clipText ? { text: clipText } : {}),
+            ...(titleArg ? { title: titleArg } : {}),
           });
+          if (!res.success) {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'android_system_control',
+              message: `Android system command "${action}" failed: ${res.message || 'unsupported'}`,
+            });
+          }
+          const isUnsupported = (res.message || '').toLowerCase().includes('unsupported android system command');
           return {
             ok: res.success,
             tier: 'android',
             summary: res.message || `Executed Android command: ${action}`,
             response: {
-              status: res.success ? 'success' : 'error',
+              status: res.success ? 'success' : isUnsupported ? 'unsupported_command' : res.status || 'error',
               action,
               message: res.message,
+              ...(res.clipboard !== undefined ? { clipboard: res.clipboard } : {}),
               ...(res.percent !== undefined ? { percent: res.percent } : {}),
               ...(res.level !== undefined ? { level: res.level } : {}),
               ...(res.maxLevel !== undefined ? { maxLevel: res.maxLevel } : {}),
@@ -5255,11 +5820,17 @@ async function executeAutomationActionInternal(
             },
           };
         } catch (err) {
+          const errMsg = `Android control error: ${(err as Error)?.message || action}`;
+          recordDiagnosticEvent({
+            category: 'tool_error',
+            source: 'android_system_control',
+            message: errMsg,
+          });
           return {
             ok: false,
             tier: 'android',
-            summary: `Android control error: ${(err as Error)?.message || action}`,
-            response: { status: 'error', action },
+            summary: errMsg,
+            response: { status: 'error', action, message: errMsg },
           };
         }
       }
@@ -5325,26 +5896,183 @@ async function executeAutomationActionInternal(
         }
       }
 
-      const isNativeOnlyHw =
+      const isKnownNativeOnly =
         action.startsWith('flashlight') ||
         action.startsWith('torch') ||
         action === 'lock_screen' ||
+        action === 'lock' ||
         action === 'wifi_toggle' ||
         action === 'bluetooth_toggle' ||
+        action === 'hotspot_toggle' ||
+        action === 'mobile_data_toggle' ||
+        action === 'airplane_toggle' ||
+        action === 'auto_rotate_toggle' ||
+        action === 'dark_mode_toggle' ||
+        action === 'battery_saver_toggle' ||
+        action === 'location_toggle' ||
         action === 'dnd_on' ||
-        action === 'dnd_off';
+        action === 'dnd_off' ||
+        action === 'ringer_silent' ||
+        action === 'ringer_vibrate' ||
+        action === 'ringer_normal' ||
+        action === 'clipboard_get' ||
+        action === 'open_notes' ||
+        action === 'share_text' ||
+        action === 'dismiss_keyboard' ||
+        action === 'hide_keyboard' ||
+        action === 'close_keyboard';
 
-      const msg = isNativeOnlyHw
-        ? 'This hardware control requires the installed JARVIS Android APK.'
-        : `Executed ${action} request.`;
+      if (action === 'open_notes' && androidDevice) {
+        return openAndroidAppSmart('notes', undefined, callbacks?.userUtterance);
+      }
+      if (action === 'share_text' && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const shareBody = String(args.text ?? args.content ?? args.value ?? '').trim();
+        if (shareBody) {
+          try {
+            await navigator.share({
+              title: String(args.title || 'JARVIS').trim(),
+              text: shareBody,
+            });
+            return {
+              ok: true,
+              tier: 'web',
+              summary: 'Opened system share sheet.',
+              response: { status: 'success', action },
+            };
+          } catch {
+            // fall through to diagnostic reporting below
+          }
+        }
+      }
+
+      const msg = isKnownNativeOnly
+        ? `Android system command "${action}" requires the installed JARVIS Android APK.`
+        : `Unsupported Android system command in browser mode: "${action}".`;
+      recordDiagnosticEvent({
+        category: 'tool_error',
+        severity: 'warn',
+        source: 'android_system_control',
+        message: msg,
+      });
       return {
-        ok: !isNativeOnlyHw,
+        ok: false,
         tier: 'android',
         summary: msg,
         response: {
-          status: isNativeOnlyHw ? 'native_apk_required' : 'success',
+          status: isKnownNativeOnly ? 'native_apk_required' : 'unsupported_command',
+          action,
           message: msg,
         },
+      };
+    }
+
+    case 'save_note': {
+      const title = String(args.title ?? args.heading ?? args.subject ?? '').trim();
+      const body = String(args.content ?? args.body ?? args.text ?? args.note ?? '').trim();
+      const returnToPrevious = Boolean(args.background ?? args.returnToPrevious);
+      if (!title && !body) {
+        return {
+          ok: false,
+          tier: 'android',
+          summary: 'Please provide note content to save.',
+          response: { status: 'error', message: 'Note content cannot be empty.' },
+        };
+      }
+
+      if (native) {
+        try {
+          const res = await AndroidAutomation.saveNoteToExternalApp({
+            title,
+            body: body || title,
+            returnToPrevious,
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: 'android',
+              summary: res.message || `Saved note in ${res.appName || 'Notes'}.`,
+              response: {
+                status: 'success',
+                native: true,
+                appName: res.appName,
+                packageName: res.packageName,
+                message: res.message,
+              },
+            };
+          }
+          recordDiagnosticEvent({
+            category: 'tool_error',
+            severity: 'warn',
+            source: 'save_note',
+            message: res.message || 'External Notes save failed.',
+          });
+          return {
+            ok: false,
+            tier: 'android',
+            summary: res.message || 'Could not save note to external Notes app.',
+            response: {
+              status: res.status || 'notes_error',
+              requiresAccessibility: Boolean(res.requiresAccessibility),
+              appName: res.appName,
+              packageName: res.packageName,
+              message: res.message,
+            },
+            ...(res.requiresAccessibility
+              ? {
+                  launchAction: {
+                    uri: '#open_android_permissions',
+                    label: 'Enable Screen Control',
+                    requiresTap: true,
+                    actionType: 'open_settings' as const,
+                  },
+                }
+              : {}),
+          };
+        } catch (err) {
+          const errMsg = `External Notes save error: ${(err as Error)?.message || 'unknown'}`;
+          recordDiagnosticEvent({ category: 'tool_error', source: 'save_note', message: errMsg });
+          return {
+            ok: false,
+            tier: 'android',
+            summary: errMsg,
+            response: { status: 'notes_error', message: errMsg },
+          };
+        }
+      }
+
+      if (androidDevice && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: title || 'JARVIS Note',
+            text: title && body ? `${title}\n\n${body}` : body || title,
+          });
+          return {
+            ok: true,
+            tier: 'web',
+            summary: 'Opened Android share sheet so you can pick your Notes app to finish saving.',
+            response: {
+              status: 'opened_composer',
+              message: 'Opened Android share sheet to hand off note to your Notes app.',
+            },
+          };
+        } catch (err) {
+          const msg = `Could not hand off note via Android share sheet: ${(err as Error)?.message || 'cancelled'}`;
+          return {
+            ok: false,
+            tier: 'web',
+            summary: msg,
+            response: { status: 'notes_error', message: msg },
+          };
+        }
+      }
+
+      const setupMsg =
+        'Automatic saving into your phone’s external Notes app requires the installed JARVIS Android APK with Screen Control enabled.';
+      return {
+        ok: false,
+        tier: androidDevice ? 'android' : 'web',
+        summary: setupMsg,
+        response: { status: 'native_apk_required', message: setupMsg },
       };
     }
 

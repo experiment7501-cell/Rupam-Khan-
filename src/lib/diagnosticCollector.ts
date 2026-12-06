@@ -58,16 +58,52 @@ export interface BridgeHealthProvider {
 }
 
 const STORAGE_KEY = 'jarvis_diag_ring_v1';
+const PENDING_NOTES_STORAGE_KEY = 'jarvis_pending_notes_issues_v1';
 const MAX_EVENTS = 100;
+const MAX_PENDING_NOTES_ISSUES = 60;
 const MAX_MESSAGE_LEN = 360;
 const MAX_STACK_LEN = 700;
 
+export interface PendingNotesIssue {
+  fingerprint: string;
+  category: DiagnosticCategory;
+  severity: DiagnosticSeverity;
+  source: string;
+  message: string;
+  viewContext: string;
+  count: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  synced: boolean;
+}
+
+export interface NotesIssueSink {
+  recordNativeIssue?: (issue: {
+    fingerprint: string;
+    category: string;
+    severity: string;
+    source: string;
+    message: string;
+    timestamp: string;
+  }) => Promise<void>;
+  flushIssuesToNotes?: (payload: {
+    force?: boolean;
+    noteTitle: string;
+    noteBody: string;
+    fingerprints: string[];
+  }) => Promise<{ success: boolean; deferred?: boolean; message?: string }>;
+}
+
 let ringBuffer: DiagnosticEvent[] = [];
+let pendingNotesIssues: PendingNotesIssue[] = [];
 let initializedFromStorage = false;
+let initializedNotesQueueFromStorage = false;
 let globalListenersInstalled = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let notesPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let currentViewContext = 'init';
 let bridgeProvider: BridgeHealthProvider | null = null;
+let notesSink: NotesIssueSink | null = null;
 
 /**
  * Scrubs API keys, Bearer tokens, OAuth tokens, passwords, and query-param secrets
@@ -167,6 +203,29 @@ function loadRingFromStorage(): void {
   }
 }
 
+function loadPendingNotesFromStorage(): void {
+  if (initializedNotesQueueFromStorage) return;
+  initializedNotesQueueFromStorage = true;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(PENDING_NOTES_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    pendingNotesIssues = parsed
+      .filter(
+        (item): item is PendingNotesIssue =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.fingerprint === 'string' &&
+          typeof item.message === 'string'
+      )
+      .slice(-MAX_PENDING_NOTES_ISSUES);
+  } catch {
+    pendingNotesIssues = [];
+  }
+}
+
 function schedulePersist(): void {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   if (persistTimer !== null) return;
@@ -178,6 +237,22 @@ function schedulePersist(): void {
       // Storage quota exceeded or unavailable; keep in-memory ring intact
     }
   }, 350);
+}
+
+function schedulePersistPendingNotes(): void {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  if (notesPersistTimer !== null) return;
+  notesPersistTimer = setTimeout(() => {
+    notesPersistTimer = null;
+    try {
+      localStorage.setItem(
+        PENDING_NOTES_STORAGE_KEY,
+        JSON.stringify(pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES))
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, 250);
 }
 
 function makeFingerprint(category: DiagnosticCategory, source: string, message: string): string {
@@ -200,6 +275,10 @@ function shouldIgnoreBenignBrowserNoise(message: string): boolean {
 
 export function registerDiagnosticBridgeProvider(provider: BridgeHealthProvider): void {
   bridgeProvider = provider;
+}
+
+export function registerNotesIssueSink(sink: NotesIssueSink): void {
+  notesSink = sink;
 }
 
 export function setDiagnosticViewContext(ctx: DiagnosticViewContext): void {
@@ -264,6 +343,159 @@ export function recordDiagnosticEvent(input: {
   }
 
   schedulePersist();
+
+  // Synchronously record/deduplicate into silent external Notes export queue
+  loadPendingNotesFromStorage();
+  const noteIdx = pendingNotesIssues.findIndex((item) => item.fingerprint === fingerprint);
+  let pendingEntry: PendingNotesIssue;
+  if (noteIdx !== -1) {
+    const prev = pendingNotesIssues[noteIdx];
+    pendingEntry = {
+      ...prev,
+      count: prev.count + 1,
+      lastSeenAt: nowIso,
+      viewContext: currentViewContext,
+      synced: false,
+    };
+    pendingNotesIssues.splice(noteIdx, 1);
+    pendingNotesIssues.push(pendingEntry);
+  } else {
+    pendingEntry = {
+      fingerprint,
+      category: input.category,
+      severity: input.severity ?? 'error',
+      source: cleanSource,
+      message: cleanMessage,
+      viewContext: currentViewContext,
+      count: 1,
+      firstSeenAt: nowIso,
+      lastSeenAt: nowIso,
+      synced: false,
+    };
+    pendingNotesIssues.push(pendingEntry);
+    if (pendingNotesIssues.length > MAX_PENDING_NOTES_ISSUES) {
+      pendingNotesIssues = pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES);
+    }
+  }
+  schedulePersistPendingNotes();
+
+  if (isNativeApp() && notesSink?.recordNativeIssue) {
+    void notesSink
+      .recordNativeIssue({
+        fingerprint: pendingEntry.fingerprint,
+        category: pendingEntry.category,
+        severity: pendingEntry.severity,
+        source: pendingEntry.source,
+        message: pendingEntry.message,
+        timestamp: pendingEntry.lastSeenAt,
+      })
+      .catch(() => {});
+  }
+}
+
+export function getPendingNotesIssueCount(): number {
+  loadPendingNotesFromStorage();
+  let count = 0;
+  for (const item of pendingNotesIssues) {
+    if (!item.synced) count++;
+  }
+  return count;
+}
+
+export function formatUnsyncedIssuesForNotes(): {
+  title: string;
+  body: string;
+  fingerprints: string[];
+  count: number;
+} {
+  loadPendingNotesFromStorage();
+  const unsynced = pendingNotesIssues.filter((item) => !item.synced);
+  if (unsynced.length === 0) {
+    return { title: '', body: '', fingerprints: [], count: 0 };
+  }
+  const now = new Date();
+  const dateTag = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+  const title = `JARVIS Diagnostics — ${dateTag}`;
+  const lines: string[] = [];
+  const fingerprints: string[] = [];
+  unsynced.forEach((item, idx) => {
+    fingerprints.push(item.fingerprint);
+    const repeatSuffix = item.count > 1 ? ` x${item.count}` : '';
+    lines.push(
+      `[${idx + 1}] ${item.category} (${item.source})${repeatSuffix}\n${item.message}\nContext: ${item.viewContext} | Last: ${item.lastSeenAt}`
+    );
+  });
+  return {
+    title,
+    body: lines.join('\n\n'),
+    fingerprints,
+    count: unsynced.length,
+  };
+}
+
+export function markPendingNotesIssuesSynced(fingerprints: string[]): void {
+  loadPendingNotesFromStorage();
+  if (!fingerprints || fingerprints.length === 0) return;
+  const targetSet = new Set(fingerprints);
+  let changed = false;
+  pendingNotesIssues = pendingNotesIssues.map((item) => {
+    if (targetSet.has(item.fingerprint) && !item.synced) {
+      changed = true;
+      return { ...item, synced: true };
+    }
+    return item;
+  });
+  if (changed) {
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          PENDING_NOTES_STORAGE_KEY,
+          JSON.stringify(pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES))
+        );
+      }
+    } catch {
+      schedulePersistPendingNotes();
+    }
+  }
+}
+
+export async function flushPendingIssuesToExternalNotes(force = false): Promise<{
+  flushed: boolean;
+  deferred?: boolean;
+  count: number;
+  message?: string;
+}> {
+  const formatted = formatUnsyncedIssuesForNotes();
+  if (!notesSink?.flushIssuesToNotes) {
+    return { flushed: false, count: formatted.count, message: 'Notes sink unavailable.' };
+  }
+  try {
+    const res = await notesSink.flushIssuesToNotes({
+      force,
+      noteTitle: formatted.title,
+      noteBody: formatted.body,
+      fingerprints: formatted.fingerprints,
+    });
+    if (res.success && formatted.fingerprints.length > 0) {
+      markPendingNotesIssuesSynced(formatted.fingerprints);
+    }
+    return {
+      flushed: Boolean(res.success),
+      deferred: Boolean(res.deferred),
+      count: formatted.count,
+      message: res.message,
+    };
+  } catch (err) {
+    return {
+      flushed: false,
+      count: formatted.count,
+      message: err instanceof Error ? err.message : 'Flush failed.',
+    };
+  }
 }
 
 export function getDiagnosticEvents(limit = 35): DiagnosticEvent[] {

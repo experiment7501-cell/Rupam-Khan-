@@ -184,7 +184,10 @@ import {
   setLockedAssistantLanguage,
   subscribeAssistantLanguage,
 } from './lib/assistantPersonality';
+import { App as CapApp } from '@capacitor/app';
 import {
+  flushPendingIssuesToExternalNotes,
+  getPendingNotesIssueCount,
   recordDiagnosticEvent,
   setDiagnosticViewContext,
 } from './lib/diagnosticCollector';
@@ -582,17 +585,46 @@ function JarvisShell() {
     };
   }, [messages]);
 
-  // Flush pending messages synchronously when tab backgrounds or closes so nothing is lost
+  // Flush pending messages synchronously and silently sync pending diagnostic issues to external Notes when backgrounded
   useEffect(() => {
-    const flushNow = () => persistMessages(messagesRef.current);
+    let lastSilentNotesFlushAttemptMs = 0;
+    const maybeFlushPendingNotesSilently = () => {
+      if (!isNativeApp()) return;
+      if (overlayRef.current === 'voice' || overlayRef.current === 'camera') return;
+      if (getPendingNotesIssueCount() <= 0) return;
+      const now = Date.now();
+      if (now - lastSilentNotesFlushAttemptMs < 60_000) return;
+      lastSilentNotesFlushAttemptMs = now;
+      void flushPendingIssuesToExternalNotes(true).catch(() => {});
+    };
+
+    const flushNow = () => {
+      persistMessages(messagesRef.current);
+      maybeFlushPendingNotesSilently();
+    };
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') flushNow();
     };
     window.addEventListener('pagehide', flushNow);
     document.addEventListener('visibilitychange', onVisChange);
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    if (isNativeApp()) {
+      void CapApp.addListener('appStateChange', (state) => {
+        if (!state.isActive) {
+          flushNow();
+        }
+      })
+        .then((handle) => {
+          appStateHandle = handle;
+        })
+        .catch(() => {});
+    }
+
     return () => {
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVisChange);
+      void appStateHandle?.remove().catch(() => {});
     };
   }, []);
 

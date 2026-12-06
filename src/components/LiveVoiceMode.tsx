@@ -34,6 +34,7 @@ import {
   getAutoScreenVisionEnabled,
   getNativeScreenShareStatus,
   isSafeNativeLaunchUri,
+  isSafeWebLaunchUrl,
   setNativeAudioFocusAndCommMode,
   setNativeHandsFreeBackgroundService,
   setNativeReplyAudioDucking,
@@ -775,7 +776,10 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
         const shouldShowLaunchButton =
           !closeGate.required &&
           Boolean(launchAct) &&
-          (isInAppLaunch || (launchAct?.requiresTap !== false && isSafeNativeLaunchUri(launchAct?.uri)));
+          (isInAppLaunch ||
+            (launchAct?.requiresTap !== false &&
+              (isSafeNativeLaunchUri(launchAct?.uri) ||
+                (launchAct?.actionType === 'web_url' && isSafeWebLaunchUrl(launchAct?.uri)))));
         if (launchAct && shouldShowLaunchButton) {
           setPendingLaunchAction(launchAct);
           if (launchActionTimerRef.current !== null) {
@@ -2792,10 +2796,15 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
                       )}
                       <span>{pendingLaunchAction.label}</span>
                     </motion.button>
-                  ) : isSafeNativeLaunchUri(pendingLaunchAction.uri) ? (
+                  ) : (isSafeNativeLaunchUri(pendingLaunchAction.uri) ||
+                      (pendingLaunchAction.actionType === 'web_url' &&
+                        isSafeWebLaunchUrl(pendingLaunchAction.uri))) ? (
                     <motion.a
                       key={pendingLaunchAction.uri}
                       href={pendingLaunchAction.uri}
+                      {...(pendingLaunchAction.actionType === 'web_url'
+                        ? { target: '_blank', rel: 'noopener noreferrer' }
+                        : {})}
                       onClick={() => {
                         haptics.medium();
                         setPendingLaunchAction(null);

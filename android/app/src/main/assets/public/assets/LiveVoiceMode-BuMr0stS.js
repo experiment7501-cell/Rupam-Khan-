@@ -1,5 +1,5 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, c as stopNativeScreenShare, h as haptics, d as startNativeScreenShare, e as isAffirmativeConfirmationUtterance, f as isMandatoryAppCloseToolCall, j as isNegativeCancelUtterance, k as isSensitiveVoiceToolCall, l as isLikelyBackgroundMusicHallucination, m as isCoherentVoiceCommand, n as executeAutomationAction, o as isSafeNativeLaunchUri, p as formatVerifiedDiagnosticReportMarkdown, q as stopSpokenReply, r as setNativeAudioFocusAndCommMode, t as setNativeHandsFreeBackgroundService, u as shouldAcceptBackgroundUtterance, v as detectLanguageSwitchCommand, w as setLockedAssistantLanguage, x as formatAcousticVerifyTag, L as LiveAudioEngine, y as getSpeechRecognitionLocale, z as createStreamingSpeechSession, A as speakReply, B as selectBestSpeechTranscript, C as transliterateIndicTranscriptToRoman, D as recordDiagnosticEvent, E as getCustomApiKey, F as connectDirectLiveSession, G as resolveWsUrl, H as playWakeAcknowledgementTone, I as subscribeNativeAudioStream, J as subscribeNativeBackgroundCommands, K as subscribeNativeScreenFrames, M as subscribeNativeScreenShareState, N as getAutoScreenVisionEnabled, O as checkNativeAccessibilityEnabled, P as EASE_OUT_EXPO, Q as JarvisMark, S as SPRING_SNAPPY, R as formatActionDisplayLabel, T as streamChat } from "./index-CaYTPszR.js";
+import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, c as stopNativeScreenShare, h as haptics, d as startNativeScreenShare, e as isAffirmativeConfirmationUtterance, f as isMandatoryAppCloseToolCall, j as isNegativeCancelUtterance, k as isSensitiveVoiceToolCall, l as isLikelyBackgroundMusicHallucination, m as isCoherentVoiceCommand, n as executeAutomationAction, o as isSafeNativeLaunchUri, p as isSafeWebLaunchUrl, q as formatVerifiedDiagnosticReportMarkdown, r as stopSpokenReply, t as setNativeAudioFocusAndCommMode, u as setNativeHandsFreeBackgroundService, v as shouldAcceptBackgroundUtterance, w as detectLanguageSwitchCommand, x as setLockedAssistantLanguage, y as formatAcousticVerifyTag, L as LiveAudioEngine, z as getSpeechRecognitionLocale, A as createStreamingSpeechSession, B as speakReply, C as selectBestSpeechTranscript, D as transliterateIndicTranscriptToRoman, E as recordDiagnosticEvent, F as getCustomApiKey, G as connectDirectLiveSession, H as resolveWsUrl, I as playWakeAcknowledgementTone, J as subscribeNativeAudioStream, K as subscribeNativeBackgroundCommands, M as subscribeNativeScreenFrames, N as subscribeNativeScreenShareState, O as getAutoScreenVisionEnabled, P as checkNativeAccessibilityEnabled, Q as EASE_OUT_EXPO, R as JarvisMark, S as SPRING_SNAPPY, T as formatActionDisplayLabel, U as streamChat } from "./index-CKiLWSvD.js";
 import { a4 as Captions, _ as ChevronDown, o as RotateCcw, Z as Zap, u as Settings, U as Users, E as ExternalLink, M as MicOff, f as Mic, a5 as Monitor, a6 as MonitorOff, a7 as PhoneOff, e as Camera } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
@@ -526,7 +526,7 @@ const LiveVoiceMode = ({
         showTransientToolBanner(`${label}: ${execResult.summary}`);
         const launchAct = execResult.launchAction;
         const isInAppLaunch = (launchAct == null ? void 0 : launchAct.actionType) === "open_settings" || (launchAct == null ? void 0 : launchAct.actionType) === "open_contacts";
-        const shouldShowLaunchButton = !closeGate.required && Boolean(launchAct) && (isInAppLaunch || (launchAct == null ? void 0 : launchAct.requiresTap) !== false && isSafeNativeLaunchUri(launchAct == null ? void 0 : launchAct.uri));
+        const shouldShowLaunchButton = !closeGate.required && Boolean(launchAct) && (isInAppLaunch || (launchAct == null ? void 0 : launchAct.requiresTap) !== false && (isSafeNativeLaunchUri(launchAct == null ? void 0 : launchAct.uri) || (launchAct == null ? void 0 : launchAct.actionType) === "web_url" && isSafeWebLaunchUrl(launchAct == null ? void 0 : launchAct.uri)));
         if (launchAct && shouldShowLaunchButton) {
           setPendingLaunchAction(launchAct);
           if (launchActionTimerRef.current !== null) {
@@ -2244,10 +2244,11 @@ const LiveVoiceMode = ({
                         ]
                       },
                       pendingLaunchAction.uri
-                    ) : isSafeNativeLaunchUri(pendingLaunchAction.uri) ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    ) : isSafeNativeLaunchUri(pendingLaunchAction.uri) || pendingLaunchAction.actionType === "web_url" && isSafeWebLaunchUrl(pendingLaunchAction.uri) ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
                       motion.a,
                       {
                         href: pendingLaunchAction.uri,
+                        ...pendingLaunchAction.actionType === "web_url" ? { target: "_blank", rel: "noopener noreferrer" } : {},
                         onClick: () => {
                           haptics.medium();
                           setPendingLaunchAction(null);

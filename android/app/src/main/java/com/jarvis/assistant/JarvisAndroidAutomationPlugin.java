@@ -58,13 +58,27 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -83,6 +97,35 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     private static final Map<String, String> KNOWN_PACKAGES = new HashMap<>();
     private static final long LAUNCHABLES_CACHE_TTL_MS = 60_000L;
     private static final long PHONEBOOK_CACHE_TTL_MS = 30_000L;
+    private static final String BG_ISSUES_PREFS = "jarvis_bg_issues_v1";
+    private static final String BG_ISSUES_KEY = "issues_json";
+    private static final int MAX_BG_ISSUES = 60;
+    private static final long NOTES_FLUSH_COOLDOWN_MS = 15_000L;
+    private static final String[][] NOTES_APP_CANDIDATES = new String[][] {
+        { "com.google.android.keep", "Google Keep" },
+        { "com.samsung.android.app.notes", "Samsung Notes" },
+        { "com.miui.notes", "Xiaomi Notes" },
+        { "com.oneplus.note", "OnePlus Notes" },
+        { "com.coloros.note", "ColorOS Notes" },
+        { "com.oplus.notes", "Notes" },
+        { "com.nearme.note", "Notes" },
+        { "com.vivo.notes", "Vivo Notes" },
+        { "com.android.notes", "Notes" },
+        { "com.bbk.notes", "Notes" },
+        { "com.huawei.notepad", "Huawei Notepad" },
+        { "com.hihonor.notepad", "Honor Notes" },
+        { "com.nothing.notes", "Nothing Notes" },
+        { "com.motorola.moto.notes", "Moto Note" },
+        { "org.fossify.notes", "Fossify Notes" },
+        { "com.simplemobiletools.notes.pro", "Simple Notes" },
+        { "com.simplemobiletools.notes", "Simple Notes" },
+        { "com.microsoft.office.onenote", "OneNote" },
+        { "com.evernote", "Evernote" },
+        { "md.obsidian", "Obsidian" },
+        { "notion.id", "Notion" }
+    };
+    private final Object notesFlushLock = new Object();
+    private volatile long lastNotesFlushAtMs = 0L;
 
     private final ExecutorService bgExecutor = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "jarvis-plugin-worker");
@@ -191,6 +234,10 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         KNOWN_PACKAGES.put("docs", "com.google.android.apps.docs.editors.docs");
         KNOWN_PACKAGES.put("sheets", "com.google.android.apps.docs.editors.sheets");
         KNOWN_PACKAGES.put("keep", "com.google.android.keep");
+        KNOWN_PACKAGES.put("google keep", "com.google.android.keep");
+        KNOWN_PACKAGES.put("samsung notes", "com.samsung.android.app.notes");
+        KNOWN_PACKAGES.put("mi notes", "com.miui.notes");
+        KNOWN_PACKAGES.put("xiaomi notes", "com.miui.notes");
         KNOWN_PACKAGES.put("notes", "com.google.android.keep");
         KNOWN_PACKAGES.put("meet", "com.google.android.apps.tachyon");
         KNOWN_PACKAGES.put("google meet", "com.google.android.apps.tachyon");
@@ -1879,14 +1926,30 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         ok = acc.performSwipe("down", count);
                         msg = ok ? "Swiped down on screen" + (count > 1 ? " (" + count + "x)" : "") : "Swipe down failed";
                         break;
+                    case "scroll_left":
                     case "swipe_left":
                         ok = acc.performSwipe("left", count);
                         msg = ok ? "Swiped left on screen" : "Swipe left failed";
                         break;
+                    case "scroll_right":
                     case "swipe_right":
                         ok = acc.performSwipe("right", count);
                         msg = ok ? "Swiped right on screen" : "Swipe right failed";
                         break;
+                    case "scroll_to_top":
+                    case "scroll_top": {
+                        JarvisAccessibilityService.ActionOutcome res = acc.scrollBoundary(true);
+                        ok = res.success;
+                        msg = res.message;
+                        break;
+                    }
+                    case "scroll_to_bottom":
+                    case "scroll_bottom": {
+                        JarvisAccessibilityService.ActionOutcome res = acc.scrollBoundary(false);
+                        ok = res.success;
+                        msg = res.message;
+                        break;
+                    }
                     case "click_index":
                     case "tap_element": {
                         if (elementIndex == null || elementIndex < 1) {
@@ -2010,8 +2073,13 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                             );
                             ok = res.success;
                             msg = res.message;
+                        } else if (!target.isEmpty() || !text.isEmpty()) {
+                            String pressNeedle = !target.isEmpty() ? target : text;
+                            JarvisAccessibilityService.ActionOutcome res = acc.longPressByText(pressNeedle);
+                            ok = res.success;
+                            msg = res.message;
                         } else {
-                            resolveFailure(call, "Provide x and y coordinates from inspect_screen for long_press.");
+                            resolveFailure(call, "Provide a target label or x and y coordinates from inspect_screen for long_press.");
                             return;
                         }
                         break;
@@ -2067,6 +2135,22 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         ok = acc.pressEnterOrSubmit();
                         msg = ok ? "Submitted active field" : "Could not trigger enter/submit";
                         break;
+                    case "select_all":
+                    case "copy":
+                    case "cut":
+                    case "paste":
+                    case "clear_text":
+                    case "clear":
+                    case "backspace":
+                    case "delete_char":
+                    case "dismiss_keyboard":
+                    case "hide_keyboard":
+                    case "close_keyboard": {
+                        JarvisAccessibilityService.ActionOutcome res = acc.performEditingCommand(command);
+                        ok = res.success;
+                        msg = res.message;
+                        break;
+                    }
                     default:
                         if (!direction.isEmpty()) {
                             ok = acc.performSwipe(direction, count);
@@ -2175,6 +2259,19 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         ctx.startActivity(cameraIntent);
                         resolveSuccess(call, "Opened Android Camera");
                         return;
+                    }
+                }
+
+                if ("notes".equals(appName) || "note".equals(appName) || "notes app".equals(appName) || "notepad".equals(appName)) {
+                    NotesAppMatch bestNotes = resolveBestInstalledNotesApp(pm);
+                    if (bestNotes != null) {
+                        Intent notesLaunch = pm.getLaunchIntentForPackage(bestNotes.packageName);
+                        if (notesLaunch != null) {
+                            notesLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(notesLaunch);
+                            resolveSuccess(call, "Launched " + bestNotes.appName);
+                            return;
+                        }
                     }
                 }
 
@@ -4025,14 +4122,27 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                     return;
                 }
                 case "clipboard_get": {
-                    Activity act = getActivity();
+                    final Activity act = getActivity();
                     Runnable readClipTask = () -> {
                         try {
-                            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm == null) {
+                                resolveFailure(call, "ClipboardManager unavailable");
+                                return;
+                            }
                             String clipText = "";
-                            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+                            if (cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
                                 CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(ctx);
                                 if (cs != null) clipText = cs.toString();
+                            }
+                            if (clipText.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && act == null) {
+                                JSObject ret = new JSObject();
+                                ret.put("success", false);
+                                ret.put("status", "permission_required");
+                                ret.put("clipboard", "");
+                                ret.put("message", "Android 10+ restricts clipboard readback when JARVIS is not in the foreground.");
+                                call.resolve(ret);
+                                return;
                             }
                             JSObject ret = new JSObject();
                             ret.put("success", true);
@@ -4044,17 +4154,21 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         }
                     };
                     if (act != null) act.runOnUiThread(readClipTask);
-                    else readClipTask.run();
+                    else pluginMainHandler.post(readClipTask);
                     return;
                 }
                 case "clipboard_set": {
-                    String clipPayload = call.getString("text", "");
-                    Activity act = getActivity();
+                    final String clipPayload = call.getString("text", "");
+                    if (clipPayload == null) {
+                        resolveFailure(call, "Clipboard text payload missing.");
+                        return;
+                    }
+                    final Activity act = getActivity();
                     Runnable writeClipTask = () -> {
                         try {
-                            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                             if (cm != null) {
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS", clipPayload));
+                                cm.setPrimaryClip(ClipData.newPlainText("JARVIS", clipPayload));
                                 resolveSuccess(call, "Copied to Android clipboard");
                             } else {
                                 resolveFailure(call, "ClipboardManager unavailable");
@@ -4064,7 +4178,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         }
                     };
                     if (act != null) act.runOnUiThread(writeClipTask);
-                    else writeClipTask.run();
+                    else pluginMainHandler.post(writeClipTask);
                     return;
                 }
                 case "display_settings":
@@ -4219,12 +4333,96 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                     resolveSuccess(call, "Unrestricted background battery access already active");
                     return;
                 }
+                case "dismiss_keyboard":
+                case "hide_keyboard":
+                case "close_keyboard": {
+                    JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+                    if (acc == null) {
+                        resolveFailure(call, "Enable JARVIS Screen Control in Android Accessibility Settings to dismiss the keyboard.");
+                        return;
+                    }
+                    bgExecutor.execute(() -> {
+                        JarvisAccessibilityService.ActionOutcome res = acc.performEditingCommand("dismiss_keyboard");
+                        if (res.success) resolveSuccess(call, res.message);
+                        else resolveFailure(call, res.message);
+                    });
+                    return;
+                }
+                case "share_text": {
+                    String shareTitle = call.getString("title", "Share from JARVIS");
+                    String sharePayload = call.getString("text", "");
+                    if (sharePayload == null || sharePayload.trim().isEmpty()) {
+                        sharePayload = call.getString("value", "");
+                    }
+                    if (sharePayload == null || sharePayload.trim().isEmpty()) {
+                        resolveFailure(call, "Missing text payload to share.");
+                        return;
+                    }
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, sharePayload);
+                    sendIntent.setType("text/plain");
+                    Intent chooser = Intent.createChooser(sendIntent, shareTitle != null ? shareTitle : "Share from JARVIS");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(chooser);
+                    resolveSuccess(call, "Opened Android system share sheet");
+                    return;
+                }
+                case "open_notes":
+                case "notes": {
+                    NotesAppMatch bestNotes = resolveBestInstalledNotesApp(ctx.getPackageManager());
+                    if (bestNotes == null) {
+                        resolveFailure(call, "No installed Notes app detected on this Android device.");
+                        return;
+                    }
+                    Intent launchIntent = ctx.getPackageManager().getLaunchIntentForPackage(bestNotes.packageName);
+                    if (launchIntent == null) {
+                        resolveFailure(call, "Detected " + bestNotes.appName + " but could not launch it.");
+                        return;
+                    }
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(launchIntent);
+                    resolveSuccess(call, "Launched " + bestNotes.appName);
+                    return;
+                }
+                case "save_note":
+                case "create_note":
+                case "add_note": {
+                    final String noteTitle = call.getString("title", "").trim();
+                    final String noteBody = call.getString("text", "").trim();
+                    if (noteBody.isEmpty() && noteTitle.isEmpty()) {
+                        resolveFailure(call, "Missing note text.");
+                        return;
+                    }
+                    bgExecutor.execute(() -> {
+                        NotesSaveOutcome outcome = saveNoteToExternalAppInternal(
+                            ctx,
+                            noteTitle,
+                            noteBody.isEmpty() ? noteTitle : noteBody,
+                            false
+                        );
+                        JSObject ret = new JSObject();
+                        ret.put("success", outcome.success);
+                        ret.put("status", outcome.status);
+                        ret.put("message", outcome.message);
+                        if (!outcome.packageName.isEmpty()) ret.put("packageName", outcome.packageName);
+                        if (!outcome.appName.isEmpty()) ret.put("appName", outcome.appName);
+                        if (outcome.requiresAccessibility) ret.put("requiresAccessibility", true);
+                        call.resolve(ret);
+                    });
+                    return;
+                }
                 case "settings":
-                default: {
+                case "android_settings":
+                case "open_settings": {
                     Intent setIntent = new Intent(Settings.ACTION_SETTINGS);
                     setIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     ctx.startActivity(setIntent);
                     resolveSuccess(call, "Opened Android Settings");
+                    return;
+                }
+                default: {
+                    resolveFailure(call, "Unsupported Android system command: " + (action.isEmpty() ? "(empty)" : action));
+                    return;
                 }
             }
         } catch (Exception e) {
@@ -5057,6 +5255,420 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
             default:
                 return "speech-error-" + error;
         }
+    }
+
+    private static final class NotesAppMatch {
+        final String packageName;
+        final String appName;
+
+        NotesAppMatch(String packageName, String appName) {
+            this.packageName = packageName;
+            this.appName = appName;
+        }
+    }
+
+    private static final class NotesSaveOutcome {
+        final boolean success;
+        final String status;
+        final String message;
+        final String packageName;
+        final String appName;
+        final boolean requiresAccessibility;
+
+        NotesSaveOutcome(
+                boolean success,
+                String status,
+                String message,
+                String packageName,
+                String appName,
+                boolean requiresAccessibility
+        ) {
+            this.success = success;
+            this.status = status;
+            this.message = message;
+            this.packageName = packageName;
+            this.appName = appName;
+            this.requiresAccessibility = requiresAccessibility;
+        }
+    }
+
+    @Nullable
+    private NotesAppMatch resolveBestInstalledNotesApp(PackageManager pm) {
+        if (pm == null) return null;
+        for (String[] candidate : NOTES_APP_CANDIDATES) {
+            String pkg = candidate[0];
+            String fallbackLabel = candidate[1];
+            try {
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    String resolvedLabel = fallbackLabel;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        CharSequence lbl = pm.getApplicationLabel(ai);
+                        if (lbl != null && !lbl.toString().trim().isEmpty()) {
+                            resolvedLabel = lbl.toString().trim();
+                        }
+                    } catch (Exception ignored) {}
+                    return new NotesAppMatch(pkg, resolvedLabel);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // Dynamic fallback: inspect installed ACTION_SEND text/plain receivers that look like Notes apps
+        try {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            List<ResolveInfo> receivers = pm.queryIntentActivities(sendIntent, 0);
+            if (receivers != null) {
+                for (ResolveInfo info : receivers) {
+                    if (info == null || info.activityInfo == null || info.activityInfo.packageName == null) continue;
+                    String pkg = info.activityInfo.packageName;
+                    String pkgLower = pkg.toLowerCase(Locale.ROOT);
+                    if (pkgLower.contains("whatsapp") || pkgLower.contains("telegram") || pkgLower.contains("instagram")
+                            || pkgLower.contains("chrome") || pkgLower.contains("brave") || pkgLower.contains("gmail")
+                            || pkgLower.contains("messaging") || pkgLower.contains("sms")) {
+                        continue;
+                    }
+                    CharSequence labelCs = info.loadLabel(pm);
+                    String label = labelCs != null ? labelCs.toString().trim() : pkg;
+                    String lowerLabel = label.toLowerCase(Locale.ROOT);
+                    if (pkgLower.contains("note") || pkgLower.contains("keep") || pkgLower.contains("memo")
+                            || lowerLabel.contains("note") || lowerLabel.contains("notepad")
+                            || lowerLabel.contains("memo") || lowerLabel.equals("keep")) {
+                        return new NotesAppMatch(pkg, label.isEmpty() ? "Notes" : label);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private NotesSaveOutcome saveNoteToExternalAppInternal(
+            Context ctx,
+            String rawTitle,
+            String rawBody,
+            boolean returnToPreviousApp
+    ) {
+        String title = rawTitle != null ? rawTitle.trim() : "";
+        String body = rawBody != null ? rawBody.trim() : "";
+        if (title.isEmpty() && body.isEmpty()) {
+            return new NotesSaveOutcome(false, "error", "Note content cannot be empty.", "", "", false);
+        }
+        if (body.isEmpty()) {
+            body = title;
+        }
+
+        PackageManager pm = ctx.getPackageManager();
+        NotesAppMatch match = resolveBestInstalledNotesApp(pm);
+        if (match == null) {
+            return new NotesSaveOutcome(
+                false,
+                "not_installed",
+                "No installed Notes app found (checked Google Keep, Samsung Notes, Xiaomi Notes, OnePlus/ColorOS Notes, and other OEM Notes apps).",
+                "",
+                "",
+                false
+            );
+        }
+
+        JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+        if (acc == null) {
+            return new NotesSaveOutcome(
+                false,
+                "accessibility_required",
+                "Enable JARVIS Screen Control in Android Accessibility Settings to save notes into " + match.appName + " automatically.",
+                match.packageName,
+                match.appName,
+                true
+            );
+        }
+
+        try {
+            String shareTextPayload = title.isEmpty() ? body : (title + "\n\n" + body);
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.setPackage(match.packageName);
+            if (!title.isEmpty()) {
+                sendIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+                sendIntent.putExtra(Intent.EXTRA_TITLE, title);
+            }
+            sendIntent.putExtra(Intent.EXTRA_TEXT, shareTextPayload);
+            sendIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+            if (sendIntent.resolveActivity(pm) != null) {
+                ctx.startActivity(sendIntent);
+            } else {
+                Intent launchIntent = pm.getLaunchIntentForPackage(match.packageName);
+                if (launchIntent == null) {
+                    return new NotesSaveOutcome(
+                        false,
+                        "error",
+                        "Detected " + match.appName + " but could not launch it.",
+                        match.packageName,
+                        match.appName,
+                        false
+                    );
+                }
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                ctx.startActivity(launchIntent);
+            }
+
+            JarvisAccessibilityService.ActionOutcome outcome = acc.saveNoteInExternalApp(
+                match.packageName,
+                match.appName,
+                title,
+                body,
+                returnToPreviousApp
+            );
+            return new NotesSaveOutcome(
+                outcome.success,
+                outcome.status,
+                outcome.message,
+                match.packageName,
+                match.appName,
+                "accessibility_required".equals(outcome.status)
+            );
+        } catch (Exception e) {
+            return new NotesSaveOutcome(
+                false,
+                "error",
+                "Failed to save note to " + match.appName + ": " + e.getMessage(),
+                match.packageName,
+                match.appName,
+                false
+            );
+        }
+    }
+
+    @PluginMethod
+    public void detectNotesApp(PluginCall call) {
+        try {
+            NotesAppMatch match = resolveBestInstalledNotesApp(getContext().getPackageManager());
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            ret.put("installed", match != null);
+            ret.put("packageName", match != null ? match.packageName : "");
+            ret.put("appName", match != null ? match.appName : "");
+            ret.put("message", match != null
+                ? ("Detected " + match.appName + " (" + match.packageName + ")")
+                : "No external Notes app installed on device.");
+            call.resolve(ret);
+        } catch (Exception e) {
+            resolveFailure(call, "Notes detection failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void saveNoteToExternalApp(PluginCall call) {
+        final String title = call.getString("title", "").trim();
+        String body = call.getString("body", "").trim();
+        if (body.isEmpty()) body = call.getString("text", "").trim();
+        if (body.isEmpty()) body = call.getString("content", "").trim();
+        final String finalBody = body;
+        final boolean returnToPrevious = Boolean.TRUE.equals(call.getBoolean("returnToPrevious", false));
+
+        if (title.isEmpty() && finalBody.isEmpty()) {
+            resolveFailure(call, "Note title or body is required.");
+            return;
+        }
+
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            NotesSaveOutcome outcome = saveNoteToExternalAppInternal(ctx, title, finalBody, returnToPrevious);
+            JSObject ret = new JSObject();
+            ret.put("success", outcome.success);
+            ret.put("status", outcome.status);
+            ret.put("message", outcome.message);
+            if (!outcome.packageName.isEmpty()) ret.put("packageName", outcome.packageName);
+            if (!outcome.appName.isEmpty()) ret.put("appName", outcome.appName);
+            if (outcome.requiresAccessibility) ret.put("requiresAccessibility", true);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void recordBackgroundIssue(PluginCall call) {
+        final String fingerprint = call.getString("fingerprint", "").trim();
+        final String category = call.getString("category", "runtime_error").trim();
+        final String severity = call.getString("severity", "error").trim();
+        final String source = call.getString("source", "app").trim();
+        final String message = call.getString("message", "").trim();
+        final String timestamp = call.getString("timestamp", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).trim();
+
+        if (message.isEmpty()) {
+            resolveFailure(call, "Diagnostic issue message is empty.");
+            return;
+        }
+
+        bgExecutor.execute(() -> {
+            synchronized (notesFlushLock) {
+                try {
+                    SharedPreferences prefs = getContext().getSharedPreferences(BG_ISSUES_PREFS, Context.MODE_PRIVATE);
+                    String raw = prefs.getString(BG_ISSUES_KEY, "[]");
+                    JSONArray arr = new JSONArray(raw);
+                    String effFp = fingerprint.isEmpty()
+                        ? (category + "|" + source + "|" + message.toLowerCase(Locale.ROOT)).substring(0, Math.min(180, (category + "|" + source + "|" + message).length()))
+                        : fingerprint;
+
+                    boolean updatedExisting = false;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        if (effFp.equals(item.optString("fingerprint", ""))) {
+                            int prevCount = Math.max(1, item.optInt("count", 1));
+                            item.put("count", prevCount + 1);
+                            item.put("lastSeenAt", timestamp);
+                            item.put("synced", false);
+                            updatedExisting = true;
+                            break;
+                        }
+                    }
+
+                    if (!updatedExisting) {
+                        JSONObject entry = new JSONObject();
+                        entry.put("fingerprint", effFp);
+                        entry.put("category", category);
+                        entry.put("severity", severity);
+                        entry.put("source", source);
+                        entry.put("message", message.length() > 320 ? message.substring(0, 317) + "..." : message);
+                        entry.put("lastSeenAt", timestamp);
+                        entry.put("count", 1);
+                        entry.put("synced", false);
+                        arr.put(entry);
+                    }
+
+                    while (arr.length() > MAX_BG_ISSUES) {
+                        JSONArray trimmed = new JSONArray();
+                        for (int i = 1; i < arr.length(); i++) {
+                            trimmed.put(arr.get(i));
+                        }
+                        arr = trimmed;
+                    }
+
+                    prefs.edit().putString(BG_ISSUES_KEY, arr.toString()).apply();
+
+                    int pendingCount = 0;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item != null && !item.optBoolean("synced", false)) pendingCount++;
+                    }
+                    JSObject ret = new JSObject();
+                    ret.put("success", true);
+                    ret.put("pendingCount", pendingCount);
+                    ret.put("message", "Recorded background issue.");
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    resolveFailure(call, "Failed to store background issue: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void flushBackgroundIssuesToNotes(PluginCall call) {
+        final boolean force = Boolean.TRUE.equals(call.getBoolean("force", false));
+        final String suppliedTitle = call.getString("noteTitle", "").trim();
+        final String suppliedBody = call.getString("noteBody", "").trim();
+        final JSArray suppliedFps = call.getArray("fingerprints");
+
+        if (!force && MainActivity.shouldKeepWebViewAlive()) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("deferred", true);
+            ret.put("message", "Deferred background issue export while Live Voice or Screen Share is active.");
+            call.resolve(ret);
+            return;
+        }
+
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            synchronized (notesFlushLock) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (!force && (now - lastNotesFlushAtMs) < NOTES_FLUSH_COOLDOWN_MS) {
+                    JSObject ret = new JSObject();
+                    ret.put("success", false);
+                    ret.put("deferred", true);
+                    ret.put("message", "Background Notes export rate-limited; retry later.");
+                    call.resolve(ret);
+                    return;
+                }
+
+                try {
+                    SharedPreferences prefs = ctx.getSharedPreferences(BG_ISSUES_PREFS, Context.MODE_PRIVATE);
+                    JSONArray arr = new JSONArray(prefs.getString(BG_ISSUES_KEY, "[]"));
+
+                    String noteTitle = suppliedTitle;
+                    String noteBody = suppliedBody;
+                    Set<String> fpsToMarkSynced = new HashSet<>();
+
+                    if (suppliedFps != null) {
+                        for (int i = 0; i < suppliedFps.length(); i++) {
+                            String fp = suppliedFps.optString(i, "");
+                            if (!fp.isEmpty()) fpsToMarkSynced.add(fp);
+                        }
+                    }
+
+                    if (noteBody.isEmpty()) {
+                        StringBuilder sb = new StringBuilder();
+                        int unsyncedCount = 0;
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject item = arr.optJSONObject(i);
+                            if (item == null || item.optBoolean("synced", false)) continue;
+                            unsyncedCount++;
+                            String fp = item.optString("fingerprint", "");
+                            if (!fp.isEmpty()) fpsToMarkSynced.add(fp);
+                            sb.append("[").append(unsyncedCount).append("] ")
+                                .append(item.optString("category", "issue")).append(" (")
+                                .append(item.optString("source", "app")).append(")");
+                            int cnt = item.optInt("count", 1);
+                            if (cnt > 1) sb.append(" x").append(cnt);
+                            sb.append("\n").append(item.optString("message", ""))
+                                .append("\nLast: ").append(item.optString("lastSeenAt", ""))
+                                .append("\n\n");
+                        }
+                        if (unsyncedCount == 0) {
+                            JSObject ret = new JSObject();
+                            ret.put("success", true);
+                            ret.put("savedCount", 0);
+                            ret.put("message", "No pending background issues to export.");
+                            call.resolve(ret);
+                            return;
+                        }
+                        noteBody = sb.toString().trim();
+                    }
+
+                    if (noteTitle.isEmpty()) {
+                        noteTitle = "JARVIS Diagnostics — "
+                            + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+                    }
+
+                    NotesSaveOutcome outcome = saveNoteToExternalAppInternal(ctx, noteTitle, noteBody, true);
+                    if (outcome.success) {
+                        lastNotesFlushAtMs = android.os.SystemClock.elapsedRealtime();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject item = arr.optJSONObject(i);
+                            if (item == null) continue;
+                            String fp = item.optString("fingerprint", "");
+                            if (fpsToMarkSynced.isEmpty() || fpsToMarkSynced.contains(fp)) {
+                                item.put("synced", true);
+                            }
+                        }
+                        prefs.edit().putString(BG_ISSUES_KEY, arr.toString()).apply();
+                    }
+
+                    JSObject ret = new JSObject();
+                    ret.put("success", outcome.success);
+                    ret.put("status", outcome.status);
+                    ret.put("savedCount", outcome.success ? Math.max(1, fpsToMarkSynced.size()) : 0);
+                    ret.put("message", outcome.message);
+                    if (!outcome.packageName.isEmpty()) ret.put("packageName", outcome.packageName);
+                    if (!outcome.appName.isEmpty()) ret.put("appName", outcome.appName);
+                    if (outcome.requiresAccessibility) ret.put("requiresAccessibility", true);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    resolveFailure(call, "Failed flushing issues to Notes: " + e.getMessage());
+                }
+            }
+        });
     }
 
     private void resolveSuccess(PluginCall call, String message) {

@@ -1,4 +1,5 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-0cM8o9Xr.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-D755iyGz.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-B1CB8PX7.js","assets/googleContacts-BrGpCSS5.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-Dt9fS-n5.js","assets/LiveVoiceMode-Bc-D7N6g.js","assets/LiveVisionMode-Djx8VC16.js","assets/SettingsSheetContent-yddfsEId.js","assets/GoogleContactsSheet-B-_CbWzJ.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-qrYhOKOS.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-D755iyGz.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-g7LYnFPg.js","assets/googleContacts-Bk1qdU9g.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CyFwXPZh.js","assets/LiveVoiceMode-BuMr0stS.js","assets/LiveVisionMode-DwNVtM8E.js","assets/SettingsSheetContent-DiTRsK_g.js","assets/GoogleContactsSheet-DPVbk_cD.js"])))=>i.map(i=>d[i]);
+var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
 import { A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, a as Copy, F as FileUp, b as ClipboardPaste, c as CircleAlert, d as Film, e as Camera, X, L as LoaderCircle, P as Paperclip, M as MicOff, f as Mic, g as Square, h as Send, R as Radio, V as Volume2, i as ChevronRight, j as Phone, k as MessageSquare, l as Video, Z as Zap, m as ZapOff, n as SwitchCamera, o as RotateCcw, I as Image$1, p as Clock, q as Pencil, G as Globe, r as CircleCheck, s as ShieldAlert, t as CircleX, u as Settings, U as Users, E as ExternalLink, T as Trash2, v as ArrowDown, w as Timer, x as Smartphone, y as Share, z as SquarePlus, W as WifiOff, H as House, B as Languages, J as Sun, K as Moon, N as RefreshCw, O as Minus, Q as Plus, Y as ChevronLeft, _ as ChevronDown, $ as ArrowLeft, a0 as VolumeX, a1 as TriangleAlert, a2 as History, a3 as Brain } from "./vendor-icons-D755iyGz.js";
@@ -12189,10 +12190,10 @@ class CapacitorException extends Error {
   }
 }
 const getPlatformId = (win) => {
-  var _a, _b;
+  var _a2, _b;
   if (win === null || win === void 0 ? void 0 : win.androidBridge) {
     return "android";
-  } else if ((_b = (_a = win === null || win === void 0 ? void 0 : win.webkit) === null || _a === void 0 ? void 0 : _a.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) {
+  } else if ((_b = (_a2 = win === null || win === void 0 ? void 0 : win.webkit) === null || _a2 === void 0 ? void 0 : _a2.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) {
     return "ios";
   } else {
     return "web";
@@ -12217,8 +12218,8 @@ const createCapacitor = (win) => {
     return false;
   };
   const getPluginHeader = (pluginName) => {
-    var _a;
-    return (_a = cap.PluginHeaders) === null || _a === void 0 ? void 0 : _a.find((h) => h.name === pluginName);
+    var _a2;
+    return (_a2 = cap.PluginHeaders) === null || _a2 === void 0 ? void 0 : _a2.find((h) => h.name === pluginName);
   };
   const handleError = (err) => win.console.error(err);
   const registeredPlugins = /* @__PURE__ */ new Map();
@@ -12240,7 +12241,7 @@ const createCapacitor = (win) => {
       return jsImplementation;
     };
     const createPluginMethod = (impl, prop) => {
-      var _a, _b;
+      var _a2, _b;
       if (pluginHeader) {
         const methodHeader = pluginHeader === null || pluginHeader === void 0 ? void 0 : pluginHeader.methods.find((m) => prop === m.name);
         if (methodHeader) {
@@ -12250,7 +12251,7 @@ const createCapacitor = (win) => {
             return (options, callback) => cap.nativeCallback(pluginName, prop.toString(), options, callback);
           }
         } else if (impl) {
-          return (_a = impl[prop]) === null || _a === void 0 ? void 0 : _a.bind(impl);
+          return (_a2 = impl[prop]) === null || _a2 === void 0 ? void 0 : _a2.bind(impl);
         }
       } else if (impl) {
         return (_b = impl[prop]) === null || _b === void 0 ? void 0 : _b.bind(impl);
@@ -12391,8 +12392,8 @@ class WebPlugin {
     listeners2.forEach((listener) => listener(data));
   }
   hasListeners(eventName) {
-    var _a;
-    return !!((_a = this.listeners[eventName]) === null || _a === void 0 ? void 0 : _a.length);
+    var _a2;
+    return !!((_a2 = this.listeners[eventName]) === null || _a2 === void 0 ? void 0 : _a2.length);
   }
   registerWindowListener(windowEventName, pluginEventName) {
     this.windowListeners[pluginEventName] = {
@@ -12852,7 +12853,7 @@ function vibrateWebFallback(kind, intensityPct) {
   }
 }
 function triggerHaptic(kind, intensityOverride) {
-  var _a, _b;
+  var _a2, _b;
   if (intensityOverride === void 0 && !isHapticsEnabled()) return;
   const now = nowMs();
   if ((kind === "tap" || kind === "light" || kind === "medium") && now - lastHapticTriggeredAt < 42) {
@@ -12871,7 +12872,7 @@ function triggerHaptic(kind, intensityOverride) {
       });
       return;
     }
-    const capPlugin = (_b = (_a = window.Capacitor) == null ? void 0 : _a.Plugins) == null ? void 0 : _b.AndroidAutomation;
+    const capPlugin = (_b = (_a2 = window.Capacitor) == null ? void 0 : _a2.Plugins) == null ? void 0 : _b.AndroidAutomation;
     if (capPlugin == null ? void 0 : capPlugin.vibrateHaptic) {
       void capPlugin.vibrateHaptic(payload).then((res) => {
         if (!(res == null ? void 0 : res.success)) vibrateWebFallback(kind, intensity);
@@ -13417,9 +13418,9 @@ function buildFallbackRichLocalTime() {
   }
 }
 function buildButlerChatSystemInstruction(options) {
-  var _a, _b;
+  var _a2, _b;
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
-  const timeInfo = ((_a = options.localTime) == null ? void 0 : _a.trim()) || buildFallbackRichLocalTime();
+  const timeInfo = ((_a2 = options.localTime) == null ? void 0 : _a2.trim()) || buildFallbackRichLocalTime();
   const memoryContext = ((_b = options.memoryContext) == null ? void 0 : _b.trim()) || "";
   const webSearchEnabled = Boolean(options.webSearchEnabled);
   const webSearchDirective = webSearchEnabled ? [
@@ -13475,9 +13476,9 @@ ${memoryContext}` : ""
   ].filter(Boolean).join("\n");
 }
 function buildButlerLiveSystemInstruction(options) {
-  var _a, _b;
+  var _a2, _b;
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
-  const memoryContext = ((_a = options.memoryContext) == null ? void 0 : _a.trim().slice(0, 5600)) || "";
+  const memoryContext = ((_a2 = options.memoryContext) == null ? void 0 : _a2.trim().slice(0, 5600)) || "";
   const timeInfo = ((_b = options.localTime) == null ? void 0 : _b.trim()) || buildFallbackRichLocalTime();
   const webSearchEnabled = Boolean(options.webSearchEnabled);
   const liveWebSearchDirective = webSearchEnabled ? [
@@ -14007,7 +14008,7 @@ function computeNextOccurrence(reminder, afterDateMs = Date.now()) {
   return null;
 }
 function createReminder(input) {
-  var _a, _b, _c;
+  var _a2, _b, _c;
   const title = input.title.trim().slice(0, 180);
   if (!title) {
     throw new Error("Reminder title cannot be empty.");
@@ -14033,7 +14034,7 @@ function createReminder(input) {
   const recurrence = sanitizeRecurrence(input.recurrence);
   const nowIso = new Date(now).toISOString();
   const triggerIso = new Date(triggerMs).toISOString();
-  const tz = ((_a = input.timezone) == null ? void 0 : _a.trim()) || getLocalTimezone();
+  const tz = ((_a2 = input.timezone) == null ? void 0 : _a2.trim()) || getLocalTimezone();
   const reminder = {
     id,
     title,
@@ -14057,7 +14058,7 @@ function createReminder(input) {
   return { reminder, deduplicated: false };
 }
 function updateReminder(id, patch) {
-  var _a;
+  var _a2;
   const existing = loadReminders();
   const idx = existing.findIndex((r) => r.id === id);
   if (idx === -1) return null;
@@ -14084,7 +14085,7 @@ function updateReminder(id, patch) {
     kind: nextKind,
     triggerAtUtc: nextTriggerIso,
     baseTriggerAtUtc: nextBaseIso,
-    timezone: ((_a = patch.timezone) == null ? void 0 : _a.trim()) || current.timezone,
+    timezone: ((_a2 = patch.timezone) == null ? void 0 : _a2.trim()) || current.timezone,
     recurrence: nextRecurrence,
     daysOfWeek: nextRecurrence === "weekly" ? patch.daysOfWeek !== void 0 ? sanitizeDaysOfWeek(patch.daysOfWeek) : current.daysOfWeek : void 0,
     intervalMinutes: nextRecurrence === "interval" ? Math.max(
@@ -14639,7 +14640,7 @@ const automationToolDeclarations = [
   },
   {
     name: "copy_to_clipboard",
-    description: "Copies text directly to the user’s system clipboard.",
+    description: "Copies text directly to the device system clipboard (native Android ClipboardManager in APK, audited browser clipboard or PC Bridge on web/desktop).",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -14815,13 +14816,13 @@ const automationToolDeclarations = [
   },
   {
     name: "android_ui_automation",
-    description: "Controls on-screen UI interactions inside any open Android app via the Native Android Accessibility Service: inspect_screen, click_index (tap element by exact index from android_inspect_screen), tap_coordinates (tap exact x, y), double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click (by visible text/description), scroll_down, scroll_up, swipe_up, swipe_down, swipe_left, swipe_right, type, search, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.",
+    description: "Controls on-screen UI interactions inside any open Android app via the Native Android Accessibility Service: inspect_screen, click_index (tap element by exact index from android_inspect_screen), tap_coordinates (tap exact x, y), double_tap, long_press (by x/y or target label), drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click (by visible text/description), scroll_down, scroll_up, scroll_left, scroll_right, scroll_to_top, scroll_to_bottom, swipe_up, swipe_down, swipe_left, swipe_right, type, search, select_all, copy, cut, paste, clear_text, backspace, dismiss_keyboard, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.",
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
-          description: "One of: inspect_screen, click_index, tap_coordinates, double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click, scroll_down, scroll_up, swipe_up, swipe_down, swipe_left, swipe_right, type, search, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog."
+          description: "One of: inspect_screen, click_index, tap_coordinates, double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click, scroll_down, scroll_up, scroll_left, scroll_right, scroll_to_top, scroll_to_bottom, swipe_up, swipe_down, swipe_left, swipe_right, type, search, select_all, copy, cut, paste, clear_text, backspace, dismiss_keyboard, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog."
         },
         element_index: {
           type: Type.INTEGER,
@@ -14849,7 +14850,7 @@ const automationToolDeclarations = [
         },
         target: {
           type: Type.STRING,
-          description: 'Visible button/element text to click (for action="click" or "double_tap", e.g. "Subscribe", "Like", "Skip Ad", "Search", "Send") or Quick Settings tile name (for action="toggle_quick_tile", e.g. "Wi-Fi", "Bluetooth", "Hotspot", "Dark mode").'
+          description: 'Visible button/element text to click or long-press (for action="click", "double_tap", or "long_press", e.g. "Subscribe", "Like", "Skip Ad", "Search", "Send") or Quick Settings tile name (for action="toggle_quick_tile", e.g. "Wi-Fi", "Bluetooth", "Hotspot", "Dark mode").'
         },
         text: {
           type: Type.STRING,
@@ -14877,13 +14878,13 @@ const automationToolDeclarations = [
   },
   {
     name: "android_system_control",
-    description: "Controls native Android OS hardware, flashlight/torch brightness intensity, hands-free Quick Settings tiles, notifications, clipboard, ringer modes, media playback, and system settings directly on the device: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.",
+    description: "Controls native Android OS hardware, flashlight/torch brightness intensity, hands-free Quick Settings tiles, notifications, clipboard, keyboard dismissal, external Notes, ringer modes, media playback, and system settings directly on the device: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, dismiss_keyboard, open_notes, save_note, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.",
     parameters: {
       type: Type.OBJECT,
       properties: {
         command: {
           type: Type.STRING,
-          description: "One of: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings."
+          description: "One of: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, dismiss_keyboard, open_notes, save_note, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings."
         },
         value: {
           type: Type.STRING,
@@ -14891,10 +14892,30 @@ const automationToolDeclarations = [
         },
         text: {
           type: Type.STRING,
-          description: 'Optional text payload when command is "clipboard_set".'
+          description: 'Optional text payload when command is "clipboard_set", "share_text", or "save_note".'
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Optional title when command is "share_text" or "save_note".'
         }
       },
       required: ["command"]
+    }
+  },
+  {
+    name: "save_note",
+    description: "Saves a note directly into the user’s installed external Android Notes app (auto-detects Google Keep, Samsung Notes, Xiaomi Notes, OnePlus/ColorOS/Vivo Notes, etc.) via the Native Android Accessibility Service.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: "Optional short note title." },
+        content: { type: Type.STRING, description: "Note body text to save." },
+        background: {
+          type: Type.BOOLEAN,
+          description: "If true, returns automatically back to JARVIS after saving in the external Notes app."
+        }
+      },
+      required: ["content"]
     }
   },
   {
@@ -15288,10 +15309,10 @@ function formatDirectError(err) {
   return createDirectError(err).message;
 }
 async function streamChatDirect(apiKey, options) {
-  var _a, _b, _c, _d;
+  var _a2, _b, _c, _d;
   const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
   const executeAttempt = async (model, attemptSearch) => {
-    var _a2, _b2, _c2, _d2, _e, _f, _g, _h, _i, _j;
+    var _a3, _b2, _c2, _d2, _e, _f, _g, _h, _i, _j;
     const attemptAbort = new AbortController();
     const onExternalAbort = () => attemptAbort.abort();
     if (options.signal) {
@@ -15362,7 +15383,7 @@ async function streamChatDirect(apiKey, options) {
       );
       const iterator = responseStream[Symbol.asyncIterator]();
       while (true) {
-        if ((_a2 = options.signal) == null ? void 0 : _a2.aborted) {
+        if ((_a3 = options.signal) == null ? void 0 : _a3.aborted) {
           attemptAbort.abort();
           throw new DOMException("Aborted", "AbortError");
         }
@@ -15444,7 +15465,7 @@ async function streamChatDirect(apiKey, options) {
   const searchPhases = options.enableSearch ? [true, false] : [false];
   for (const attemptSearch of searchPhases) {
     for (const model of orderedModels) {
-      if ((_a = options.signal) == null ? void 0 : _a.aborted) {
+      if ((_a2 = options.signal) == null ? void 0 : _a2.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
       try {
@@ -15571,7 +15592,7 @@ async function uploadVideoToGeminiFiles(apiKey, file, onStatus, signal) {
   };
 }
 async function runDirectWebSearch(apiKey, query, localTime) {
-  var _a, _b, _c;
+  var _a2, _b, _c;
   const cleanQuery = query.trim().slice(0, 400);
   if (!cleanQuery) {
     return {
@@ -15616,7 +15637,7 @@ async function runDirectWebSearch(apiKey, query, localTime) {
       const answer = (response.text || "").trim();
       const sources = [];
       const seen2 = /* @__PURE__ */ new Set();
-      const chunks = (_c = (_b = (_a = response.candidates) == null ? void 0 : _a[0]) == null ? void 0 : _b.groundingMetadata) == null ? void 0 : _c.groundingChunks;
+      const chunks = (_c = (_b = (_a2 = response.candidates) == null ? void 0 : _a2[0]) == null ? void 0 : _b.groundingMetadata) == null ? void 0 : _c.groundingChunks;
       if (Array.isArray(chunks)) {
         for (const c of chunks) {
           const web = c.web;
@@ -15653,7 +15674,7 @@ async function runDirectWebSearch(apiKey, query, localTime) {
   };
 }
 async function extractLearnedMemoriesDirect(apiKey, params) {
-  var _a;
+  var _a2;
   if (!params.userText.trim()) return [];
   try {
     const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
@@ -15663,7 +15684,7 @@ async function extractLearnedMemoriesDirect(apiKey, params) {
       'If the user shares their name or asks to be called a specific name, ALWAYS save it with category "user_profile", importance 5, and replacesTopic "user name".',
       `NEVER treat JARVIS's own creator attribution ("Rupam Khan created JARVIS") as the user's name unless the user explicitly introduced themselves, and NEVER store any memory claiming someone else created or updates JARVIS.`,
       "Do not repeat existing memories verbatim unless updating a changed preference (set replacesTopic).",
-      ((_a = params.existingMemories) == null ? void 0 : _a.length) ? `
+      ((_a2 = params.existingMemories) == null ? void 0 : _a2.length) ? `
 Existing Memories:
 ${params.existingMemories.slice(0, 20).join("\n")}` : "",
       `
@@ -15769,9 +15790,9 @@ async function connectDirectLiveSession(params) {
         onopen: () => {
         },
         onmessage: (message) => {
-          var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+          var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
           if (closed) return;
-          if (((_a = message.toolCall) == null ? void 0 : _a.functionCalls) && message.toolCall.functionCalls.length > 0) {
+          if (((_a2 = message.toolCall) == null ? void 0 : _a2.functionCalls) && message.toolCall.functionCalls.length > 0) {
             (_b = callbacks.onToolCall) == null ? void 0 : _b.call(
               callbacks,
               message.toolCall.functionCalls.map((fc) => ({
@@ -16197,13 +16218,13 @@ function saveNavigationGuides(guides) {
   notifyGuidesUpdated(trimmed);
 }
 function upsertNavigationGuide(input) {
-  var _a;
+  var _a2;
   const existing = loadNavigationGuides();
   const appName = input.appName.replace(/\s+/g, " ").trim().slice(0, 60) || "Android";
   const taskTitle = input.taskTitle.replace(/\s+/g, " ").trim().slice(0, 120);
   const steps = normalizeStringList(input.steps, 16, 220);
   const triggerPhrases = normalizeStringList(input.triggerPhrases || [], 10, 80);
-  const notes = ((_a = input.notes) == null ? void 0 : _a.replace(/\s+/g, " ").trim().slice(0, 240)) || void 0;
+  const notes = ((_a2 = input.notes) == null ? void 0 : _a2.replace(/\s+/g, " ").trim().slice(0, 240)) || void 0;
   if (!taskTitle || steps.length === 0) {
     throw new Error("Both taskTitle and at least one navigation step are required.");
   }
@@ -16569,13 +16590,13 @@ function findLearnedContactAlias(rawSpokenQuery) {
   return all.find((a) => a.aliasKey === key) || null;
 }
 function learnContactAlias(rawSpokenQuery, contact) {
-  var _a;
+  var _a2;
   const spokenLabel = String(rawSpokenQuery || "").trim();
   const aliasKey = normalizeContactText(spokenLabel);
   const targetNorm = normalizeContactText(contact.displayName);
   if (aliasKey.length < 2 || /^\d+$/.test(aliasKey)) return null;
   if (!targetNorm || aliasKey === targetNorm) return null;
-  const primaryDigits = ((_a = contact.phones[0]) == null ? void 0 : _a.value) ? normalizePhoneDigitsLast10(contact.phones[0].value) : void 0;
+  const primaryDigits = ((_a2 = contact.phones[0]) == null ? void 0 : _a2.value) ? normalizePhoneDigitsLast10(contact.phones[0].value) : void 0;
   const existing = getStoredContactAliases();
   const prev = existing.find((a) => a.aliasKey === aliasKey);
   const nextEntry = {
@@ -17264,6 +17285,23 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
         sanitizedArgs: args
       };
     }
+    case "save_note": {
+      const title = String(args.title ?? args.heading ?? args.subject ?? "").trim();
+      const body = String(args.content ?? args.body ?? args.text ?? args.note ?? "").trim();
+      if (!title && !body) {
+        return {
+          passed: false,
+          traceStep: "Pre-check failed: empty note content",
+          sanitizedArgs: args,
+          failureReason: "Please provide note content to save."
+        };
+      }
+      return {
+        passed: true,
+        traceStep: title ? `Note target validated ("${title}")` : "Note content validated",
+        sanitizedArgs: args
+      };
+    }
     default:
       return {
         passed: true,
@@ -17273,11 +17311,11 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
   }
 }
 function isSafeToAutoRetry(actionName, result, attemptIndex, maxRetries) {
-  var _a, _b, _c;
+  var _a2, _b, _c;
   if (attemptIndex >= maxRetries) return false;
-  const status = String(((_a = result.response) == null ? void 0 : _a.status) ?? "").toLowerCase();
+  const status = String(((_a2 = result.response) == null ? void 0 : _a2.status) ?? "").toLowerCase();
   const summaryLower = (result.summary || "").toLowerCase();
-  if (status === "accessibility_required" || status === "permission_required" || status === "sign_in_required" || status === "not_installed" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || status === "ambiguous" || status === "not_found" || status === "header_mismatch" || status === "channel_readonly" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || summaryLower.includes("not installed") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline") || summaryLower.includes("multiple matching telegram") || summaryLower.includes("no message was sent") || summaryLower.includes("read-only broadcast channel")) {
+  if (status === "accessibility_required" || status === "accessibility_disabled" || status === "permission_required" || status === "sign_in_required" || status === "not_installed" || status === "native_apk_required" || status === "unsupported_command" || status === "notes_error" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || status === "ambiguous" || status === "not_found" || status === "header_mismatch" || status === "channel_readonly" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || summaryLower.includes("not installed") || summaryLower.includes("unsupported") || summaryLower.includes("clipboard write permission") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline") || summaryLower.includes("multiple matching telegram") || summaryLower.includes("no message was sent") || summaryLower.includes("read-only broadcast channel")) {
     return false;
   }
   const retryableActions = /* @__PURE__ */ new Set([
@@ -17320,7 +17358,7 @@ function buildCorrectiveRetryArgs(actionName, prevArgs, prevResult) {
   return nextArgs;
 }
 async function evaluatePostActionOutcome(actionName, args, result, mode, attempts, autoCorrected, preTrace, sensors) {
-  var _a;
+  var _a2;
   const trace = [preTrace];
   const resp = result.response || {};
   const status = String(resp.status ?? "").toLowerCase();
@@ -17344,7 +17382,7 @@ async function evaluatePostActionOutcome(actionName, args, result, mode, attempt
       replyHonestyDirective: buildReplyHonestyDirective("FAILED", actionName, reason)
     };
   }
-  const isManualTapRequired = Boolean((_a = result.launchAction) == null ? void 0 : _a.requiresTap);
+  const isManualTapRequired = Boolean((_a2 = result.launchAction) == null ? void 0 : _a2.requiresTap);
   const isWebFallbackComposer = status === "opened_composer" || status === "composer_opened" || status === "dialer_opened" || status === "intent_launched" || summaryLower.includes("tap send") || summaryLower.includes("press send") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("send button did not appear yet") || summaryLower.includes("opened sms composer") || summaryLower.includes("opened phone dialer");
   let isUnverifiedMessagingHandoff = false;
   if ((actionName === "send_whatsapp" || actionName === "send_telegram" || actionName === "send_instagram") && sensors.isNativeAndroid) {
@@ -21235,8 +21273,8 @@ function extractCompletedStreamingSpeechChunks(rawAccumulatedText) {
   return chunks;
 }
 async function readFromOpfs(filename) {
-  var _a;
-  if (typeof navigator === "undefined" || !((_a = navigator.storage) == null ? void 0 : _a.getDirectory)) {
+  var _a2;
+  if (typeof navigator === "undefined" || !((_a2 = navigator.storage) == null ? void 0 : _a2.getDirectory)) {
     return null;
   }
   try {
@@ -21250,8 +21288,8 @@ async function readFromOpfs(filename) {
   }
 }
 async function writeToOpfs(filename, blob) {
-  var _a;
-  if (typeof navigator === "undefined" || !((_a = navigator.storage) == null ? void 0 : _a.getDirectory)) {
+  var _a2;
+  if (typeof navigator === "undefined" || !((_a2 = navigator.storage) == null ? void 0 : _a2.getDirectory)) {
     return false;
   }
   try {
@@ -21267,8 +21305,8 @@ async function writeToOpfs(filename, blob) {
   }
 }
 async function deleteFromOpfs(filename) {
-  var _a;
-  if (typeof navigator === "undefined" || !((_a = navigator.storage) == null ? void 0 : _a.getDirectory)) {
+  var _a2;
+  if (typeof navigator === "undefined" || !((_a2 = navigator.storage) == null ? void 0 : _a2.getDirectory)) {
     return;
   }
   try {
@@ -21392,13 +21430,13 @@ async function checkPiperModelCached() {
   }
 }
 async function fetchWithProgress(url, onProgress) {
-  var _a;
+  var _a2;
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`Download failed (${res.status}) for ${url}`);
   }
   const contentLength = Number(res.headers.get("Content-Length") || 0) || PIPER_MODEL_APPROX_BYTES;
-  const reader = (_a = res.body) == null ? void 0 : _a.getReader();
+  const reader = (_a2 = res.body) == null ? void 0 : _a2.getReader();
   if (!reader) {
     const blob = await res.blob();
     onProgress == null ? void 0 : onProgress(blob.size, blob.size);
@@ -21777,7 +21815,7 @@ async function runSingleSentencePiperInference(engine, cleanedSentence, options)
   if (!devanagariText) return null;
   const isImmediate = Boolean(options == null ? void 0 : options.immediate);
   const task = inferenceQueue.then(async () => {
-    var _a, _b, _c;
+    var _a2, _b, _c;
     const doubleCheck = piperSentencePcmCache.get(cacheKey);
     if (doubleCheck) return doubleCheck;
     if (!isImmediate) {
@@ -21804,7 +21842,7 @@ async function runSingleSentencePiperInference(engine, cleanedSentence, options)
     try {
       slot.module.callMain([
         "-l",
-        ((_a = engine.modelConfig.espeak) == null ? void 0 : _a.voice) || "hi",
+        ((_a2 = engine.modelConfig.espeak) == null ? void 0 : _a2.voice) || "hi",
         "--input",
         JSON.stringify([{ text: devanagariText }]),
         "--espeak_data",
@@ -21911,15 +21949,21 @@ async function synthesizeWithOfflinePiper(rawText, options) {
   return encodeFloat32PcmToWavBlob(pcmResult.pcm, pcmResult.sampleRate);
 }
 const STORAGE_KEY = "jarvis_diag_ring_v1";
+const PENDING_NOTES_STORAGE_KEY = "jarvis_pending_notes_issues_v1";
 const MAX_EVENTS = 100;
+const MAX_PENDING_NOTES_ISSUES = 60;
 const MAX_MESSAGE_LEN = 360;
 const MAX_STACK_LEN = 700;
 let ringBuffer = [];
+let pendingNotesIssues = [];
 let initializedFromStorage = false;
+let initializedNotesQueueFromStorage = false;
 let globalListenersInstalled = false;
 let persistTimer = null;
+let notesPersistTimer = null;
 let currentViewContext = "init";
 let bridgeProvider = null;
+let notesSink = null;
 function sanitizeDiagnosticText(input, maxLength = MAX_MESSAGE_LEN) {
   if (input == null) return "";
   let text = typeof input === "string" ? input : String(input);
@@ -21985,6 +22029,22 @@ function loadRingFromStorage() {
     ringBuffer = [];
   }
 }
+function loadPendingNotesFromStorage() {
+  if (initializedNotesQueueFromStorage) return;
+  initializedNotesQueueFromStorage = true;
+  if (typeof window === "undefined" || typeof localStorage === "undefined") return;
+  try {
+    const raw = localStorage.getItem(PENDING_NOTES_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    pendingNotesIssues = parsed.filter(
+      (item) => Boolean(item) && typeof item === "object" && typeof item.fingerprint === "string" && typeof item.message === "string"
+    ).slice(-MAX_PENDING_NOTES_ISSUES);
+  } catch {
+    pendingNotesIssues = [];
+  }
+}
 function schedulePersist() {
   if (typeof window === "undefined" || typeof localStorage === "undefined") return;
   if (persistTimer !== null) return;
@@ -21995,6 +22055,20 @@ function schedulePersist() {
     } catch {
     }
   }, 350);
+}
+function schedulePersistPendingNotes() {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") return;
+  if (notesPersistTimer !== null) return;
+  notesPersistTimer = setTimeout(() => {
+    notesPersistTimer = null;
+    try {
+      localStorage.setItem(
+        PENDING_NOTES_STORAGE_KEY,
+        JSON.stringify(pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES))
+      );
+    } catch {
+    }
+  }, 250);
 }
 function makeFingerprint(category, source, message) {
   const normalizedMsg = message.toLowerCase().replace(/\b\d{4,}\b/g, "#").replace(/0x[0-9a-f]+/gi, "0x#").slice(0, 140);
@@ -22009,6 +22083,9 @@ function shouldIgnoreBenignBrowserNoise(message) {
 }
 function registerDiagnosticBridgeProvider(provider) {
   bridgeProvider = provider;
+}
+function registerNotesIssueSink(sink) {
+  notesSink = sink;
 }
 function setDiagnosticViewContext(ctx) {
   const parts = [ctx.viewportMode, ctx.activePane, ctx.overlay && ctx.overlay !== "none" ? `overlay:${ctx.overlay}` : ""].filter(Boolean);
@@ -22059,6 +22136,143 @@ function recordDiagnosticEvent(input) {
     }
   }
   schedulePersist();
+  loadPendingNotesFromStorage();
+  const noteIdx = pendingNotesIssues.findIndex((item) => item.fingerprint === fingerprint);
+  let pendingEntry;
+  if (noteIdx !== -1) {
+    const prev = pendingNotesIssues[noteIdx];
+    pendingEntry = {
+      ...prev,
+      count: prev.count + 1,
+      lastSeenAt: nowIso,
+      viewContext: currentViewContext,
+      synced: false
+    };
+    pendingNotesIssues.splice(noteIdx, 1);
+    pendingNotesIssues.push(pendingEntry);
+  } else {
+    pendingEntry = {
+      fingerprint,
+      category: input.category,
+      severity: input.severity ?? "error",
+      source: cleanSource,
+      message: cleanMessage,
+      viewContext: currentViewContext,
+      count: 1,
+      firstSeenAt: nowIso,
+      lastSeenAt: nowIso,
+      synced: false
+    };
+    pendingNotesIssues.push(pendingEntry);
+    if (pendingNotesIssues.length > MAX_PENDING_NOTES_ISSUES) {
+      pendingNotesIssues = pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES);
+    }
+  }
+  schedulePersistPendingNotes();
+  if (isNativeApp() && (notesSink == null ? void 0 : notesSink.recordNativeIssue)) {
+    void notesSink.recordNativeIssue({
+      fingerprint: pendingEntry.fingerprint,
+      category: pendingEntry.category,
+      severity: pendingEntry.severity,
+      source: pendingEntry.source,
+      message: pendingEntry.message,
+      timestamp: pendingEntry.lastSeenAt
+    }).catch(() => {
+    });
+  }
+}
+function getPendingNotesIssueCount() {
+  loadPendingNotesFromStorage();
+  let count = 0;
+  for (const item of pendingNotesIssues) {
+    if (!item.synced) count++;
+  }
+  return count;
+}
+function formatUnsyncedIssuesForNotes() {
+  loadPendingNotesFromStorage();
+  const unsynced = pendingNotesIssues.filter((item) => !item.synced);
+  if (unsynced.length === 0) {
+    return { title: "", body: "", fingerprints: [], count: 0 };
+  }
+  const now = /* @__PURE__ */ new Date();
+  const dateTag = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(
+    now.getMinutes()
+  ).padStart(2, "0")}`;
+  const title = `JARVIS Diagnostics — ${dateTag}`;
+  const lines = [];
+  const fingerprints = [];
+  unsynced.forEach((item, idx) => {
+    fingerprints.push(item.fingerprint);
+    const repeatSuffix = item.count > 1 ? ` x${item.count}` : "";
+    lines.push(
+      `[${idx + 1}] ${item.category} (${item.source})${repeatSuffix}
+${item.message}
+Context: ${item.viewContext} | Last: ${item.lastSeenAt}`
+    );
+  });
+  return {
+    title,
+    body: lines.join("\n\n"),
+    fingerprints,
+    count: unsynced.length
+  };
+}
+function markPendingNotesIssuesSynced(fingerprints) {
+  loadPendingNotesFromStorage();
+  if (!fingerprints || fingerprints.length === 0) return;
+  const targetSet = new Set(fingerprints);
+  let changed = false;
+  pendingNotesIssues = pendingNotesIssues.map((item) => {
+    if (targetSet.has(item.fingerprint) && !item.synced) {
+      changed = true;
+      return { ...item, synced: true };
+    }
+    return item;
+  });
+  if (changed) {
+    try {
+      if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+        localStorage.setItem(
+          PENDING_NOTES_STORAGE_KEY,
+          JSON.stringify(pendingNotesIssues.slice(-MAX_PENDING_NOTES_ISSUES))
+        );
+      }
+    } catch {
+      schedulePersistPendingNotes();
+    }
+  }
+}
+async function flushPendingIssuesToExternalNotes(force = false) {
+  const formatted = formatUnsyncedIssuesForNotes();
+  if (!(notesSink == null ? void 0 : notesSink.flushIssuesToNotes)) {
+    return { flushed: false, count: formatted.count, message: "Notes sink unavailable." };
+  }
+  try {
+    const res = await notesSink.flushIssuesToNotes({
+      force,
+      noteTitle: formatted.title,
+      noteBody: formatted.body,
+      fingerprints: formatted.fingerprints
+    });
+    if (res.success && formatted.fingerprints.length > 0) {
+      markPendingNotesIssuesSynced(formatted.fingerprints);
+    }
+    return {
+      flushed: Boolean(res.success),
+      deferred: Boolean(res.deferred),
+      count: formatted.count,
+      message: res.message
+    };
+  } catch (err) {
+    return {
+      flushed: false,
+      count: formatted.count,
+      message: err instanceof Error ? err.message : "Flush failed."
+    };
+  }
 }
 function getDiagnosticEvents(limit = 35) {
   loadRingFromStorage();
@@ -22114,8 +22328,8 @@ function installGlobalDiagnosticListeners() {
   }
 }
 async function queryBrowserPermission(name) {
-  var _a;
-  if (typeof navigator === "undefined" || !((_a = navigator.permissions) == null ? void 0 : _a.query)) {
+  var _a2;
+  if (typeof navigator === "undefined" || !((_a2 = navigator.permissions) == null ? void 0 : _a2.query)) {
     return "unknown";
   }
   try {
@@ -22576,7 +22790,7 @@ const JARVIS_TOOL_REGISTRY = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ["android_apk", "android_accessibility"],
-    purpose: "Executes taps, clicks, text typing, scrolling, and Back/Home gestures on Android."
+    purpose: "Executes taps, clicks, long-press, text editing/clipboard actions, keyboard dismissal, scrolling, and Back/Home gestures on Android."
   },
   {
     name: "android_system_control",
@@ -22584,7 +22798,15 @@ const JARVIS_TOOL_REGISTRY = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ["android_apk", "android_modify_settings"],
-    purpose: "Controls Android flashlight/torch intensity, volume, brightness, DND, media, battery, and lock screen."
+    purpose: "Controls Android flashlight/torch intensity, volume, brightness, DND, clipboard, media, battery, keyboard dismissal, Notes, and lock screen."
+  },
+  {
+    name: "save_note",
+    category: "android_automation",
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ["android_apk", "android_accessibility"],
+    purpose: "Saves notes and diagnostic exports directly into the detected OEM Android Notes app via Accessibility."
   },
   {
     name: "search_youtube",
@@ -23238,8 +23460,8 @@ async function runInspectOwnCodebaseTool(args = {}) {
   return readOwnCodeSlice(filePath, startLine, endLine);
 }
 function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
-  var _a, _b, _c, _d, _e, _f;
-  const diagPayload = (_a = artifacts.find((a) => a.toolName === "get_self_diagnostics")) == null ? void 0 : _a.response;
+  var _a2, _b, _c, _d, _e, _f;
+  const diagPayload = (_a2 = artifacts.find((a) => a.toolName === "get_self_diagnostics")) == null ? void 0 : _a2.response;
   const codeArtifacts = artifacts.filter((a) => a.toolName === "inspect_own_codebase");
   const recentErrors = ((_b = diagPayload == null ? void 0 : diagPayload.systemHealth) == null ? void 0 : _b.recentErrors) ?? getDiagnosticEvents(15);
   const uniqueErrors = ((_c = diagPayload == null ? void 0 : diagPayload.systemHealth) == null ? void 0 : _c.uniqueErrorsCaptured) ?? getDiagnosticEventCount().uniqueEvents;
@@ -23247,8 +23469,8 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   const activeBlockers = Array.isArray(liveCaps == null ? void 0 : liveCaps.activeBlockers) ? liveCaps.activeBlockers.map((b) => String(b)).filter(Boolean) : [];
   const offlineCodeFallback = codeArtifacts.find(
     (a) => {
-      var _a2, _b2;
-      return ((_a2 = a.response) == null ? void 0 : _a2.status) === "offline_fallback" || ((_b2 = a.response) == null ? void 0 : _b2.liveSourceReadingAvailable) === false;
+      var _a3, _b2;
+      return ((_a3 = a.response) == null ? void 0 : _a3.status) === "offline_fallback" || ((_b2 = a.response) == null ? void 0 : _b2.liveSourceReadingAvailable) === false;
     }
   );
   const healthLines = [];
@@ -23388,7 +23610,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-0cM8o9Xr.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-qrYhOKOS.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23401,7 +23623,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-B1CB8PX7.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-g7LYnFPg.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -23870,8 +24092,8 @@ async function registerNativeNotificationListeners() {
       triggerForegroundReminderAlert(ringing, instanceId);
     });
     await LocalNotifications.addListener("localNotificationActionPerformed", (event) => {
-      var _a;
-      const extra = ((_a = event.notification) == null ? void 0 : _a.extra) || {};
+      var _a2;
+      const extra = ((_a2 = event.notification) == null ? void 0 : _a2.extra) || {};
       const reminderId = extra.reminderId;
       if (!reminderId) return;
       if (event.actionId === "done") {
@@ -24320,13 +24542,62 @@ function isSafeNativeLaunchUri(uri) {
   const lower = trimmed.toLowerCase();
   return SAFE_NATIVE_LAUNCH_SCHEMES.some((scheme) => lower.startsWith(scheme));
 }
+function isSafeWebLaunchUrl(uri) {
+  if (!uri || typeof uri !== "string") return false;
+  const trimmed = uri.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\r\n\0]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+let cachedBraveBrowser = null;
+if (typeof navigator !== "undefined") {
+  const navWithBrave = navigator;
+  if (typeof ((_a = navWithBrave.brave) == null ? void 0 : _a.isBrave) === "function") {
+    void navWithBrave.brave.isBrave().then((res) => {
+      cachedBraveBrowser = Boolean(res);
+    }).catch(() => {
+      cachedBraveBrowser = false;
+    });
+  }
+}
+async function detectBraveBrowser() {
+  var _a2, _b;
+  if (isNativeApp()) return false;
+  if (cachedBraveBrowser !== null) return cachedBraveBrowser;
+  if (typeof navigator === "undefined") return false;
+  const navWithBrave = navigator;
+  if (typeof ((_a2 = navWithBrave.brave) == null ? void 0 : _a2.isBrave) === "function") {
+    try {
+      const detected = Boolean(await navWithBrave.brave.isBrave());
+      cachedBraveBrowser = detected;
+      return detected;
+    } catch {
+    }
+  }
+  const brands = (_b = navWithBrave.userAgentData) == null ? void 0 : _b.brands;
+  if (Array.isArray(brands) && brands.some((b) => /brave/i.test(String(b.brand || "")))) {
+    cachedBraveBrowser = true;
+    return true;
+  }
+  const ua = navigator.userAgent || "";
+  if (/\bbrave\b/i.test(ua)) {
+    cachedBraveBrowser = true;
+    return true;
+  }
+  cachedBraveBrowser = false;
+  return false;
+}
 function isAndroidDevice() {
-  var _a;
+  var _a2;
   if (isNativeApp()) return true;
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
   if (/android/i.test(ua)) return true;
-  const uaDataPlatform = (_a = navigator.userAgentData) == null ? void 0 : _a.platform;
+  const uaDataPlatform = (_a2 = navigator.userAgentData) == null ? void 0 : _a2.platform;
   if (typeof uaDataPlatform === "string" && /android/i.test(uaDataPlatform)) {
     return true;
   }
@@ -24760,6 +25031,7 @@ const TIER_MAP = {
   android_ui_automation: "android",
   android_inspect_screen: "android",
   run_android_os_action: "android",
+  save_note: "android",
   open_pc_app: "pc_bridge",
   close_pc_app: "pc_bridge",
   window_control: "pc_bridge",
@@ -24815,6 +25087,7 @@ const ACTION_DISPLAY_LABELS = {
   android_ui_automation: "Automating Android screen interaction",
   android_inspect_screen: "Reading live Android screen",
   run_android_os_action: "Running Android OS control",
+  save_note: "Saving note to external Notes app",
   open_pc_app: "Launching PC application",
   close_pc_app: "Closing PC application",
   window_control: "Controlling PC window",
@@ -25186,7 +25459,7 @@ function normalizeBridgeParams(action, params) {
   return out;
 }
 async function executeBridgeCommand(action, params = {}) {
-  var _a, _b;
+  var _a2, _b;
   const normalized = normalizeBridgeUrl(getBridgeUrl());
   const baseUrl = normalized.ok ? normalized.value : DEFAULT_LOCAL_BRIDGE_URL;
   const token = getBridgeToken();
@@ -25254,7 +25527,7 @@ async function executeBridgeCommand(action, params = {}) {
       tier: "pc_bridge",
       summary: errMsg,
       response: {
-        status: String(((_a = data.data) == null ? void 0 : _a.status) || "error"),
+        status: String(((_a2 = data.data) == null ? void 0 : _a2.status) || "error"),
         message: errMsg,
         ...data.data ? { data: data.data } : {}
       }
@@ -25290,11 +25563,11 @@ async function executeBridgeCommand(action, params = {}) {
   };
 }
 async function fetchBridgeHardwareStats() {
-  var _a;
+  var _a2;
   try {
     const res = await executeBridgeCommand("get_system_stats", {});
     if (!res.ok) return null;
-    const rawData = ((_a = res.response) == null ? void 0 : _a.data) || {};
+    const rawData = ((_a2 = res.response) == null ? void 0 : _a2.data) || {};
     const toNum = (v) => {
       const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
       return Number.isFinite(n) ? Math.max(0, Math.round(n * 10) / 10) : null;
@@ -25316,9 +25589,9 @@ async function fetchBridgeHardwareStats() {
   }
 }
 function buildJarvisSelfFallbackUrl(displayName) {
-  var _a;
+  var _a2;
   const safeName = displayName.replace(/[^a-zA-Z0-9 ._-]/g, "").trim() || "App";
-  if (typeof window !== "undefined" && ((_a = window.location) == null ? void 0 : _a.origin)) {
+  if (typeof window !== "undefined" && ((_a2 = window.location) == null ? void 0 : _a2.origin)) {
     return `${window.location.origin}/#app_not_installed=${encodeURIComponent(safeName)}`;
   }
   return `https://jarvis.local/#app_not_installed=${encodeURIComponent(safeName)}`;
@@ -25356,7 +25629,7 @@ const KNOWN_ANDROID_APPS = {
     displayName: "YouTube",
     packageName: "com.google.android.youtube",
     launchMode: "browsable_intent",
-    scheme: "vnd.youtube",
+    scheme: "https",
     hostPath: "www.youtube.com/"
   },
   "youtube music": {
@@ -25527,6 +25800,16 @@ const KNOWN_ANDROID_APPS = {
   keep: {
     displayName: "Google Keep",
     packageName: "com.google.android.keep",
+    launchMode: "os_launcher_only"
+  },
+  "samsung notes": {
+    displayName: "Samsung Notes",
+    packageName: "com.samsung.android.app.notes",
+    launchMode: "os_launcher_only"
+  },
+  "mi notes": {
+    displayName: "Xiaomi Notes",
+    packageName: "com.miui.notes",
     launchMode: "os_launcher_only"
   },
   notes: {
@@ -26262,6 +26545,57 @@ function triggerExternalLink(url, newTab = true) {
   a.click();
   document.body.removeChild(a);
 }
+function buildBraveYouTubeUrl(rawUrl, fallbackUrl = "https://m.youtube.com/") {
+  const normalized = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallbackUrl;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "youtu.be") {
+      const vid = parsed.pathname.slice(1).split("/")[0];
+      if (!vid) return fallbackUrl;
+      const watchParams = new URLSearchParams(parsed.search);
+      watchParams.set("v", vid);
+      return `https://m.youtube.com/watch?${watchParams.toString()}${parsed.hash || ""}`;
+    }
+    if (host === "music.youtube.com") {
+      parsed.protocol = "https:";
+      return parsed.toString();
+    }
+    if (host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com") {
+      parsed.protocol = "https:";
+      parsed.hostname = "m.youtube.com";
+      return parsed.toString();
+    }
+  } catch {
+  }
+  return fallbackUrl;
+}
+function openWebTabInBrowser(url) {
+  var _a2;
+  if (!isSafeWebLaunchUrl(url)) return false;
+  try {
+    const popup = window.open(url, "_blank");
+    if (popup) {
+      try {
+        popup.opener = null;
+      } catch {
+      }
+      if (!popup.closed) {
+        return true;
+      }
+    }
+  } catch {
+  }
+  const hasActivation = typeof navigator !== "undefined" && Boolean(
+    (_a2 = navigator.userActivation) == null ? void 0 : _a2.isActive
+  );
+  if (hasActivation) {
+    triggerExternalLink(url, true);
+    return true;
+  }
+  return false;
+}
 function matchNativeAppFromUrl(rawUrl) {
   const normalized = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
   try {
@@ -26315,8 +26649,8 @@ function matchNativeAppFromUrl(rawUrl) {
   return null;
 }
 async function captureCameraSnapshotBase64() {
-  var _a;
-  if (!((_a = navigator.mediaDevices) == null ? void 0 : _a.getUserMedia)) {
+  var _a2;
+  if (!((_a2 = navigator.mediaDevices) == null ? void 0 : _a2.getUserMedia)) {
     return { ok: false, error: "Camera API is not available in this browser." };
   }
   let stream = null;
@@ -26426,7 +26760,8 @@ async function openAndroidAppSmart(rawAppName, explicitPackage, userUtterance) {
   const androidContext = isAndroidDevice();
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.openApp({ appName: canonicalKey, packageName: pkg });
+      const effectivePkg = canonicalKey === "notes" && !(explicitPackage == null ? void 0 : explicitPackage.trim()) ? void 0 : pkg;
+      const res = await AndroidAutomation.openApp({ appName: canonicalKey, packageName: effectivePkg });
       if (res.success) {
         return {
           ok: true,
@@ -26469,6 +26804,37 @@ async function openAndroidAppSmart(rawAppName, explicitPackage, userUtterance) {
     }
   }
   if (androidContext) {
+    if ((canonicalKey === "youtube" || canonicalKey === "youtube music") && await detectBraveBrowser()) {
+      const directYtUrl = canonicalKey === "youtube music" ? "https://music.youtube.com/" : "https://m.youtube.com/";
+      const tabOpened = openWebTabInBrowser(directYtUrl);
+      if (!tabOpened) {
+        recordDiagnosticEvent({
+          category: "webview_error",
+          severity: "warn",
+          source: "brave_youtube_tab",
+          message: `Brave Browser deferred automatic YouTube tab open for ${displayName}; 1-tap tab fallback surfaced.`
+        });
+      }
+      return {
+        ok: true,
+        tier: "web",
+        summary: tabOpened ? `Opened ${displayName} in a Brave browser tab.` : `Tap "Open ${displayName} in Brave" below to open inside a Brave tab.`,
+        response: {
+          status: tabOpened ? "success" : "needs_tap",
+          browser: "brave",
+          directBraveTab: true,
+          url: directYtUrl,
+          requiresTap: !tabOpened
+        },
+        launchAction: {
+          uri: directYtUrl,
+          label: `Open ${displayName} in Brave`,
+          appName: displayName,
+          requiresTap: !tabOpened,
+          actionType: "web_url"
+        }
+      };
+    }
     if (safeLaunchAction) {
       triggerExternalLink(safeLaunchAction.uri, false);
       const summary = `Opening ${displayName}.`;
@@ -26512,7 +26878,7 @@ async function openAndroidAppSmart(rawAppName, explicitPackage, userUtterance) {
   };
 }
 async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
-  var _a;
+  var _a2;
   let phone = String(args.phone || args.phone_number || args.phoneNumber || "").replace(/[^\d]/g, "");
   let contactName = String(
     args.contact_name || args.contactName || args.name || args.recipient || ""
@@ -26522,7 +26888,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -26532,7 +26898,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
       if (decision.mode === "auto_proceed" && decision.bestMatch) {
         resolvedDisplayName = decision.bestMatch.displayName;
         contactName = decision.bestMatch.displayName;
-        const rawResolvedPhone = ((_a = decision.bestMatch.phones[0]) == null ? void 0 : _a.value) || "";
+        const rawResolvedPhone = ((_a2 = decision.bestMatch.phones[0]) == null ? void 0 : _a2.value) || "";
         const resolvedDigits = rawResolvedPhone.replace(/[^\d]/g, "");
         if (resolvedDigits.length >= 7) {
           phone = resolvedDigits;
@@ -26669,11 +27035,33 @@ registerDiagnosticBridgeProvider({
     return perms ? { ...perms } : null;
   }
 });
+registerNotesIssueSink({
+  recordNativeIssue: async (issue) => {
+    if (!isNativeApp()) return;
+    await AndroidAutomation.recordBackgroundIssue(issue);
+  },
+  flushIssuesToNotes: async (payload) => {
+    if (!isNativeApp()) {
+      return { success: false, deferred: true, message: "Native Android APK required for external Notes sync." };
+    }
+    const res = await AndroidAutomation.flushBackgroundIssuesToNotes({
+      force: payload.force,
+      noteTitle: payload.noteTitle,
+      noteBody: payload.noteBody,
+      fingerprints: payload.fingerprints
+    });
+    return {
+      success: Boolean(res == null ? void 0 : res.success),
+      deferred: Boolean(res == null ? void 0 : res.deferred),
+      message: res == null ? void 0 : res.message
+    };
+  }
+});
 registerSelfInspectorBridgeTransport({
   isBridgeInspectAvailable: async () => {
-    var _a;
+    var _a2;
     const health = await testLocalBridgeHealth(void 0, void 0, { forceFresh: false });
-    return Boolean(health.online && ((_a = health.capabilities) == null ? void 0 : _a.selfCodeInspection) !== false);
+    return Boolean(health.online && ((_a2 = health.capabilities) == null ? void 0 : _a2.selfCodeInspection) !== false);
   },
   executeReadOnlyAction: async (action, params) => {
     const res = await executeBridgeCommand(action, params);
@@ -26685,7 +27073,7 @@ registerSelfInspectorBridgeTransport({
   }
 });
 async function executeAutomationAction(actionName, args = {}, callbacks) {
-  var _a, _b, _c;
+  var _a2, _b, _c;
   if (actionName === "get_self_diagnostics") {
     const payload = await runSelfDiagnosticsTool(args);
     return {
@@ -26736,7 +27124,7 @@ async function executeAutomationAction(actionName, args = {}, callbacks) {
       }
     }
   );
-  if (!result.ok && ((_a = result.response) == null ? void 0 : _a.status) !== "awaiting_user_confirmation" && ((_b = result.response) == null ? void 0 : _b.status) !== "voice_confirmation_required") {
+  if (!result.ok && ((_a2 = result.response) == null ? void 0 : _a2.status) !== "awaiting_user_confirmation" && ((_b = result.response) == null ? void 0 : _b.status) !== "voice_confirmation_required") {
     recordDiagnosticEvent({
       category: /timed out|timeout/i.test(result.summary) ? "timeout_error" : "tool_error",
       source: actionName,
@@ -26750,7 +27138,7 @@ async function executeAutomationAction(actionName, args = {}, callbacks) {
   return result;
 }
 async function executeAutomationActionInternal(actionName, args = {}, callbacks) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
   const native = isNativeApp();
   const androidDevice = isAndroidDevice();
   switch (actionName) {
@@ -26850,13 +27238,48 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       const matched = matchNativeAppFromUrl(rawUrl);
       if (matched && androidContext) {
         if (matched.type === "youtube_search") {
-          return executeAutomationAction("search_youtube", { query: matched.query }, callbacks);
+          return executeAutomationActionInternal("search_youtube", { query: matched.query }, callbacks);
         }
         if (matched.type === "youtube_video") {
+          if (await detectBraveBrowser()) {
+            const braveWatchUrl = buildBraveYouTubeUrl(
+              rawUrl,
+              `https://m.youtube.com/watch?v=${encodeURIComponent(matched.videoId)}`
+            );
+            const tabOpened = openWebTabInBrowser(braveWatchUrl);
+            if (!tabOpened) {
+              recordDiagnosticEvent({
+                category: "webview_error",
+                severity: "warn",
+                source: "brave_youtube_tab",
+                message: "Brave Browser deferred async YouTube watch tab open; surfaced 1-tap Brave tab action."
+              });
+            }
+            return {
+              ok: true,
+              tier: "web",
+              summary: tabOpened ? "Opened YouTube video inside a Brave browser tab." : 'Tap "Open YouTube in Brave" below to watch in Brave.',
+              response: {
+                status: tabOpened ? "success" : "needs_tap",
+                browser: "brave",
+                directBraveTab: true,
+                videoId: matched.videoId,
+                url: braveWatchUrl,
+                requiresTap: !tabOpened
+              },
+              launchAction: {
+                uri: braveWatchUrl,
+                label: "Open YouTube in Brave",
+                appName: "YouTube",
+                requiresTap: !tabOpened,
+                actionType: "web_url"
+              }
+            };
+          }
           const fallbackEncoded = encodeURIComponent(buildJarvisSelfFallbackUrl("YouTube"));
           const ytVideoUri = `intent://www.youtube.com/watch?v=${encodeURIComponent(
             matched.videoId
-          )}#Intent;scheme=vnd.youtube;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
+          )}#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
           triggerExternalLink(ytVideoUri, false);
           const summary = 'Tap "Open in YouTube App" below to watch in native YouTube.';
           return {
@@ -26871,6 +27294,42 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               packageName: "com.google.android.youtube",
               requiresTap: true,
               actionType: "native_uri"
+            }
+          };
+        }
+        if (matched.type === "app" && (matched.appName === "youtube" || matched.appName === "youtube music") && await detectBraveBrowser()) {
+          const isYtMusic = matched.appName === "youtube music";
+          const displayYtName = isYtMusic ? "YouTube Music" : "YouTube";
+          const braveUrl = buildBraveYouTubeUrl(
+            rawUrl,
+            isYtMusic ? "https://music.youtube.com/" : "https://m.youtube.com/"
+          );
+          const tabOpened = openWebTabInBrowser(braveUrl);
+          if (!tabOpened) {
+            recordDiagnosticEvent({
+              category: "webview_error",
+              severity: "warn",
+              source: "brave_youtube_tab",
+              message: `Brave Browser deferred async ${displayYtName} link open; surfaced 1-tap Brave tab action.`
+            });
+          }
+          return {
+            ok: true,
+            tier: "web",
+            summary: tabOpened ? `Opened ${displayYtName} inside a Brave browser tab.` : `Tap "Open ${displayYtName} in Brave" below to open inside Brave.`,
+            response: {
+              status: tabOpened ? "success" : "needs_tap",
+              browser: "brave",
+              directBraveTab: true,
+              url: braveUrl,
+              requiresTap: !tabOpened
+            },
+            launchAction: {
+              uri: braveUrl,
+              label: `Open ${displayYtName} in Brave`,
+              appName: displayYtName,
+              requiresTap: !tabOpened,
+              actionType: "web_url"
             }
           };
         }
@@ -26923,9 +27382,41 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         }
       }
       if (androidDevice) {
+        if (await detectBraveBrowser()) {
+          const braveYtUrl = query ? `https://m.youtube.com/results?search_query=${encodeURIComponent(query)}` : "https://m.youtube.com/";
+          const tabOpened = openWebTabInBrowser(braveYtUrl);
+          if (!tabOpened) {
+            recordDiagnosticEvent({
+              category: "webview_error",
+              severity: "warn",
+              source: "brave_youtube_tab",
+              message: `Brave Browser deferred async YouTube search tab for "${query || "home"}".`
+            });
+          }
+          return {
+            ok: true,
+            tier: "web",
+            summary: tabOpened ? `Opened YouTube${query ? ` for "${query}"` : ""} in a Brave browser tab.` : `Tap "Open YouTube in Brave" below to search${query ? ` "${query}"` : ""} inside Brave.`,
+            response: {
+              status: tabOpened ? "success" : "needs_tap",
+              browser: "brave",
+              directBraveTab: true,
+              query,
+              url: braveYtUrl,
+              requiresTap: !tabOpened
+            },
+            launchAction: {
+              uri: braveYtUrl,
+              label: "Open YouTube in Brave",
+              appName: "YouTube",
+              requiresTap: !tabOpened,
+              actionType: "web_url"
+            }
+          };
+        }
         const encoded = encodeURIComponent(query);
         const fallbackEncoded = encodeURIComponent(buildJarvisSelfFallbackUrl("YouTube"));
-        const intentUri = `intent://www.youtube.com/results?search_query=${encoded}#Intent;scheme=vnd.youtube;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
+        const intentUri = query ? `intent://www.youtube.com/results?search_query=${encoded}#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end` : `intent://www.youtube.com/#Intent;scheme=https;package=com.google.android.youtube;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${fallbackEncoded};end`;
         triggerExternalLink(intentUri, false);
         const summary2 = `Opening YouTube for "${query}".`;
         return {
@@ -26956,7 +27447,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -26966,7 +27457,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
           if (decision.mode === "auto_proceed" && decision.bestMatch) {
             resolvedDisplayName = decision.bestMatch.displayName;
             contactName = decision.bestMatch.displayName;
-            const rawResolvedPhone = ((_a = decision.bestMatch.phones[0]) == null ? void 0 : _a.value) || "";
+            const rawResolvedPhone = ((_a2 = decision.bestMatch.phones[0]) == null ? void 0 : _a2.value) || "";
             const resolvedDigits = rawResolvedPhone.replace(/[^\d]/g, "");
             if (resolvedDigits.length >= 7) {
               phone = resolvedDigits;
@@ -27160,7 +27651,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BrGpCSS5.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -27501,7 +27992,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -27605,7 +28096,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BrGpCSS5.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -27666,30 +28157,106 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       };
     }
     case "copy_to_clipboard": {
-      const text = String(args.text || "");
-      try {
-        await navigator.clipboard.writeText(text);
-        return {
-          ok: true,
-          tier: "web",
-          summary: "Copied text to clipboard.",
-          response: { status: "success", copiedLength: text.length }
-        };
-      } catch {
-        if (!androidDevice) {
-          const bridgeClip = await executeBridgeCommand("pc_clipboard", {
-            operation: "set",
-            text
-          });
-          if (bridgeClip.ok) return bridgeClip;
-        }
+      const text = String(args.text ?? args.content ?? args.value ?? "");
+      if (!text) {
         return {
           ok: false,
-          tier: "web",
-          summary: "Clipboard write blocked by browser permissions.",
-          response: { status: "error", message: "Clipboard write failed." }
+          tier: native ? "android" : "web",
+          summary: "No text provided to copy to clipboard.",
+          response: { status: "error", message: "Empty clipboard payload." }
         };
       }
+      if (native) {
+        try {
+          const nativeRes = await AndroidAutomation.systemControl({
+            action: "clipboard_set",
+            text
+          });
+          if (nativeRes.success) {
+            return {
+              ok: true,
+              tier: "android",
+              summary: nativeRes.message || "Copied text to Android clipboard.",
+              response: { status: "success", native: true, copiedLength: text.length }
+            };
+          }
+        } catch {
+        }
+      }
+      let permissionState = "unknown";
+      if (typeof navigator !== "undefined" && ((_f = navigator.permissions) == null ? void 0 : _f.query)) {
+        try {
+          const perm = await navigator.permissions.query({ name: "clipboard-write" });
+          permissionState = perm.state || "unknown";
+        } catch {
+          permissionState = "unsupported";
+        }
+      }
+      if (typeof navigator !== "undefined" && ((_g = navigator.clipboard) == null ? void 0 : _g.writeText)) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return {
+            ok: true,
+            tier: "web",
+            summary: "Copied text to clipboard.",
+            response: { status: "success", permissionState, copiedLength: text.length }
+          };
+        } catch {
+        }
+      }
+      if (typeof document !== "undefined") {
+        const prevActive = document.activeElement;
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        ta.style.top = "0";
+        ta.style.opacity = "0";
+        ta.style.fontSize = "16px";
+        document.body.appendChild(ta);
+        try {
+          ta.focus({ preventScroll: true });
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          const execOk = typeof document.execCommand === "function" && document.execCommand("copy");
+          if (execOk) {
+            return {
+              ok: true,
+              tier: "web",
+              summary: "Copied text to clipboard.",
+              response: { status: "success", fallback: "execCommand", permissionState, copiedLength: text.length }
+            };
+          }
+        } catch {
+        } finally {
+          document.body.removeChild(ta);
+          try {
+            (_h = prevActive == null ? void 0 : prevActive.focus) == null ? void 0 : _h.call(prevActive, { preventScroll: true });
+          } catch {
+          }
+        }
+      }
+      if (!androidDevice) {
+        const bridgeClip = await executeBridgeCommand("pc_clipboard", {
+          operation: "set",
+          text
+        });
+        if (bridgeClip.ok) return bridgeClip;
+      }
+      const clipErrMsg = permissionState === "denied" ? "Clipboard write permission is blocked in browser site settings." : "Clipboard write blocked by browser permissions (expired user activation).";
+      recordDiagnosticEvent({
+        category: "tool_error",
+        source: "clipboard_write",
+        message: clipErrMsg,
+        details: { permissionState, isAndroid: androidDevice, isNative: native }
+      });
+      return {
+        ok: false,
+        tier: native ? "android" : "web",
+        summary: clipErrMsg,
+        response: { status: "permission_required", permissionState, message: clipErrMsg }
+      };
     }
     case "set_alarm": {
       const hour = Math.max(0, Math.min(23, Number(args.hour ?? 7)));
@@ -27983,6 +28550,12 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         "inspect_screen",
         "scroll_down",
         "scroll_up",
+        "scroll_left",
+        "scroll_right",
+        "scroll_to_top",
+        "scroll_top",
+        "scroll_to_bottom",
+        "scroll_bottom",
         "swipe_up",
         "swipe_down",
         "swipe_left",
@@ -28015,27 +28588,71 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         "split_screen",
         "power_dialog",
         "enter",
+        "select_all",
+        "copy",
+        "cut",
+        "paste",
+        "clear_text",
+        "clear",
+        "backspace",
+        "delete_char",
+        "dismiss_keyboard",
+        "hide_keyboard",
+        "close_keyboard",
         "close_app",
         "close_recent_app",
         "clear_recent_apps",
         "clear_all_apps"
       ]);
       let command = rawCmd;
-      if (command === "press") command = "click";
+      if (command === "press" || command === "tap_text") command = "click";
       else if (command === "double_click") command = "double_tap";
       else if (command === "see_screen" || command === "read_screen" || command === "capture_screen") command = "inspect_screen";
       else if (command === "next_reel" || command === "next_short" || command === "next_video") command = "swipe_up";
       else if (command === "prev_reel" || command === "previous_reel" || command === "prev_short") command = "swipe_down";
-      else if (command === "scroll") command = rawDir === "up" ? "scroll_up" : "scroll_down";
-      else if (command === "swipe") {
+      else if (command === "press_back" || command === "go_back") command = "back";
+      else if (command === "go_home" || command === "home_screen") command = "home";
+      else if (command === "recent_apps" || command === "overview" || command === "app_switcher") command = "recents";
+      else if (command === "scroll") {
+        command = rawDir === "up" ? "scroll_up" : rawDir === "left" ? "scroll_left" : rawDir === "right" ? "scroll_right" : "scroll_down";
+      } else if (command === "swipe") {
         command = rawDir === "down" ? "swipe_down" : rawDir === "left" ? "swipe_left" : rawDir === "right" ? "swipe_right" : "swipe_up";
       }
+      if (command === "toggle_flashlight" || command === "flashlight") {
+        return executeAutomationAction("android_system_control", { command: "flashlight_toggle" }, callbacks);
+      }
+      if (command === "volume_up" || command === "volume_down") {
+        return executeAutomationAction("android_system_control", { command }, callbacks);
+      }
+      if (command === "open_app") {
+        return executeAutomationAction("open_android_app", { app_name: target || rawApp || text }, callbacks);
+      }
+      if (command === "open_url") {
+        return executeAutomationAction("open_url", { url: target || text }, callbacks);
+      }
+      if (command === "save_note" || command === "create_note") {
+        return executeAutomationAction("save_note", { title: target, content: text || target }, callbacks);
+      }
+      if (command === "share_text") {
+        return executeAutomationAction(
+          "android_system_control",
+          { command: "share_text", text: text || target },
+          callbacks
+        );
+      }
       if (!validCommands.has(command)) {
+        const unsupportedMsg = `Unsupported screen automation command: "${rawCmd || "empty"}".`;
+        recordDiagnosticEvent({
+          category: "tool_error",
+          severity: "warn",
+          source: "android_ui_automation",
+          message: unsupportedMsg
+        });
         return {
           ok: false,
           tier: "android",
-          summary: `Unsupported screen automation command: "${rawCmd || "empty"}".`,
-          response: { status: "error", message: `Unsupported UI command: ${rawCmd}` }
+          summary: unsupportedMsg,
+          response: { status: "unsupported_command", message: unsupportedMsg }
         };
       }
       if (command === "close_app" || command === "close_recent_app") {
@@ -28073,6 +28690,14 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               count,
               submit
             });
+            if (!uiRes.success) {
+              recordDiagnosticEvent({
+                category: "tool_error",
+                severity: "warn",
+                source: "android_ui_automation",
+                message: `Native UI command "${command}" failed: ${uiRes.message || "unknown"}`
+              });
+            }
             return {
               ok: uiRes.success,
               tier: "android",
@@ -28109,6 +28734,11 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
           };
         } catch (err) {
           const errMsg = `Screen control error: ${(err == null ? void 0 : err.message) || command}`;
+          recordDiagnosticEvent({
+            category: "tool_error",
+            source: "android_ui_automation",
+            message: errMsg
+          });
           return {
             ok: false,
             tier: "android",
@@ -28127,7 +28757,32 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     }
     case "run_android_os_action":
     case "android_system_control": {
-      const action = String(args.command || args.action || "settings").trim().toLowerCase();
+      const action = String(args.command || args.action || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+      if (!action) {
+        const missingMsg = "No Android system command provided.";
+        recordDiagnosticEvent({
+          category: "tool_error",
+          severity: "warn",
+          source: "android_system_control",
+          message: missingMsg
+        });
+        return {
+          ok: false,
+          tier: "android",
+          summary: missingMsg,
+          response: { status: "unsupported_command", message: missingMsg }
+        };
+      }
+      if (action === "save_note" || action === "create_note" || action === "add_note") {
+        return executeAutomationAction("save_note", args, callbacks);
+      }
+      if (action === "clipboard_set" || action === "copy_to_clipboard") {
+        return executeAutomationAction(
+          "copy_to_clipboard",
+          { text: args.text ?? args.content ?? args.value ?? "" },
+          callbacks
+        );
+      }
       const rawValueStr = args.value !== void 0 && args.value !== null ? String(args.value).trim() : "";
       let numericVal;
       if (rawValueStr) {
@@ -28181,20 +28836,33 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               response: { ...mediaRes }
             };
           }
-          const clipText = String(args.text || "").trim();
+          const rawClip = args.text ?? args.content ?? (action === "share_text" ? args.value ?? "" : "");
+          const clipText = String(rawClip || "").trim();
+          const titleArg = String(args.title || "").trim();
           const res = await AndroidAutomation.systemControl({
             action,
             ...numericVal !== void 0 ? { value: numericVal } : {},
-            ...clipText ? { text: clipText } : {}
+            ...clipText ? { text: clipText } : {},
+            ...titleArg ? { title: titleArg } : {}
           });
+          if (!res.success) {
+            recordDiagnosticEvent({
+              category: "tool_error",
+              severity: "warn",
+              source: "android_system_control",
+              message: `Android system command "${action}" failed: ${res.message || "unsupported"}`
+            });
+          }
+          const isUnsupported = (res.message || "").toLowerCase().includes("unsupported android system command");
           return {
             ok: res.success,
             tier: "android",
             summary: res.message || `Executed Android command: ${action}`,
             response: {
-              status: res.success ? "success" : "error",
+              status: res.success ? "success" : isUnsupported ? "unsupported_command" : res.status || "error",
               action,
               message: res.message,
+              ...res.clipboard !== void 0 ? { clipboard: res.clipboard } : {},
               ...res.percent !== void 0 ? { percent: res.percent } : {},
               ...res.level !== void 0 ? { level: res.level } : {},
               ...res.maxLevel !== void 0 ? { maxLevel: res.maxLevel } : {},
@@ -28203,11 +28871,17 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
             }
           };
         } catch (err) {
+          const errMsg = `Android control error: ${(err == null ? void 0 : err.message) || action}`;
+          recordDiagnosticEvent({
+            category: "tool_error",
+            source: "android_system_control",
+            message: errMsg
+          });
           return {
             ok: false,
             tier: "android",
-            summary: `Android control error: ${(err == null ? void 0 : err.message) || action}`,
-            response: { status: "error", action }
+            summary: errMsg,
+            response: { status: "error", action, message: errMsg }
           };
         }
       }
@@ -28255,16 +28929,149 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
           });
         }
       }
-      const isNativeOnlyHw = action.startsWith("flashlight") || action.startsWith("torch") || action === "lock_screen" || action === "wifi_toggle" || action === "bluetooth_toggle" || action === "dnd_on" || action === "dnd_off";
-      const msg = isNativeOnlyHw ? "This hardware control requires the installed JARVIS Android APK." : `Executed ${action} request.`;
+      const isKnownNativeOnly = action.startsWith("flashlight") || action.startsWith("torch") || action === "lock_screen" || action === "lock" || action === "wifi_toggle" || action === "bluetooth_toggle" || action === "hotspot_toggle" || action === "mobile_data_toggle" || action === "airplane_toggle" || action === "auto_rotate_toggle" || action === "dark_mode_toggle" || action === "battery_saver_toggle" || action === "location_toggle" || action === "dnd_on" || action === "dnd_off" || action === "ringer_silent" || action === "ringer_vibrate" || action === "ringer_normal" || action === "clipboard_get" || action === "open_notes" || action === "share_text" || action === "dismiss_keyboard" || action === "hide_keyboard" || action === "close_keyboard";
+      if (action === "open_notes" && androidDevice) {
+        return openAndroidAppSmart("notes", void 0, callbacks == null ? void 0 : callbacks.userUtterance);
+      }
+      if (action === "share_text" && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        const shareBody = String(args.text ?? args.content ?? args.value ?? "").trim();
+        if (shareBody) {
+          try {
+            await navigator.share({
+              title: String(args.title || "JARVIS").trim(),
+              text: shareBody
+            });
+            return {
+              ok: true,
+              tier: "web",
+              summary: "Opened system share sheet.",
+              response: { status: "success", action }
+            };
+          } catch {
+          }
+        }
+      }
+      const msg = isKnownNativeOnly ? `Android system command "${action}" requires the installed JARVIS Android APK.` : `Unsupported Android system command in browser mode: "${action}".`;
+      recordDiagnosticEvent({
+        category: "tool_error",
+        severity: "warn",
+        source: "android_system_control",
+        message: msg
+      });
       return {
-        ok: !isNativeOnlyHw,
+        ok: false,
         tier: "android",
         summary: msg,
         response: {
-          status: isNativeOnlyHw ? "native_apk_required" : "success",
+          status: isKnownNativeOnly ? "native_apk_required" : "unsupported_command",
+          action,
           message: msg
         }
+      };
+    }
+    case "save_note": {
+      const title = String(args.title ?? args.heading ?? args.subject ?? "").trim();
+      const body = String(args.content ?? args.body ?? args.text ?? args.note ?? "").trim();
+      const returnToPrevious = Boolean(args.background ?? args.returnToPrevious);
+      if (!title && !body) {
+        return {
+          ok: false,
+          tier: "android",
+          summary: "Please provide note content to save.",
+          response: { status: "error", message: "Note content cannot be empty." }
+        };
+      }
+      if (native) {
+        try {
+          const res = await AndroidAutomation.saveNoteToExternalApp({
+            title,
+            body: body || title,
+            returnToPrevious
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: "android",
+              summary: res.message || `Saved note in ${res.appName || "Notes"}.`,
+              response: {
+                status: "success",
+                native: true,
+                appName: res.appName,
+                packageName: res.packageName,
+                message: res.message
+              }
+            };
+          }
+          recordDiagnosticEvent({
+            category: "tool_error",
+            severity: "warn",
+            source: "save_note",
+            message: res.message || "External Notes save failed."
+          });
+          return {
+            ok: false,
+            tier: "android",
+            summary: res.message || "Could not save note to external Notes app.",
+            response: {
+              status: res.status || "notes_error",
+              requiresAccessibility: Boolean(res.requiresAccessibility),
+              appName: res.appName,
+              packageName: res.packageName,
+              message: res.message
+            },
+            ...res.requiresAccessibility ? {
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            } : {}
+          };
+        } catch (err) {
+          const errMsg = `External Notes save error: ${(err == null ? void 0 : err.message) || "unknown"}`;
+          recordDiagnosticEvent({ category: "tool_error", source: "save_note", message: errMsg });
+          return {
+            ok: false,
+            tier: "android",
+            summary: errMsg,
+            response: { status: "notes_error", message: errMsg }
+          };
+        }
+      }
+      if (androidDevice && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({
+            title: title || "JARVIS Note",
+            text: title && body ? `${title}
+
+${body}` : body || title
+          });
+          return {
+            ok: true,
+            tier: "web",
+            summary: "Opened Android share sheet so you can pick your Notes app to finish saving.",
+            response: {
+              status: "opened_composer",
+              message: "Opened Android share sheet to hand off note to your Notes app."
+            }
+          };
+        } catch (err) {
+          const msg = `Could not hand off note via Android share sheet: ${(err == null ? void 0 : err.message) || "cancelled"}`;
+          return {
+            ok: false,
+            tier: "web",
+            summary: msg,
+            response: { status: "notes_error", message: msg }
+          };
+        }
+      }
+      const setupMsg = "Automatic saving into your phone’s external Notes app requires the installed JARVIS Android APK with Screen Control enabled.";
+      return {
+        ok: false,
+        tier: androidDevice ? "android" : "web",
+        summary: setupMsg,
+        response: { status: "native_apk_required", message: setupMsg }
       };
     }
     case "open_pc_app": {
@@ -28297,7 +29104,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BrGpCSS5.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -28324,7 +29131,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         const autoProceedContact = decision.mode === "auto_proceed" && decision.bestMatch ? {
           resourceName: decision.bestMatch.resourceName,
           displayName: decision.bestMatch.displayName,
-          phone: ((_f = decision.bestMatch.phones[0]) == null ? void 0 : _f.value) || "",
+          phone: ((_i = decision.bestMatch.phones[0]) == null ? void 0 : _i.value) || "",
           matchScore: decision.bestMatch.matchScore,
           matchKind: decision.bestMatch.matchKind
         } : null;
@@ -28350,7 +29157,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       } catch (err) {
         if (err instanceof ContactsAuthError) {
-          (_g = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _g.call(callbacks, query);
+          (_j = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _j.call(callbacks, query);
           return {
             ok: false,
             tier: "web",
@@ -28376,12 +29183,12 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BrGpCSS5.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
         const list = await listAllAvailableContacts(limit);
-        (_h = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _h.call(callbacks);
+        (_k = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _k.call(callbacks);
         const slim = list.slice(0, limit).map((c) => ({
           resourceName: c.resourceName,
           displayName: c.displayName,
@@ -28403,7 +29210,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       } catch (err) {
         if (err instanceof ContactsAuthError) {
-          (_i = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _i.call(callbacks);
+          (_l = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _l.call(callbacks);
           return {
             ok: false,
             tier: "web",
@@ -28441,7 +29248,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BrGpCSS5.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-Bk1qdU9g.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -28507,7 +29314,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BrGpCSS5.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-Bk1qdU9g.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29760,7 +30567,7 @@ function safeCountJsonArray(raw) {
   }
 }
 function buildBackupBundle() {
-  var _a;
+  var _a2;
   const storage = {};
   for (const key of JARVIS_BACKUP_STORAGE_KEYS) {
     try {
@@ -29784,7 +30591,7 @@ function buildBackupBundle() {
       contactsCount: safeCountJsonArray(
         storage.jarvis_local_contacts_v1 ?? storage.jarvis_contacts_vault_v1 ?? null
       ),
-      hasCustomApiKey: Boolean((_a = storage.jarvis_custom_gemini_api_key) == null ? void 0 : _a.trim())
+      hasCustomApiKey: Boolean((_a2 = storage.jarvis_custom_gemini_api_key) == null ? void 0 : _a2.trim())
     },
     storage
   };
@@ -29952,8 +30759,8 @@ const DataBackupRestoreCard = () => {
     }
   };
   const handleFileChange = async (e) => {
-    var _a;
-    const file = (_a = e.target.files) == null ? void 0 : _a[0];
+    var _a2;
+    const file = (_a2 = e.target.files) == null ? void 0 : _a2[0];
     e.target.value = "";
     if (!file) return;
     try {
@@ -29978,7 +30785,7 @@ const DataBackupRestoreCard = () => {
     }
   };
   const handleRestoreButton = async () => {
-    var _a;
+    var _a2;
     haptics.light();
     if (isNativeApp()) {
       const loaded = await loadNativePersistentBackup();
@@ -29995,13 +30802,13 @@ const DataBackupRestoreCard = () => {
         }
       }
     }
-    (_a = fileInputRef.current) == null ? void 0 : _a.click();
+    (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
   };
   const handlePasteRestore = async () => {
-    var _a;
+    var _a2;
     haptics.medium();
     let candidate = pasteText.trim();
-    if (!candidate && typeof navigator !== "undefined" && ((_a = navigator.clipboard) == null ? void 0 : _a.readText)) {
+    if (!candidate && typeof navigator !== "undefined" && ((_a2 = navigator.clipboard) == null ? void 0 : _a2.readText)) {
       try {
         candidate = (await navigator.clipboard.readText()).trim();
       } catch {
@@ -30726,7 +31533,7 @@ class LiveAudioEngine {
     return this.dspProcessor.getTelemetry();
   }
   teardownMicPipelineOnly() {
-    var _a;
+    var _a2;
     const nodes = [
       this.workletNode,
       this.processorNode,
@@ -30759,7 +31566,7 @@ class LiveAudioEngine {
     this.silentGainNode = null;
     this.preRollRawFrame = null;
     this.wasGateOpenLastFrame = false;
-    (_a = this.micStream) == null ? void 0 : _a.getTracks().forEach((t) => {
+    (_a2 = this.micStream) == null ? void 0 : _a2.getTracks().forEach((t) => {
       try {
         t.stop();
       } catch {
@@ -30776,13 +31583,13 @@ class LiveAudioEngine {
     }
   }
   suspendMicCapture() {
-    var _a;
+    var _a2;
     if (this.disposed) return;
     this.micGeneration += 1;
     this.micSuspended = true;
     this.teardownMicPipelineOnly();
     this.dspProcessor.reset();
-    (_a = this.savedOnInputLevel) == null ? void 0 : _a.call(this, 0);
+    (_a2 = this.savedOnInputLevel) == null ? void 0 : _a2.call(this, 0);
   }
   hasMicCallback() {
     return Boolean(this.savedOnAudioChunk);
@@ -30800,10 +31607,10 @@ class LiveAudioEngine {
     this.startBackgroundWatchdog();
   }
   ingestExternalPcm16Chunk(base64Pcm16k, precomputedRms, activeSpeech) {
-    var _a, _b, _c;
+    var _a2, _b, _c;
     if (this.disposed || this.micSuspended || !this.savedOnAudioChunk) return;
     if (this.muted) {
-      (_a = this.savedOnInputLevel) == null ? void 0 : _a.call(this, 0);
+      (_a2 = this.savedOnInputLevel) == null ? void 0 : _a2.call(this, 0);
       return;
     }
     const echoProtected = this.isEchoProtectionActive();
@@ -31376,7 +32183,7 @@ function wrapChatError(err) {
   return new ChatApiError(msg, typed == null ? void 0 : typed.status, typed == null ? void 0 : typed.retryAfterSeconds);
 }
 async function streamChat(options) {
-  var _a, _b;
+  var _a2, _b;
   const effectiveLanguage = options.language ?? getLockedAssistantLanguage();
   const customKey = getCustomApiKey();
   if (options.forceDirect && customKey) {
@@ -31398,7 +32205,7 @@ async function streamChat(options) {
   }
   let emittedAnyOutput = false;
   const attemptServerStream = async () => {
-    var _a2;
+    var _a3;
     const localController = new AbortController();
     let timedOut = false;
     let inactivityTimer = null;
@@ -31469,7 +32276,7 @@ async function streamChat(options) {
       const decoder = new TextDecoder();
       let buffer = "";
       const dispatchEvent = (rawEvent) => {
-        var _a3, _b2;
+        var _a4, _b2;
         const lines = rawEvent.split("\n");
         let eventName = "message";
         const dataLines = [];
@@ -31492,7 +32299,7 @@ async function streamChat(options) {
           emittedAnyOutput = true;
           options.onDelta(payload.text);
         } else if (eventName === "grounding" && Array.isArray(payload.urls)) {
-          (_a3 = options.onGrounding) == null ? void 0 : _a3.call(options, payload.urls);
+          (_a4 = options.onGrounding) == null ? void 0 : _a4.call(options, payload.urls);
         } else if (eventName === "tool_call" && Array.isArray(payload.calls)) {
           emittedAnyOutput = true;
           (_b2 = options.onToolCall) == null ? void 0 : _b2.call(options, payload.calls, payload.modelContent || null);
@@ -31528,7 +32335,7 @@ async function streamChat(options) {
       }
       return "ok";
     } catch (err) {
-      if (timedOut && !((_a2 = options.signal) == null ? void 0 : _a2.aborted)) {
+      if (timedOut && !((_a3 = options.signal) == null ? void 0 : _a3.aborted)) {
         recordDiagnosticEvent({
           category: "timeout_error",
           source: "streamChat",
@@ -31556,7 +32363,7 @@ async function streamChat(options) {
       lastErr = null;
       break;
     } catch (err) {
-      if ((err == null ? void 0 : err.name) === "AbortError" || ((_a = options.signal) == null ? void 0 : _a.aborted)) {
+      if ((err == null ? void 0 : err.name) === "AbortError" || ((_a2 = options.signal) == null ? void 0 : _a2.aborted)) {
         throw err;
       }
       lastErr = err;
@@ -31877,8 +32684,8 @@ class GaplessAudioTimeline {
     return this.scheduledEndTime - ctx.currentTime;
   }
   async schedulePreparedChunk(prepared, chunkText) {
-    var _a, _b, _c, _d;
-    if (this.cancelled || ((_a = this.signal) == null ? void 0 : _a.aborted)) return false;
+    var _a2, _b, _c, _d;
+    if (this.cancelled || ((_a2 = this.signal) == null ? void 0 : _a2.aborted)) return false;
     if (!prepared.audioBuffer && (!prepared.wavBlob || prepared.wavBlob.size <= 44)) {
       return false;
     }
@@ -31940,8 +32747,8 @@ class GaplessAudioTimeline {
     }
   }
   async waitUntilDrained() {
-    var _a;
-    if (this.pendingNodes <= 0 || this.cancelled || ((_a = this.signal) == null ? void 0 : _a.aborted)) {
+    var _a2;
+    if (this.pendingNodes <= 0 || this.cancelled || ((_a2 = this.signal) == null ? void 0 : _a2.aborted)) {
       return;
     }
     await new Promise((resolve) => {
@@ -32175,7 +32982,7 @@ function base64ToWavBlob(base64Data, rawMimeType) {
   return new Blob([wavBuffer], { type: "audio/wav" });
 }
 async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) {
-  var _a, _b, _c, _d;
+  var _a2, _b, _c, _d;
   const ttsModels = [
     "gemini-3.8-flash-lite-tts",
     "gemini-3.8-flash-tts",
@@ -32228,10 +33035,10 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
         }
         if (!res.ok) break;
         const json = await res.json();
-        const parts = ((_c = (_b = (_a = json == null ? void 0 : json.candidates) == null ? void 0 : _a[0]) == null ? void 0 : _b.content) == null ? void 0 : _c.parts) || [];
+        const parts = ((_c = (_b = (_a2 = json == null ? void 0 : json.candidates) == null ? void 0 : _a2[0]) == null ? void 0 : _b.content) == null ? void 0 : _c.parts) || [];
         const inline = (_d = parts.find((p) => {
-          var _a2;
-          return (_a2 = p == null ? void 0 : p.inlineData) == null ? void 0 : _a2.data;
+          var _a3;
+          return (_a3 = p == null ? void 0 : p.inlineData) == null ? void 0 : _a3.data;
         })) == null ? void 0 : _d.inlineData;
         if (inline == null ? void 0 : inline.data) {
           return {
@@ -32464,11 +33271,11 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
     }
   };
   const enqueueChunks = (newChunksList) => {
-    var _a;
+    var _a2;
     if (signal.aborted) return;
     let added = false;
     for (let i = queuedChunks.length; i < newChunksList.length; i += 1) {
-      const candidate = (_a = newChunksList[i]) == null ? void 0 : _a.trim();
+      const candidate = (_a2 = newChunksList[i]) == null ? void 0 : _a2.trim();
       if (candidate) {
         queuedChunks.push(candidate);
         added = true;
@@ -32485,7 +33292,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
   };
   const timeline = new GaplessAudioTimeline(signal);
   const consumerPromise = (async () => {
-    var _a, _b;
+    var _a2, _b;
     try {
       while (!signal.aborted) {
         if (playIndex < queuedChunks.length) {
@@ -32511,7 +33318,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
           }
           if (!hasNotifiedStart) {
             hasNotifiedStart = true;
-            (_a = callbacks == null ? void 0 : callbacks.onStartSpeaking) == null ? void 0 : _a.call(callbacks);
+            (_a2 = callbacks == null ? void 0 : callbacks.onStartSpeaking) == null ? void 0 : _a2.call(callbacks);
           }
           if (item.mode === "audio" && item.prepared) {
             const scheduledOnTimeline = await timeline.schedulePreparedChunk(
@@ -32761,7 +33568,7 @@ function useOnlineStatus() {
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
   reactExports.useEffect(() => {
-    var _a;
+    var _a2;
     const syncStatus = () => {
       if (typeof navigator !== "undefined") {
         setIsOnline(navigator.onLine);
@@ -32774,14 +33581,14 @@ function useOnlineStatus() {
     window.addEventListener("focus", syncStatus);
     document.addEventListener("visibilitychange", syncStatus);
     const connection = navigator.connection;
-    (_a = connection == null ? void 0 : connection.addEventListener) == null ? void 0 : _a.call(connection, "change", syncStatus);
+    (_a2 = connection == null ? void 0 : connection.addEventListener) == null ? void 0 : _a2.call(connection, "change", syncStatus);
     return () => {
-      var _a2;
+      var _a3;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("focus", syncStatus);
       document.removeEventListener("visibilitychange", syncStatus);
-      (_a2 = connection == null ? void 0 : connection.removeEventListener) == null ? void 0 : _a2.call(connection, "change", syncStatus);
+      (_a3 = connection == null ? void 0 : connection.removeEventListener) == null ? void 0 : _a3.call(connection, "change", syncStatus);
     };
   }, []);
   return isOnline;
@@ -34894,11 +35701,11 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
     void setNativeAudioFocusAndCommMode({ active: false });
   }, [clearSilenceTimer, clearNativeListener, commitPendingTranscript]);
   const start = reactExports.useCallback(() => {
-    var _a, _b, _c;
+    var _a2, _b, _c;
     const SpeechRec = getSpeechRecognitionConstructor();
     const useNative = isNativeApp() && (nativeAvailableRef.current || !SpeechRec);
     if (!SpeechRec && !useNative) {
-      (_a = onErrorRef.current) == null ? void 0 : _a.call(onErrorRef, "Speech recognition is not supported in this browser.");
+      (_a2 = onErrorRef.current) == null ? void 0 : _a2.call(onErrorRef, "Speech recognition is not supported in this browser.");
       return;
     }
     clearSilenceTimer();
@@ -34928,7 +35735,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
       isListeningRef.current = true;
       setIsListening(true);
       nativeDictationUnsubRef.current = subscribeNativeDictationEvents((event) => {
-        var _a2, _b2, _c2;
+        var _a3, _b2, _c2;
         if (event.type === "ready") {
           isListeningRef.current = true;
           setIsListening(true);
@@ -34948,7 +35755,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
               hasExplicitConfidence: selection.hasExplicitConfidence,
               isLowConfidence: selection.isLowConfidence
             };
-            (_a2 = onInterimRef.current) == null ? void 0 : _a2.call(onInterimRef, normalized);
+            (_a3 = onInterimRef.current) == null ? void 0 : _a3.call(onInterimRef, normalized);
           }
           return;
         }
@@ -35018,7 +35825,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
         }
       });
       void startNativeDictation(getSpeechRecognitionLocale()).then((res) => {
-        var _a2, _b2;
+        var _a3, _b2;
         if (!res.success) {
           clearNativeListener();
           usingNativeDictationRef.current = false;
@@ -35031,7 +35838,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
             message: res.message || "Unable to start native speech dictation."
           });
           if (SpeechRec) {
-            (_a2 = onErrorRef.current) == null ? void 0 : _a2.call(onErrorRef, res.message || "Unable to start native voice input.");
+            (_a3 = onErrorRef.current) == null ? void 0 : _a3.call(onErrorRef, res.message || "Unable to start native voice input.");
           } else {
             (_b2 = onErrorRef.current) == null ? void 0 : _b2.call(onErrorRef, res.message || "Native speech recognition is unavailable.");
           }
@@ -35051,7 +35858,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
       setIsListening(true);
     };
     recognition.onresult = (event) => {
-      var _a2;
+      var _a3;
       let interim = "";
       let finalChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -35092,7 +35899,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
         `${accumulatedFinalRef.current} ${latestInterimRef.current}`.replace(/\s+/g, " ").trim()
       );
       if (livePreview) {
-        (_a2 = onInterimRef.current) == null ? void 0 : _a2.call(onInterimRef, livePreview);
+        (_a3 = onInterimRef.current) == null ? void 0 : _a3.call(onInterimRef, livePreview);
       }
       if (finalChunk && !interim) {
         commitPendingTranscript();
@@ -35115,7 +35922,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
       }
     };
     recognition.onerror = (event) => {
-      var _a2, _b2;
+      var _a3, _b2;
       clearSilenceTimer();
       isListeningRef.current = false;
       setIsListening(false);
@@ -35126,7 +35933,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
           source: "SpeechRecognition",
           message: `Microphone/speech permission denied (${event.error}).`
         });
-        (_a2 = onErrorRef.current) == null ? void 0 : _a2.call(
+        (_a3 = onErrorRef.current) == null ? void 0 : _a3.call(
           onErrorRef,
           "Microphone permission denied. Please allow mic access in your browser or Android settings."
         );
@@ -35166,7 +35973,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
   }, [clearNativeListener, clearSilenceTimer, commitPendingTranscript]);
   reactExports.useEffect(() => {
     return () => {
-      var _a, _b;
+      var _a2, _b;
       clearSilenceTimer();
       clearNativeListener();
       if (usingNativeDictationRef.current) {
@@ -35176,7 +35983,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
-          (_b = (_a = recognitionRef.current).abort) == null ? void 0 : _b.call(_a);
+          (_b = (_a2 = recognitionRef.current).abort) == null ? void 0 : _b.call(_a2);
         } catch {
         }
         recognitionRef.current = null;
@@ -35203,7 +36010,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-Dt9fS-n5.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-CyFwXPZh.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -35325,13 +36132,13 @@ function useTheme() {
   return { theme, isDark, toggleTheme };
 }
 function getVisualDimensions() {
-  var _a;
+  var _a2;
   if (typeof window === "undefined") {
     return { width: 1280, height: 800, visualHeight: 800 };
   }
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const vvHeight = (_a = window.visualViewport) == null ? void 0 : _a.height;
+  const vvHeight = (_a2 = window.visualViewport) == null ? void 0 : _a2.height;
   const visualHeight = typeof vvHeight === "number" && vvHeight > 0 ? Math.round(vvHeight) : height;
   return { width, height, visualHeight };
 }
@@ -35633,10 +36440,10 @@ const JarvisLaunchIntro = ({
         onPhaseChangeRef.current("done");
       }, 360);
       return () => {
-        var _a;
+        var _a2;
         window.cancelAnimationFrame(rafId);
         window.clearTimeout(quickTimer);
-        (_a = soundControllerRef.current) == null ? void 0 : _a.stop(90);
+        (_a2 = soundControllerRef.current) == null ? void 0 : _a2.stop(90);
         soundControllerRef.current = null;
       };
     }
@@ -35654,13 +36461,13 @@ const JarvisLaunchIntro = ({
       onPhaseChangeRef.current("done");
     }, 1950);
     return () => {
-      var _a;
+      var _a2;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(beat1Timer);
       window.clearTimeout(beat2Timer);
       window.clearTimeout(beat3Timer);
       window.clearTimeout(doneTimer);
-      (_a = soundControllerRef.current) == null ? void 0 : _a.stop(100);
+      (_a2 = soundControllerRef.current) == null ? void 0 : _a2.stop(100);
       soundControllerRef.current = null;
     };
   }, [soundEnabled, prefersReducedMotion]);
@@ -35786,9 +36593,9 @@ const CommandInputBar = React.memo(
               type: "button",
               disabled: isProcessing || isPreparingMedia || attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE,
               onClick: () => {
-                var _a;
+                var _a2;
                 haptics.light();
-                (_a = fileInputRef.current) == null ? void 0 : _a.click();
+                (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
               },
               title: "Attach photo or video",
               "aria-label": "Attach photo or video",
@@ -37367,8 +38174,8 @@ const ChatCameraCaptureModal = ({
     setTorchSupported(false);
   }, [clearRecordTimer]);
   const revokeCapturedPreview = reactExports.useCallback((item) => {
-    var _a;
-    if ((_a = item == null ? void 0 : item.previewUrl) == null ? void 0 : _a.startsWith("blob:")) {
+    var _a2;
+    if ((_a2 = item == null ? void 0 : item.previewUrl) == null ? void 0 : _a2.startsWith("blob:")) {
       try {
         URL.revokeObjectURL(item.previewUrl);
       } catch {
@@ -37377,7 +38184,7 @@ const ChatCameraCaptureModal = ({
   }, []);
   const startCamera = reactExports.useCallback(
     async (targetFacing, targetMode) => {
-      var _a;
+      var _a2;
       const startId = ++activeStartIdRef.current;
       stopStream();
       setIsInitializing(true);
@@ -37435,7 +38242,7 @@ const ChatCameraCaptureModal = ({
       setHasAudioTrack(audioGranted && stream.getAudioTracks().length > 0);
       try {
         const videoTrack = stream.getVideoTracks()[0];
-        const caps = (_a = videoTrack == null ? void 0 : videoTrack.getCapabilities) == null ? void 0 : _a.call(videoTrack);
+        const caps = (_a2 = videoTrack == null ? void 0 : videoTrack.getCapabilities) == null ? void 0 : _a2.call(videoTrack);
         setTorchSupported(Boolean(caps == null ? void 0 : caps.torch) && targetFacing === "environment");
       } catch {
         setTorchSupported(false);
@@ -37489,8 +38296,8 @@ const ChatCameraCaptureModal = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
   const handleToggleTorch = reactExports.useCallback(async () => {
-    var _a;
-    const track = (_a = streamRef.current) == null ? void 0 : _a.getVideoTracks()[0];
+    var _a2;
+    const track = (_a2 = streamRef.current) == null ? void 0 : _a2.getVideoTracks()[0];
     if (!track || !torchSupported) return;
     const next = !torchOn;
     try {
@@ -37652,8 +38459,8 @@ const ChatCameraCaptureModal = ({
   }, [captured, onAttachFile, onClose, revokeCapturedPreview]);
   const handleNativeInputChange = reactExports.useCallback(
     (e) => {
-      var _a;
-      const file = (_a = e.target.files) == null ? void 0 : _a[0];
+      var _a2;
+      const file = (_a2 = e.target.files) == null ? void 0 : _a2[0];
       e.target.value = "";
       if (!file) return;
       haptics.medium();
@@ -37794,9 +38601,9 @@ const ChatCameraCaptureModal = ({
                 {
                   type: "button",
                   onClick: () => {
-                    var _a;
+                    var _a2;
                     haptics.light();
-                    (_a = nativePhotoInputRef.current) == null ? void 0 : _a.click();
+                    (_a2 = nativePhotoInputRef.current) == null ? void 0 : _a2.click();
                   },
                   className: "min-h-[42px] px-4 rounded-2xl clay-btn-primary text-xs font-semibold flex items-center gap-2",
                   children: [
@@ -37810,9 +38617,9 @@ const ChatCameraCaptureModal = ({
                 {
                   type: "button",
                   onClick: () => {
-                    var _a;
+                    var _a2;
                     haptics.light();
-                    (_a = nativeVideoInputRef.current) == null ? void 0 : _a.click();
+                    (_a2 = nativeVideoInputRef.current) == null ? void 0 : _a2.click();
                   },
                   className: "min-h-[42px] px-4 rounded-2xl bg-white/12 hover:bg-white/20 border border-white/15 text-xs font-semibold text-[#F4EEE6] flex items-center gap-2",
                   children: [
@@ -38018,10 +38825,10 @@ const ChatCameraCaptureModal = ({
                   type: "button",
                   disabled: isRecording,
                   onClick: () => {
-                    var _a, _b;
+                    var _a2, _b;
                     haptics.light();
                     if (mode === "video") {
-                      (_a = nativeVideoInputRef.current) == null ? void 0 : _a.click();
+                      (_a2 = nativeVideoInputRef.current) == null ? void 0 : _a2.click();
                     } else {
                       (_b = nativePhotoInputRef.current) == null ? void 0 : _b.click();
                     }
@@ -38390,18 +39197,19 @@ const ChatMessageItem = React.memo(
                   (() => {
                     const actionableLogs = (msg.automationLogs || []).filter(
                       (log) => {
-                        var _a;
-                        return log.status === "pending_confirm" || Boolean((_a = log.launchAction) == null ? void 0 : _a.requiresTap);
+                        var _a2;
+                        return log.status === "pending_confirm" || Boolean((_a2 = log.launchAction) == null ? void 0 : _a2.requiresTap);
                       }
                     );
                     if (actionableLogs.length === 0) return null;
                     return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-3.5 pt-3 border-t border-[#1F1B18]/[0.08] dark:border-[#F4EEE6]/[0.1] space-y-2", children: actionableLogs.map((log) => {
-                      var _a, _b;
+                      var _a2, _b, _c, _d;
                       const tierLabel = log.tier === "pc_bridge" ? "PC Bridge" : log.tier === "android" ? "Android OS" : "Web Action";
                       const statusLabel = log.status === "pending_confirm" ? "Confirmation Required" : "Action Needed";
-                      const actionType = (_a = log.launchAction) == null ? void 0 : _a.actionType;
+                      const actionType = (_a2 = log.launchAction) == null ? void 0 : _a2.actionType;
                       const isInAppAction = actionType === "open_settings" || actionType === "open_contacts";
-                      const isNativeUriAction = Boolean(log.launchAction) && !isInAppAction && log.status === "success" && isSafeNativeLaunchUri((_b = log.launchAction) == null ? void 0 : _b.uri);
+                      const isNativeUriAction = Boolean(log.launchAction) && !isInAppAction && log.status === "success" && (isSafeNativeLaunchUri((_b = log.launchAction) == null ? void 0 : _b.uri) || actionType === "web_url" && isSafeWebLaunchUrl((_c = log.launchAction) == null ? void 0 : _c.uri));
+                      const isWebTabAction = actionType === "web_url" && isSafeWebLaunchUrl((_d = log.launchAction) == null ? void 0 : _d.uri);
                       return /* @__PURE__ */ jsxRuntimeExports.jsxs(
                         "div",
                         {
@@ -38446,6 +39254,7 @@ const ChatMessageItem = React.memo(
                               "a",
                               {
                                 href: log.launchAction.uri,
+                                ...isWebTabAction ? { target: "_blank", rel: "noopener noreferrer" } : {},
                                 onClick: () => haptics.medium(),
                                 className: `inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition-transform active:scale-[0.98] ${log.launchAction.requiresTap ? "clay-btn-teal" : "clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6]"}`,
                                 children: [
@@ -38692,9 +39501,9 @@ const ChatComposer = React.memo(
           {
             type: "button",
             onClick: () => {
-              var _a;
+              var _a2;
               haptics.light();
-              (_a = fileInputRef.current) == null ? void 0 : _a.click();
+              (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
             },
             disabled: isPreparingMedia,
             "aria-label": "Attach photo or video",
@@ -38726,8 +39535,8 @@ const ChatComposer = React.memo(
             onAttachFile: (file) => onSelectMediaFiles([file]),
             onPickFromGallery: () => {
               window.setTimeout(() => {
-                var _a;
-                return (_a = fileInputRef.current) == null ? void 0 : _a.click();
+                var _a2;
+                return (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
               }, 120);
             }
           }
@@ -38859,11 +39668,11 @@ const ChatWorkspace = React.memo(
       };
     }, [messages, isProcessing]);
     const scrollToBottom = reactExports.useCallback(() => {
-      var _a;
+      var _a2;
       haptics.light();
       shouldAutoScrollRef.current = true;
       setShowScrollBottom(false);
-      (_a = endRef.current) == null ? void 0 : _a.scrollIntoView({ behavior: "smooth" });
+      (_a2 = endRef.current) == null ? void 0 : _a2.scrollIntoView({ behavior: "smooth" });
     }, []);
     const handleComposerSend = reactExports.useCallback(
       (text) => {
@@ -39135,12 +39944,12 @@ const MobileBottomSheet = React.memo(
       return () => window.removeEventListener("keydown", onKeyDown);
     });
     const handleHeaderPointerDown = (e) => {
-      var _a, _b;
+      var _a2, _b;
       if (!e.isPrimary || e.pointerType === "mouse" && e.button !== 0) return;
       activePointerIdRef.current = e.pointerId;
       dragStartYRef.current = e.clientY;
       try {
-        (_b = (_a = e.currentTarget).setPointerCapture) == null ? void 0 : _b.call(_a, e.pointerId);
+        (_b = (_a2 = e.currentTarget).setPointerCapture) == null ? void 0 : _b.call(_a2, e.pointerId);
       } catch {
       }
     };
@@ -39152,14 +39961,14 @@ const MobileBottomSheet = React.memo(
       dragY.set(dy >= 0 ? dy * 0.85 : dy * 0.08);
     };
     const finishHeaderDrag = (e, cancelled) => {
-      var _a, _b;
+      var _a2, _b;
       if (activePointerIdRef.current === null || e.pointerId !== activePointerIdRef.current) {
         return;
       }
       const capturedId = activePointerIdRef.current;
       activePointerIdRef.current = null;
       try {
-        if ((_b = (_a = e.currentTarget).hasPointerCapture) == null ? void 0 : _b.call(_a, capturedId)) {
+        if ((_b = (_a2 = e.currentTarget).hasPointerCapture) == null ? void 0 : _b.call(_a2, capturedId)) {
           e.currentTarget.releasePointerCapture(capturedId);
         }
       } catch {
@@ -39306,7 +40115,7 @@ function usePWAInstall() {
   const [isInstalled, setIsInstalled] = reactExports.useState(false);
   const [isIOS, setIsIOS] = reactExports.useState(false);
   reactExports.useEffect(() => {
-    var _a;
+    var _a2;
     const mediaQuery = window.matchMedia("(display-mode: standalone)");
     const checkStandalone = () => {
       const standalone = mediaQuery.matches || window.navigator.standalone === true;
@@ -39326,12 +40135,12 @@ function usePWAInstall() {
     };
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
     window.addEventListener("appinstalled", handleAppInstalled);
-    (_a = mediaQuery.addEventListener) == null ? void 0 : _a.call(mediaQuery, "change", checkStandalone);
+    (_a2 = mediaQuery.addEventListener) == null ? void 0 : _a2.call(mediaQuery, "change", checkStandalone);
     return () => {
-      var _a2;
+      var _a3;
       window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
       window.removeEventListener("appinstalled", handleAppInstalled);
-      (_a2 = mediaQuery.removeEventListener) == null ? void 0 : _a2.call(mediaQuery, "change", checkStandalone);
+      (_a3 = mediaQuery.removeEventListener) == null ? void 0 : _a3.call(mediaQuery, "change", checkStandalone);
     };
   }, []);
   const install = async () => {
@@ -39555,7 +40364,7 @@ const GlassCottonDock = React.memo(
       }
     };
     const handlePointerMove = (e) => {
-      var _a, _b;
+      var _a2, _b;
       if (!pointerActiveRef.current || e.pointerId !== pointerIdRef.current) return;
       const dx = Math.abs(e.clientX - startXRef.current);
       if (!didScrubRef.current) {
@@ -39564,7 +40373,7 @@ const GlassCottonDock = React.memo(
         lensScaleX.set(1.06);
         lensScaleY.set(0.96);
         try {
-          (_b = (_a = e.currentTarget).setPointerCapture) == null ? void 0 : _b.call(_a, e.pointerId);
+          (_b = (_a2 = e.currentTarget).setPointerCapture) == null ? void 0 : _b.call(_a2, e.pointerId);
         } catch {
         }
       }
@@ -39577,7 +40386,7 @@ const GlassCottonDock = React.memo(
       }
     };
     const finishScrub = (pointerId, commit, clientX, currentTarget) => {
-      var _a;
+      var _a2;
       if (!pointerActiveRef.current || pointerId !== pointerIdRef.current) return;
       pointerActiveRef.current = false;
       trackRectRef.current = null;
@@ -39585,7 +40394,7 @@ const GlassCottonDock = React.memo(
       pointerIdRef.current = null;
       if (capturedId !== null && currentTarget) {
         try {
-          if ((_a = currentTarget.hasPointerCapture) == null ? void 0 : _a.call(currentTarget, capturedId)) {
+          if ((_a2 = currentTarget.hasPointerCapture) == null ? void 0 : _a2.call(currentTarget, capturedId)) {
             currentTarget.releasePointerCapture(capturedId);
           }
         } catch {
@@ -40845,11 +41654,11 @@ const ClayDateTimePicker = ({
     if (!open) return;
     const onResize = () => computeCoords();
     const onKeyDown = (e) => {
-      var _a;
+      var _a2;
       if (e.key === "Escape") {
         e.preventDefault();
         setOpen(false);
-        (_a = triggerRef.current) == null ? void 0 : _a.focus();
+        (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
       }
     };
     window.addEventListener("resize", onResize);
@@ -40940,12 +41749,12 @@ const ClayDateTimePicker = ({
     setViewMonth(next.getMonth());
   };
   const handleCommit = () => {
-    var _a;
+    var _a2;
     haptics.medium();
     const finalDate = allowPast ? draftDate : clampDateTimeNotBeforeMin(draftDate, getMinSelectableDate()).date;
     onChange(formatLocalDateTimeValue(finalDate));
     setOpen(false);
-    (_a = triggerRef.current) == null ? void 0 : _a.focus();
+    (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
   };
   const minDateLimit = reactExports.useMemo(
     () => allowPast ? void 0 : getMinSelectableDate(),
@@ -41325,11 +42134,11 @@ function ClaySelect({
   }, [open, computePosition, selectedIndex]);
   const handleSelect = reactExports.useCallback(
     (nextValue) => {
-      var _a;
+      var _a2;
       haptics.light();
       onChange(nextValue);
       setOpen(false);
-      (_a = triggerRef.current) == null ? void 0 : _a.focus();
+      (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
     },
     [onChange]
   );
@@ -41337,11 +42146,11 @@ function ClaySelect({
     if (!open) return;
     const onResizeOrScroll = () => computePosition();
     const onKeyDown = (e) => {
-      var _a;
+      var _a2;
       if (e.key === "Escape") {
         e.preventDefault();
         setOpen(false);
-        (_a = triggerRef.current) == null ? void 0 : _a.focus();
+        (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
         return;
       }
       if (e.key === "ArrowDown") {
@@ -42270,7 +43079,7 @@ const RemindersPage = ({
 const ReminderAlertOverlay = ({
   onOpenReminders
 }) => {
-  var _a;
+  var _a2;
   const [activeAlerts2, setActiveAlerts] = reactExports.useState(
     () => getActiveReminderAlerts()
   );
@@ -42391,7 +43200,7 @@ const ReminderAlertOverlay = ({
                     " missed reminder",
                     missedReminders.length === 1 ? "" : "s"
                   ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: (_a = missedReminders[0]) == null ? void 0 : _a.title })
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: (_a2 = missedReminders[0]) == null ? void 0 : _a2.title })
                 ] })
               ]
             }
@@ -42630,14 +43439,14 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-Bc-D7N6g.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-BuMr0stS.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-Djx8VC16.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-DwNVtM8E.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-yddfsEId.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DiTRsK_g.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-B-_CbWzJ.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-DPVbk_cD.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
 const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";
@@ -42820,7 +43629,7 @@ class AppErrorBoundary extends reactExports.Component {
   }
 }
 function JarvisShell() {
-  var _a;
+  var _a2;
   const isOnline = useOnlineStatus();
   const { isDark, toggleTheme } = useTheme();
   const viewport = useViewport();
@@ -42923,10 +43732,10 @@ function JarvisShell() {
     });
     if (isNativeApp() && navigationGuidesRef.current.length === 0) {
       void loadNativePersistentBackup().then((res) => {
-        var _a2;
+        var _a3;
         if (!res.success || !res.json) return;
         const parsed = JSON.parse(res.json);
-        const rawGuides = (_a2 = parsed == null ? void 0 : parsed.storage) == null ? void 0 : _a2[STORAGE_NAVIGATION_GUIDES_KEY];
+        const rawGuides = (_a3 = parsed == null ? void 0 : parsed.storage) == null ? void 0 : _a3[STORAGE_NAVIGATION_GUIDES_KEY];
         if (typeof rawGuides === "string" && rawGuides.trim().startsWith("[")) {
           window.localStorage.setItem(STORAGE_NAVIGATION_GUIDES_KEY, rawGuides);
           const restored = loadNavigationGuides();
@@ -42968,15 +43777,42 @@ function JarvisShell() {
     };
   }, [messages]);
   reactExports.useEffect(() => {
-    const flushNow = () => persistMessages(messagesRef.current);
+    let lastSilentNotesFlushAttemptMs = 0;
+    const maybeFlushPendingNotesSilently = () => {
+      if (!isNativeApp()) return;
+      if (overlayRef.current === "voice" || overlayRef.current === "camera") return;
+      if (getPendingNotesIssueCount() <= 0) return;
+      const now = Date.now();
+      if (now - lastSilentNotesFlushAttemptMs < 6e4) return;
+      lastSilentNotesFlushAttemptMs = now;
+      void flushPendingIssuesToExternalNotes(true).catch(() => {
+      });
+    };
+    const flushNow = () => {
+      persistMessages(messagesRef.current);
+      maybeFlushPendingNotesSilently();
+    };
     const onVisChange = () => {
       if (document.visibilityState === "hidden") flushNow();
     };
     window.addEventListener("pagehide", flushNow);
     document.addEventListener("visibilitychange", onVisChange);
+    let appStateHandle = null;
+    if (isNativeApp()) {
+      void App$1.addListener("appStateChange", (state) => {
+        if (!state.isActive) {
+          flushNow();
+        }
+      }).then((handle) => {
+        appStateHandle = handle;
+      }).catch(() => {
+      });
+    }
     return () => {
       window.removeEventListener("pagehide", flushNow);
       document.removeEventListener("visibilitychange", onVisChange);
+      void (appStateHandle == null ? void 0 : appStateHandle.remove().catch(() => {
+      }));
     };
   }, []);
   reactExports.useEffect(() => {
@@ -42999,7 +43835,7 @@ function JarvisShell() {
     let cancelled = false;
     let sentinel = null;
     const acquire = async () => {
-      var _a2;
+      var _a3;
       try {
         const lock = await navWithWakeLock.wakeLock.request("screen");
         if (cancelled) {
@@ -43009,7 +43845,7 @@ function JarvisShell() {
         }
         sentinel = lock;
         setScreenWakeLockActive(true);
-        (_a2 = lock.addEventListener) == null ? void 0 : _a2.call(lock, "release", () => {
+        (_a3 = lock.addEventListener) == null ? void 0 : _a3.call(lock, "release", () => {
           if (!cancelled) setScreenWakeLockActive(false);
         });
       } catch {
@@ -43080,8 +43916,8 @@ function JarvisShell() {
   });
   reactExports.useEffect(() => {
     return () => {
-      var _a2;
-      (_a2 = abortControllerRef.current) == null ? void 0 : _a2.abort();
+      var _a3;
+      (_a3 = abortControllerRef.current) == null ? void 0 : _a3.abort();
       stopSpokenReply();
       if (memoryToastTimerRef.current !== null) {
         window.clearTimeout(memoryToastTimerRef.current);
@@ -43282,8 +44118,8 @@ function JarvisShell() {
     ]);
   }, []);
   const handleStopGeneration = reactExports.useCallback(() => {
-    var _a2;
-    (_a2 = abortControllerRef.current) == null ? void 0 : _a2.abort();
+    var _a3;
+    (_a3 = abortControllerRef.current) == null ? void 0 : _a3.abort();
     abortControllerRef.current = null;
     stopSpokenReply();
     setIsSpeakingTts(false);
@@ -43292,10 +44128,10 @@ function JarvisShell() {
     setActiveToolLabel(null);
   }, []);
   const handleClearChat = reactExports.useCallback(() => {
-    var _a2;
+    var _a3;
     handleStopGeneration();
     for (const msg of messagesRef.current) {
-      (_a2 = msg.attachments) == null ? void 0 : _a2.forEach(revokeAttachmentPreview);
+      (_a3 = msg.attachments) == null ? void 0 : _a3.forEach(revokeAttachmentPreview);
     }
     attachmentsRef.current.forEach(revokeAttachmentPreview);
     setMessages([]);
@@ -43537,7 +44373,7 @@ function JarvisShell() {
   );
   const executeAssistantTurn = reactExports.useCallback(
     async (params) => {
-      var _a2, _b;
+      var _a3, _b;
       const {
         baseMessages,
         targetUserMessage,
@@ -43554,7 +44390,7 @@ function JarvisShell() {
       }
       stopSpokenReply();
       setIsSpeakingTts(false);
-      (_a2 = abortControllerRef.current) == null ? void 0 : _a2.abort();
+      (_a3 = abortControllerRef.current) == null ? void 0 : _a3.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
       const aiMessageId = createId();
@@ -44150,12 +44986,12 @@ function JarvisShell() {
   }, [viewport.isCommandCenterShell, bridgeHealth == null ? void 0 : bridgeHealth.online]);
   const handleEditUserMessage = reactExports.useCallback(
     async (userMessageId, newText) => {
-      var _a2;
+      var _a3;
       const currentList = messagesRef.current;
       const idx = currentList.findIndex((m) => m.id === userMessageId && m.role === "user");
       if (idx === -1) return;
       for (const dropped of currentList.slice(idx + 1)) {
-        (_a2 = dropped.attachments) == null ? void 0 : _a2.forEach(revokeAttachmentPreview);
+        (_a3 = dropped.attachments) == null ? void 0 : _a3.forEach(revokeAttachmentPreview);
       }
       const existing = currentList[idx];
       const updatedUserMsg = {
@@ -44173,7 +45009,7 @@ function JarvisShell() {
   );
   const handleRetryAiMessage = reactExports.useCallback(
     async (aiMessageId) => {
-      var _a2;
+      var _a3;
       const currentList = messagesRef.current;
       const aiIdx = currentList.findIndex((m) => m.id === aiMessageId && m.role === "ai");
       if (aiIdx === -1) return;
@@ -44186,7 +45022,7 @@ function JarvisShell() {
       }
       if (userIdx === -1) return;
       for (const dropped of currentList.slice(userIdx + 1)) {
-        (_a2 = dropped.attachments) == null ? void 0 : _a2.forEach(revokeAttachmentPreview);
+        (_a3 = dropped.attachments) == null ? void 0 : _a3.forEach(revokeAttachmentPreview);
       }
       const targetUserMessage = currentList[userIdx];
       const trimmedBase = currentList.slice(0, userIdx + 1);
@@ -44388,8 +45224,8 @@ function JarvisShell() {
   const savedUserName = reactExports.useMemo(() => extractUserNameFromMemories(memories), [memories]);
   const latestAiMessage = reactExports.useMemo(
     () => {
-      var _a2;
-      return (_a2 = [...messages].reverse().find((m) => m.role === "ai" && !m.isError && m.text.trim())) == null ? void 0 : _a2.text;
+      var _a3;
+      return (_a3 = [...messages].reverse().find((m) => m.role === "ai" && !m.isError && m.text.trim())) == null ? void 0 : _a3.text;
     },
     [messages]
   );
@@ -45130,7 +45966,7 @@ function JarvisShell() {
                 settings,
                 wakeWordSupported: true,
                 wakeWordPermissionDenied: Boolean(
-                  (backgroundVoiceState == null ? void 0 : backgroundVoiceState.status) === "error" && ((_a = backgroundVoiceState.errorMsg) == null ? void 0 : _a.toLowerCase().includes("denied"))
+                  (backgroundVoiceState == null ? void 0 : backgroundVoiceState.status) === "error" && ((_a2 = backgroundVoiceState.errorMsg) == null ? void 0 : _a2.toLowerCase().includes("denied"))
                 ),
                 wakeLockActive: screenWakeLockActive,
                 savedUserName,
@@ -45255,74 +46091,75 @@ clientExports.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(reactExports.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
 export {
-  ClaySelect as $,
-  speakReply as A,
-  selectBestSpeechTranscript as B,
-  transliterateIndicTranscriptToRoman as C,
-  recordDiagnosticEvent as D,
-  getCustomApiKey as E,
-  connectDirectLiveSession as F,
-  resolveWsUrl as G,
-  playWakeAcknowledgementTone as H,
-  subscribeNativeAudioStream as I,
-  subscribeNativeBackgroundCommands as J,
-  subscribeNativeScreenFrames as K,
+  ClayEmptyState as $,
+  createStreamingSpeechSession as A,
+  speakReply as B,
+  selectBestSpeechTranscript as C,
+  transliterateIndicTranscriptToRoman as D,
+  recordDiagnosticEvent as E,
+  getCustomApiKey as F,
+  connectDirectLiveSession as G,
+  resolveWsUrl as H,
+  playWakeAcknowledgementTone as I,
+  subscribeNativeAudioStream as J,
+  subscribeNativeBackgroundCommands as K,
   LiveAudioEngine as L,
-  subscribeNativeScreenShareState as M,
-  getAutoScreenVisionEnabled as N,
-  checkNativeAccessibilityEnabled as O,
-  EASE_OUT_EXPO as P,
-  JarvisMark as Q,
-  formatActionDisplayLabel as R,
+  subscribeNativeScreenFrames as M,
+  subscribeNativeScreenShareState as N,
+  getAutoScreenVisionEnabled as O,
+  checkNativeAccessibilityEnabled as P,
+  EASE_OUT_EXPO as Q,
+  JarvisMark as R,
   SPRING_SNAPPY as S,
-  streamChat as T,
-  getPiperEngineSnapshot as U,
-  subscribePiperEngine as V,
-  checkPiperModelCached as W,
-  downloadPiperVoiceModel as X,
-  removeCachedPiperVoiceModel as Y,
-  EASE_FLUID as Z,
-  ClayEmptyState as _,
+  formatActionDisplayLabel as T,
+  streamChat as U,
+  getPiperEngineSnapshot as V,
+  subscribePiperEngine as W,
+  checkPiperModelCached as X,
+  downloadPiperVoiceModel as Y,
+  removeCachedPiperVoiceModel as Z,
+  EASE_FLUID as _,
   setNativeReplyAudioDucking as a,
-  MEMORY_CATEGORY_LABELS as a0,
-  setCustomApiKey as a1,
-  clearCustomApiKey as a2,
-  getNativePermissionsStatus as a3,
-  openNativeAccessibilitySettings as a4,
-  openNativeOverlaySettings as a5,
-  openNativeWriteSettingsPermission as a6,
-  requestNativeUnrestrictedBattery as a7,
-  openNativeOemAutoStartSettings as a8,
-  setAutoScreenVisionEnabled as a9,
-  searchNativePhonebookContacts as aA,
-  evaluateContactResolution as aB,
-  WebPlugin as aC,
-  isAndroidDevice as aa,
-  getBridgeUrl as ab,
-  getBridgeToken as ac,
-  testLocalBridgeHealth as ad,
-  DEFAULT_LOCAL_BRIDGE_URL as ae,
-  __vitePreload as af,
-  setBridgeUrl as ag,
-  setBridgeToken as ah,
-  normalizeBridgeUrl as ai,
-  getHapticsIntensity as aj,
-  PWAInstallButton as ak,
-  ASSISTANT_LANGUAGE_META as al,
-  ALLOWED_ASSISTANT_LANGUAGES as am,
-  getHapticsIntensityLabel as an,
-  DataBackupRestoreCard as ao,
-  IconJarvisCore as ap,
-  setHapticsIntensity as aq,
-  getStoredContactAliases as ar,
-  rankContactsForQuery as as,
-  MobileBottomSheet as at,
-  getAliasesForContact as au,
-  removeContactAlias as av,
-  requestNativeContactsPermission as aw,
-  listNativePhonebookContacts as ax,
-  learnContactAlias as ay,
-  findLearnedContactAlias as az,
+  ClaySelect as a0,
+  MEMORY_CATEGORY_LABELS as a1,
+  setCustomApiKey as a2,
+  clearCustomApiKey as a3,
+  getNativePermissionsStatus as a4,
+  openNativeAccessibilitySettings as a5,
+  openNativeOverlaySettings as a6,
+  openNativeWriteSettingsPermission as a7,
+  requestNativeUnrestrictedBattery as a8,
+  openNativeOemAutoStartSettings as a9,
+  findLearnedContactAlias as aA,
+  searchNativePhonebookContacts as aB,
+  evaluateContactResolution as aC,
+  WebPlugin as aD,
+  setAutoScreenVisionEnabled as aa,
+  isAndroidDevice as ab,
+  getBridgeUrl as ac,
+  getBridgeToken as ad,
+  testLocalBridgeHealth as ae,
+  DEFAULT_LOCAL_BRIDGE_URL as af,
+  __vitePreload as ag,
+  setBridgeUrl as ah,
+  setBridgeToken as ai,
+  normalizeBridgeUrl as aj,
+  getHapticsIntensity as ak,
+  PWAInstallButton as al,
+  ASSISTANT_LANGUAGE_META as am,
+  ALLOWED_ASSISTANT_LANGUAGES as an,
+  getHapticsIntensityLabel as ao,
+  DataBackupRestoreCard as ap,
+  IconJarvisCore as aq,
+  setHapticsIntensity as ar,
+  getStoredContactAliases as as,
+  rankContactsForQuery as at,
+  MobileBottomSheet as au,
+  getAliasesForContact as av,
+  removeContactAlias as aw,
+  requestNativeContactsPermission as ax,
+  listNativePhonebookContacts as ay,
+  learnContactAlias as az,
   buildRichLocalTimeContext as b,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,
@@ -45337,15 +46174,15 @@ export {
   isCoherentVoiceCommand as m,
   executeAutomationAction as n,
   isSafeNativeLaunchUri as o,
-  formatVerifiedDiagnosticReportMarkdown as p,
-  stopSpokenReply as q,
-  setNativeAudioFocusAndCommMode as r,
+  isSafeWebLaunchUrl as p,
+  formatVerifiedDiagnosticReportMarkdown as q,
+  stopSpokenReply as r,
   subscribeAssistantLanguage as s,
-  setNativeHandsFreeBackgroundService as t,
-  shouldAcceptBackgroundUtterance as u,
-  detectLanguageSwitchCommand as v,
-  setLockedAssistantLanguage as w,
-  formatAcousticVerifyTag as x,
-  getSpeechRecognitionLocale as y,
-  createStreamingSpeechSession as z
+  setNativeAudioFocusAndCommMode as t,
+  setNativeHandsFreeBackgroundService as u,
+  shouldAcceptBackgroundUtterance as v,
+  detectLanguageSwitchCommand as w,
+  setLockedAssistantLanguage as x,
+  formatAcousticVerifyTag as y,
+  getSpeechRecognitionLocale as z
 };

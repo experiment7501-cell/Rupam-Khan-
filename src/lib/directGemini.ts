@@ -336,7 +336,8 @@ const automationToolDeclarations: FunctionDeclaration[] = [
   },
   {
     name: 'copy_to_clipboard',
-    description: 'Copies text directly to the user’s system clipboard.',
+    description:
+      'Copies text directly to the device system clipboard (native Android ClipboardManager in APK, audited browser clipboard or PC Bridge on web/desktop).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -526,14 +527,14 @@ const automationToolDeclarations: FunctionDeclaration[] = [
   {
     name: 'android_ui_automation',
     description:
-      'Controls on-screen UI interactions inside any open Android app via the Native Android Accessibility Service: inspect_screen, click_index (tap element by exact index from android_inspect_screen), tap_coordinates (tap exact x, y), double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click (by visible text/description), scroll_down, scroll_up, swipe_up, swipe_down, swipe_left, swipe_right, type, search, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.',
+      'Controls on-screen UI interactions inside any open Android app via the Native Android Accessibility Service: inspect_screen, click_index (tap element by exact index from android_inspect_screen), tap_coordinates (tap exact x, y), double_tap, long_press (by x/y or target label), drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click (by visible text/description), scroll_down, scroll_up, scroll_left, scroll_right, scroll_to_top, scroll_to_bottom, swipe_up, swipe_down, swipe_left, swipe_right, type, search, select_all, copy, cut, paste, clear_text, backspace, dismiss_keyboard, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'One of: inspect_screen, click_index, tap_coordinates, double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click, scroll_down, scroll_up, swipe_up, swipe_down, swipe_left, swipe_right, type, search, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.',
+            'One of: inspect_screen, click_index, tap_coordinates, double_tap, long_press, drag, zoom_in, zoom_out, toggle_quick_tile, read_notifications, clear_notifications, click, scroll_down, scroll_up, scroll_left, scroll_right, scroll_to_top, scroll_to_bottom, swipe_up, swipe_down, swipe_left, swipe_right, type, search, select_all, copy, cut, paste, clear_text, backspace, dismiss_keyboard, back, home, recents, enter, notifications, quick_settings, lock_screen, screenshot, split_screen, power_dialog.',
         },
         element_index: {
           type: Type.INTEGER,
@@ -562,7 +563,7 @@ const automationToolDeclarations: FunctionDeclaration[] = [
         target: {
           type: Type.STRING,
           description:
-            'Visible button/element text to click (for action="click" or "double_tap", e.g. "Subscribe", "Like", "Skip Ad", "Search", "Send") or Quick Settings tile name (for action="toggle_quick_tile", e.g. "Wi-Fi", "Bluetooth", "Hotspot", "Dark mode").',
+            'Visible button/element text to click or long-press (for action="click", "double_tap", or "long_press", e.g. "Subscribe", "Like", "Skip Ad", "Search", "Send") or Quick Settings tile name (for action="toggle_quick_tile", e.g. "Wi-Fi", "Bluetooth", "Hotspot", "Dark mode").',
         },
         text: {
           type: Type.STRING,
@@ -593,14 +594,14 @@ const automationToolDeclarations: FunctionDeclaration[] = [
   {
     name: 'android_system_control',
     description:
-      'Controls native Android OS hardware, flashlight/torch brightness intensity, hands-free Quick Settings tiles, notifications, clipboard, ringer modes, media playback, and system settings directly on the device: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.',
+      'Controls native Android OS hardware, flashlight/torch brightness intensity, hands-free Quick Settings tiles, notifications, clipboard, keyboard dismissal, external Notes, ringer modes, media playback, and system settings directly on the device: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, dismiss_keyboard, open_notes, save_note, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         command: {
           type: Type.STRING,
           description:
-            'One of: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.',
+            'One of: flashlight_on, flashlight_off, flashlight_toggle, flashlight_set, flashlight_intensity, flashlight_up, flashlight_down, flashlight_status, torch_on, torch_off, torch_set, torch_up, torch_down, volume_up, volume_down, mute, unmute, set_volume, ringer_silent, ringer_vibrate, ringer_normal, brightness_set, brightness_up, brightness_down, dnd_on, dnd_off, lock_screen, wifi_toggle, bluetooth_toggle, hotspot_toggle, mobile_data_toggle, airplane_toggle, auto_rotate_toggle, dark_mode_toggle, battery_saver_toggle, location_toggle, notifications, read_notifications, clear_notifications, quick_settings, screenshot, split_screen, power_dialog, clipboard_get, clipboard_set, dismiss_keyboard, open_notes, save_note, media_play_pause, media_next, media_previous, battery_status, device_status, share_text, wifi_settings, bluetooth_settings, hotspot_settings, airplane_settings, dnd_settings, display_settings, sound_settings, location_settings, battery_settings, cast_settings, settings.',
         },
         value: {
           type: Type.STRING,
@@ -609,10 +610,31 @@ const automationToolDeclarations: FunctionDeclaration[] = [
         },
         text: {
           type: Type.STRING,
-          description: 'Optional text payload when command is "clipboard_set".',
+          description: 'Optional text payload when command is "clipboard_set", "share_text", or "save_note".',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Optional title when command is "share_text" or "save_note".',
         },
       },
       required: ['command'],
+    },
+  },
+  {
+    name: 'save_note',
+    description:
+      'Saves a note directly into the user’s installed external Android Notes app (auto-detects Google Keep, Samsung Notes, Xiaomi Notes, OnePlus/ColorOS/Vivo Notes, etc.) via the Native Android Accessibility Service.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Optional short note title.' },
+        content: { type: Type.STRING, description: 'Note body text to save.' },
+        background: {
+          type: Type.BOOLEAN,
+          description: 'If true, returns automatically back to JARVIS after saving in the external Notes app.',
+        },
+      },
+      required: ['content'],
     },
   },
   {

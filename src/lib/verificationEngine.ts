@@ -491,6 +491,24 @@ async function runPreActionCheck(
       };
     }
 
+    case 'save_note': {
+      const title = String(args.title ?? args.heading ?? args.subject ?? '').trim();
+      const body = String(args.content ?? args.body ?? args.text ?? args.note ?? '').trim();
+      if (!title && !body) {
+        return {
+          passed: false,
+          traceStep: 'Pre-check failed: empty note content',
+          sanitizedArgs: args,
+          failureReason: 'Please provide note content to save.',
+        };
+      }
+      return {
+        passed: true,
+        traceStep: title ? `Note target validated ("${title}")` : 'Note content validated',
+        sanitizedArgs: args,
+      };
+    }
+
     default:
       return {
         passed: true,
@@ -514,12 +532,16 @@ function isSafeToAutoRetry(
   const status = String(result.response?.status ?? '').toLowerCase();
   const summaryLower = (result.summary || '').toLowerCase();
 
-  // Never retry permission gates, missing app installs, offline PC bridge, or user confirmation blocks
+  // Never retry permission gates, missing app installs, offline PC bridge, unsupported commands, or user confirmation blocks
   if (
     status === 'accessibility_required' ||
+    status === 'accessibility_disabled' ||
     status === 'permission_required' ||
     status === 'sign_in_required' ||
     status === 'not_installed' ||
+    status === 'native_apk_required' ||
+    status === 'unsupported_command' ||
+    status === 'notes_error' ||
     status === 'offline' ||
     status === 'rejected_unsupported_language' ||
     status === 'voice_confirmation_required' ||
@@ -532,6 +554,8 @@ function isSafeToAutoRetry(
     Boolean(result.response?.requiresAccessibility) ||
     Boolean(result.response?.permissionRequired) ||
     summaryLower.includes('not installed') ||
+    summaryLower.includes('unsupported') ||
+    summaryLower.includes('clipboard write permission') ||
     summaryLower.includes('enable jarvis screen control') ||
     summaryLower.includes('desktop bridge is offline') ||
     summaryLower.includes('multiple matching telegram') ||

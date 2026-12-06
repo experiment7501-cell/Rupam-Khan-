@@ -408,7 +408,7 @@ export const JARVIS_TOOL_REGISTRY: readonly BlueprintToolEntry[] = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ['android_apk', 'android_accessibility'],
-    purpose: 'Executes taps, clicks, text typing, scrolling, and Back/Home gestures on Android.',
+    purpose: 'Executes taps, clicks, long-press, text editing/clipboard actions, keyboard dismissal, scrolling, and Back/Home gestures on Android.',
   },
   {
     name: 'android_system_control',
@@ -416,7 +416,15 @@ export const JARVIS_TOOL_REGISTRY: readonly BlueprintToolEntry[] = [
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ['android_apk', 'android_modify_settings'],
-    purpose: 'Controls Android flashlight/torch intensity, volume, brightness, DND, media, battery, and lock screen.',
+    purpose: 'Controls Android flashlight/torch intensity, volume, brightness, DND, clipboard, media, battery, keyboard dismissal, Notes, and lock screen.',
+  },
+  {
+    name: 'save_note',
+    category: 'android_automation',
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ['android_apk', 'android_accessibility'],
+    purpose: 'Saves notes and diagnostic exports directly into the detected OEM Android Notes app via Accessibility.',
   },
   {
     name: 'search_youtube',
