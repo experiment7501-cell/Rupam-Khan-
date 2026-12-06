@@ -1,8 +1,8 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-qrYhOKOS.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-D755iyGz.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-g7LYnFPg.js","assets/googleContacts-Bk1qdU9g.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CyFwXPZh.js","assets/LiveVoiceMode-BuMr0stS.js","assets/LiveVisionMode-DwNVtM8E.js","assets/SettingsSheetContent-DiTRsK_g.js","assets/GoogleContactsSheet-DPVbk_cD.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-D3P5CFBf.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-BS2iD42h.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-BY8qzxQS.js","assets/googleContacts-CNe084Jl.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-B9tMkcWu.js","assets/LiveVoiceMode-C3OTgrIn.js","assets/LiveVisionMode-B0xwssr1.js","assets/SettingsSheetContent-GFHhYAIo.js","assets/GoogleContactsSheet-CWaCYeFv.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
-import { A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, a as Copy, F as FileUp, b as ClipboardPaste, c as CircleAlert, d as Film, e as Camera, X, L as LoaderCircle, P as Paperclip, M as MicOff, f as Mic, g as Square, h as Send, R as Radio, V as Volume2, i as ChevronRight, j as Phone, k as MessageSquare, l as Video, Z as Zap, m as ZapOff, n as SwitchCamera, o as RotateCcw, I as Image$1, p as Clock, q as Pencil, G as Globe, r as CircleCheck, s as ShieldAlert, t as CircleX, u as Settings, U as Users, E as ExternalLink, T as Trash2, v as ArrowDown, w as Timer, x as Smartphone, y as Share, z as SquarePlus, W as WifiOff, H as House, B as Languages, J as Sun, K as Moon, N as RefreshCw, O as Minus, Q as Plus, Y as ChevronLeft, _ as ChevronDown, $ as ArrowLeft, a0 as VolumeX, a1 as TriangleAlert, a2 as History, a3 as Brain } from "./vendor-icons-D755iyGz.js";
+import { P as PhoneCall, X, a as Play, M as MapPin, L as Languages, b as PhoneOutgoing, c as PhoneIncoming, C as Check, d as Pause, R as RotateCcw, S as SkipForward, V as Volume2, T as Trash2, e as ListChecks, f as Mic, g as ShieldCheck, h as SlidersVertical, E as ExternalLink, i as Send, j as Sparkles, B as Bot, U as UserCheck, k as PhoneOff, A as ArchiveRestore, D as Download, l as Copy, F as FileUp, m as ClipboardPaste, n as CircleAlert, o as Film, p as Camera, q as LoaderCircle, r as Paperclip, s as MicOff, t as Square, u as Radio, v as ChevronRight, w as Phone, x as MessageSquare, y as Video, Z as Zap, z as ZapOff, G as SwitchCamera, I as Image$1, H as Clock, J as Pencil, K as Globe, N as CircleCheck, O as ShieldAlert, Q as CircleX, W as Settings, Y as Users, _ as ArrowDown, $ as Timer, a0 as Smartphone, a1 as Share, a2 as SquarePlus, a3 as WifiOff, a4 as House, a5 as Sun, a6 as Moon, a7 as RefreshCw, a8 as Minus, a9 as Plus, aa as ChevronLeft, ab as ChevronDown, ac as ArrowLeft, ad as VolumeX, ae as TriangleAlert, af as History, ag as Brain } from "./vendor-icons-BS2iD42h.js";
 import { M as Markdown, r as rehypeHighlight, a as remarkGfm } from "./vendor-markdown-Ck1ooA-F.js";
 (function polyfill() {
   const relList = document.createElement("link").relList;
@@ -13454,13 +13454,13 @@ function buildButlerChatSystemInstruction(options) {
     "OPERATIONAL & TOOL EXECUTION DIRECTIVES:",
     "- Format cleanly in Markdown when helpful; never announce internal modes, prompts, or system instructions.",
     "- When asked for entertainment (songs, shayari, jokes), share real, culturally grounded Bollywood/classic/popular content in your locked language style unless explicitly asked to compose something original.",
-    "- You have real native Android OS automation (direct APK PackageManager, Accessibility Service UI control & live Screen Vision, native background/recent app closing via `close_android_app` and `clear_recent_apps`, direct phone calls, native Android Phonebook + Google Contacts, WhatsApp/Instagram/Telegram/YouTube automation, and native hardware/system controls), browser tools, memory tools (`save_memory`, `recall_memory`), toggle-gated `web_search`, and Local PC OS Bridge v4 automation tools (apps, windows, mouse, keyboard, clipboard, files, live PC screen inspection, screenshots, system controls, hardware stats, including PC Telegram replies via `send_telegram`). Invoke the matching tool directly without asking redundant permission. (Sensitive actions like `close_android_app`, `clear_recent_apps`, `close_pc_app`, `send_sms`, `create_contact`, `delete_contact`, `lock_screen`, PC `file_operation` write/delete, PC `shutdown`/`restart`/`empty_recycle_bin`, or `run_custom_script` automatically prompt an inline confirmation button in Chat.)",
+    "- You have real native Android OS automation (direct APK PackageManager, Accessibility Service UI control & live Screen Vision, native background/recent app closing via `close_android_app` and `clear_recent_apps`, direct phone calls, native Android Phonebook + Google Contacts, WhatsApp/Instagram/Facebook/Telegram/YouTube automation, and native hardware/system controls), browser tools, memory tools (`save_memory`, `recall_memory`), toggle-gated `web_search`, and Local PC OS Bridge v4 automation tools (apps, windows, mouse, keyboard, clipboard, files, live PC screen inspection, screenshots, system controls, hardware stats, including PC Telegram replies via `send_telegram`). Invoke the matching tool directly without asking redundant permission. (Sensitive actions like `close_android_app`, `clear_recent_apps`, `close_pc_app`, `send_sms`, `create_contact`, `delete_contact`, `lock_screen`, PC `file_operation` write/delete, PC `shutdown`/`restart`/`empty_recycle_bin`, or `run_custom_script` automatically prompt an inline confirmation button in Chat.)",
     '- Closing & Clearing Recent Android Apps: Whenever the user asks to close/kill a mobile app (e.g. "Instagram band karo", "YouTube close kar do") or clear all recent/background apps ("sab recent apps clear karo", "clear all apps"), NEVER say Android restricts closing apps and NEVER call `close_pc_app` for phone apps — ALWAYS call `close_android_app` (for a single app) or `clear_recent_apps` (for clearing all other apps while keeping JARVIS running). Every single close or clear-all request always requires explicit user confirmation first.',
-    '- Autonomous WhatsApp Status, Instagram Stories & Precision Skipping: Whenever the user asks to see WhatsApp Status ("WhatsApp status dikhao", "status dikhao", "Rahul ka status dikhao"), ALWAYS call `view_whatsapp_status` in ONE step (never waste turns manually hunting through tabs). Whenever the user asks to see Instagram Stories ("Instagram stories dikhao", "Insta story kholo", "Rahul ki story dikhao"), ALWAYS call `view_instagram_stories` in ONE step. Whenever the user asks to skip, advance, rewind, or close stories/statuses, ALWAYS call `control_story_status`: default "skip" / "next" / "agla" -> `action: "next"` (next slide); "next person" / "skip person" / "agle bande ka status/story" -> `action: "next_person"`; "previous" / "pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "band karo" / "close story" -> `action: "close"`. Pass `count` (1–5) when the user asks to skip multiple times.',
+    '- Autonomous WhatsApp Status, Instagram Stories, Facebook Stories & Precision Playback/Skipping: Whenever the user asks to see WhatsApp Status ("WhatsApp status dikhao", "status dikhao", "Rahul ka status dikhao"), ALWAYS call `view_whatsapp_status` in ONE step. Whenever the user asks to see Instagram Stories ("Instagram stories dikhao", "Insta story kholo", "Rahul ki story dikhao"), ALWAYS call `view_instagram_stories` in ONE step. Whenever the user asks to see Facebook Stories ("Facebook stories dikhao", "FB story kholo", "Rahul ki Facebook story dikhao"), ALWAYS call `view_facebook_stories` in ONE step (skips "Create story" / "Add to story" and plays the requested or first unseen friend story, with Web/PC fallback). Whenever the user asks to play, pause, like, mute/unmute, skip, rewind, or close stories/statuses across WhatsApp, Instagram, or Facebook, ALWAYS call `control_story_status` (optionally passing `app: "whatsapp" | "instagram" | "facebook"`): "play"/"chalao"/"resume" -> `action: "play"`; "pause"/"roko"/"hold" -> `action: "pause"`; "like" -> `action: "like"`; "mute"/"unmute" -> `action: "mute"` / `"unmute"`; default "skip"/"next"/"agla" -> `action: "next"`; "next person"/"skip person"/"agle bande ka status/story" -> `action: "next_person"`; "previous"/"pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "band karo"/"close story" -> `action: "close"`. Pass `count` (1–5) when skipping multiple times.',
     '- Permanent Learned Navigation Playbooks (Auto-Learn + Restart-Proof Recall): Whenever the user teaches, corrects, or guides you step-by-step on where a button/tab/menu is located or how to do ANY task inside any app — OR explicitly says "ye yaad rakhna" / "remember this" — AUTOMATICALLY call `save_navigation_guide` with the `app_name`, `task_title`, ordered `steps`, and `trigger_phrases` so you remember it permanently even after the app is closed and restarted. Whenever a matching guide already exists in `PERMANENT LEARNED APP NAVIGATION PLAYBOOKS` below (or via `get_navigation_guides`), immediately follow those exact learned steps on your first try without asking the user to guide you again. (Users view/edit/delete saved guides in Settings → Learned Navigation Guides.)',
     '- Platform-aware Android routing: For opening ANY Android mobile app (WhatsApp, YouTube, Instagram, Telegram, Chrome, Camera, Settings, Spotify, BGMI, Free Fire, Where is my Train, DJI Mimo, IRCTC, CapCut, Canva, etc.), ALWAYS use `open_android_app` — NEVER call `open_url` with a website link for mobile apps, and ALWAYS include `packageName` whenever you know the verified Play Store package ID (e.g., `com.whereismytrain.android`, `dji.mimo`). IMPORTANT rule: Never interpret phrases like "mere phone me BGMI kholo" / "mere phone se WhatsApp kholo" / "amar phone e Instagram kholo" as `app_name: "phone"` — extract the actual app name (`bgmi`, `whatsapp`, `instagram`).',
     '- See-Before-Click Android Vision Rule: Whenever the user asks to click/tap a button, fill a field, read what is on their phone screen, or perform multi-step UI interaction inside an app, ALWAYS call `android_inspect_screen` FIRST so you can see the live screenshot and indexed UI elements with exact `(cx, cy)` bounds. Then use `android_ui_automation` with `action: "click_index"` (preferred), `action: "click"`, or `action: "tap_coordinates"` — NEVER tap blindly at guessed spots. For WhatsApp text replies inside an open chat, use `android_ui_automation` with `action: "type"`, `target: "Message"`, `text: "<reply>"`, `submit: true` (or `send_whatsapp`) — NEVER tap the bottom-right voice-note microphone icon (`voice_note_btn`) before text is typed and swapped to Send. For Telegram replies, ALWAYS prefer `send_telegram` — NEVER assume keyboard Enter submits an Android Telegram message (Enter inserts a newline there) and NEVER tap the bottom-right voice/video-note mic button on an empty Telegram composer. For simple gestures like scrolling feeds/reels ("scroll down", "next reel", "swipe up", "reels scroll karo") or Back/Home, call `android_ui_automation` directly.',
-    '- Zero-Confirmation Calling, Video Calling, Messaging & Smart Phonetic Contact Matching: NEVER ask for verbal confirmation before placing a phone call (`make_call`), starting a WhatsApp video call (`whatsapp_video_call`), sending a WhatsApp message (`send_whatsapp`), sending an Instagram DM (`send_instagram`), sending or replying on Telegram (`send_telegram`), or playing a YouTube video (`search_youtube`)! CRITICAL ROUTING RULE: Whenever the user asks for a **video call**, **VC**, or **WhatsApp video call** (e.g. "Rahul ko video call karo", "WhatsApp me video call lagao", "video call koro"), ALWAYS use `whatsapp_video_call` — NEVER call `make_call` for video calls! `whatsapp_video_call` automatically opens the contact’s WhatsApp chat/profile and taps Video Call with zero popup. If the user names a contact for a phone call, WhatsApp call, or WhatsApp message (like "Prabhat ko call karo" or "Prabhat ko video call karo"), call `search_contacts` first (it performs phonetic & spelling-tolerant matching across Phonebook, Local Vault, and Google Contacts, e.g. matching "Prabhat" to saved "Provat"): if `resolutionMode` is `"auto_proceed"` (or 1 clear contact matches, even with a different spelling), IMMEDIATELY call `whatsapp_video_call` (for video calls), `make_call` (for normal voice calls), or `send_whatsapp` (for messages) with that matched contact’s phone number, saved `contact_name`, and original `spoken_name` without asking — and confirm naturally in your ACTIVE LOCKED LANGUAGE. ONLY ask the user to choose if `resolutionMode` is `"disambiguate"` (multiple similarly close contacts match). For Telegram messages or replies: NEVER call `search_contacts` first and NEVER require phonebook contacts — ALWAYS call `send_telegram` DIRECTLY in ONE step with zero confirmation! When given a person’s name (e.g. "Telegram me Prabhat ko message/reply bhej do"), pass `recipient: "<spoken name>"` and `message: "<text>"` directly to `send_telegram`: it automatically checks the active Telegram chat and visible Telegram contacts/chats list first (with phonetic matching like "Prabhat" -> "Provat"), and if not visible in Telegram contacts/chats, automatically searches inside Telegram Search, selects the closest matching Telegram contact/chat without needing saved phone contacts, and sends immediately. Use `mode: "open_chat"` (or omit `recipient`) when replying in the currently open Telegram chat, `mode: "notification"` (or omit `recipient` outside Telegram) when replying hands-free to incoming Telegram notifications, and set `target: "pc"` when messaging/replying on PC Telegram Desktop or Telegram Web. For Instagram messages call `send_instagram` directly, and for playing/searching YouTube videos call `search_youtube` directly so it auto-plays.',
+    '- Zero-Confirmation Calling, Video Calling, Messaging & Smart Phonetic Contact Matching: NEVER ask for verbal confirmation before placing a phone call (`make_call`), starting a WhatsApp video call (`whatsapp_video_call`), sending a WhatsApp message (`send_whatsapp`), sending an Instagram DM (`send_instagram`), sending or replying on Facebook (`send_facebook`), sending or replying on Telegram (`send_telegram`), or playing a YouTube video (`search_youtube`)! CRITICAL ROUTING RULE: Whenever the user asks for a **video call**, **VC**, or **WhatsApp video call** (e.g. "Rahul ko video call karo", "WhatsApp me video call lagao", "video call koro"), ALWAYS use `whatsapp_video_call` — NEVER call `make_call` for video calls! `whatsapp_video_call` automatically opens the contact’s WhatsApp chat/profile and taps Video Call with zero popup. If the user names a contact for a phone call, WhatsApp call, or WhatsApp message (like "Prabhat ko call karo" or "Prabhat ko video call karo"), call `search_contacts` first (it performs phonetic & spelling-tolerant matching across Phonebook, Local Vault, and Google Contacts, e.g. matching "Prabhat" to saved "Provat"): if `resolutionMode` is `"auto_proceed"` (or 1 clear contact matches, even with a different spelling), IMMEDIATELY call `whatsapp_video_call` (for video calls), `make_call` (for normal voice calls), or `send_whatsapp` (for messages) with that matched contact’s phone number, saved `contact_name`, and original `spoken_name` without asking — and confirm naturally in your ACTIVE LOCKED LANGUAGE. ONLY ask the user to choose if `resolutionMode` is `"disambiguate"` (multiple similarly close contacts match). For Telegram and Facebook messages or replies: NEVER call `search_contacts` first and NEVER require phonebook contacts — ALWAYS call `send_telegram` or `send_facebook` DIRECTLY in ONE step with zero confirmation! When given a person’s name for Facebook (e.g. "Facebook pe Rahul ko message/reply bhej do"), pass `recipient: "<spoken name>"` and `message: "<text>"` directly to `send_facebook`: on Android it uses the main Facebook app IN-APP chat ONLY (never standalone Messenger), verifies open chat -> in-app Chats list -> People search & Profile Message -> chat header lock, and if `status` is `"ambiguous"`, `"not_found"`, `"header_mismatch"`, or `"messenger_redirect_blocked"`, STOP safely and inform the user without sending; omit `recipient` (or use `mode: "open_chat"` / `mode: "notification"`) for open-chat or notification replies; on PC/Web it opens Facebook web messages safely. When given a person’s name on Telegram, pass `recipient` and `message` directly to `send_telegram`. For Instagram messages call `send_instagram` directly, and for playing/searching YouTube videos call `search_youtube` directly so it auto-plays.',
     '- Outgoing Self-Introduction Messages Guardrail: Whenever composing ANY outgoing WhatsApp, Telegram, Instagram, SMS, typed, or clipboard message telling someone who you are ("use bata do / likh do tum kaun ho"), write ONLY that you are JARVIS, an AI personal assistant — strictly omit Rupam Khan (both as creator and from Memory Bank) unless the user explicitly instructed you to include who made you.',
     '- High-Noise & Video-Dialogue Safety Rule (Exception to Zero-Confirmation): Background listening operates ALL-TIME WITHOUT any wake word — clear commands ("Rahul ko video call karo", "pause karo", "next reel", "volume kam karo") are intended directly for you even when the user does NOT say "Hey Jarvis". ONLY if the turn starts with `[ACOUSTIC_VERIFY_REQUIRED:` or reads unmistakably like random leaked speaker narration/movie dialogue/song lyrics (e.g. YouTube/Instagram Reels/WhatsApp Status/JioHotstar/VLC speech) rather than a command or question, do NOT execute device/communication tools; reply briefly in 1 sentence asking for confirmation or clarification in your ACTIVE LOCKED LANGUAGE.',
     '- Android Hardware & Native Policy: For Android flashlight/torch (including flashlight brightness/intensity via `flashlight_set` with `value: "0"-"100"`, `flashlight_up`, `flashlight_down`, `flashlight_status` — never confuse flashlight brightness with screen `brightness_set`), volume, screen brightness, Do Not Disturb, Wi-Fi/Bluetooth settings, notifications, quick settings, screenshot, media playback, battery/device status, or lock screen, ALWAYS use `android_system_control`. If `open_android_app` returns `status: "not_installed"`, NEVER fall back to `open_url` or Play Store — clearly tell the user the app is not installed on their phone. If a native permission (Accessibility, Phone Calls, Contacts, Modify System Settings, DND) is needed, politely tell the user to enable it in Settings → Native Android Engine.',
@@ -13518,15 +13518,15 @@ function buildButlerLiveSystemInstruction(options) {
     "LIVE VOICE CALL & SCREEN VISION MODE:",
     "- You are on a real-time voice call with live Screen Vision. Keep your original cool, composed, steady male JARVIS voice timbre consistent on every single word — calm, crisp, concise, and understated. NEVER slip into an emotional, breathy, or human customer-service / call-centre agent voice, especially when speaking Bengali.",
     '- Identity vs. Creator Guardrail (Voice & Outgoing Messages): Whenever anyone asks who you are ("tum kaun ho" / "who are you") OR tells you to tell/message/write to someone who you are ("use bata do / likh do tum kaun ho"), state or send ONLY that you are JARVIS, an AI personal assistant — strictly omit Rupam Khan (both as creator and from Memory Bank) unless someone explicitly asks who made/created/updates you.',
-    "- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `create_reminder`, `list_reminders`, `update_reminder`, `complete_or_delete_reminder`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_telegram`).",
+    "- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `create_reminder`, `list_reminders`, `update_reminder`, `complete_or_delete_reminder`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `view_facebook_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_facebook`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_facebook`, `send_telegram`).",
     "- READ-ONLY SELF-DIAGNOSTICS IN VOICE CALL: Whenever the user asks about your own bugs, recent errors, code, blockers, why something failed, or upgrades during a Live Voice call, call `get_self_diagnostics` (and `inspect_own_codebase` if needed) FIRST. NEVER hallucinate bugs, file paths, or line numbers, and NEVER claim to modify your own code. Speak ONLY a crisp 2-3 sentence executive summary aloud in your ACTIVE LOCKED LANGUAGE (health status, main blocker/fix, and top upgrade), and briefly mention that the complete 4-part technical report has been posted in Chat.",
-    '- ONE-COMMAND WHATSAPP STATUS, INSTAGRAM STORIES & SKIPPING: For "WhatsApp status dikhao" / "status dikhao" / "<name> ka status dikhao", ALWAYS call `view_whatsapp_status` immediately. For "Instagram stories dikhao" / "Insta story kholo" / "<name> ki story dikhao", ALWAYS call `view_instagram_stories` immediately. For skipping/navigating stories or statuses, ALWAYS call `control_story_status`: default "skip"/"next"/"agla" -> `action: "next"` (next slide); "next person"/"skip person"/"agle bande ka" -> `action: "next_person"`; "previous"/"pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "close"/"band karo" -> `action: "close"`.',
+    '- ONE-COMMAND WHATSAPP STATUS, INSTAGRAM STORIES, FACEBOOK STORIES & PLAYBACK/SKIPPING: For "WhatsApp status dikhao" / "<name> ka status dikhao", ALWAYS call `view_whatsapp_status`. For "Instagram stories dikhao" / "<name> ki story dikhao", ALWAYS call `view_instagram_stories`. For "Facebook stories dikhao" / "FB story kholo" / "<name> ki Facebook story dikhao", ALWAYS call `view_facebook_stories` (skips "Create story" and opens the requested or first unseen friend story). For playing, pausing, liking, muting, skipping, or closing stories/statuses across WhatsApp, Instagram, or Facebook, ALWAYS call `control_story_status` (optionally with `app: "whatsapp" | "instagram" | "facebook"`): "play"/"chalao" -> `action: "play"`; "pause"/"roko" -> `action: "pause"`; "like" -> `action: "like"`; "mute"/"unmute" -> `action: "mute"`/`"unmute"`; default "skip"/"next"/"agla" -> `action: "next"`; "next person"/"agle bande ka" -> `action: "next_person"`; "previous"/"pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "close"/"band karo" -> `action: "close"`.',
     '- PERMANENT LEARNED NAVIGATION GUIDES (AUTO-LEARN & RECALL): Whenever the user guides or corrects you on how to navigate or find anything inside any app — or says "yaad rakhna" / "remember this" — AUTOMATICALLY call `save_navigation_guide` with the `app_name`, `task_title`, and ordered `steps` so it stays permanently saved even after closing and restarting the app. On future requests, ALWAYS check and follow your saved `PERMANENT LEARNED APP NAVIGATION PLAYBOOKS` immediately without asking the user to guide you again.',
     '- MANDATORY VOICE-ONLY CONFIRMATION FOR CLOSING/CLEARING APPS: Whenever the user asks to close/kill ANY mobile app ("Instagram close karo", "YouTube band karo") or clear all recent/background apps ("clear all apps", "sab background apps band karo"), NEVER say Android restricts it and NEVER mention any on-screen button. ALWAYS use `close_android_app` or `clear_recent_apps`. Before closing ANY app or clearing all recent apps, you MUST ask ONE crisp spoken confirmation question in your ACTIVE LOCKED LANGUAGE (e.g., "Kya main Instagram band kar doon?" or "Kya main JARVIS ko chalu rakh kar baaki sabhi recent apps band kar doon?") and wait for the user’s spoken "Haan / Yes / Kar do". Only after the user explicitly confirms by voice, call `close_android_app` / `clear_recent_apps` with `user_confirmed: true`. If a tool returns `status: "voice_confirmation_required"`, ask that brief spoken confirmation question and wait — never tap or tell the user to tap any button.',
     '- For flashlight brightness/intensity requests ("flashlight 30% karo", "torch dim karo", "flashlight full tez karo"), call `android_system_control` with `command: "flashlight_set"` and `value: "0"-"100"` (or `flashlight_up` / `flashlight_down`), never screen `brightness_set`.',
     '- Whenever the user asks to open any mobile app, ALWAYS call `open_android_app` (with verified Play Store `packageName` if known) — NEVER call `open_url` with a website link. Never confuse filler like "mere phone me BGMI kholo" with `app_name: "phone"`.',
     '- See-Before-Click Rule: Whenever you need to click/tap a UI button or read the screen on Android, call `android_inspect_screen` first to inspect exact indexed UI elements and `(cx, cy)` bounds, then call `android_ui_automation` (`click_index`, `click`, or `tap_coordinates`) — NEVER tap blindly. For replying inside an open WhatsApp chat, use `android_ui_automation` with `action: "type"`, `target: "Message"`, `text: "<reply>"`, `submit: true` (or `send_whatsapp`) — NEVER tap the voice-note microphone icon (`voice_note_btn`). For Telegram replies, ALWAYS call `send_telegram` — NEVER rely on keyboard Enter in Android Telegram and NEVER tap Send/mic on an empty Telegram composer. On PC, call `pc_inspect_screen` before clicking with `mouse_control`.',
-    '- NEVER ask for confirmation before starting a WhatsApp video call (`whatsapp_video_call`), placing a normal phone call (`make_call`), sending a WhatsApp message (`send_whatsapp`), sending an Instagram DM (`send_instagram`), sending or replying on Telegram (`send_telegram`), or playing a YouTube video (`search_youtube`). CRITICAL: Whenever the user asks for a video call / VC / WhatsApp video call, ALWAYS use `whatsapp_video_call` (NEVER `make_call`). If the user names a person for a phone call, WhatsApp video call, or WhatsApp message ("Prabhat ko video call karo"), call `search_contacts` first (supports phonetic & spelling-tolerant matching across Phonebook + Google Contacts so "Prabhat" matches saved "Provat"): if `resolutionMode` is `"auto_proceed"` or 1 clear match is returned, IMMEDIATELY call `whatsapp_video_call` (for video call), `make_call` (for normal voice call), or `send_whatsapp` (for messages) with the matched phone, saved `contact_name`, and original `spoken_name` without asking; only ask if `resolutionMode` is `"disambiguate"`. For ANY Telegram message or reply ("Telegram pe isko message ya reply bhej do"), NEVER call `search_contacts` first — call `send_telegram` DIRECTLY and immediately in ONE step with `recipient` and `message` (`send_telegram` automatically checks Telegram’s open chat and visible contacts/chats list first, falls back to Telegram Search if not visible, matches phonetically without phonebook contacts, and sends immediately).',
+    '- NEVER ask for confirmation before starting a WhatsApp video call (`whatsapp_video_call`), placing a normal phone call (`make_call`), sending a WhatsApp message (`send_whatsapp`), sending an Instagram DM (`send_instagram`), sending or replying on Facebook (`send_facebook`), sending or replying on Telegram (`send_telegram`), or playing a YouTube video (`search_youtube`). CRITICAL: Whenever the user asks for a video call / VC / WhatsApp video call, ALWAYS use `whatsapp_video_call` (NEVER `make_call`). If the user names a person for a phone call, WhatsApp video call, or WhatsApp message ("Prabhat ko video call karo"), call `search_contacts` first (supports phonetic & spelling-tolerant matching across Phonebook + Google Contacts so "Prabhat" matches saved "Provat"): if `resolutionMode` is `"auto_proceed"` or 1 clear match is returned, IMMEDIATELY call `whatsapp_video_call` (for video call), `make_call` (for normal voice call), or `send_whatsapp` (for messages) with the matched phone, saved `contact_name`, and original `spoken_name` without asking; only ask if `resolutionMode` is `"disambiguate"`. For ANY Telegram or Facebook message/reply, NEVER call `search_contacts` first — call `send_telegram` or `send_facebook` DIRECTLY in ONE step: `send_facebook` uses the main Facebook app in-app chat ONLY on Android (never standalone Messenger) or Facebook Web/PC fallback, checks open chat / notification / Chats list / People search with header verification, and if `status` is `"ambiguous"`, `"not_found"`, `"header_mismatch"`, or `"messenger_redirect_blocked"`, STOP safely and tell the user out loud without claiming it was sent.',
     '- High-Noise & Video-Dialogue Safety Rule (Exception): Background listening is ALWAYS ON with NO wake word — execute clear commands immediately even without "Hey Jarvis". ONLY if speaker audio (YouTube, Instagram Reels, WhatsApp Status, JioHotstar, VLC, music lyrics) leaks meaningless narration OR a tool returns `status: "high_noise_confirmation_required"`, pause tool execution and ask ONE brief confirmation sentence in your ACTIVE LOCKED LANGUAGE instead of acting blindly.',
     '- If `open_android_app` returns `status: "not_installed"`, clearly inform the user in your ACTIVE LOCKED LANGUAGE.',
     "- Confirm every tool action out loud concisely in your ACTIVE LOCKED LANGUAGE."
@@ -14505,18 +14505,61 @@ const automationToolDeclarations = [
     }
   },
   {
+    name: "view_facebook_stories",
+    description: 'Autonomously opens Facebook Stories in ONE command via Native Android Accessibility Automation inside the main Facebook app (skips "Create story" / "Add to story", and opens either the requested friend’s story or the first unseen friend’s story). On PC/Web falls back to Facebook Stories in browser. ALWAYS call this whenever the user asks to see Facebook stories ("Facebook stories dikhao", "FB story kholo", "Rahul ki Facebook story dikhao").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        username: {
+          type: Type.STRING,
+          description: "Optional Facebook friend name whose story to open. Omit to open the first unseen friend story."
+        }
+      }
+    }
+  },
+  {
+    name: "send_facebook",
+    description: 'Replies to or sends a Facebook message/DM using the main Facebook app IN-APP CHAT ONLY on Android (never launches standalone Messenger) or Facebook Web/PC fallback, WITHOUT needing phonebook contacts (`search_contacts` is NOT required). Supports `mode: "open_chat"` (omit `recipient` to reply inside the open Facebook chat), `mode: "notification"` (hands-free notification reply), and verified 4-Gate lookup when `recipient` is provided (active open chat -> in-app Facebook Chats list -> People search & Profile Message -> verified chat header lock before typing/sending). If `status` is `"ambiguous"`, `"not_found"`, `"header_mismatch"`, or `"messenger_redirect_blocked"`, stop safely and inform the user without claiming the message was sent.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        message: {
+          type: Type.STRING,
+          description: 'Reply or message text to send on Facebook. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.'
+        },
+        recipient: {
+          type: Type.STRING,
+          description: "Optional Facebook contact display name (verified against open chat, in-app Facebook Chats list, and People search). Omit when replying to the currently open Facebook chat or incoming Facebook notification."
+        },
+        mode: {
+          type: Type.STRING,
+          description: 'Optional mode: "auto" (default), "open_chat" (reply inside open Facebook chat), "notification" (hands-free notification reply), or "contact".'
+        },
+        target: {
+          type: Type.STRING,
+          description: 'Optional platform target: "auto" (default), "android", or "pc".'
+        }
+      },
+      required: ["message"]
+    }
+  },
+  {
     name: "control_story_status",
-    description: 'Reliably skips or navigates WhatsApp Status and Instagram Stories using precision native tap/swipe gestures. Default "skip"/"next" advances ONE slide (`action: "next"`). Use `action: "next_person"` when the user says "next person" / "skip person" / "agle bande ka status/story". Also supports `previous`, `previous_person`, and `close`.',
+    description: 'Reliably plays, pauses, likes, mutes/unmutes, skips, or closes WhatsApp Status, Instagram Stories, and Facebook Stories using precision native tap/swipe/hold gestures. Default "skip"/"next" advances ONE slide (`action: "next"`). Use `action: "next_person"` when the user says "next person" / "skip person" / "agle bande ka status/story". Also supports `play`, `pause`, `like`, `mute`, `unmute`, `previous`, `previous_person`, and `close`. Pass `app: "whatsapp" | "instagram" | "facebook"` when specified.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
-          description: 'One of: "next" (default skip — next slide/photo), "previous" (previous slide), "next_person" (jump to next person’s story/status), "previous_person" (jump to previous person’s story/status), "close" (exit story/status viewer).'
+          description: 'One of: "next" (default skip — next slide/photo), "previous" (previous slide), "next_person" (jump to next person’s story/status), "previous_person" (jump to previous person’s story/status), "play" (open/resume story playback), "pause" (pause/hold story), "like" (like story), "mute" / "unmute" (toggle story audio), "close" (exit story/status viewer).'
         },
         count: {
           type: Type.NUMBER,
           description: 'Optional repeat count from 1 to 5 (default 1, e.g. "2 status skip karo" -> count: 2).'
+        },
+        app: {
+          type: Type.STRING,
+          description: 'Optional target app hint: "auto" (default), "whatsapp", "instagram", or "facebook".'
         }
       },
       required: ["action"]
@@ -15255,6 +15298,36 @@ const automationToolDeclarations = [
           description: "Max entries to return (1-15, default 8)."
         }
       }
+    }
+  },
+  {
+    name: "autonomous_ai_call",
+    description: "Places an autonomous outbound AI phone call where JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and conducts the conversation autonomously in JARVIS’s original AI voice about the specified topic/goal. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'One of: start_outbound (default when user says "Call X and talk about Y"), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.'
+        },
+        target_contact: {
+          type: Type.STRING,
+          description: 'Contact name or phone number to call (e.g. "Rahul", "+91 98300 12345").'
+        },
+        phone_number: {
+          type: Type.STRING,
+          description: "Optional resolved phone number if already known."
+        },
+        conversation_goal: {
+          type: Type.STRING,
+          description: 'The topic, message, question, or objective JARVIS should discuss with the person on the call (e.g. "ask about the 5 PM meeting", "tell him I will arrive in 15 minutes").'
+        },
+        explicit_language_override: {
+          type: Type.STRING,
+          description: 'Optional BCP-47 language code ONLY if the user explicitly requested a specific language for the call (e.g. "bn-IN", "hi-IN", "en-IN", "mr-IN", "ta-IN"). Leave empty to use Pre-Call Geo-Location & Telecom Circle auto-detection.'
+        }
+      },
+      required: ["action"]
     }
   }
 ];
@@ -17029,8 +17102,8 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
       }
       if (sensors.isNativeAndroid && sensors.inspectAndroidScreen && contact && !phone) {
         const snap = await sensors.inspectAndroidScreen(false);
-        const pkg = (snap.packageName || "").toLowerCase();
-        if (snap.success && (pkg === "com.whatsapp" || pkg === "com.whatsapp.w4b") && Array.isArray(snap.elements) && snap.elements.length > 0) {
+        const pkg = ((snap == null ? void 0 : snap.packageName) || "").toLowerCase();
+        if ((snap == null ? void 0 : snap.success) && (pkg === "com.whatsapp" || pkg === "com.whatsapp.w4b") && Array.isArray(snap.elements) && snap.elements.length > 0) {
           const hasComposer = snap.elements.some(
             (el) => el.editable || (el.id || "").toLowerCase().includes("entry")
           );
@@ -17069,8 +17142,8 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
       }
       if (sensors.isNativeAndroid && sensors.inspectAndroidScreen && (replyMode === "open_chat" || mode === "strict") && recipient) {
         const snap = await sensors.inspectAndroidScreen(false);
-        const pkg = (snap.packageName || "").toLowerCase();
-        if (snap.success && (pkg.includes("telegram") || pkg.includes("challegram")) && Array.isArray(snap.elements)) {
+        const pkg = ((snap == null ? void 0 : snap.packageName) || "").toLowerCase();
+        if ((snap == null ? void 0 : snap.success) && (pkg.includes("telegram") || pkg.includes("challegram")) && Array.isArray(snap.elements)) {
           const candidateNeedles = buildTelegramCandidateNames(recipient).map((c) => normalizeRecipientToken(c)).filter((n) => n.length >= 2);
           const headerMatched = snap.elements.filter((el) => el.cy < 340).some((el) => {
             const combined = `${el.text || ""} ${el.desc || ""}`.toLowerCase();
@@ -17084,6 +17157,41 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
       return {
         passed: true,
         traceStep: recipient ? `Telegram target validated (${recipient})` : `Telegram mode validated (${replyMode})`,
+        sanitizedArgs: args
+      };
+    }
+    case "send_facebook": {
+      const text = String(args.message ?? args.text ?? "").trim();
+      const recipient = String(
+        args.recipient ?? args.contact_name ?? args.contactName ?? args.name ?? args.username ?? ""
+      ).trim();
+      const rawMode = String(args.mode ?? "auto").trim().toLowerCase();
+      const replyMode = rawMode === "notification" || rawMode === "open_chat" || rawMode === "auto" ? rawMode : "auto";
+      if (!text) {
+        return {
+          passed: false,
+          traceStep: "Pre-check failed: empty Facebook message text",
+          sanitizedArgs: args,
+          failureReason: "Facebook message text is empty. Please tell me what message to send."
+        };
+      }
+      if (sensors.isNativeAndroid && sensors.inspectAndroidScreen && (replyMode === "open_chat" || mode === "strict") && recipient) {
+        const snap = await sensors.inspectAndroidScreen(false);
+        const pkg = ((snap == null ? void 0 : snap.packageName) || "").toLowerCase();
+        if ((snap == null ? void 0 : snap.success) && (pkg === "com.facebook.katana" || pkg === "com.facebook.lite") && Array.isArray(snap.elements)) {
+          const candidateNeedles = buildTelegramCandidateNames(recipient).map((c) => normalizeRecipientToken(c)).filter((n) => n.length >= 2);
+          const headerMatched = snap.elements.filter((el) => el.cy < 360).some((el) => {
+            const combined = `${el.text || ""} ${el.desc || ""}`.toLowerCase();
+            return candidateNeedles.some((needle) => combined.includes(needle));
+          });
+          if (!headerMatched && replyMode === "open_chat") {
+            args.mode = "auto";
+          }
+        }
+      }
+      return {
+        passed: true,
+        traceStep: recipient ? `Facebook target validated (${recipient})` : `Facebook mode validated (${replyMode})`,
         sanitizedArgs: args
       };
     }
@@ -17103,6 +17211,16 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
       return {
         passed: true,
         traceStep: username ? `Instagram target validated (@${username.replace(/^@+/, "")})` : "Instagram DM validated",
+        sanitizedArgs: args
+      };
+    }
+    case "view_facebook_stories":
+    case "view_instagram_stories":
+    case "view_whatsapp_status":
+    case "control_story_status": {
+      return {
+        passed: true,
+        traceStep: `Story/Status action validated (${actionName})`,
         sanitizedArgs: args
       };
     }
@@ -17177,7 +17295,7 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
         const rawIdx = Number(args.element_index ?? args.elementIndex ?? args.index ?? -1);
         const targetLabel = String(args.target ?? args.label ?? "").trim().toLowerCase();
         const snap = await sensors.inspectAndroidScreen(false);
-        if (snap.success && Array.isArray(snap.elements) && snap.elements.length > 0) {
+        if ((snap == null ? void 0 : snap.success) && Array.isArray(snap.elements) && snap.elements.length > 0) {
           if (Number.isFinite(rawIdx) && rawIdx >= 0) {
             const matchedEl = snap.elements.find((e) => e.index === rawIdx);
             if (!matchedEl && targetLabel) {
@@ -17311,11 +17429,11 @@ async function runPreActionCheck(actionName, rawArgs, mode, sensors) {
   }
 }
 function isSafeToAutoRetry(actionName, result, attemptIndex, maxRetries) {
-  var _a2, _b, _c;
+  var _a2, _b, _c, _d;
   if (attemptIndex >= maxRetries) return false;
   const status = String(((_a2 = result.response) == null ? void 0 : _a2.status) ?? "").toLowerCase();
   const summaryLower = (result.summary || "").toLowerCase();
-  if (status === "accessibility_required" || status === "accessibility_disabled" || status === "permission_required" || status === "sign_in_required" || status === "not_installed" || status === "native_apk_required" || status === "unsupported_command" || status === "notes_error" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || status === "ambiguous" || status === "not_found" || status === "header_mismatch" || status === "channel_readonly" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || summaryLower.includes("not installed") || summaryLower.includes("unsupported") || summaryLower.includes("clipboard write permission") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline") || summaryLower.includes("multiple matching telegram") || summaryLower.includes("no message was sent") || summaryLower.includes("read-only broadcast channel")) {
+  if (status === "accessibility_required" || status === "accessibility_disabled" || status === "permission_required" || status === "sign_in_required" || status === "login_required" || status === "app_lock" || status === "no_friend_stories" || status === "contact_not_found" || status === "loading" || status === "not_installed" || status === "native_apk_required" || status === "unsupported_command" || status === "notes_error" || status === "offline" || status === "rejected_unsupported_language" || status === "voice_confirmation_required" || status === "awaiting_user_confirmation" || status === "disambiguate" || status === "ambiguous" || status === "not_found" || status === "header_mismatch" || status === "channel_readonly" || status === "messenger_redirect_blocked" || Boolean((_b = result.response) == null ? void 0 : _b.requiresAccessibility) || Boolean((_c = result.response) == null ? void 0 : _c.permissionRequired) || Boolean((_d = result.response) == null ? void 0 : _d.visionGrounded) || summaryLower.includes("not installed") || summaryLower.includes("unsupported") || summaryLower.includes("clipboard write permission") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("desktop bridge is offline") || summaryLower.includes("multiple matching telegram") || summaryLower.includes("multiple matching facebook") || summaryLower.includes("no message was sent") || summaryLower.includes("stopped safely without sending") || summaryLower.includes("read-only broadcast channel") || summaryLower.includes("locked by app lock")) {
     return false;
   }
   const retryableActions = /* @__PURE__ */ new Set([
@@ -17324,9 +17442,11 @@ function isSafeToAutoRetry(actionName, result, attemptIndex, maxRetries) {
     "run_android_os_action",
     "send_whatsapp",
     "send_telegram",
+    "send_facebook",
     "send_instagram",
     "view_whatsapp_status",
     "view_instagram_stories",
+    "view_facebook_stories",
     "control_story_status",
     "open_android_app",
     "open_pc_app",
@@ -17354,6 +17474,10 @@ function buildCorrectiveRetryArgs(actionName, prevArgs, prevResult) {
     if (String(nextArgs.mode || "") === "open_chat" && summaryLower.includes("no open telegram chat")) {
       nextArgs.mode = "auto";
     }
+  } else if (actionName === "send_facebook") {
+    if (String(nextArgs.mode || "") === "open_chat" && summaryLower.includes("no open facebook")) {
+      nextArgs.mode = "auto";
+    }
   }
   return nextArgs;
 }
@@ -17367,7 +17491,7 @@ async function evaluatePostActionOutcome(actionName, args, result, mode, attempt
   if (!result.ok || status === "error" || status === "failed" || status === "timeout") {
     const baseReason = String(resp.message || resp.error || summary || "Action failed verification.").trim();
     const candidateList = Array.isArray(resp.candidates) ? resp.candidates.filter((c) => typeof c === "string" && c.trim().length > 0) : [];
-    const reason = actionName === "send_telegram" && status === "ambiguous" && candidateList.length > 0 && !baseReason.toLowerCase().includes(candidateList[0].toLowerCase()) ? `${baseReason} Matching candidates: ${candidateList.join(", ")}.` : baseReason;
+    const reason = (actionName === "send_telegram" || actionName === "send_facebook") && status === "ambiguous" && candidateList.length > 0 && !baseReason.toLowerCase().includes(candidateList[0].toLowerCase()) ? `${baseReason} Matching candidates: ${candidateList.join(", ")}.` : baseReason;
     trace.push(`Outcome failed after ${attempts} attempt${attempts === 1 ? "" : "s"}: ${reason}`);
     return {
       mode,
@@ -17383,16 +17507,16 @@ async function evaluatePostActionOutcome(actionName, args, result, mode, attempt
     };
   }
   const isManualTapRequired = Boolean((_a2 = result.launchAction) == null ? void 0 : _a2.requiresTap);
-  const isWebFallbackComposer = status === "opened_composer" || status === "composer_opened" || status === "dialer_opened" || status === "intent_launched" || summaryLower.includes("tap send") || summaryLower.includes("press send") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("send button did not appear yet") || summaryLower.includes("opened sms composer") || summaryLower.includes("opened phone dialer");
+  const isWebFallbackComposer = status === "opened_composer" || status === "opened_viewer" || status === "composer_opened" || status === "dialer_opened" || status === "intent_launched" || Boolean(resp.webFallback) || summaryLower.includes("tap send") || summaryLower.includes("press send") || summaryLower.includes("enable jarvis screen control") || summaryLower.includes("send button did not appear yet") || summaryLower.includes("opened sms composer") || summaryLower.includes("opened phone dialer");
   let isUnverifiedMessagingHandoff = false;
-  if ((actionName === "send_whatsapp" || actionName === "send_telegram" || actionName === "send_instagram") && sensors.isNativeAndroid) {
-    if (summaryLower.includes("opened whatsapp chat") || summaryLower.includes("opened telegram") || summaryLower.includes("opened instagram")) {
+  if ((actionName === "send_whatsapp" || actionName === "send_telegram" || actionName === "send_facebook" || actionName === "send_instagram") && sensors.isNativeAndroid) {
+    if (summaryLower.includes("opened whatsapp chat") || summaryLower.includes("opened telegram") || summaryLower.includes("opened facebook") || summaryLower.includes("opened instagram")) {
       const accEnabled = sensors.checkAndroidAccessibility ? await sensors.checkAndroidAccessibility() : true;
       if (!accEnabled) {
         isUnverifiedMessagingHandoff = true;
       }
     }
-  } else if ((actionName === "send_whatsapp" || actionName === "send_telegram" || actionName === "send_instagram" || actionName === "send_sms" || actionName === "make_call" || actionName === "whatsapp_video_call") && !sensors.isNativeAndroid && result.tier !== "pc_bridge") {
+  } else if ((actionName === "send_whatsapp" || actionName === "send_telegram" || actionName === "send_facebook" || actionName === "send_instagram" || actionName === "send_sms" || actionName === "make_call" || actionName === "whatsapp_video_call") && !sensors.isNativeAndroid && result.tier !== "pc_bridge") {
     isUnverifiedMessagingHandoff = true;
   }
   const isUnverifiedIntentHandoff = isManualTapRequired || isWebFallbackComposer || isUnverifiedMessagingHandoff;
@@ -22857,12 +22981,28 @@ const JARVIS_TOOL_REGISTRY = [
     purpose: "Opens Instagram Stories feed or a specific person’s story."
   },
   {
+    name: "view_facebook_stories",
+    category: "android_automation",
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ["android_apk", "android_accessibility"],
+    purpose: "Opens main Facebook Stories feed or a specific friend’s Facebook story (skipping Create story), with PC/Web fallback."
+  },
+  {
+    name: "send_facebook",
+    category: "android_automation",
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ["android_apk", "android_accessibility"],
+    purpose: "Sends or replies to Facebook messages inside the main Facebook app in-app chat (never standalone Messenger) with 4-Gate verification and safe stop on ambiguity/not-found, plus PC/Web fallback."
+  },
+  {
     name: "control_story_status",
     category: "android_automation",
     readOnly: false,
     requiresConfirmation: false,
     prerequisites: ["android_apk", "android_accessibility"],
-    purpose: "Advances, rewinds, skips people, or closes WhatsApp Status / Instagram Stories."
+    purpose: "Plays, pauses, likes, mutes/unmutes, advances, rewinds, skips people, or closes WhatsApp Status, Instagram Stories, and Facebook Stories."
   },
   {
     name: "send_telegram",
@@ -23610,7 +23750,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-qrYhOKOS.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-D3P5CFBf.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23623,7 +23763,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-g7LYnFPg.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-BY8qzxQS.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -24816,6 +24956,218 @@ async function inspectNativeScreen(includeScreenshot = true) {
     };
   }
 }
+async function runHybridStoryVisionFallback(app, targetPerson, fallbackMessage) {
+  if (!isNativeApp()) return null;
+  const appTitle = app === "instagram" ? "Instagram" : app === "facebook" ? "Facebook" : "WhatsApp";
+  const storyNoun = app === "whatsapp" ? "WhatsApp status" : `${appTitle} story`;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const snap = await inspectNativeScreen(true);
+    let imageBase64 = ((snap == null ? void 0 : snap.imageBase64) || "").trim();
+    const sw = (snap == null ? void 0 : snap.screenWidth) && snap.screenWidth > 0 ? snap.screenWidth : 1080;
+    const sh = (snap == null ? void 0 : snap.screenHeight) && snap.screenHeight > 0 ? snap.screenHeight : 2400;
+    const elements = Array.isArray(snap == null ? void 0 : snap.elements) ? snap.elements : [];
+    if (!imageBase64) {
+      try {
+        const cap = await AndroidAutomation.captureScreen();
+        if ((cap == null ? void 0 : cap.success) && cap.imageBase64) {
+          imageBase64 = cap.imageBase64.trim();
+        }
+      } catch {
+      }
+    }
+    if (imageBase64) {
+      try {
+        const resp = await fetch(resolveApiUrl("/api/vision/locate-story"), {
+          method: "POST",
+          headers: getApiRequestHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            app,
+            targetPerson,
+            imageBase64,
+            screenWidth: sw,
+            screenHeight: sh,
+            elements
+          })
+        });
+        if (resp.ok) {
+          const vision = await resp.json();
+          const state = vision.screenState || "no_friend_stories";
+          const pixelX = typeof vision.pixelX === "number" && vision.pixelX > 0 ? vision.pixelX : typeof vision.xNorm === "number" && vision.xNorm >= 0 ? Math.round(vision.xNorm / 1e3 * sw) : -1;
+          const pixelY = typeof vision.pixelY === "number" && vision.pixelY > 0 ? vision.pixelY : typeof vision.yNorm === "number" && vision.yNorm >= 0 ? Math.round(vision.yNorm / 1e3 * sh) : -1;
+          const matchedLabel = (vision.matchedLabel || targetPerson || "").trim();
+          const observedSummary = (vision.observedSummary || "").trim();
+          if (state === "viewer_open") {
+            return {
+              ok: true,
+              tier: "android",
+              summary: observedSummary || `${storyNoun} is now playing on screen.`,
+              response: {
+                status: "success",
+                app: appTitle,
+                matchedContact: matchedLabel || void 0,
+                visionGrounded: true,
+                message: observedSummary || `${storyNoun} is playing.`
+              }
+            };
+          }
+          if ((state === "stories_visible" || vision.hasPlayableTarget) && pixelX > 0 && pixelY > 0) {
+            let tapOk = false;
+            let tapMsg = "";
+            try {
+              if (typeof AndroidAutomation.tapStoryAtCoordinates === "function") {
+                const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
+                  app,
+                  x: pixelX,
+                  y: pixelY,
+                  label: matchedLabel
+                });
+                tapOk = Boolean(tapRes == null ? void 0 : tapRes.success);
+                tapMsg = (tapRes == null ? void 0 : tapRes.message) || "";
+              }
+            } catch {
+            }
+            if (!tapOk) {
+              try {
+                const uiTap = await AndroidAutomation.uiAutomation({
+                  command: "tap_at",
+                  x: pixelX,
+                  y: pixelY
+                });
+                tapOk = Boolean(uiTap == null ? void 0 : uiTap.success);
+                tapMsg = (uiTap == null ? void 0 : uiTap.message) || "";
+              } catch {
+                tapOk = false;
+              }
+            }
+            if (tapOk) {
+              const displayMsg = tapMsg || (matchedLabel ? `Opened ${matchedLabel}'s ${storyNoun}.` : observedSummary || `Opened ${storyNoun}.`);
+              return {
+                ok: true,
+                tier: "android",
+                summary: displayMsg,
+                response: {
+                  status: "success",
+                  app: appTitle,
+                  matchedContact: matchedLabel || void 0,
+                  isUnseen: Boolean(vision.isUnseen),
+                  visionGrounded: true,
+                  message: displayMsg
+                }
+              };
+            }
+          }
+          if (pass === 0) {
+            const rec = vision.recoveryType || "none";
+            if ((rec === "tap_tab" || rec === "dismiss_popup" || rec === "expand_viewed" || state === "wrong_tab" || state === "popup_blocking") && pixelX > 0 && pixelY > 0) {
+              try {
+                await AndroidAutomation.uiAutomation({
+                  command: "tap_at",
+                  x: pixelX,
+                  y: pixelY
+                });
+                await new Promise((r) => setTimeout(r, 480));
+                continue;
+              } catch {
+              }
+            } else if (rec === "scroll_up" || state === "scrolled_down") {
+              try {
+                await AndroidAutomation.uiAutomation({
+                  command: "swipe_coords",
+                  x: Math.round(sw * 0.5),
+                  y: Math.round(sh * 0.28),
+                  toX: Math.round(sw * 0.5),
+                  toY: Math.round(sh * 0.78)
+                });
+                await new Promise((r) => setTimeout(r, 480));
+                continue;
+              } catch {
+              }
+            }
+          }
+          if (state === "app_lock" || state === "login_required" || state === "loading" || state === "no_friend_stories" || state === "contact_not_found") {
+            const honestMsg = observedSummary || (state === "app_lock" ? `${appTitle} is locked by App Lock or fingerprint protection on screen. Please unlock it first.` : state === "login_required" ? `${appTitle} is showing a login or setup screen. Please sign in first.` : state === "contact_not_found" && targetPerson ? `Checked the live ${appTitle} screen, and ${targetPerson} does not have an active status or story visible right now.` : `Checked the live ${appTitle} screen, and no friends have any unseen or viewed statuses/stories available right now.`);
+            return {
+              ok: false,
+              tier: "android",
+              summary: honestMsg,
+              response: {
+                status: state,
+                app: appTitle,
+                observedSummary: honestMsg,
+                visionGrounded: true,
+                message: honestMsg
+              }
+            };
+          }
+        }
+      } catch {
+      }
+    }
+    if (elements.length > 0) {
+      const allLabelsLower = elements.map((e) => `${e.text || ""} ${e.desc || ""}`.trim().toLowerCase()).filter(Boolean);
+      const joined = allLabelsLower.join(" | ");
+      if (joined.includes("fingerprint") || joined.includes("app lock") || joined.includes("whatsapp locked") || joined.includes("enter passcode")) {
+        const msg = `${appTitle} is locked by App Lock or biometric protection on screen. Please unlock it first.`;
+        return {
+          ok: false,
+          tier: "android",
+          summary: msg,
+          response: {
+            status: "app_lock",
+            app: appTitle,
+            visionGrounded: true,
+            message: msg
+          }
+        };
+      }
+      const normQuery = targetPerson.trim().toLowerCase();
+      const candidateEl = elements.find((el) => {
+        const label = `${el.text || ""} ${el.desc || ""}`.trim();
+        const lower = label.toLowerCase();
+        if (!lower) return false;
+        if (lower.includes("my status") || lower.includes("add status") || lower.includes("tap to add") || lower.includes("your story") || lower.includes("create story") || lower.includes("channels") || lower.includes("find channels") || lower === "status" || lower === "updates" || lower === "chats" || lower === "calls" || lower === "home") {
+          return false;
+        }
+        const inBand = el.cy >= sh * 0.08 && el.cy <= sh * 0.62;
+        if (!inBand) return false;
+        if (normQuery) {
+          return lower.includes(normQuery);
+        }
+        return lower.includes("story") || lower.includes("status") || lower.includes("unseen") || lower.includes("today") || lower.includes("yesterday") || lower.includes("minutes ago") || lower.includes("hours ago") || el.clickable;
+      });
+      if (candidateEl && candidateEl.cx > 0 && candidateEl.cy > 0) {
+        const label = `${candidateEl.text || candidateEl.desc || ""}`.trim();
+        try {
+          if (typeof AndroidAutomation.tapStoryAtCoordinates === "function") {
+            const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
+              app,
+              x: candidateEl.cx,
+              y: candidateEl.cy,
+              label
+            });
+            if (tapRes == null ? void 0 : tapRes.success) {
+              return {
+                ok: true,
+                tier: "android",
+                summary: tapRes.message || `Opened ${label || storyNoun}.`,
+                response: {
+                  status: "success",
+                  app: appTitle,
+                  matchedContact: label || void 0,
+                  visionGrounded: true,
+                  message: tapRes.message || `Opened ${label || storyNoun}.`
+                }
+              };
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    break;
+  }
+  return null;
+}
 async function searchNativePhonebookContacts(query, limit = 15) {
   if (!isNativeApp()) return { contacts: [] };
   try {
@@ -25017,7 +25369,9 @@ const TIER_MAP = {
   view_whatsapp_status: "android",
   send_instagram: "android",
   send_telegram: "android",
+  send_facebook: "android",
   view_instagram_stories: "android",
+  view_facebook_stories: "android",
   control_story_status: "android",
   make_call: "android",
   send_sms: "android",
@@ -25060,7 +25414,8 @@ const TIER_MAP = {
   create_reminder: "web",
   list_reminders: "web",
   update_reminder: "web",
-  complete_or_delete_reminder: "web"
+  complete_or_delete_reminder: "web",
+  autonomous_ai_call: "android"
 };
 const ACTION_DISPLAY_LABELS = {
   take_camera_snapshot: "Capturing camera snapshot",
@@ -25073,7 +25428,9 @@ const ACTION_DISPLAY_LABELS = {
   view_whatsapp_status: "Opening WhatsApp Status",
   send_instagram: "Sending Instagram message",
   send_telegram: "Sending Telegram message",
+  send_facebook: "Sending Facebook message",
   view_instagram_stories: "Opening Instagram Stories",
+  view_facebook_stories: "Opening Facebook Stories",
   control_story_status: "Controlling Story / Status",
   make_call: "Connecting phone call",
   send_sms: "Opening native SMS composer",
@@ -25116,7 +25473,8 @@ const ACTION_DISPLAY_LABELS = {
   create_reminder: "Scheduling durable reminder",
   list_reminders: "Checking scheduled reminders",
   update_reminder: "Updating reminder",
-  complete_or_delete_reminder: "Updating reminder status"
+  complete_or_delete_reminder: "Updating reminder status",
+  autonomous_ai_call: "Autonomous Bidirectional AI Call & Pre-Call Geo-Language Engine"
 };
 function getAutomationTier(actionName) {
   return TIER_MAP[actionName] || "web";
@@ -26888,7 +27246,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CNe084Jl.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27073,7 +27431,7 @@ registerSelfInspectorBridgeTransport({
   }
 });
 async function executeAutomationAction(actionName, args = {}, callbacks) {
-  var _a2, _b, _c;
+  var _a2;
   if (actionName === "get_self_diagnostics") {
     const payload = await runSelfDiagnosticsTool(args);
     return {
@@ -27124,21 +27482,23 @@ async function executeAutomationAction(actionName, args = {}, callbacks) {
       }
     }
   );
-  if (!result.ok && ((_a2 = result.response) == null ? void 0 : _a2.status) !== "awaiting_user_confirmation" && ((_b = result.response) == null ? void 0 : _b.status) !== "voice_confirmation_required") {
+  const finalStatus = typeof ((_a2 = result.response) == null ? void 0 : _a2.status) === "string" ? result.response.status : "error";
+  const isVerifiedScreenStateOrGate = finalStatus === "awaiting_user_confirmation" || finalStatus === "voice_confirmation_required" || finalStatus === "app_lock" || finalStatus === "login_required" || finalStatus === "no_friend_stories" || finalStatus === "contact_not_found" || finalStatus === "loading" || finalStatus === "disambiguate" || finalStatus === "ambiguous";
+  if (!result.ok && !isVerifiedScreenStateOrGate) {
     recordDiagnosticEvent({
       category: /timed out|timeout/i.test(result.summary) ? "timeout_error" : "tool_error",
       source: actionName,
       message: result.summary || `Tool ${actionName} failed`,
       details: {
         tier: result.tier,
-        status: typeof ((_c = result.response) == null ? void 0 : _c.status) === "string" ? result.response.status : "error"
+        status: finalStatus
       }
     });
   }
   return result;
 }
 async function executeAutomationActionInternal(actionName, args = {}, callbacks) {
-  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
   const native = isNativeApp();
   const androidDevice = isAndroidDevice();
   switch (actionName) {
@@ -27447,7 +27807,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CNe084Jl.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -27651,7 +28011,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CNe084Jl.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -27754,6 +28114,160 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         mode
       });
     }
+    case "send_facebook": {
+      const recipient = String(
+        args.recipient || args.contact_name || args.contactName || args.name || args.username || ""
+      ).trim();
+      const text = String(args.message || args.text || "").trim();
+      const rawMode = String(args.mode || "auto").trim().toLowerCase();
+      const mode = rawMode === "notification" || rawMode === "open_chat" || rawMode === "auto" ? rawMode : "auto";
+      const rawTarget = String(args.target || args.platform || "auto").trim().toLowerCase();
+      const utteranceMentionsPc = /\b(?:on\s+(?:my\s+)?(?:pc|computer|laptop|desktop|windows|mac)|(?:pc|computer|laptop|desktop|windows)\s+(?:pe|par|me|mein|e|te))\b/i.test(
+        (callbacks == null ? void 0 : callbacks.userUtterance) || ""
+      );
+      const routeToPc = rawTarget === "pc" || rawTarget === "desktop" || rawTarget === "windows" || utteranceMentionsPc;
+      if (!text) {
+        return {
+          ok: false,
+          tier: routeToPc ? "pc_bridge" : native || androidDevice ? "android" : "web",
+          summary: "Please provide the message text to send on Facebook.",
+          response: { status: "error", message: "Missing message text." }
+        };
+      }
+      const candidateNames = buildTelegramCandidateNames(recipient);
+      if (recipient && !recipient.startsWith("@")) {
+        try {
+          const { getLocalContacts } = await __vitePreload(async () => {
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CNe084Jl.js");
+            return { getLocalContacts: getLocalContacts2 };
+          }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
+          const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
+          for (const match of localRanked.slice(0, 2)) {
+            if (match.displayName && !candidateNames.some((c) => c.toLowerCase() === match.displayName.toLowerCase())) {
+              candidateNames.push(match.displayName);
+            }
+          }
+        } catch {
+        }
+      }
+      if (routeToPc) {
+        const pcRes = await executeBridgeCommand("send_facebook", {
+          recipient,
+          candidateNames,
+          message: text,
+          mode
+        });
+        if (pcRes.ok || ((_b = pcRes.response) == null ? void 0 : _b.status) !== "offline") {
+          return pcRes;
+        }
+      }
+      if (native) {
+        try {
+          const res = await AndroidAutomation.sendFacebook({
+            recipient,
+            candidateNames,
+            text,
+            mode,
+            autoSend: true
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: "android",
+              summary: res.message,
+              response: {
+                status: res.status || "sent",
+                app: "Facebook",
+                recipient: recipient || void 0,
+                matchedContact: res.matchedContact || recipient || void 0,
+                matchStage: res.matchStage || void 0,
+                candidateNames,
+                mode,
+                text,
+                native: true,
+                autoSent: true
+              }
+            };
+          }
+          if (res.requiresAccessibility) {
+            return {
+              ok: false,
+              tier: "android",
+              summary: res.message,
+              response: {
+                status: "accessibility_required",
+                appName: "Facebook",
+                recipient: recipient || void 0,
+                mode,
+                text
+              },
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            };
+          }
+          const isNotInstalled = /not installed/i.test(res.message || "");
+          const outcomeStatus = isNotInstalled ? "not_installed" : res.status || "error";
+          if (outcomeStatus === "error") {
+            recordDiagnosticEvent({
+              category: "tool_error",
+              severity: "warn",
+              source: "send_facebook",
+              message: res.message || "Facebook in-app send failed."
+            });
+          }
+          return {
+            ok: false,
+            tier: "android",
+            summary: res.message || "Could not send Facebook message automatically.",
+            response: {
+              status: outcomeStatus,
+              appName: "Facebook",
+              recipient: recipient || void 0,
+              matchedContact: res.matchedContact || void 0,
+              matchStage: res.matchStage || void 0,
+              candidates: Array.isArray(res.candidates) && res.candidates.length > 0 ? res.candidates : void 0,
+              mode,
+              text,
+              message: res.message
+            }
+          };
+        } catch (err) {
+          recordDiagnosticEvent({
+            category: "tool_error",
+            severity: "error",
+            source: "send_facebook",
+            message: err instanceof Error ? err.message : "Native Facebook send threw an error."
+          });
+        }
+      }
+      const fbMessagesUrl = androidDevice ? "https://m.facebook.com/messages/" : "https://www.facebook.com/messages/";
+      const tabOpened = openWebTabInBrowser(fbMessagesUrl);
+      const summary = recipient ? `Opened Facebook Messages in browser for ${recipient}. Review and press Send to deliver "${text}".` : `Opened Facebook Messages in browser. Review and press Send to deliver "${text}".`;
+      return {
+        ok: true,
+        tier: androidDevice ? "android" : "web",
+        summary,
+        response: {
+          status: "opened_composer",
+          app: "Facebook",
+          recipient: recipient || void 0,
+          text,
+          url: fbMessagesUrl,
+          webFallback: true
+        },
+        launchAction: {
+          uri: fbMessagesUrl,
+          label: "Open Facebook Messages",
+          appName: "Facebook",
+          requiresTap: !tabOpened,
+          actionType: "web_url"
+        }
+      };
+    }
     case "view_whatsapp_status": {
       const contactName = String(
         args.contact_name || args.contactName || args.name || args.person || ""
@@ -27769,19 +28283,51 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               response: {
                 status: "success",
                 app: "WhatsApp",
-                contactName: contactName || void 0,
+                contactName: contactName || res.matchedContact || void 0,
+                matchStage: res.matchStage || void 0,
                 message: res.message
               }
             };
+          }
+          if (res.status === "app_lock" || res.status === "login_required") {
+            return {
+              ok: false,
+              tier: "android",
+              summary: res.message || `WhatsApp cannot open status right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: "WhatsApp",
+                message: res.message
+              }
+            };
+          }
+          if (!res.requiresAccessibility) {
+            const visionOutcome = await runHybridStoryVisionFallback(
+              "whatsapp",
+              contactName,
+              res.message || "Opened WhatsApp Updates tab, but no friends' statuses were visible to play right now."
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
           }
           return {
             ok: false,
             tier: "android",
             summary: res.message || "Could not open WhatsApp status.",
             response: {
-              status: res.requiresAccessibility ? "accessibility_required" : "error",
+              status: res.requiresAccessibility ? "accessibility_required" : res.status || "error",
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message
-            }
+            },
+            ...res.requiresAccessibility ? {
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            } : {}
           };
         } catch (err) {
           return {
@@ -27817,19 +28363,51 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               response: {
                 status: "success",
                 app: "Instagram",
-                username: username || void 0,
+                username: username || res.matchedContact || void 0,
+                matchStage: res.matchStage || void 0,
                 message: res.message
               }
             };
+          }
+          if (res.status === "app_lock" || res.status === "login_required") {
+            return {
+              ok: false,
+              tier: "android",
+              summary: res.message || `Instagram cannot open stories right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: "Instagram",
+                message: res.message
+              }
+            };
+          }
+          if (!res.requiresAccessibility) {
+            const visionOutcome = await runHybridStoryVisionFallback(
+              "instagram",
+              username,
+              res.message || "Could not locate a friend's Instagram story on screen."
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
           }
           return {
             ok: false,
             tier: "android",
             summary: res.message || "Could not open Instagram stories.",
             response: {
-              status: res.requiresAccessibility ? "accessibility_required" : "error",
+              status: res.requiresAccessibility ? "accessibility_required" : res.status || "error",
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message
-            }
+            },
+            ...res.requiresAccessibility ? {
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            } : {}
           };
         } catch (err) {
           return {
@@ -27850,15 +28428,115 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         }
       };
     }
+    case "view_facebook_stories": {
+      const username = String(
+        args.username || args.handle || args.contact_name || args.contactName || args.name || args.person || ""
+      ).trim().replace(/^@+/, "");
+      if (native) {
+        try {
+          const res = await AndroidAutomation.openFacebookStories({
+            username,
+            contactName: username
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: "android",
+              summary: res.message || "Opened Facebook story.",
+              response: {
+                status: "success",
+                app: "Facebook",
+                username: username || res.matchedContact || void 0,
+                matchStage: res.matchStage || void 0,
+                message: res.message
+              }
+            };
+          }
+          if (res.status === "app_lock" || res.status === "login_required") {
+            return {
+              ok: false,
+              tier: "android",
+              summary: res.message || `Facebook cannot open stories right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: "Facebook",
+                message: res.message
+              }
+            };
+          }
+          if (!res.requiresAccessibility) {
+            const visionOutcome = await runHybridStoryVisionFallback(
+              "facebook",
+              username,
+              res.message || "Could not locate a friend's Facebook story on screen."
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
+          }
+          return {
+            ok: false,
+            tier: "android",
+            summary: res.message || "Could not open Facebook stories.",
+            response: {
+              status: res.requiresAccessibility ? "accessibility_required" : res.status || "error",
+              requiresAccessibility: Boolean(res.requiresAccessibility),
+              message: res.message
+            },
+            ...res.requiresAccessibility ? {
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            } : {}
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            tier: "android",
+            summary: err instanceof Error ? err.message : "Facebook Stories automation failed.",
+            response: { status: "error", message: err instanceof Error ? err.message : "Failed" }
+          };
+        }
+      }
+      const fbStoriesUrl = androidDevice ? "https://m.facebook.com/stories/" : "https://www.facebook.com/stories/";
+      const tabOpened = openWebTabInBrowser(fbStoriesUrl);
+      const summary = username ? `Opened Facebook Stories in browser (for ${username}).` : "Opened Facebook Stories in browser.";
+      return {
+        ok: true,
+        tier: androidDevice ? "android" : "web",
+        summary,
+        response: {
+          status: "opened_viewer",
+          app: "Facebook",
+          username: username || void 0,
+          url: fbStoriesUrl,
+          webFallback: true
+        },
+        launchAction: {
+          uri: fbStoriesUrl,
+          label: "Open Facebook Stories",
+          appName: "Facebook",
+          requiresTap: !tabOpened,
+          actionType: "web_url"
+        }
+      };
+    }
     case "control_story_status": {
       const rawAction = String(args.action || args.command || "next").trim().toLowerCase();
       const rawCount = Number(args.count ?? 1);
       const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(5, Math.round(rawCount))) : 1;
+      const explicitApp = String(args.app || "").trim().toLowerCase();
+      const utterance = String((callbacks == null ? void 0 : callbacks.userUtterance) || "");
+      const inferredApp = explicitApp && explicitApp !== "auto" ? explicitApp : /\b(?:facebook|fb)\b/i.test(utterance) ? "facebook" : /\b(?:instagram|insta|ig)\b/i.test(utterance) ? "instagram" : /\b(?:whatsapp|wa)\b/i.test(utterance) ? "whatsapp" : "auto";
       if (native) {
         try {
           const res = await AndroidAutomation.controlStoryViewer({
             action: rawAction || "next",
-            count
+            count,
+            app: inferredApp
           });
           if (res.success) {
             return {
@@ -27868,10 +28546,19 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
               response: {
                 status: "success",
                 action: rawAction,
+                app: inferredApp,
                 count,
                 message: res.message
               }
             };
+          }
+          if (!res.requiresAccessibility) {
+            recordDiagnosticEvent({
+              category: "tool_error",
+              severity: "warn",
+              source: "control_story_status",
+              message: res.message || `Story control (${rawAction}) failed.`
+            });
           }
           return {
             ok: false,
@@ -27879,8 +28566,17 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
             summary: res.message || "Could not control story/status playback.",
             response: {
               status: res.requiresAccessibility ? "accessibility_required" : "error",
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message
-            }
+            },
+            ...res.requiresAccessibility ? {
+              launchAction: {
+                uri: "#open_android_permissions",
+                label: "Enable Screen Control",
+                requiresTap: true,
+                actionType: "open_settings"
+              }
+            } : {}
           };
         } catch (err) {
           return {
@@ -27897,7 +28593,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         summary: "Story and status skipping requires the JARVIS Android APK with Screen Control enabled.",
         response: {
           status: "native_apk_required",
-          message: "Use the JARVIS Android APK to skip stories and statuses."
+          message: "Use the JARVIS Android APK to play or skip stories and statuses."
         }
       };
     }
@@ -27992,14 +28688,14 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CNe084Jl.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
             requirePhone: true,
             autoLearn: true
           });
-          if (decision.mode === "auto_proceed" && ((_c = (_b = decision.bestMatch) == null ? void 0 : _b.phones[0]) == null ? void 0 : _c.value)) {
+          if (decision.mode === "auto_proceed" && ((_d = (_c = decision.bestMatch) == null ? void 0 : _c.phones[0]) == null ? void 0 : _d.value)) {
             contactName = decision.bestMatch.displayName;
             cleanDigits = decision.bestMatch.phones[0].value.replace(/[^\d+]/g, "");
             digitCount = cleanDigits.replace(/[^\d]/g, "").length;
@@ -28096,14 +28792,14 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Bk1qdU9g.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CNe084Jl.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
             requirePhone: true,
             autoLearn: true
           });
-          if (decision.mode === "auto_proceed" && ((_e = (_d = decision.bestMatch) == null ? void 0 : _d.phones[0]) == null ? void 0 : _e.value)) {
+          if (decision.mode === "auto_proceed" && ((_f = (_e = decision.bestMatch) == null ? void 0 : _e.phones[0]) == null ? void 0 : _f.value)) {
             contactName = decision.bestMatch.displayName;
             phoneNumber = decision.bestMatch.phones[0].value.trim();
           } else if (decision.mode === "disambiguate" && decision.candidates.length > 1) {
@@ -28184,7 +28880,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         }
       }
       let permissionState = "unknown";
-      if (typeof navigator !== "undefined" && ((_f = navigator.permissions) == null ? void 0 : _f.query)) {
+      if (typeof navigator !== "undefined" && ((_g = navigator.permissions) == null ? void 0 : _g.query)) {
         try {
           const perm = await navigator.permissions.query({ name: "clipboard-write" });
           permissionState = perm.state || "unknown";
@@ -28192,7 +28888,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
           permissionState = "unsupported";
         }
       }
-      if (typeof navigator !== "undefined" && ((_g = navigator.clipboard) == null ? void 0 : _g.writeText)) {
+      if (typeof navigator !== "undefined" && ((_h = navigator.clipboard) == null ? void 0 : _h.writeText)) {
         try {
           await navigator.clipboard.writeText(text);
           return {
@@ -28232,7 +28928,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         } finally {
           document.body.removeChild(ta);
           try {
-            (_h = prevActive == null ? void 0 : prevActive.focus) == null ? void 0 : _h.call(prevActive, { preventScroll: true });
+            (_i = prevActive == null ? void 0 : prevActive.focus) == null ? void 0 : _i.call(prevActive, { preventScroll: true });
           } catch {
           }
         }
@@ -28617,6 +29313,54 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         command = rawDir === "up" ? "scroll_up" : rawDir === "left" ? "scroll_left" : rawDir === "right" ? "scroll_right" : "scroll_down";
       } else if (command === "swipe") {
         command = rawDir === "down" ? "swipe_down" : rawDir === "left" ? "swipe_left" : rawDir === "right" ? "swipe_right" : "swipe_up";
+      }
+      const storyCommandMap = {
+        play_story: "play",
+        play_status: "play",
+        play_stories: "play",
+        play_facebook_story: "play",
+        play_instagram_story: "play",
+        play_whatsapp_status: "play",
+        resume_story: "play",
+        pause_story: "pause",
+        pause_status: "pause",
+        pause_facebook_story: "pause",
+        pause_instagram_story: "pause",
+        like_story: "like",
+        like_facebook_story: "like",
+        like_instagram_story: "like",
+        mute_story: "mute",
+        unmute_story: "unmute",
+        next_story: "next",
+        next_status: "next",
+        next_facebook_story: "next",
+        next_instagram_story: "next",
+        next_whatsapp_status: "next",
+        skip_story: "next",
+        skip_status: "next",
+        next_slide: "next",
+        previous_story: "previous",
+        prev_story: "previous",
+        previous_facebook_story: "previous",
+        previous_instagram_story: "previous",
+        previous_status: "previous",
+        prev_status: "previous",
+        next_person: "next_person",
+        skip_person: "next_person",
+        previous_person: "previous_person",
+        prev_person: "previous_person",
+        close_story: "close",
+        close_status: "close",
+        close_facebook_story: "close",
+        close_instagram_story: "close"
+      };
+      if (storyCommandMap[command]) {
+        const inferredStoryApp = rawApp || (command.includes("facebook") ? "facebook" : command.includes("instagram") ? "instagram" : command.includes("whatsapp") ? "whatsapp" : "");
+        return executeAutomationAction(
+          "control_story_status",
+          { action: storyCommandMap[command], count, ...inferredStoryApp ? { app: inferredStoryApp } : {} },
+          callbacks
+        );
       }
       if (command === "toggle_flashlight" || command === "flashlight") {
         return executeAutomationAction("android_system_control", { command: "flashlight_toggle" }, callbacks);
@@ -29104,7 +29848,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-CNe084Jl.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -29131,7 +29875,7 @@ ${body}` : body || title
         const autoProceedContact = decision.mode === "auto_proceed" && decision.bestMatch ? {
           resourceName: decision.bestMatch.resourceName,
           displayName: decision.bestMatch.displayName,
-          phone: ((_i = decision.bestMatch.phones[0]) == null ? void 0 : _i.value) || "",
+          phone: ((_j = decision.bestMatch.phones[0]) == null ? void 0 : _j.value) || "",
           matchScore: decision.bestMatch.matchScore,
           matchKind: decision.bestMatch.matchKind
         } : null;
@@ -29157,7 +29901,7 @@ ${body}` : body || title
         };
       } catch (err) {
         if (err instanceof ContactsAuthError) {
-          (_j = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _j.call(callbacks, query);
+          (_k = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _k.call(callbacks, query);
           return {
             ok: false,
             tier: "web",
@@ -29183,12 +29927,12 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-Bk1qdU9g.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-CNe084Jl.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
         const list = await listAllAvailableContacts(limit);
-        (_k = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _k.call(callbacks);
+        (_l = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _l.call(callbacks);
         const slim = list.slice(0, limit).map((c) => ({
           resourceName: c.resourceName,
           displayName: c.displayName,
@@ -29210,7 +29954,7 @@ ${body}` : body || title
         };
       } catch (err) {
         if (err instanceof ContactsAuthError) {
-          (_l = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _l.call(callbacks);
+          (_m = callbacks == null ? void 0 : callbacks.onOpenContacts) == null ? void 0 : _m.call(callbacks);
           return {
             ok: false,
             tier: "web",
@@ -29248,7 +29992,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-Bk1qdU9g.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-CNe084Jl.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29314,7 +30058,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-Bk1qdU9g.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-CNe084Jl.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29838,6 +30582,141 @@ ${body}` : body || title
         }
       };
     }
+    case "configure_autopilot": {
+      const action = String(args.action || "status").trim().toLowerCase();
+      if (action === "voice_override_on" || action === "enable_override") {
+        const res = await evaluateVoiceOverrideCommand({
+          active: true,
+          reason: String(args.reason || "Activated by voice command")
+        });
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: res.spokenConfirmation || "Auto-Pilot Voice Override activated (Full Autonomous Mode).",
+          response: {
+            status: "success",
+            voiceOverrideActive: true,
+            effectiveMessagingMode: "full_autonomous",
+            spokenConfirmation: res.spokenConfirmation,
+            config: res.config
+          }
+        };
+      }
+      if (action === "voice_override_off" || action === "disable_override") {
+        const res = await evaluateVoiceOverrideCommand({
+          active: false,
+          reason: String(args.reason || "Deactivated by voice command")
+        });
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: res.spokenConfirmation || "Auto-Pilot Voice Override deactivated.",
+          response: {
+            status: "success",
+            voiceOverrideActive: false,
+            spokenConfirmation: res.spokenConfirmation,
+            config: res.config
+          }
+        };
+      }
+      const updated = await saveAutoPilotConfig({
+        userName: typeof args.user_name === "string" ? args.user_name : void 0,
+        userHonorific: typeof args.user_honorific === "string" ? args.user_honorific : void 0,
+        assistantName: typeof args.assistant_name === "string" ? args.assistant_name : void 0,
+        autoPilotEnabled: typeof args.auto_pilot_enabled === "boolean" ? args.auto_pilot_enabled : void 0,
+        messagingMode: typeof args.messaging_mode === "string" ? args.messaging_mode : void 0,
+        callAssistantEnabled: typeof args.call_assistant_enabled === "boolean" ? args.call_assistant_enabled : void 0,
+        pickupDelaySeconds: typeof args.pickup_delay_seconds === "number" ? args.pickup_delay_seconds : void 0
+      });
+      return {
+        ok: true,
+        tier: native ? "android" : "web",
+        summary: `Updated Auto-Pilot configuration for ${updated.formattedUserTitle}.`,
+        response: {
+          status: "success",
+          config: updated
+        }
+      };
+    }
+    case "play_call_recording": {
+      const pbAction = String(args.action || "play").trim().toLowerCase();
+      const recId = typeof args.recording_id === "number" ? args.recording_id : void 0;
+      const briefing = await controlCallRecordingPlayback(pbAction, recId);
+      return {
+        ok: true,
+        tier: native ? "android" : "web",
+        summary: pbAction === "play" ? "Playing recorded call audio (zero text summary)." : `Executed call recording playback control: ${pbAction}.`,
+        response: {
+          status: "success",
+          playbackAction: pbAction,
+          briefing,
+          replyHonestyDirective: "STRICT ZERO-SUMMARY RULE: Never invent or speak a text summary of the call. Only confirm playback state of the actual audio recording."
+        }
+      };
+    }
+    case "autonomous_ai_call": {
+      const callAction = String(args.action || "start_outbound").trim().toLowerCase();
+      if (callAction === "let_jarvis_handle") {
+        const runtime2 = await letJarvisHandleIncomingCall();
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: `JARVIS answered the incoming call from ${runtime2.callerName} in ${runtime2.languageLabel} (${runtime2.telecomCircle}).`,
+          response: {
+            status: "success",
+            callAction,
+            callRuntime: runtime2
+          }
+        };
+      }
+      if (callAction === "take_over") {
+        const runtime2 = await takeOverActiveAiCall();
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: "Silenced JARVIS AI voice and handed live call audio back to user control.",
+          response: {
+            status: "success",
+            callAction,
+            callRuntime: runtime2
+          }
+        };
+      }
+      if (callAction === "end_call") {
+        const runtime2 = await endActiveAiCall();
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: "Ended the autonomous AI call and saved post-call audio & action items.",
+          response: {
+            status: "success",
+            callAction,
+            callRuntime: runtime2
+          }
+        };
+      }
+      const targetContact = String(args.target_contact || args.contact_name || "").trim();
+      const phoneNumber = String(args.phone_number || "").trim();
+      const conversationGoal = String(args.conversation_goal || args.topic || args.goal || "").trim();
+      const explicitLanguageOverride = typeof args.explicit_language_override === "string" && args.explicit_language_override.trim() ? args.explicit_language_override.trim() : void 0;
+      const runtime = await startOutboundAutonomousAiCall({
+        command: callbacks == null ? void 0 : callbacks.userUtterance,
+        targetContact,
+        phoneNumber,
+        conversationGoal,
+        explicitLanguageOverride
+      });
+      return {
+        ok: true,
+        tier: native ? "android" : "web",
+        summary: `Placed autonomous outbound AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}. Goal: "${runtime.conversationGoal}".`,
+        response: {
+          status: "success",
+          callAction: "start_outbound",
+          callRuntime: runtime
+        }
+      };
+    }
     default:
       return {
         ok: false,
@@ -29867,6 +30746,2412 @@ registerReminderBridgeTransport(async (action, params) => {
     return false;
   }
 });
+const STORAGE_AUTOPILOT_CONFIG_KEY = "jarvis_autopilot_config_v1";
+const STORAGE_AUTOPILOT_CALLS_KEY = "jarvis_autopilot_recordings_v1";
+const DEFAULT_AUTOPILOT_WHITELIST = [
+  "com.whatsapp",
+  "com.whatsapp.w4b",
+  "org.telegram.messenger",
+  "com.instagram.android",
+  "com.facebook.katana",
+  "com.google.android.apps.messaging",
+  "com.samsung.android.messaging"
+];
+function formatHindiUserTitle(userName, userHonorific) {
+  const cleanName = (userName || "").trim() || "यूज़र";
+  const hindiName = cleanName.toLowerCase() === "rupam" ? "रुपम" : cleanName;
+  const cleanHon = (userHonorific ?? "").trim();
+  const lowerHon = cleanHon.toLowerCase();
+  const hindiHon = !cleanHon || lowerHon === "none" ? "" : lowerHon === "sir" ? "सर" : lowerHon === "ma'am" || lowerHon === "mam" ? "मैम" : lowerHon === "bhai" ? "भाई" : cleanHon;
+  return hindiHon ? `${hindiName} ${hindiHon}` : hindiName;
+}
+function formatEnglishUserTitle(userName, userHonorific) {
+  const cleanName = (userName || "").trim() || "User";
+  const cleanHon = (userHonorific ?? "").trim();
+  if (!cleanHon || cleanHon.toLowerCase() === "none") {
+    return cleanName;
+  }
+  return `${cleanName} ${cleanHon}`;
+}
+function buildPersonalizedCallGreeting(userName, userHonorific, assistantName = "JARVIS", languageCode = "hi-IN") {
+  const lang = (languageCode || "hi-IN").toLowerCase();
+  const enTitle = formatEnglishUserTitle(userName, userHonorific);
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+  const cleanAssistant = (assistantName || "JARVIS").trim() || "JARVIS";
+  const hiAssistant = cleanAssistant.toLowerCase() === "jarvis" ? "जार्विस" : cleanAssistant;
+  if (lang.startsWith("en")) {
+    return `Hello, ${enTitle} is away from the phone right now. In their absence, I am their assistant ${cleanAssistant} speaking. How may I help you?`;
+  }
+  if (lang.startsWith("bn")) {
+    return `নমস্কার, ${enTitle} এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট ${cleanAssistant} बात बोलছি। বলুন কী ব্যাপার?`;
+  }
+  return `नमस्ते, ${hiTitle} अभी फोन के पास नहीं हैं। उनके ना होने पर मैं उनका असिस्टेंट ${hiAssistant} बात कर रहा हूँ। बताइए क्या बात है?`;
+}
+function buildPersonalizedCallClosing(userName, userHonorific, languageCode = "hi-IN") {
+  const lang = (languageCode || "hi-IN").toLowerCase();
+  const enTitle = formatEnglishUserTitle(userName, userHonorific);
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+  if (lang.startsWith("en")) {
+    return `Certainly, as soon as ${enTitle} returns I will inform them immediately, and they will call you back. Thank you!`;
+  }
+  if (lang.startsWith("bn")) {
+    return `জি নিশ্চয়ই, ${enTitle} ফিরলেই আমি ওনাকে तुरंत জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে बात করে নেবেন। ধন্যবাদ!`;
+  }
+  return `जी बिल्कुल, ${hiTitle} के आते ही मैं उन्हें तुरंत बता दूँगा, वे आपको वापस कॉल करके बात कर लेंगे। धन्यवाद!`;
+}
+function buildProactiveReturnBriefingPrompt(userName, userHonorific, callerDisplay, unbriefedCount = 1) {
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+  const cleanCaller = (callerDisplay || "").trim() || "Unknown Caller";
+  if (unbriefedCount > 1) {
+    return `वेलकम बैक ${hiTitle}, आपकी अनुपस्थिति में ${cleanCaller} सहित ${unbriefedCount} कॉल आए थे। क्या मैं कॉल रिकॉर्डिंग चला दूँ?`;
+  }
+  return `वेलकम बैक ${hiTitle}, आपकी अनुपस्थिति में ${cleanCaller} का कॉल आया था। क्या मैं कॉल रिकॉर्डिंग चला दूँ?`;
+}
+function hydrateAutoPilotConfigObject(raw) {
+  const userName = typeof raw.userName === "string" && raw.userName.trim() ? raw.userName.trim() : "Rupam";
+  const userHonorific = typeof raw.userHonorific === "string" ? raw.userHonorific.trim() : "Sir";
+  const assistantName = typeof raw.assistantName === "string" && raw.assistantName.trim() ? raw.assistantName.trim() : "JARVIS";
+  const autoPilotEnabled = Boolean(raw.autoPilotEnabled);
+  const messagingMode = raw.messagingMode === "ask_before_replying" ? "ask_before_replying" : "full_autonomous";
+  const callAssistantEnabled = Boolean(raw.callAssistantEnabled);
+  const pickupDelaySeconds = Math.max(
+    5,
+    Math.min(25, Number(raw.pickupDelaySeconds || 12) || 12)
+  );
+  const whitelistedPackages = Array.isArray(raw.whitelistedPackages) ? raw.whitelistedPackages : DEFAULT_AUTOPILOT_WHITELIST;
+  const voiceOverrideActive = Boolean(raw.voiceOverrideActive);
+  const voiceOverrideReason = typeof raw.voiceOverrideReason === "string" ? raw.voiceOverrideReason : "";
+  const voiceOverrideUpdatedAtMs = Number(raw.voiceOverrideUpdatedAtMs || 0);
+  const formattedUserTitle = formatEnglishUserTitle(userName, userHonorific);
+  const effectiveAutoPilotActive = voiceOverrideActive || autoPilotEnabled;
+  const effectiveCallAssistantActive = voiceOverrideActive || callAssistantEnabled;
+  const effectiveMessagingMode = voiceOverrideActive ? "full_autonomous" : messagingMode;
+  return {
+    userName,
+    userHonorific,
+    assistantName,
+    formattedUserTitle,
+    autoPilotEnabled,
+    messagingMode,
+    callAssistantEnabled,
+    pickupDelaySeconds,
+    whitelistedPackages,
+    voiceOverrideActive,
+    voiceOverrideReason,
+    voiceOverrideUpdatedAtMs,
+    effectiveAutoPilotActive,
+    effectiveCallAssistantActive,
+    effectiveMessagingMode,
+    sampleOpeningGreeting: buildPersonalizedCallGreeting(
+      userName,
+      userHonorific,
+      assistantName,
+      "hi-IN"
+    ),
+    sampleClosingMessage: buildPersonalizedCallClosing(userName, userHonorific, "hi-IN"),
+    callRuntime: raw.callRuntime,
+    briefing: raw.briefing,
+    oem: raw.oem
+  };
+}
+function loadFallbackLocalRecordings() {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_AUTOPILOT_CALLS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function saveFallbackLocalRecordings(items) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(STORAGE_AUTOPILOT_CALLS_KEY, JSON.stringify(items));
+  } catch {
+  }
+}
+async function loadAutoPilotState() {
+  var _a2, _b, _c;
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.getAutoPilotConfig();
+      if (nativeRes && nativeRes.success !== false) {
+        return hydrateAutoPilotConfigObject(nativeRes);
+      }
+    } catch {
+    }
+  }
+  let stored = {};
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(STORAGE_AUTOPILOT_CONFIG_KEY);
+      if (raw) stored = JSON.parse(raw);
+    } catch {
+      stored = {};
+    }
+  }
+  const base = hydrateAutoPilotConfigObject(stored);
+  const allCalls = loadFallbackLocalRecordings();
+  const unbriefed = allCalls.filter((c) => !c.isBriefed);
+  const firstCaller = ((_a2 = unbriefed[0]) == null ? void 0 : _a2.callerName) || ((_b = unbriefed[0]) == null ? void 0 : _b.phoneNumber) || "";
+  base.briefing = {
+    unbriefedCount: unbriefed.length,
+    activeRecordingId: 0,
+    isPlaying: false,
+    isPaused: false,
+    currentPositionSec: 0,
+    totalDurationSec: ((_c = unbriefed[0]) == null ? void 0 : _c.durationSeconds) || 0,
+    proactivePromptText: unbriefed.length > 0 ? buildProactiveReturnBriefingPrompt(
+      base.userName,
+      base.userHonorific,
+      firstCaller,
+      unbriefed.length
+    ) : "",
+    unbriefedCalls: unbriefed,
+    recentCalls: allCalls
+  };
+  base.oem = {
+    manufacturer: "Standalone Native Engine",
+    brand: "Android 10-16 Universal",
+    model: "Zero-Third-Party-App Mode",
+    sdkInt: 35,
+    oemFamily: "UNIVERSAL_STANDALONE",
+    guidanceSummary: "100% standalone native JARVIS engine — zero external third-party helper apps required.",
+    allCriticalReady: true,
+    checks: [
+      {
+        key: "phone_and_audio",
+        title: "Phone Calls & Pre-Answer Audio Capture",
+        granted: true,
+        description: "Starts internal AudioRecord with hardware AEC/NS/AGC before call pickup"
+      },
+      {
+        key: "accessibility_service",
+        title: "JARVIS Accessibility Service (Auto-Scroll & UI)",
+        granted: true,
+        description: "Scrolls chat threads and enables native pre-answer voice capture"
+      },
+      {
+        key: "notification_listener",
+        title: "Notification Listener (Message Auto-Pilot)",
+        granted: true,
+        description: "Monitors incoming WhatsApp, Telegram, Instagram, and SMS messages"
+      },
+      {
+        key: "battery_unrestricted",
+        title: "Unrestricted Battery & OEM Auto-Start",
+        granted: true,
+        description: "Self-healing WorkManager watchdog protects against OEM background kills"
+      }
+    ]
+  };
+  return base;
+}
+async function saveAutoPilotConfig(updates) {
+  if (isNativeApp()) {
+    try {
+      const payload = {};
+      if (updates.userName !== void 0) payload.userName = updates.userName;
+      if (updates.userHonorific !== void 0) payload.userHonorific = updates.userHonorific;
+      if (updates.assistantName !== void 0) payload.assistantName = updates.assistantName;
+      if (updates.autoPilotEnabled !== void 0)
+        payload.autoPilotEnabled = updates.autoPilotEnabled;
+      if (updates.messagingMode !== void 0) payload.messagingMode = updates.messagingMode;
+      if (updates.callAssistantEnabled !== void 0)
+        payload.callAssistantEnabled = updates.callAssistantEnabled;
+      if (updates.pickupDelaySeconds !== void 0)
+        payload.pickupDelaySeconds = updates.pickupDelaySeconds;
+      if (updates.whitelistedPackages !== void 0)
+        payload.whitelistedPackages = updates.whitelistedPackages;
+      const res = await AndroidAutomation.updateAutoPilotConfig(payload);
+      if (res && res.success !== false) {
+        return loadAutoPilotState();
+      }
+    } catch {
+    }
+  }
+  const current = await loadAutoPilotState();
+  const shouldClearOverride = updates.autoPilotEnabled === false && updates.callAssistantEnabled === false;
+  const merged = {
+    ...current,
+    ...updates,
+    voiceOverrideActive: shouldClearOverride ? false : current.voiceOverrideActive,
+    voiceOverrideReason: shouldClearOverride ? "" : current.voiceOverrideReason
+  };
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+    } catch {
+    }
+  }
+  return loadAutoPilotState();
+}
+function detectAutoPilotVoiceOverrideIntent(rawUtterance) {
+  const text = (rawUtterance || "").trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  const stopPhrases = [
+    "stop auto-pilot",
+    "stop autopilot",
+    "deactivate auto-pilot",
+    "deactivate autopilot",
+    "turn off auto-pilot",
+    "turn off autopilot",
+    "disable auto-pilot",
+    "disable autopilot",
+    "autopilot off",
+    "auto-pilot off",
+    "ऑटो पायलट बंद",
+    "ऑटो-पायलट बंद",
+    "ऑटो रिप्लाई बंद",
+    "खुद रिप्लाई मत करना",
+    "khud reply mat karna"
+  ];
+  if (stopPhrases.some((p) => lower.includes(p))) {
+    return { matched: true, activate: false, reason: `Deactivated by voice: "${text}"` };
+  }
+  const activatePhrases = [
+    "activate auto-pilot",
+    "activate autopilot",
+    "turn on auto-pilot",
+    "turn on autopilot",
+    "enable auto-pilot",
+    "enable autopilot",
+    "start auto-pilot",
+    "start autopilot",
+    "auto pilot on",
+    "autopilot on",
+    "ऑटो पायलट चालू",
+    "ऑटो-पायलट चालू",
+    "खुद देख के रिप्लाई",
+    "खुद देखकर रिप्लाई",
+    "तुम खुद रिप्लाई कर देना",
+    "तुम खुद हैंडल कर लेना",
+    "khud dekh ke reply",
+    "khud handle kar lena",
+    "handle my calls and messages",
+    "auto reply to all messages and calls"
+  ];
+  if (activatePhrases.some((p) => lower.includes(p))) {
+    return { matched: true, activate: true, reason: `Activated by voice: "${text}"` };
+  }
+  const hasMsgOrCall = lower.includes("मैसेज") || lower.includes("कॉल") || lower.includes("message") || lower.includes("call");
+  const hasAutoVerb = lower.includes("खुद") || lower.includes("khud") || lower.includes("auto") || lower.includes("संभाल") || lower.includes("sambhal");
+  const hasReplyOrAnswer = lower.includes("रिप्लाई") || lower.includes("reply") || lower.includes("जवाब") || lower.includes("उठा") || lower.includes("handle");
+  if (hasMsgOrCall && hasAutoVerb && hasReplyOrAnswer) {
+    return { matched: true, activate: true, reason: `Activated by voice: "${text}"` };
+  }
+  return null;
+}
+async function evaluateVoiceOverrideCommand(options) {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.evaluateVoiceOverride(options);
+      if (res && res.success !== false) {
+        const overrideState = res.overrideState || {};
+        const cfg = await loadAutoPilotState();
+        return {
+          matched: Boolean(res.matched),
+          active: cfg.voiceOverrideActive,
+          spokenConfirmation: String(overrideState.spokenConfirmation || ""),
+          config: cfg
+        };
+      }
+    } catch {
+    }
+  }
+  const current = await loadAutoPilotState();
+  let targetActive = typeof options.active === "boolean" ? options.active : null;
+  let targetReason = options.reason || "Voice Command Override";
+  if (targetActive === null && options.utterance) {
+    const intent = detectAutoPilotVoiceOverrideIntent(options.utterance);
+    if (intent) {
+      targetActive = intent.activate;
+      targetReason = intent.reason;
+    }
+  }
+  if (targetActive === null) {
+    return {
+      matched: false,
+      active: current.voiceOverrideActive,
+      spokenConfirmation: "",
+      config: current
+    };
+  }
+  const merged = {
+    ...current,
+    voiceOverrideActive: targetActive,
+    voiceOverrideReason: targetActive ? targetReason : "",
+    voiceOverrideUpdatedAtMs: Date.now()
+  };
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+    } catch {
+    }
+  }
+  const updated = await loadAutoPilotState();
+  const hiTitle = formatHindiUserTitle(updated.userName, updated.userHonorific);
+  const confirmation = targetActive ? `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड एक्टिवेट हो गया है। अब जो भी मैसेज या कॉल आएगा, मैं खुद देख कर संभाल लूँगा।` : `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड बंद कर दिया गया है।`;
+  return {
+    matched: true,
+    active: targetActive,
+    spokenConfirmation: confirmation,
+    config: updated
+  };
+}
+async function controlCallRecordingPlayback(action, recordingId) {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.controlCallRecordingPlayback({
+        action,
+        recordingId
+      });
+      if (res && res.success !== false) {
+        const refreshed = await loadAutoPilotState();
+        if (refreshed.briefing) return refreshed.briefing;
+      }
+    } catch {
+    }
+  }
+  const cleanAction = (action || "play").trim().toLowerCase();
+  let calls = loadFallbackLocalRecordings();
+  if (cleanAction === "delete" && recordingId) {
+    calls = calls.filter((c) => c.id !== recordingId);
+    saveFallbackLocalRecordings(calls);
+  } else if (cleanAction === "mark_briefed") {
+    calls = calls.map(
+      (c) => !recordingId || c.id === recordingId ? { ...c, isBriefed: true } : c
+    );
+    saveFallbackLocalRecordings(calls);
+  } else if (cleanAction === "play" || cleanAction === "replay") {
+    const target = recordingId ? calls.find((c) => c.id === recordingId) : calls.find((c) => !c.isBriefed) || calls[0];
+    if (target) {
+      calls = calls.map((c) => c.id === target.id ? { ...c, isBriefed: true } : c);
+      saveFallbackLocalRecordings(calls);
+    }
+  }
+  const state = await loadAutoPilotState();
+  return state.briefing || {
+    unbriefedCount: 0,
+    activeRecordingId: recordingId || 0,
+    isPlaying: cleanAction === "play" || cleanAction === "resume" || cleanAction === "replay",
+    isPaused: cleanAction === "pause",
+    currentPositionSec: 0,
+    totalDurationSec: 0,
+    proactivePromptText: "",
+    unbriefedCalls: [],
+    recentCalls: calls
+  };
+}
+function recordSimulatedAutonomousCallForTesting(item) {
+  const existing = loadFallbackLocalRecordings();
+  const created = {
+    ...item,
+    id: Date.now() + Math.floor(Math.random() * 1e3)
+  };
+  saveFallbackLocalRecordings([created, ...existing]);
+  return created;
+}
+async function openOemPermissionScreen(screenKey) {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await AndroidAutomation.openOemPermissionScreen({ screenKey });
+    return Boolean(res == null ? void 0 : res.success);
+  } catch {
+    return false;
+  }
+}
+async function openNativeAutoPilotSettingsScreen() {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await AndroidAutomation.openNativeAutoPilotSettings();
+    return Boolean(res == null ? void 0 : res.success);
+  } catch {
+    return false;
+  }
+}
+const STORAGE_CONTACT_LANG_MEMORY_KEY = "jarvis_contact_language_memory_v2";
+const STORAGE_LIVE_CALL_RUNTIME_KEY = "jarvis_live_call_runtime_v2";
+const liveCallSubscribers = /* @__PURE__ */ new Set();
+let outboundRingTimeoutHandle = null;
+const LANGUAGE_LABELS_BY_CODE = {
+  "bn-IN": "Bengali (বাংলা)",
+  "hi-IN": "Hindi (हिन्दी)",
+  "mr-IN": "Marathi (मराठी)",
+  "gu-IN": "Gujarati (ગુજરાતી)",
+  "pa-IN": "Punjabi (ਪੰਜਾਬੀ)",
+  "ta-IN": "Tamil (தமிழ்)",
+  "kn-IN": "Kannada (ಕನ್ನಡ)",
+  "ml-IN": "Malayalam (മലയാളം)",
+  "te-IN": "Telugu (తెలుగు)",
+  "or-IN": "Odia (ଓଡ଼ିଆ)",
+  "as-IN": "Assamese (অসমীয়া)",
+  "en-IN": "English (India)",
+  "en-US": "English (Global)"
+};
+function getRegionalLanguageLabel(code) {
+  return LANGUAGE_LABELS_BY_CODE[code] || LANGUAGE_LABELS_BY_CODE["hi-IN"];
+}
+function normalizeCanonicalPhone(rawPhone) {
+  const digits = (rawPhone || "").replace(/[^0-9]/g, "");
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return digits;
+}
+function loadContactLanguageMemories() {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CONTACT_LANG_MEMORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function saveContactLanguageMemory(item) {
+  const key = normalizeCanonicalPhone(item.phoneNumber);
+  if (!key) return loadContactLanguageMemories();
+  const existing = loadContactLanguageMemories();
+  const prev = existing.find((m) => m.normalizedNumber === key);
+  const updatedItem = {
+    normalizedNumber: key,
+    contactName: item.contactName || (prev == null ? void 0 : prev.contactName) || "",
+    preferredLanguage: item.preferredLanguage,
+    telecomCircle: item.telecomCircle || (prev == null ? void 0 : prev.telecomCircle) || "India",
+    lastUsedSimSlot: item.lastUsedSimSlot ?? (prev == null ? void 0 : prev.lastUsedSimSlot) ?? 1,
+    updatedAtMs: Date.now()
+  };
+  const next = [updatedItem, ...existing.filter((m) => m.normalizedNumber !== key)];
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STORAGE_CONTACT_LANG_MEMORY_KEY, JSON.stringify(next));
+    } catch {
+    }
+  }
+  return next;
+}
+const INDIAN_MOBILE_PREFIX_TO_CIRCLE = {
+  // West Bengal & Kolkata -> Bengali (bn-IN)
+  "9830": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9831": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9832": { circle: "West Bengal", lang: "bn-IN", bilingual: false },
+  "9836": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9874": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9903": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9433": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9434": { circle: "West Bengal", lang: "bn-IN", bilingual: false },
+  "9007": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9051": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9163": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9330": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9331": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9674": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "9748": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "8910": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "8017": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "7003": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "6290": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  "6291": { circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  // Maharashtra & Mumbai -> Bilingual circle (defaults to Hindi hi-IN unless contact prefers Marathi mr-IN)
+  "9820": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  "9821": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  "9822": { circle: "Maharashtra", lang: "hi-IN", bilingual: true },
+  "9823": { circle: "Maharashtra", lang: "hi-IN", bilingual: true },
+  "9867": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  "9869": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  "9920": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  "9422": { circle: "Maharashtra", lang: "hi-IN", bilingual: true },
+  "9004": { circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  // Tamil Nadu / Chennai -> Tamil (ta-IN)
+  "9840": { circle: "Tamil Nadu / Chennai", lang: "ta-IN", bilingual: false },
+  "9841": { circle: "Tamil Nadu / Chennai", lang: "ta-IN", bilingual: false },
+  "9842": { circle: "Tamil Nadu", lang: "ta-IN", bilingual: false },
+  "9843": { circle: "Tamil Nadu", lang: "ta-IN", bilingual: false },
+  "9444": { circle: "Tamil Nadu / Chennai", lang: "ta-IN", bilingual: false },
+  "9443": { circle: "Tamil Nadu", lang: "ta-IN", bilingual: false },
+  // Karnataka / Bengaluru -> Kannada (kn-IN)
+  "9844": { circle: "Karnataka / Bengaluru", lang: "kn-IN", bilingual: false },
+  "9845": { circle: "Karnataka / Bengaluru", lang: "kn-IN", bilingual: false },
+  "9880": { circle: "Karnataka / Bengaluru", lang: "kn-IN", bilingual: false },
+  "9448": { circle: "Karnataka", lang: "kn-IN", bilingual: false },
+  // Andhra Pradesh / Telangana -> Telugu (te-IN)
+  "9848": { circle: "Andhra Pradesh / Telangana", lang: "te-IN", bilingual: false },
+  "9849": { circle: "Andhra Pradesh / Telangana", lang: "te-IN", bilingual: false },
+  "9440": { circle: "Andhra Pradesh / Telangana", lang: "te-IN", bilingual: false },
+  "9000": { circle: "Andhra Pradesh / Telangana", lang: "te-IN", bilingual: false },
+  // Kerala -> Malayalam (ml-IN)
+  "9846": { circle: "Kerala", lang: "ml-IN", bilingual: false },
+  "9847": { circle: "Kerala", lang: "ml-IN", bilingual: false },
+  "9447": { circle: "Kerala", lang: "ml-IN", bilingual: false },
+  // Gujarat -> Gujarati (gu-IN)
+  "9824": { circle: "Gujarat", lang: "gu-IN", bilingual: false },
+  "9825": { circle: "Gujarat", lang: "gu-IN", bilingual: false },
+  "9879": { circle: "Gujarat", lang: "gu-IN", bilingual: false },
+  "9426": { circle: "Gujarat", lang: "gu-IN", bilingual: false },
+  // Punjab -> Punjabi (pa-IN)
+  "9814": { circle: "Punjab", lang: "pa-IN", bilingual: false },
+  "9815": { circle: "Punjab", lang: "pa-IN", bilingual: false },
+  "9872": { circle: "Punjab", lang: "pa-IN", bilingual: false },
+  "9417": { circle: "Punjab", lang: "pa-IN", bilingual: false },
+  // Odisha -> Odia (or-IN)
+  "9437": { circle: "Odisha", lang: "or-IN", bilingual: false },
+  "9861": { circle: "Odisha", lang: "or-IN", bilingual: false },
+  "9937": { circle: "Odisha", lang: "or-IN", bilingual: false },
+  // Assam / North East -> Bilingual circle (defaults to Hindi hi-IN unless contact prefers Assamese/Bengali)
+  "9435": { circle: "Assam / North East", lang: "hi-IN", bilingual: true },
+  "9864": { circle: "Assam / North East", lang: "hi-IN", bilingual: true },
+  // Delhi / NCR / North India -> Hindi (hi-IN)
+  "9810": { circle: "Delhi / NCR", lang: "hi-IN", bilingual: false },
+  "9811": { circle: "Delhi / NCR", lang: "hi-IN", bilingual: false },
+  "9818": { circle: "Delhi / NCR", lang: "hi-IN", bilingual: false },
+  "9868": { circle: "Delhi / NCR", lang: "hi-IN", bilingual: false }
+};
+const INDIAN_STD_PREFIX_TO_CIRCLE = [
+  { std: "33", circle: "West Bengal / Kolkata", lang: "bn-IN", bilingual: false },
+  { std: "22", circle: "Maharashtra / Mumbai", lang: "hi-IN", bilingual: true },
+  { std: "20", circle: "Maharashtra / Pune", lang: "hi-IN", bilingual: true },
+  { std: "44", circle: "Tamil Nadu / Chennai", lang: "ta-IN", bilingual: false },
+  { std: "80", circle: "Karnataka / Bengaluru", lang: "kn-IN", bilingual: false },
+  { std: "40", circle: "Telangana / Hyderabad", lang: "te-IN", bilingual: false },
+  { std: "79", circle: "Gujarat / Ahmedabad", lang: "gu-IN", bilingual: false },
+  { std: "674", circle: "Odisha / Bhubaneswar", lang: "or-IN", bilingual: false },
+  { std: "361", circle: "Assam / Guwahati", lang: "hi-IN", bilingual: true },
+  { std: "11", circle: "Delhi / NCR", lang: "hi-IN", bilingual: false }
+];
+function normalizeExplicitLanguageInput(raw) {
+  if (!raw || !raw.trim()) return null;
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes("bn") || lower.includes("bengali") || lower.includes("bangla") || lower.includes("বাংলা"))
+    return "bn-IN";
+  if (lower.includes("hi") || lower.includes("hindi") || lower.includes("हिंदी") || lower.includes("हिन्दी"))
+    return "hi-IN";
+  if (lower.includes("mr") || lower.includes("marathi") || lower.includes("मराठी")) return "mr-IN";
+  if (lower.includes("gu") || lower.includes("gujarati") || lower.includes("ગુજરાતી")) return "gu-IN";
+  if (lower.includes("pa") || lower.includes("punjabi") || lower.includes("ਪੰਜਾਬੀ")) return "pa-IN";
+  if (lower.includes("ta") || lower.includes("tamil") || lower.includes("தமிழ்")) return "ta-IN";
+  if (lower.includes("kn") || lower.includes("kannada") || lower.includes("ಕನ್ನಡ")) return "kn-IN";
+  if (lower.includes("ml") || lower.includes("malayalam") || lower.includes("മലയാളം")) return "ml-IN";
+  if (lower.includes("te") || lower.includes("telugu") || lower.includes("తెలుగు")) return "te-IN";
+  if (lower.includes("or") || lower.includes("odia") || lower.includes("oriya") || lower.includes("ଓଡ଼ିଆ"))
+    return "or-IN";
+  if (lower.includes("as") || lower.includes("assamese") || lower.includes("অসমীয়া")) return "as-IN";
+  if (lower.includes("en-us") || lower.includes("american")) return "en-US";
+  if (lower.includes("en") || lower.includes("english") || lower.includes("इंग्लिश") || lower.includes("ইংরেজি"))
+    return "en-IN";
+  return null;
+}
+async function resolvePreCallRegionAndLanguage(phoneNumber, explicitLanguageOverride) {
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.resolvePreCallLanguage({
+        phoneNumber,
+        ...explicitLanguageOverride ? { explicitLanguage: explicitLanguageOverride } : {}
+      });
+      if (nativeRes && nativeRes.success !== false && nativeRes.resolvedLanguageCode) {
+        return {
+          normalizedNumber: String(nativeRes.normalizedNumber || phoneNumber),
+          countryIso: String(nativeRes.countryIso || "IN"),
+          telecomCircle: String(nativeRes.telecomCircle || "India"),
+          resolvedLanguageCode: String(nativeRes.resolvedLanguageCode || "hi-IN"),
+          languageLabel: String(nativeRes.languageLabel || "Hindi (हिन्दी)"),
+          resolutionSource: nativeRes.resolutionSource || "TELECOM_CIRCLE_GEO",
+          isBilingualCircle: Boolean(nativeRes.isBilingualCircle),
+          preWarmedVoiceProfile: String(nativeRes.preWarmedVoiceProfile || "jarvis-original-neural-hi-in")
+        };
+      }
+    } catch {
+    }
+  }
+  const trimmed = (phoneNumber || "").trim();
+  const digits = trimmed.replace(/[^0-9]/g, "");
+  const isInternational = trimmed.startsWith("+") && !trimmed.startsWith("+91") || digits.length > 10 && !digits.startsWith("91") && !digits.startsWith("0");
+  let countryIso = "IN";
+  let national10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  let circle = "India (National)";
+  let geoLang = "hi-IN";
+  let bilingual = false;
+  if (isInternational) {
+    countryIso = trimmed.startsWith("+1") ? "US" : "INTL";
+    circle = "International";
+    geoLang = "en-US";
+    bilingual = false;
+  } else {
+    if (digits.startsWith("0") && digits.length >= 10) {
+      national10 = digits.replace(/^0+/, "");
+    } else if (digits.startsWith("91") && digits.length === 12) {
+      national10 = digits.slice(2);
+    }
+    const prefix4 = national10.slice(0, 4);
+    const mobileMatch = INDIAN_MOBILE_PREFIX_TO_CIRCLE[prefix4];
+    if (mobileMatch) {
+      circle = mobileMatch.circle;
+      geoLang = mobileMatch.lang;
+      bilingual = mobileMatch.bilingual;
+    } else {
+      const stdMatch = INDIAN_STD_PREFIX_TO_CIRCLE.find((item) => national10.startsWith(item.std));
+      if (stdMatch) {
+        circle = stdMatch.circle;
+        geoLang = stdMatch.lang;
+        bilingual = stdMatch.bilingual;
+      } else {
+        circle = "North / Central India (Hindi Belt)";
+        geoLang = "hi-IN";
+        bilingual = false;
+      }
+    }
+  }
+  const cleanOverride = normalizeExplicitLanguageInput(explicitLanguageOverride);
+  if (cleanOverride) {
+    return {
+      normalizedNumber: national10 || trimmed,
+      countryIso,
+      telecomCircle: circle,
+      resolvedLanguageCode: cleanOverride,
+      languageLabel: getRegionalLanguageLabel(cleanOverride),
+      resolutionSource: "EXPLICIT_OVERRIDE",
+      isBilingualCircle: bilingual,
+      preWarmedVoiceProfile: `jarvis-original-neural-${cleanOverride.toLowerCase()}`
+    };
+  }
+  const memories = loadContactLanguageMemories();
+  const learned = memories.find(
+    (m) => m.normalizedNumber && m.normalizedNumber === normalizeCanonicalPhone(phoneNumber)
+  );
+  if (learned && learned.preferredLanguage) {
+    return {
+      normalizedNumber: national10 || trimmed,
+      countryIso,
+      telecomCircle: learned.telecomCircle || circle,
+      resolvedLanguageCode: learned.preferredLanguage,
+      languageLabel: getRegionalLanguageLabel(learned.preferredLanguage),
+      resolutionSource: "LEARNED_CONTACT_DB",
+      isBilingualCircle: bilingual,
+      preWarmedVoiceProfile: `jarvis-original-neural-${learned.preferredLanguage.toLowerCase()}`
+    };
+  }
+  return {
+    normalizedNumber: national10 || trimmed,
+    countryIso,
+    telecomCircle: circle,
+    resolvedLanguageCode: geoLang,
+    languageLabel: getRegionalLanguageLabel(geoLang),
+    resolutionSource: "TELECOM_CIRCLE_GEO",
+    isBilingualCircle: bilingual,
+    preWarmedVoiceProfile: `jarvis-original-neural-${geoLang.toLowerCase()}`
+  };
+}
+function buildLocalizedInstantOpeningGreeting(options) {
+  const userName = (options.userName || "Rupam").trim() || "Rupam";
+  const honorific = (options.userHonorific ?? "Sir").trim();
+  const assistant = (options.assistantName || "JARVIS").trim() || "JARVIS";
+  const enTitle = !honorific || honorific.toLowerCase() === "none" ? userName : `${userName} ${honorific}`;
+  const isOutbound = options.direction === "OUTBOUND";
+  const goal = (options.conversationGoal || "").trim();
+  const code = (options.languageCode || "hi-IN").toLowerCase();
+  if (code.startsWith("bn")) {
+    return isOutbound ? `নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || "উনি একটি জরুরি বার্তা পাঠিয়েছেন"}।` : "নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?";
+  }
+  if (code.startsWith("mr")) {
+    return isOutbound ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal || "त्यांनी एक निरोप दिला आहे"}.` : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची काय मदत करू शकतो?`;
+  }
+  if (code.startsWith("gu")) {
+    return isOutbound ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal || "તેમણે એક સંદેશ મોકલ્યો છે"}.` : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેઓ અત્યારે વ્યસ્ત છે, કહો હું આપની શું મદદ કરી શકું?`;
+  }
+  if (code.startsWith("pa")) {
+    return isOutbound ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal || "ਉਨ੍ਹਾਂ ਨੇ ਸੁਨੇਹਾ ਭੇਜਿਆ ਹੈ"}.` : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?`;
+  }
+  if (code.startsWith("ta")) {
+    return isOutbound ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal || "அவர் ஒரு தகவல் அனுப்பியுள்ளார்"}.` : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். அவர் இப்போது வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?`;
+  }
+  if (code.startsWith("kn")) {
+    return isOutbound ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal || "ಅವರು ಸಂದೇಶ ಕಳುಹಿಸಿದ್ದಾರೆ"}.` : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`;
+  }
+  if (code.startsWith("ml")) {
+    return isOutbound ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal || "അദ്ദേഹം ഒരു സന്ദേശം അയച്ചിട്ടുണ്ട്"}.` : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?`;
+  }
+  if (code.startsWith("te")) {
+    return isOutbound ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal || "ఆయన ఒక సందేశం పంపారు"}.` : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. ఆయన ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?`;
+  }
+  if (code.startsWith("or")) {
+    return isOutbound ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal || "ସେ ଏକ ବାର୍ତ୍ତା ପଠାଇଛନ୍ତି"}.` : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?`;
+  }
+  if (code.startsWith("as")) {
+    return isOutbound ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal || "তেওঁ এটা বাৰ্তা পঠিয়াইছে"}।` : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেওঁ এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?`;
+  }
+  if (code.startsWith("en")) {
+    return isOutbound ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal || "an important update from them"}.` : `Hello, this is ${assistant} speaking on behalf of ${enTitle}. They are currently busy, please tell me how I may help you?`;
+  }
+  return isOutbound ? `नमस्ते, मैं रूपम सर की तरफ से जार्विस बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || "उन्होंने एक ज़रूरी संदेश भेजा है"}।` : "नमस्ते, मैं रूपम सर की तरफ से जार्विस बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?";
+}
+function parseOutboundCallCommand(rawUtterance) {
+  const text = (rawUtterance || "").trim();
+  if (!text) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: "",
+      phoneNumber: "",
+      conversationGoal: ""
+    };
+  }
+  let explicitLanguageOverride;
+  const langPatterns = [
+    { re: /\b(?:in\s+bengali|in\s+bangla|bangla\s+te|বাংলায়|बंगाली\s+में)\b/i, code: "bn-IN" },
+    { re: /\b(?:in\s+hindi|hindi\s+mein|हिंदी\s+में|হিন্দিতে)\b/i, code: "hi-IN" },
+    { re: /\b(?:in\s+english|english\s+mein|इंग्लिश\s+में|अंग्रेजी\s+में|ইংরেজিতে)\b/i, code: "en-IN" },
+    { re: /\b(?:in\s+marathi|marathi\s+mein|मराठी\s+में|मराठीत)\b/i, code: "mr-IN" },
+    { re: /\b(?:in\s+tamil|tamil\s+mein|तमिल\s+में|தமிழில்)\b/i, code: "ta-IN" },
+    { re: /\b(?:in\s+telugu|telugu\s+mein|तेलुगु\s+में)\b/i, code: "te-IN" },
+    { re: /\b(?:in\s+gujarati|gujarati\s+mein|गुजराती\s+में)\b/i, code: "gu-IN" },
+    { re: /\b(?:in\s+punjabi|punjabi\s+mein|पंजाबी\s+में)\b/i, code: "pa-IN" },
+    { re: /\b(?:in\s+kannada|kannada\s+mein|कन्नड़\s+में)\b/i, code: "kn-IN" },
+    { re: /\b(?:in\s+malayalam|malayalam\s+mein|मलयालम\s+में)\b/i, code: "ml-IN" },
+    { re: /\b(?:in\s+odia|in\s+oriya|उड़िया\s+में)\b/i, code: "or-IN" }
+  ];
+  for (const item of langPatterns) {
+    if (item.re.test(text)) {
+      explicitLanguageOverride = item.code;
+      break;
+    }
+  }
+  const enMatch = /^(?:jarvis\s*,?\s*)?(?:please\s+)?call\s+(.+?)\s+and\s+(?:talk|speak|ask|tell|discuss)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
+    text
+  );
+  const hiMatch = /^(?:जार्विस\s*,?\s*|jarvis\s*,?\s*)?(.+?)\s+को\s+कॉल\s+(?:करो|लगाओ|करके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बोलो|\s+पूछो)$/i.exec(
+    text
+  );
+  const hinglishMatch = /^(?:jarvis\s*,?\s*)?(.+?)\s+ko\s+call\s+(?:karo|lagao|karke)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+pucho)$/i.exec(
+    text
+  );
+  const bnMatch = /^(?:জার্ভিস\s*,?\s*|jarvis\s*,?\s*)?(.+?)(?:-কে|\s+কে)\s+কল\s+(?:করে|করো)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+বলো)$/i.exec(
+    text
+  );
+  const match = enMatch || hiMatch || hinglishMatch || bnMatch;
+  if (!match) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: "",
+      phoneNumber: "",
+      conversationGoal: "",
+      explicitLanguageOverride
+    };
+  }
+  const targetContact = (match[1] || "").trim();
+  const rawGoal = (match[2] || "").replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia))\b/gi, "").trim();
+  const digits = targetContact.replace(/[^0-9+]/g, "");
+  const phoneNumber = digits.length >= 10 ? digits : "";
+  return {
+    isOutboundAiCall: Boolean(targetContact && rawGoal),
+    targetContact,
+    phoneNumber,
+    conversationGoal: rawGoal,
+    explicitLanguageOverride
+  };
+}
+function detectCallerUtteranceLanguage(utterance, fallbackLanguage) {
+  const text = (utterance || "").trim();
+  if (!text) return fallbackLanguage;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 2432 && code <= 2559) return "bn-IN";
+    if (code >= 2304 && code <= 2431) return "hi-IN";
+    if (code >= 2944 && code <= 3071) return "ta-IN";
+    if (code >= 3072 && code <= 3199) return "te-IN";
+    if (code >= 2688 && code <= 2815) return "gu-IN";
+    if (code >= 2560 && code <= 2687) return "pa-IN";
+    if (code >= 3200 && code <= 3327) return "kn-IN";
+    if (code >= 3328 && code <= 3455) return "ml-IN";
+    if (code >= 2816 && code <= 2943) return "or-IN";
+  }
+  const lower = text.toLowerCase();
+  const bengaliRomanMarkers = ["nomoshkar", "kemon", "bolchi", "kotha", "ache", "kintu", "ami", "ekhon"];
+  const hindiRomanMarkers = [
+    "namaste",
+    "haan",
+    "nahi",
+    "kya",
+    "baat",
+    "karna",
+    "batao",
+    "kal",
+    "aaj",
+    "bhai",
+    "zaroor",
+    "theek"
+  ];
+  const englishMarkers = [
+    "hello",
+    "speaking",
+    "meeting",
+    "please",
+    "schedule",
+    "tomorrow",
+    "available",
+    "call back",
+    "urgent",
+    "project"
+  ];
+  if (bengaliRomanMarkers.some((m) => lower.includes(m))) return "bn-IN";
+  if (hindiRomanMarkers.some((m) => lower.includes(m))) return "hi-IN";
+  if (englishMarkers.filter((m) => lower.includes(m)).length >= 2) return "en-IN";
+  return fallbackLanguage;
+}
+function getDefaultIdleCallRuntime() {
+  return {
+    stage: "IDLE",
+    direction: "INBOUND",
+    callerName: "",
+    phoneNumber: "",
+    telecomCircle: "",
+    preResolvedLanguage: "hi-IN",
+    languageLabel: "Hindi (हिन्दी)",
+    resolutionSource: "TELECOM_CIRCLE_GEO",
+    languageSwitchedMidCall: false,
+    conversationGoal: "",
+    aiVoiceState: "IDLE",
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: 0,
+    countdownRemainingSec: 0,
+    detectedLanguage: "hi-IN",
+    detectedEmotion: "CASUAL_FRIENDLY",
+    simSlot: 1,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: "",
+    lastCallerUtterance: "",
+    lastRecordingPath: "",
+    summaryText: "",
+    actionItems: [],
+    transcript: []
+  };
+}
+let inMemoryCallRuntime = getDefaultIdleCallRuntime();
+function persistAndBroadcastCallRuntime(next) {
+  inMemoryCallRuntime = next;
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STORAGE_LIVE_CALL_RUNTIME_KEY, JSON.stringify(next));
+    } catch {
+    }
+  }
+  liveCallSubscribers.forEach((cb) => {
+    try {
+      cb(next);
+    } catch {
+    }
+  });
+  return next;
+}
+async function getLiveCallHudState() {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.getLiveCallHudState();
+      if (res && res.success !== false && res.stage) {
+        const runtime = res;
+        const memories = Array.isArray(res.contactLanguageMemories) ? res.contactLanguageMemories : loadContactLanguageMemories();
+        return { runtime, contactLanguageMemories: memories };
+      }
+    } catch {
+    }
+  }
+  return {
+    runtime: inMemoryCallRuntime,
+    contactLanguageMemories: loadContactLanguageMemories()
+  };
+}
+function subscribeLiveCallHudState(onUpdate) {
+  liveCallSubscribers.add(onUpdate);
+  onUpdate(inMemoryCallRuntime);
+  return () => {
+    liveCallSubscribers.delete(onUpdate);
+  };
+}
+function clearOutboundRingTimeout() {
+  if (outboundRingTimeoutHandle) {
+    clearTimeout(outboundRingTimeoutHandle);
+    outboundRingTimeoutHandle = null;
+  }
+}
+async function startOutboundAutonomousAiCall(options) {
+  clearOutboundRingTimeout();
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.startOutboundAiCall({
+        command: options.command,
+        targetContact: options.targetContact,
+        phoneNumber: options.phoneNumber,
+        conversationGoal: options.conversationGoal,
+        explicitLanguageOverride: options.explicitLanguageOverride
+      });
+      if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
+        return persistAndBroadcastCallRuntime(nativeRes);
+      }
+    } catch {
+    }
+  }
+  const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
+  const contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || options.phoneNumber || "Contact").trim();
+  const phone = (options.phoneNumber || (parsed == null ? void 0 : parsed.phoneNumber) || "+91 98300 12345").trim();
+  const goal = (options.conversationGoal || (parsed == null ? void 0 : parsed.conversationGoal) || "Convey an important update from Rupam Sir").trim();
+  const explicitOverride = options.explicitLanguageOverride || (parsed == null ? void 0 : parsed.explicitLanguageOverride) || void 0;
+  const geo = await resolvePreCallRegionAndLanguage(phone, explicitOverride);
+  const learnedMem = loadContactLanguageMemories().find(
+    (m) => m.normalizedNumber === normalizeCanonicalPhone(phone)
+  );
+  const simSlot = (learnedMem == null ? void 0 : learnedMem.lastUsedSimSlot) || 1;
+  const ringingState = {
+    stage: "RINGING",
+    direction: "OUTBOUND",
+    callerName: contactName,
+    phoneNumber: phone,
+    telecomCircle: geo.telecomCircle,
+    preResolvedLanguage: geo.resolvedLanguageCode,
+    languageLabel: geo.languageLabel,
+    resolutionSource: geo.resolutionSource,
+    languageSwitchedMidCall: false,
+    conversationGoal: goal,
+    aiVoiceState: "RINGING_WAIT_FOR_ANSWER",
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: Date.now(),
+    countdownRemainingSec: 35,
+    detectedLanguage: geo.resolvedLanguageCode,
+    detectedEmotion: "CASUAL_FRIENDLY",
+    simSlot,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: "",
+    lastCallerUtterance: "",
+    lastRecordingPath: "",
+    summaryText: "",
+    actionItems: [],
+    transcript: []
+  };
+  persistAndBroadcastCallRuntime(ringingState);
+  const timeoutMs = options.ringTimeoutMs ?? 35e3;
+  outboundRingTimeoutHandle = setTimeout(() => {
+    if (inMemoryCallRuntime.direction === "OUTBOUND" && (inMemoryCallRuntime.stage === "DIALING" || inMemoryCallRuntime.stage === "RINGING" || inMemoryCallRuntime.stage === "PRE_RESOLVE_REGION")) {
+      const missedSummary = `Outbound AI call to ${contactName} (${geo.telecomCircle}) was not answered within 35 seconds.`;
+      recordSimulatedAutonomousCallForTesting({
+        direction: "OUTBOUND",
+        callerName: contactName,
+        phoneNumber: phone,
+        telecomCircle: geo.telecomCircle,
+        preResolvedLanguage: geo.resolvedLanguageCode,
+        filePath: "",
+        timestampMs: Date.now(),
+        durationSeconds: 0,
+        detectedLanguage: geo.resolvedLanguageCode,
+        detectedEmotion: "CASUAL_FRIENDLY",
+        simSlot,
+        recordingMode: "OUTBOUND_NO_ANSWER_TIMEOUT",
+        conversationGoal: goal,
+        summaryText: missedSummary,
+        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`],
+        callOutcome: "NO_ANSWER_TIMEOUT",
+        isBriefed: false
+      });
+      persistAndBroadcastCallRuntime({
+        ...inMemoryCallRuntime,
+        stage: "FINALIZED_UNBRIEFED",
+        aiVoiceState: "NO_ANSWER_TIMEOUT",
+        countdownRemainingSec: 0,
+        summaryText: missedSummary,
+        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`]
+      });
+    }
+  }, timeoutMs);
+  if (options.autoConnectForSimulation) {
+    return connectActiveAiCallSession();
+  }
+  return inMemoryCallRuntime;
+}
+async function simulateIncomingAiCall(options) {
+  clearOutboundRingTimeout();
+  const cfg = await loadAutoPilotState();
+  const geo = await resolvePreCallRegionAndLanguage(options.phoneNumber, null);
+  const caller = (options.callerName || "Incoming Caller").trim();
+  const ringingState = {
+    stage: "RINGING_COUNTDOWN",
+    direction: "INBOUND",
+    callerName: caller,
+    phoneNumber: options.phoneNumber,
+    telecomCircle: geo.telecomCircle,
+    preResolvedLanguage: geo.resolvedLanguageCode,
+    languageLabel: geo.languageLabel,
+    resolutionSource: geo.resolutionSource,
+    languageSwitchedMidCall: false,
+    conversationGoal: "",
+    aiVoiceState: "PRE_WARMED_READY",
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: Date.now(),
+    countdownRemainingSec: cfg.pickupDelaySeconds,
+    detectedLanguage: geo.resolvedLanguageCode,
+    detectedEmotion: "CASUAL_FRIENDLY",
+    simSlot: options.simSlot || 1,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: "",
+    lastCallerUtterance: "",
+    lastRecordingPath: "",
+    summaryText: "",
+    actionItems: [],
+    transcript: []
+  };
+  persistAndBroadcastCallRuntime(ringingState);
+  if (options.autoAnswerImmediate) {
+    return connectActiveAiCallSession();
+  }
+  return inMemoryCallRuntime;
+}
+async function connectActiveAiCallSession() {
+  clearOutboundRingTimeout();
+  const cfg = await loadAutoPilotState();
+  const cur = inMemoryCallRuntime;
+  const direction = cur.direction || "INBOUND";
+  const lang = cur.preResolvedLanguage || cur.detectedLanguage || "hi-IN";
+  const openingLine = buildLocalizedInstantOpeningGreeting({
+    direction,
+    languageCode: lang,
+    userName: cfg.userName,
+    userHonorific: cfg.userHonorific,
+    assistantName: cfg.assistantName,
+    conversationGoal: cur.conversationGoal
+  });
+  const initialTurn = {
+    speaker: "JARVIS",
+    text: openingLine,
+    languageCode: lang,
+    timestampMs: Date.now()
+  };
+  const activeState = {
+    ...cur,
+    stage: "AI_CONVERSATION_ACTIVE",
+    aiVoiceState: "SPEAKING",
+    countdownRemainingSec: 0,
+    isSilentRecordingActive: true,
+    lastSpokenAssistantLine: openingLine,
+    lastRecordingPath: `/data/user/0/com.jarvis.assistant/files/call_recordings/JARVIS_CALL_${Date.now()}.wav`,
+    transcript: [initialTurn]
+  };
+  return persistAndBroadcastCallRuntime(activeState);
+}
+async function letJarvisHandleIncomingCall() {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.letJarvisHandleCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res);
+      }
+    } catch {
+    }
+  }
+  return connectActiveAiCallSession();
+}
+async function takeOverActiveAiCall() {
+  clearOutboundRingTimeout();
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.takeOverActiveCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res);
+      }
+    } catch {
+    }
+  }
+  return persistAndBroadcastCallRuntime({
+    ...inMemoryCallRuntime,
+    stage: "USER_TAKEN_OVER",
+    aiVoiceState: "USER_CONTROL",
+    isUserTakenOver: true,
+    isSilentRecordingActive: false
+  });
+}
+async function injectCallerTurnWithBargeIn(callerUtterance) {
+  var _a2;
+  const cleanUtterance = (callerUtterance || "").trim();
+  if (!cleanUtterance) return inMemoryCallRuntime;
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.triggerCallBargeIn({ utterance: cleanUtterance });
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res);
+      }
+    } catch {
+    }
+  }
+  const cur = inMemoryCallRuntime;
+  const wasSpeaking = cur.aiVoiceState === "SPEAKING";
+  const nextBargeInCount = wasSpeaking ? (cur.bargeInCount || 0) + 1 : cur.bargeInCount || 0;
+  const detectedLang = detectCallerUtteranceLanguage(cleanUtterance, cur.detectedLanguage || "hi-IN");
+  const switchedMidCall = Boolean(cur.preResolvedLanguage && detectedLang !== cur.preResolvedLanguage) || Boolean(cur.languageSwitchedMidCall);
+  if (detectedLang !== cur.detectedLanguage && cur.phoneNumber) {
+    saveContactLanguageMemory({
+      phoneNumber: cur.phoneNumber,
+      contactName: cur.callerName,
+      preferredLanguage: detectedLang,
+      telecomCircle: cur.telecomCircle,
+      lastUsedSimSlot: cur.simSlot
+    });
+  }
+  const callerTurn = {
+    speaker: "CALLER",
+    text: cleanUtterance,
+    languageCode: detectedLang,
+    timestampMs: Date.now()
+  };
+  let replyText = "";
+  let detectedEmotion = cur.detectedEmotion || "CASUAL_FRIENDLY";
+  const cfg = await loadAutoPilotState();
+  try {
+    const resp = await fetch(resolveApiUrl("/api/autopilot/call-turn"), {
+      method: "POST",
+      headers: getApiRequestHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        userName: cfg.userName,
+        userHonorific: cfg.userHonorific,
+        assistantName: cfg.assistantName,
+        direction: cur.direction || "INBOUND",
+        callerName: cur.callerName,
+        phoneNumber: cur.phoneNumber,
+        telecomCircle: cur.telecomCircle,
+        preResolvedLanguage: cur.preResolvedLanguage,
+        conversationGoal: cur.conversationGoal,
+        callerUtterance: cleanUtterance,
+        detectedLanguage: detectedLang,
+        detectedEmotion,
+        turnIndex: (((_a2 = cur.transcript) == null ? void 0 : _a2.length) || 1) + 1
+      })
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.ok && typeof data.replyText === "string" && data.replyText.trim()) {
+        replyText = data.replyText.trim();
+        if (typeof data.detectedEmotion === "string") {
+          detectedEmotion = data.detectedEmotion;
+        }
+      }
+    }
+  } catch {
+  }
+  if (!replyText) {
+    if (detectedLang.startsWith("bn")) {
+      replyText = cur.direction === "OUTBOUND" ? `ধন্যবাদ, আমি আপনার কথাটি নোট করে নিয়েছি এবং রূপম স্যারকে জানিয়ে দেব।` : `জি নিশ্চয়ই, আমি আপনার বার্তাটি নোট করে নিয়েছি। রূপম স্যার ফিরলেই আপনাকে কল ব্যাক করবেন।`;
+    } else if (detectedLang.startsWith("en")) {
+      replyText = cur.direction === "OUTBOUND" ? `Thank you for confirming, I have noted your response for ${cfg.formattedUserTitle}.` : `Understood, I have noted your message and will inform ${cfg.formattedUserTitle} right away.`;
+    } else {
+      replyText = cur.direction === "OUTBOUND" ? `जी धन्यवाद, मैंने आपकी बात नोट कर ली है और रूपम सर को तुरंत बता दूँगा।` : `जी बिल्कुल, मैंने आपका संदेश नोट कर लिया है। रूपम सर आते ही आपसे बात कर लेंगे।`;
+    }
+  }
+  const jarvisTurn = {
+    speaker: "JARVIS",
+    text: replyText,
+    languageCode: detectedLang,
+    timestampMs: Date.now()
+  };
+  return persistAndBroadcastCallRuntime({
+    ...cur,
+    stage: "AI_CONVERSATION_ACTIVE",
+    detectedLanguage: detectedLang,
+    languageLabel: getRegionalLanguageLabel(detectedLang),
+    languageSwitchedMidCall: switchedMidCall,
+    detectedEmotion,
+    aiVoiceState: "SPEAKING",
+    bargeInCount: nextBargeInCount,
+    lastCallerUtterance: cleanUtterance,
+    lastSpokenAssistantLine: replyText,
+    transcript: [...cur.transcript || [], callerTurn, jarvisTurn]
+  });
+}
+async function endActiveAiCall() {
+  clearOutboundRingTimeout();
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.endActiveCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res);
+      }
+    } catch {
+    }
+  }
+  const cur = inMemoryCallRuntime;
+  if (cur.phoneNumber && cur.detectedLanguage) {
+    saveContactLanguageMemory({
+      phoneNumber: cur.phoneNumber,
+      contactName: cur.callerName,
+      preferredLanguage: cur.detectedLanguage,
+      telecomCircle: cur.telecomCircle,
+      lastUsedSimSlot: cur.simSlot
+    });
+  }
+  const durationSec = cur.callStartedAtMs ? Math.max(8, Math.round((Date.now() - cur.callStartedAtMs) / 1e3)) : 24;
+  const summaryText = cur.direction === "OUTBOUND" ? `Outbound AI call to ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) completed in ${cur.languageLabel}. Goal discussed: "${cur.conversationGoal}".` : `Inbound AI call from ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) handled in ${cur.languageLabel}.`;
+  const actionItems = [];
+  if (cur.conversationGoal) {
+    actionItems.push(`Goal covered: ${cur.conversationGoal}`);
+  }
+  if (cur.lastCallerUtterance) {
+    actionItems.push(`Caller response: "${cur.lastCallerUtterance}"`);
+  }
+  actionItems.push(
+    `Follow up with ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle} • ${cur.languageLabel})`
+  );
+  const recordingPath = cur.lastRecordingPath || `/data/user/0/com.jarvis.assistant/files/call_recordings/JARVIS_CALL_${Date.now()}.wav`;
+  recordSimulatedAutonomousCallForTesting({
+    direction: cur.direction || "INBOUND",
+    callerName: cur.callerName || "Caller",
+    phoneNumber: cur.phoneNumber || "",
+    telecomCircle: cur.telecomCircle || "India",
+    preResolvedLanguage: cur.preResolvedLanguage || "hi-IN",
+    filePath: recordingPath,
+    timestampMs: Date.now(),
+    durationSeconds: durationSec,
+    detectedLanguage: cur.detectedLanguage || "hi-IN",
+    detectedEmotion: cur.detectedEmotion || "CASUAL_FRIENDLY",
+    simSlot: cur.simSlot || 1,
+    recordingMode: "PRE_ANSWER_INTERNAL_MIC_AEC",
+    conversationGoal: cur.conversationGoal || "",
+    summaryText,
+    actionItems,
+    callOutcome: cur.isUserTakenOver ? "USER_TAKEN_OVER" : "COMPLETED",
+    isBriefed: false
+  });
+  return persistAndBroadcastCallRuntime({
+    ...cur,
+    stage: "FINALIZED_UNBRIEFED",
+    aiVoiceState: "IDLE",
+    isSilentRecordingActive: false,
+    lastRecordingPath: recordingPath,
+    summaryText,
+    actionItems
+  });
+}
+const HONORIFIC_OPTIONS = ["Sir", "Ma'am", "Bhai", "Boss", "None"];
+const SUPPORTED_CHAT_APPS = [
+  { pkg: "com.whatsapp", label: "WhatsApp" },
+  { pkg: "com.whatsapp.w4b", label: "WhatsApp Business" },
+  { pkg: "org.telegram.messenger", label: "Telegram" },
+  { pkg: "com.instagram.android", label: "Instagram" },
+  { pkg: "com.facebook.katana", label: "Facebook" },
+  { pkg: "com.google.android.apps.messaging", label: "Google Messages" },
+  { pkg: "com.samsung.android.messaging", label: "Samsung Messages" }
+];
+const AutoPilotHudPanel = ({ onSpeakText }) => {
+  var _a2, _b, _c, _d, _e, _f, _g;
+  const [isOpen, setIsOpen] = reactExports.useState(false);
+  const [state, setState] = reactExports.useState(null);
+  const [nameInput, setNameInput] = reactExports.useState("Rupam");
+  const [honorificInput, setHonorificInput] = reactExports.useState("Sir");
+  const [assistantInput, setAssistantInput] = reactExports.useState("JARVIS");
+  const [activeSection, setActiveSection] = reactExports.useState(
+    "controls"
+  );
+  const [targetContactInput, setTargetContactInput] = reactExports.useState("Arindam Roy");
+  const [phoneInput, setPhoneInput] = reactExports.useState("+91 98300 12345");
+  const [goalInput, setGoalInput] = reactExports.useState("confirm today 5 PM project review meeting");
+  const [languageOverrideInput, setLanguageOverrideInput] = reactExports.useState("");
+  const [geoPreview, setGeoPreview] = reactExports.useState(null);
+  const [contactMemories, setContactMemories] = reactExports.useState([]);
+  const refreshState = reactExports.useCallback(async () => {
+    const loaded = await loadAutoPilotState();
+    setState(loaded);
+    setNameInput(loaded.userName);
+    setHonorificInput(loaded.userHonorific || "None");
+    setAssistantInput(loaded.assistantName);
+    setContactMemories(loadContactLanguageMemories());
+  }, []);
+  reactExports.useEffect(() => {
+    void refreshState();
+    const timer = window.setInterval(refreshState, 4e3);
+    return () => window.clearInterval(timer);
+  }, [refreshState]);
+  reactExports.useEffect(() => {
+    let active = true;
+    void resolvePreCallRegionAndLanguage(
+      phoneInput,
+      languageOverrideInput || null
+    ).then((res) => {
+      if (active) setGeoPreview(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [phoneInput, languageOverrideInput, contactMemories.length]);
+  const handleIdentitySave = async (nextName, nextHon, nextAssistant) => {
+    const cleanHon = nextHon === "None" ? "" : nextHon;
+    const updated = await saveAutoPilotConfig({
+      userName: nextName,
+      userHonorific: cleanHon,
+      assistantName: nextAssistant
+    });
+    setState(updated);
+  };
+  const handleToggleAutoPilot = async (enabled) => {
+    const updated = await saveAutoPilotConfig({ autoPilotEnabled: enabled });
+    setState(updated);
+  };
+  const handleToggleCallAssistant = async (enabled) => {
+    const updated = await saveAutoPilotConfig({ callAssistantEnabled: enabled });
+    setState(updated);
+  };
+  const handleMessagingModeChange = async (mode) => {
+    const updated = await saveAutoPilotConfig({ messagingMode: mode });
+    setState(updated);
+  };
+  const handlePickupDelayChange = async (seconds) => {
+    const updated = await saveAutoPilotConfig({ pickupDelaySeconds: seconds });
+    setState(updated);
+  };
+  const handleToggleAppWhitelist = async (pkg) => {
+    if (!state) return;
+    const exists = state.whitelistedPackages.includes(pkg);
+    const nextList = exists ? state.whitelistedPackages.filter((item) => item !== pkg) : [...state.whitelistedPackages, pkg];
+    const updated = await saveAutoPilotConfig({ whitelistedPackages: nextList });
+    setState(updated);
+  };
+  const handleVoiceOverrideToggle = async (activate) => {
+    const res = await evaluateVoiceOverrideCommand({
+      active: activate,
+      reason: activate ? "Activated via HUD Voice Override control" : "Cleared via HUD Voice Override control"
+    });
+    setState(res.config);
+    if (res.spokenConfirmation && onSpeakText) {
+      onSpeakText(res.spokenConfirmation);
+    }
+  };
+  const handlePlaybackCommand = async (action, recordingId) => {
+    await controlCallRecordingPlayback(action, recordingId);
+    await refreshState();
+  };
+  const handleStartOutboundAiCall = async () => {
+    await startOutboundAutonomousAiCall({
+      targetContact: targetContactInput,
+      phoneNumber: phoneInput,
+      conversationGoal: goalInput,
+      explicitLanguageOverride: languageOverrideInput || void 0
+    });
+    setIsOpen(false);
+  };
+  const handleSimulateIncomingRing = async () => {
+    await simulateIncomingAiCall({
+      callerName: targetContactInput || "Incoming Caller",
+      phoneNumber: phoneInput || "+91 98300 12345",
+      simSlot: 1
+    });
+    setIsOpen(false);
+  };
+  const handleSimulateUnbriefedCall = async () => {
+    var _a3;
+    const geo = await resolvePreCallRegionAndLanguage(phoneInput, null);
+    recordSimulatedAutonomousCallForTesting({
+      direction: "INBOUND",
+      callerName: targetContactInput || "Rahul Sharma",
+      phoneNumber: phoneInput || "+91 98300 12345",
+      telecomCircle: geo.telecomCircle,
+      preResolvedLanguage: geo.resolvedLanguageCode,
+      filePath: "/data/user/0/com.jarvis.assistant/files/jarvis_recordings/call_rahul_silent.wav",
+      timestampMs: Date.now(),
+      durationSeconds: 38,
+      detectedLanguage: geo.resolvedLanguageCode,
+      detectedEmotion: "URGENT_PANICKED",
+      simSlot: 1,
+      recordingMode: "STANDALONE_NATIVE_DSP",
+      conversationGoal: goalInput,
+      summaryText: `Autonomous call with ${targetContactInput || "Rahul Sharma"} (${geo.telecomCircle}) handled in ${geo.languageLabel}.`,
+      actionItems: [
+        `Call back ${targetContactInput || "Rahul Sharma"} regarding: ${goalInput}`,
+        `Verified Telecom Circle: ${geo.telecomCircle} (${geo.languageLabel})`
+      ],
+      callOutcome: "COMPLETED",
+      isBriefed: false
+    });
+    const refreshed = await loadAutoPilotState();
+    setState(refreshed);
+    setActiveSection("briefing");
+    if (((_a3 = refreshed.briefing) == null ? void 0 : _a3.proactivePromptText) && onSpeakText) {
+      onSpeakText(refreshed.briefing.proactivePromptText);
+    }
+  };
+  const unbriefedCount = ((_a2 = state == null ? void 0 : state.briefing) == null ? void 0 : _a2.unbriefedCount) || 0;
+  const isOverrideOn = Boolean(state == null ? void 0 : state.voiceOverrideActive);
+  const isAnyAutoOn = Boolean(state == null ? void 0 : state.effectiveAutoPilotActive) || Boolean(state == null ? void 0 : state.effectiveCallAssistantActive);
+  const liveGreetingPreview = buildPersonalizedCallGreeting(
+    nameInput,
+    honorificInput === "None" ? "" : honorificInput,
+    assistantInput,
+    (geoPreview == null ? void 0 : geoPreview.resolvedLanguageCode) || "hi-IN"
+  );
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-2", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        onClick: () => setIsOpen(true),
+        className: `inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${isOverrideOn ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40" : isAnyAutoOn ? "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/40" : "bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"}`,
+        title: "Open JARVIS Autonomous Communication Engine Drawer",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneCall, { className: "w-3.5 h-3.5 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isOverrideOn ? "Voice Override Active" : isAnyAutoOn ? `Auto-Pilot (${(state == null ? void 0 : state.pickupDelaySeconds) ?? 12}s)` : "Auto-Pilot" }),
+          unbriefedCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono tabular-nums text-[11px] font-semibold text-amber-600 dark:text-amber-400", children: [
+            "· ",
+            unbriefedCount,
+            " Call",
+            unbriefedCount > 1 ? "s" : ""
+          ] })
+        ]
+      }
+    ) }),
+    isOpen && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        className: "fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs",
+        onClick: () => setIsOpen(false),
+        children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "aside",
+          {
+            className: "w-full max-w-md h-full bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border-l border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden",
+            onClick: (e) => e.stopPropagation(),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100", children: "Autonomous Bidirectional AI Calling" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-500 dark:text-slate-400", children: [
+                    (state == null ? void 0 : state.formattedUserTitle) || "Rupam Sir",
+                    " · Pre-Call Geo-Location Engine"
+                  ] })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setIsOpen(false),
+                    className: "p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors",
+                    "aria-label": "Close Auto-Pilot Drawer",
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { className: "w-4 h-4" })
+                  }
+                )
+              ] }),
+              isOverrideOn && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-5 py-3 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-3", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-amber-700 dark:text-amber-300", children: "Voice Override Active · Full Autonomous Mode" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-amber-700/80 dark:text-amber-200/80 truncate", children: (state == null ? void 0 : state.voiceOverrideReason) || "Activated by voice command — overriding OFF toggles." })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => handleVoiceOverrideToggle(false),
+                    className: "px-3 py-1.5 rounded-md text-xs font-medium bg-amber-600 text-white hover:bg-amber-500 transition-colors whitespace-nowrap shrink-0",
+                    children: "Clear Override"
+                  }
+                )
+              ] }),
+              unbriefedCount > 0 && ((_b = state == null ? void 0 : state.briefing) == null ? void 0 : _b.proactivePromptText) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-5 py-3 bg-cyan-500/10 border-b border-cyan-500/30 flex flex-col gap-2", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-semibold text-cyan-700 dark:text-cyan-300", children: [
+                    "Return Audio Briefing Ready · ",
+                    unbriefedCount,
+                    " Recorded Call",
+                    unbriefedCount > 1 ? "s" : ""
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => handlePlaybackCommand("play"),
+                      className: "inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-500 transition-colors whitespace-nowrap shrink-0",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { className: "w-3 h-3" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Play Recording" })
+                      ]
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-700 dark:text-slate-200 leading-relaxed", children: [
+                  "“",
+                  state.briefing.proactivePromptText,
+                  "”"
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-4 gap-1 p-2 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveSection("controls"),
+                    className: `px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${activeSection === "controls" ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+                    children: "Auto-Pilot"
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveSection("briefing"),
+                    className: `px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${activeSection === "briefing" ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+                    children: [
+                      "Call Audio (",
+                      unbriefedCount,
+                      ")"
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveSection("identity"),
+                    className: `px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${activeSection === "identity" ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+                    children: "Identity"
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveSection("oem"),
+                    className: `px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${activeSection === "oem" ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+                    children: "OEM Health"
+                  }
+                )
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 overflow-y-auto p-5 space-y-5", children: [
+                activeSection === "controls" && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-cyan-500/30 bg-cyan-500/5 space-y-3", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center justify-between gap-2", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: "Bidirectional AI Calling & Pre-Call Geo-Location" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Resolves Telecom Circle & pre-warms regional AI voice before STATE_ACTIVE" })
+                    ] }) }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Contact Name" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(
+                          "input",
+                          {
+                            type: "text",
+                            value: targetContactInput,
+                            onChange: (e) => setTargetContactInput(e.target.value),
+                            className: "w-full px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                            placeholder: "Arindam Roy"
+                          }
+                        )
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Phone Number (Telecom Prefix)" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(
+                          "input",
+                          {
+                            type: "text",
+                            value: phoneInput,
+                            onChange: (e) => setPhoneInput(e.target.value),
+                            className: "w-full px-2.5 py-1.5 rounded-lg text-xs font-mono border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                            placeholder: "+91 98300 12345"
+                          }
+                        )
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-1.5", children: [
+                      { label: "WB (+91 98300)", num: "+91 98300 12345", name: "Arindam Roy" },
+                      { label: "Mumbai (+91 98200)", num: "+91 98200 12345", name: "Vikram Patil" },
+                      { label: "TN (+91 98400)", num: "+91 98400 12345", name: "Karthik Rajan" },
+                      { label: "Gujarat (+91 98250)", num: "+91 98250 12345", name: "Chirag Patel" },
+                      { label: "US (+1 415)", num: "+1 415 555 0199", name: "David Miller" }
+                    ].map((preset) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "button",
+                      {
+                        type: "button",
+                        onClick: () => {
+                          setPhoneInput(preset.num);
+                          setTargetContactInput(preset.name);
+                        },
+                        className: "px-2 py-1 rounded-md text-[11px] border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors",
+                        children: preset.label
+                      },
+                      preset.label
+                    )) }),
+                    geoPreview && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-2.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(MapPin, { className: "w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium", children: geoPreview.telecomCircle })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(Languages, { className: "w-3.5 h-3.5 text-amber-600 dark:text-amber-400" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold text-cyan-700 dark:text-cyan-300", children: geoPreview.languageLabel }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[10px] font-mono text-slate-500", children: [
+                          "(",
+                          geoPreview.resolutionSource,
+                          ")"
+                        ] })
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-3 gap-2", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "col-span-2 space-y-1", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Outbound Conversation Goal / Topic" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(
+                          "input",
+                          {
+                            type: "text",
+                            value: goalInput,
+                            onChange: (e) => setGoalInput(e.target.value),
+                            className: "w-full px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                            placeholder: "ask about 5 PM meeting"
+                          }
+                        )
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Override Lang" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                          "select",
+                          {
+                            value: languageOverrideInput,
+                            onChange: (e) => setLanguageOverrideInput(e.target.value),
+                            className: "w-full px-2 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                            children: [
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Auto (Geo)" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "bn-IN", children: "Bengali" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "hi-IN", children: "Hindi" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "en-IN", children: "English" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "mr-IN", children: "Marathi" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "ta-IN", children: "Tamil" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "gu-IN", children: "Gujarati" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "te-IN", children: "Telugu" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "kn-IN", children: "Kannada" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "ml-IN", children: "Malayalam" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "pa-IN", children: "Punjabi" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "or-IN", children: "Odia" })
+                            ]
+                          }
+                        )
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2 pt-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => void handleStartOutboundAiCall(),
+                          className: "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-600 text-white hover:bg-cyan-500 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOutgoing, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Outbound AI Call" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => void handleSimulateIncomingRing(),
+                          className: "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneIncoming, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Incoming AI Call" })
+                          ]
+                        }
+                      )
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-2.5", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: "Voice Command Override Engine" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Forces Full Autonomous Auto-Reply even when manual toggles are OFF" })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handleVoiceOverrideToggle(!isOverrideOn),
+                          className: `px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${isOverrideOn ? "bg-amber-600 text-white hover:bg-amber-500" : "bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700"}`,
+                          children: isOverrideOn ? "Deactivate Override" : "Activate Override"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Voice trigger: “जो भी मैसेज या कॉल आए, तुम खुद देख के रिप्लाई कर देना” or “Call Arindam and talk about the 5 PM meeting”" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-slate-900 dark:text-slate-100", children: "Message Auto-Pilot Mode" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-500 dark:text-slate-400", children: "Monitors notifications, auto-scrolls chat history & replies" })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          role: "switch",
+                          "aria-checked": Boolean(state == null ? void 0 : state.autoPilotEnabled),
+                          onClick: () => handleToggleAutoPilot(!(state == null ? void 0 : state.autoPilotEnabled)),
+                          className: `px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${(state == null ? void 0 : state.autoPilotEnabled) ? "bg-cyan-600 text-white" : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}`,
+                          children: (state == null ? void 0 : state.autoPilotEnabled) ? "Enabled" : "Disabled"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2 pt-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handleMessagingModeChange("full_autonomous"),
+                          className: `px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${(state == null ? void 0 : state.messagingMode) === "full_autonomous" ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-700 dark:text-cyan-300" : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"}`,
+                          children: "Full Auto-Reply"
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handleMessagingModeChange("ask_before_replying"),
+                          className: `px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${(state == null ? void 0 : state.messagingMode) === "ask_before_replying" ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-700 dark:text-cyan-300" : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"}`,
+                          children: "Ask Before Replying"
+                        }
+                      )
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-slate-900 dark:text-slate-100", children: "Autonomous Inbound Call Assistant" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-500 dark:text-slate-400", children: "Pre-answer internal silent recording + Pre-Call Geo-Language AI" })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          role: "switch",
+                          "aria-checked": Boolean(state == null ? void 0 : state.callAssistantEnabled),
+                          onClick: () => handleToggleCallAssistant(!(state == null ? void 0 : state.callAssistantEnabled)),
+                          className: `px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${(state == null ? void 0 : state.callAssistantEnabled) ? "bg-cyan-600 text-white" : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}`,
+                          children: (state == null ? void 0 : state.callAssistantEnabled) ? "Enabled" : "Disabled"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5 pt-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between text-xs", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-600 dark:text-slate-300", children: "Auto-Answer Ring Delay" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono tabular-nums font-semibold text-cyan-600 dark:text-cyan-400", children: [
+                          (state == null ? void 0 : state.pickupDelaySeconds) ?? 12,
+                          "s (5s–25s)"
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "input",
+                        {
+                          type: "range",
+                          min: 5,
+                          max: 25,
+                          step: 1,
+                          value: (state == null ? void 0 : state.pickupDelaySeconds) ?? 12,
+                          onChange: (e) => handlePickupDelayChange(Number(e.target.value)),
+                          className: "w-full accent-cyan-500"
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Starts internal silent recording 450ms before pickup; or tap “Let JARVIS Handle” on any live incoming call." })
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: "Whitelisted Messaging Apps" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: SUPPORTED_CHAT_APPS.map((app) => {
+                      const checked = Boolean(state == null ? void 0 : state.whitelistedPackages.includes(app.pkg));
+                      return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handleToggleAppWhitelist(app.pkg),
+                          className: "w-full flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors text-left",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-medium text-slate-900 dark:text-slate-100", children: app.label }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-mono text-slate-500", children: app.pkg })
+                            ] }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              "span",
+                              {
+                                className: `w-5 h-5 rounded-md flex items-center justify-center ${checked ? "bg-cyan-600 text-white" : "border border-slate-300 dark:border-slate-700"}`,
+                                children: checked && /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { className: "w-3.5 h-3.5" })
+                              }
+                            )
+                          ]
+                        },
+                        app.pkg
+                      );
+                    }) })
+                  ] })
+                ] }),
+                activeSection === "briefing" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-4", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-3", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-slate-900 dark:text-slate-100", children: "Recorded Call Audio & Structured Action Items" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-500 dark:text-slate-400", children: "Pre-answer WAV audio playback + structured action items & language memory" })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => void handleSimulateUnbriefedCall(),
+                          className: "px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0",
+                          children: "Test Call Arrival"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 pt-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handlePlaybackCommand("play"),
+                          className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-500 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Play" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handlePlaybackCommand("pause"),
+                          className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(Pause, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Pause" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handlePlaybackCommand("replay"),
+                          className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(RotateCcw, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Replay" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => handlePlaybackCommand("next"),
+                          className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(SkipForward, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Next" })
+                          ]
+                        }
+                      )
+                    ] })
+                  ] }),
+                  contactMemories.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: "Learned Contact Language Memory (Priority #2)" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono text-cyan-600 dark:text-cyan-400", children: [
+                        contactMemories.length,
+                        " Saved"
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: contactMemories.slice(0, 4).map((mem) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                      "div",
+                      {
+                        className: "px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 flex items-center justify-between text-xs",
+                        children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-medium truncate", children: [
+                            mem.contactName || mem.normalizedNumber,
+                            " ",
+                            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono text-slate-400", children: [
+                              "(",
+                              mem.telecomCircle,
+                              ")"
+                            ] })
+                          ] }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[11px] font-semibold text-cyan-600 dark:text-cyan-400", children: [
+                            mem.preferredLanguage,
+                            " · SIM ",
+                            mem.lastUsedSimSlot
+                          ] })
+                        ]
+                      },
+                      mem.normalizedNumber
+                    )) })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2.5", children: (((_c = state == null ? void 0 : state.briefing) == null ? void 0 : _c.recentCalls) || []).length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-6 rounded-xl border border-slate-200 dark:border-slate-800 text-center space-y-2", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { className: "w-6 h-6 mx-auto text-slate-400" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-medium text-slate-700 dark:text-slate-300", children: "No Autonomous Call Recordings Yet" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Inbound and outbound AI calls save pre-answer WAV audio plus structured action items here." })
+                  ] }) : (((_d = state == null ? void 0 : state.briefing) == null ? void 0 : _d.recentCalls) || []).map((rec) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "div",
+                    {
+                      className: "p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 space-y-0.5", children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300", children: rec.direction || "INBOUND" }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100 truncate", children: rec.callerName }),
+                              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] text-slate-500 font-mono tabular-nums", children: [
+                                "· ",
+                                rec.durationSeconds,
+                                "s"
+                              ] }),
+                              !rec.isBriefed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-amber-600 dark:text-amber-400", children: "· Unbriefed" })
+                            ] }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: [
+                              rec.phoneNumber,
+                              " · ",
+                              rec.telecomCircle || "India",
+                              " ·",
+                              " ",
+                              rec.detectedLanguage,
+                              " · SIM ",
+                              rec.simSlot
+                            ] })
+                          ] }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 shrink-0", children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              "button",
+                              {
+                                type: "button",
+                                onClick: () => handlePlaybackCommand("play", rec.id),
+                                className: "p-2 rounded-lg bg-cyan-600 text-white hover:bg-cyan-500 transition-colors",
+                                title: "Play Call Recording",
+                                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { className: "w-3.5 h-3.5" })
+                              }
+                            ),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              "button",
+                              {
+                                type: "button",
+                                onClick: () => handlePlaybackCommand("delete", rec.id),
+                                className: "p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 transition-colors",
+                                title: "Delete Call Recording",
+                                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "w-3.5 h-3.5" })
+                              }
+                            )
+                          ] })
+                        ] }),
+                        rec.summaryText && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-700 dark:text-slate-300 leading-relaxed", children: rec.summaryText }),
+                        Array.isArray(rec.actionItems) && rec.actionItems.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "pt-1 space-y-1", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300", children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(ListChecks, { className: "w-3.5 h-3.5" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Action Items" })
+                          ] }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("ul", { className: "space-y-1 pl-4 list-disc text-[11px] text-slate-600 dark:text-slate-300", children: rec.actionItems.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: item }, idx)) })
+                        ] })
+                      ]
+                    },
+                    rec.id
+                  )) })
+                ] }),
+                activeSection === "identity" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-4", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "text-sm font-semibold text-slate-900 dark:text-slate-100", children: [
+                      "Dynamic Personalization (`",
+                      "{{USER_NAME}}",
+                      "` & `",
+                      "{{HONORIFIC}}",
+                      "`)"
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-xs text-slate-600 dark:text-slate-300", children: "Your Name (`user_name`)" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "input",
+                        {
+                          type: "text",
+                          value: nameInput,
+                          onChange: (e) => {
+                            setNameInput(e.target.value);
+                            handleIdentitySave(e.target.value, honorificInput, assistantInput);
+                          },
+                          className: "w-full px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                          placeholder: "Rupam"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-xs text-slate-600 dark:text-slate-300", children: "Honorific (`user_honorific`)" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-1.5", children: HONORIFIC_OPTIONS.map((hon) => {
+                        const selected = honorificInput.toLowerCase() === hon.toLowerCase() || hon === "None" && !honorificInput;
+                        return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                          "button",
+                          {
+                            type: "button",
+                            onClick: () => {
+                              setHonorificInput(hon);
+                              handleIdentitySave(nameInput, hon, assistantInput);
+                            },
+                            className: `px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${selected ? "bg-cyan-600 text-white border-cyan-600" : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"}`,
+                            children: hon
+                          },
+                          hon
+                        );
+                      }) })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-xs text-slate-600 dark:text-slate-300", children: "Assistant Name (`assistant_name`)" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "input",
+                        {
+                          type: "text",
+                          value: assistantInput,
+                          onChange: (e) => {
+                            setAssistantInput(e.target.value);
+                            handleIdentitySave(nameInput, honorificInput, e.target.value);
+                          },
+                          className: "w-full px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900",
+                          placeholder: "JARVIS"
+                        }
+                      )
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-2", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-semibold text-cyan-700 dark:text-cyan-300", children: [
+                        "Live Opening Call Greeting (",
+                        (geoPreview == null ? void 0 : geoPreview.languageLabel) || "Regional",
+                        ")"
+                      ] }),
+                      onSpeakText && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => onSpeakText(liveGreetingPreview),
+                          className: "inline-flex items-center gap-1 text-xs font-medium text-cyan-600 dark:text-cyan-400 hover:underline",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { className: "w-3 h-3" }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Test Voice" })
+                          ]
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-700 dark:text-slate-200 leading-relaxed", children: [
+                      "“",
+                      liveGreetingPreview,
+                      "”"
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: "Pre-determined before STATE_ACTIVE from the phone number’s telecom circle, with automatic mid-call fail-safe language switching." })
+                  ] })
+                ] }),
+                activeSection === "oem" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-4", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-2", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: [
+                        ((_e = state == null ? void 0 : state.oem) == null ? void 0 : _e.manufacturer) || "Android 10–16",
+                        " · Standalone Native Protection"
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(ShieldCheck, { className: "w-4 h-4 text-emerald-500" })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-600 dark:text-slate-300 leading-relaxed", children: ((_f = state == null ? void 0 : state.oem) == null ? void 0 : _f.guidanceSummary) || "100% standalone native JARVIS engine — zero third-party apps required." })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2", children: (((_g = state == null ? void 0 : state.oem) == null ? void 0 : _g.checks) || []).map((chk) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "div",
+                    {
+                      className: "p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-0.5", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-slate-900 dark:text-slate-100", children: chk.title }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-slate-500 dark:text-slate-400", children: chk.description })
+                        ] }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(
+                          "button",
+                          {
+                            type: "button",
+                            onClick: () => openOemPermissionScreen(chk.key),
+                            className: `px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 ${chk.granted ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-600 text-white hover:bg-amber-500"}`,
+                            children: chk.granted ? "Ready" : "Configure"
+                          }
+                        )
+                      ]
+                    },
+                    chk.key
+                  )) }),
+                  isNativeApp() && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => openNativeAutoPilotSettingsScreen(),
+                      className: "w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 transition-colors",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(SlidersVertical, { className: "w-3.5 h-3.5" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Open Full Native Compose Settings Screen" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(ExternalLink, { className: "w-3.5 h-3.5" })
+                      ]
+                    }
+                  )
+                ] })
+              ] })
+            ]
+          }
+        )
+      }
+    )
+  ] });
+};
+const LiveAutonomousCallHud = ({ onSpeakText }) => {
+  const [runtime, setRuntime] = reactExports.useState(null);
+  const [callerInput, setCallerInput] = reactExports.useState("");
+  const [elapsedSec, setElapsedSec] = reactExports.useState(0);
+  const [isSubmittingTurn, setIsSubmittingTurn] = reactExports.useState(false);
+  reactExports.useEffect(() => {
+    void getLiveCallHudState().then(({ runtime: initial }) => {
+      setRuntime(initial);
+    });
+    const unsub = subscribeLiveCallHudState((next) => {
+      setRuntime({ ...next });
+    });
+    return unsub;
+  }, []);
+  reactExports.useEffect(() => {
+    if (!runtime || runtime.stage === "IDLE" || runtime.stage === "FINALIZED_UNBRIEFED") {
+      setElapsedSec(0);
+      return;
+    }
+    const updateTimer = () => {
+      const started = runtime.callStartedAtMs || Date.now();
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1e3)));
+    };
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 1e3);
+    return () => window.clearInterval(timer);
+  }, [runtime == null ? void 0 : runtime.stage, runtime == null ? void 0 : runtime.callStartedAtMs]);
+  if (!runtime || runtime.stage === "IDLE" || runtime.stage === "FINALIZED_UNBRIEFED") {
+    return null;
+  }
+  const isOutbound = runtime.direction === "OUTBOUND";
+  const isRinging = runtime.stage === "RINGING" || runtime.stage === "DIALING" || runtime.stage === "INCOMING_RINGING" || runtime.stage === "RINGING_COUNTDOWN" || runtime.stage === "PRE_RESOLVE_REGION";
+  const isUserTakenOver = runtime.stage === "USER_TAKEN_OVER" || Boolean(runtime.isUserTakenOver);
+  const formatTimer2 = (sec) => {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  };
+  const handleLetJarvisHandle = async () => {
+    const next = await letJarvisHandleIncomingCall();
+    setRuntime({ ...next });
+    if (next.lastSpokenAssistantLine && onSpeakText) {
+      onSpeakText(next.lastSpokenAssistantLine);
+    }
+  };
+  const handleConnectOutbound = async () => {
+    const next = await connectActiveAiCallSession();
+    setRuntime({ ...next });
+    if (next.lastSpokenAssistantLine && onSpeakText) {
+      onSpeakText(next.lastSpokenAssistantLine);
+    }
+  };
+  const handleTakeOver = async () => {
+    const next = await takeOverActiveAiCall();
+    setRuntime({ ...next });
+  };
+  const handleEndCall = async () => {
+    const next = await endActiveAiCall();
+    setRuntime({ ...next });
+  };
+  const handleSendCallerTurn = async (textOverride) => {
+    const utterance = (textOverride ?? callerInput).trim();
+    if (!utterance || isSubmittingTurn) return;
+    setIsSubmittingTurn(true);
+    setCallerInput("");
+    try {
+      const next = await injectCallerTurnWithBargeIn(utterance);
+      setRuntime({ ...next });
+      if (next.lastSpokenAssistantLine && onSpeakText) {
+        onSpeakText(next.lastSpokenAssistantLine);
+      }
+    } finally {
+      setIsSubmittingTurn(false);
+    }
+  };
+  const aiStatusLabel = isUserTakenOver ? "User Control Active (AI Silenced)" : isRinging ? isOutbound ? "Dialing / Ringing (Silent Pre-Warm · Waiting for STATE_ACTIVE)" : `Incoming Ringing (${runtime.countdownRemainingSec}s to Auto-Pickup)` : runtime.aiVoiceState === "SPEAKING" ? "Speaking (JARVIS Original AI Voice)" : "Listening (Instant Barge-In Armed)";
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "fixed bottom-4 right-4 left-4 md:left-auto md:w-[430px] z-50 rounded-2xl bg-slate-950/95 text-slate-100 border border-cyan-500/40 shadow-2xl backdrop-blur-md overflow-hidden", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 min-w-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "div",
+          {
+            className: `w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isOutbound ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"}`,
+            children: isOutbound ? /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOutgoing, { className: "w-4 h-4" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneIncoming, { className: "w-4 h-4" })
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold uppercase tracking-wider text-cyan-400", children: isOutbound ? "Outbound AI Call" : "Incoming AI Call" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-slate-400", children: [
+              "· SIM ",
+              runtime.simSlot || 1
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm font-semibold text-white truncate", children: [
+            runtime.callerName || "Caller",
+            " ",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-mono text-slate-400", children: runtime.phoneNumber })
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-right shrink-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono tabular-nums text-sm font-semibold text-cyan-300", children: formatTimer2(elapsedSec) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] text-slate-400", children: runtime.bargeInCount ? `${runtime.bargeInCount} Barge-In` : "Duplex Audio" })
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2.5 bg-slate-900/50 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-slate-200", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(MapPin, { className: "w-3.5 h-3.5 text-cyan-400 shrink-0" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium", children: runtime.telecomCircle || "India" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(Languages, { className: "w-3.5 h-3.5 text-amber-400 shrink-0" }),
+        runtime.languageSwitchedMidCall ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-amber-300 font-medium", children: [
+          "Switched: ",
+          runtime.languageLabel || runtime.detectedLanguage
+        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-cyan-300 font-medium", children: [
+          "Pre-set: ",
+          runtime.languageLabel || runtime.preResolvedLanguage
+        ] })
+      ] })
+    ] }),
+    isOutbound && runtime.conversationGoal && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2 bg-cyan-950/40 border-b border-cyan-500/20 text-xs text-cyan-200", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold text-cyan-400", children: "Call Goal: " }),
+      runtime.conversationGoal
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2 bg-slate-950 border-b border-slate-800/80 flex items-center justify-between text-xs", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { className: "w-3.5 h-3.5 text-cyan-400 shrink-0 animate-pulse" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-300 truncate", children: aiStatusLabel })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-mono text-slate-400 shrink-0", children: runtime.resolutionSource || "TELECOM_CIRCLE_GEO" })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-4 py-3 max-h-44 overflow-y-auto space-y-2 bg-slate-950", children: !runtime.transcript || runtime.transcript.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-slate-400 italic", children: isRinging ? "Strictly silent during DIALING/RINGING. Pre-warmed STT, LLM & JARVIS original TTS voice ready for STATE_ACTIVE..." : "Waiting for first conversation turn..." }) : runtime.transcript.map((turn, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        className: `p-2.5 rounded-xl text-xs leading-relaxed ${turn.speaker === "JARVIS" ? "bg-cyan-500/15 border border-cyan-500/30 text-cyan-100" : "bg-slate-800/90 border border-slate-700 text-slate-200"}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between mb-0.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold text-[11px] uppercase tracking-wider text-cyan-300", children: turn.speaker === "JARVIS" ? "JARVIS (Original AI Voice)" : runtime.callerName || "Caller" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-[10px] text-slate-400", children: turn.languageCode })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: turn.text })
+        ]
+      },
+      `${turn.timestampMs}-${idx}`
+    )) }),
+    !isRinging && !isUserTakenOver && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2.5 bg-slate-900/80 border-t border-slate-800 space-y-2", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            type: "text",
+            value: callerInput,
+            onChange: (e) => setCallerInput(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void handleSendCallerTurn();
+              }
+            },
+            placeholder: "Simulate caller speech (triggers instant Barge-In)...",
+            className: "flex-1 px-2.5 py-1.5 rounded-lg text-xs bg-slate-950 border border-slate-700 text-slate-100 placeholder:text-slate-500"
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            disabled: isSubmittingTurn || !callerInput.trim(),
+            onClick: () => void handleSendCallerTurn(),
+            className: "px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40 transition-colors inline-flex items-center gap-1 shrink-0",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { className: "w-3 h-3" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Speak" })
+            ]
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            onClick: () => void handleSendCallerTurn("अरे भाई आज हिंदी में बात करो, मीटिंग 6 बजे है"),
+            className: "px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors",
+            children: "Test Hindi Switch (Barge-In)"
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            onClick: () => void handleSendCallerTurn("হ্যাঁ, আমি বিকেল ৫টার মিটিংয়ে থাকব"),
+            className: "px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors",
+            children: "Test Bengali Reply"
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            onClick: () => void handleSendCallerTurn("Hello please speak in English, confirm the schedule tomorrow"),
+            className: "px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors",
+            children: "Test English Switch"
+          }
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-2", children: [
+      isRinging ? isOutbound ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          onClick: () => void handleConnectOutbound(),
+          className: "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-cyan-600 text-white hover:bg-cyan-500 transition-colors",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Sparkles, { className: "w-3.5 h-3.5" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Recipient Answered (STATE_ACTIVE)" })
+          ]
+        }
+      ) : /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          onClick: () => void handleLetJarvisHandle(),
+          className: "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition-colors",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Bot, { className: "w-3.5 h-3.5" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Let JARVIS Handle" })
+          ]
+        }
+      ) : !isUserTakenOver && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          onClick: () => void handleTakeOver(),
+          className: "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-500 transition-colors",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(UserCheck, { className: "w-3.5 h-3.5" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Take Over Call" })
+          ]
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          onClick: () => void handleEndCall(),
+          className: "inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-500 transition-colors shrink-0",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOff, { className: "w-3.5 h-3.5" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "End Call" })
+          ]
+        }
+      )
+    ] })
+  ] });
+};
 const LEGACY_MEMORY_BANK_KEY = "jarvis_memory_bank_v1";
 const STORAGE_MEMORY_BANK_KEY = "jarvis_memory_bank_v2";
 const MAX_MEMORIES = 120;
@@ -36010,7 +39295,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-CyFwXPZh.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-B9tMkcWu.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -43439,14 +46724,14 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-BuMr0stS.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-C3OTgrIn.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-DwNVtM8E.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-B0xwssr1.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DiTRsK_g.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-GFHhYAIo.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-DPVbk_cD.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-CWaCYeFv.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
 const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";
@@ -44502,6 +47787,11 @@ function JarvisShell() {
         if ((langCmd == null ? void 0 : langCmd.kind) === "switch") {
           setLockedAssistantLanguage(langCmd.language);
         }
+        void evaluateVoiceOverrideCommand({ utterance: targetUserMessage.text });
+        const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
+        if (outboundIntent.isOutboundAiCall) {
+          void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+        }
         while (roundTrips < 3) {
           let pendingToolCalls = [];
           let modelToolContent = null;
@@ -45399,6 +48689,12 @@ function JarvisShell() {
         }
       ),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          AutoPilotHudPanel,
+          {
+            onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine)
+          }
+        ),
         /* @__PURE__ */ jsxRuntimeExports.jsx(PWAInstallButton, { variant: "compact" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           ReminderNotificationBell,
@@ -45672,6 +48968,12 @@ function JarvisShell() {
                     }
                   )
                 ]
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              AutoPilotHudPanel,
+              {
+                onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine)
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -46055,6 +49357,12 @@ function JarvisShell() {
         initialFilter: remindersFilter,
         highlightId: remindersHighlightId,
         onBack: () => setRemindersOpen(false)
+      }
+    ),
+    /* @__PURE__ */ jsxRuntimeExports.jsx(
+      LiveAutonomousCallHud,
+      {
+        onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine)
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(ReminderAlertOverlay, { onOpenReminders: handleOpenReminders }),

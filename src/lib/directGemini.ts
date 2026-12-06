@@ -1038,6 +1038,40 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'autonomous_ai_call',
+    description:
+      'Places an autonomous outbound AI phone call where JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and conducts the conversation autonomously in JARVIS’s original AI voice about the specified topic/goal. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: start_outbound (default when user says "Call X and talk about Y"), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
+        },
+        target_contact: {
+          type: Type.STRING,
+          description: 'Contact name or phone number to call (e.g. "Rahul", "+91 98300 12345").',
+        },
+        phone_number: {
+          type: Type.STRING,
+          description: 'Optional resolved phone number if already known.',
+        },
+        conversation_goal: {
+          type: Type.STRING,
+          description:
+            'The topic, message, question, or objective JARVIS should discuss with the person on the call (e.g. "ask about the 5 PM meeting", "tell him I will arrive in 15 minutes").',
+        },
+        explicit_language_override: {
+          type: Type.STRING,
+          description:
+            'Optional BCP-47 language code ONLY if the user explicitly requested a specific language for the call (e.g. "bn-IN", "hi-IN", "en-IN", "mr-IN", "ta-IN"). Leave empty to use Pre-Call Geo-Location & Telecom Circle auto-detection.',
+        },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 export const REGISTERED_DIRECT_TOOL_NAMES: readonly string[] = automationToolDeclarations

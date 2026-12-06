@@ -1,7 +1,7 @@
-import { aD as WebPlugin } from "./index-CKiLWSvD.js";
+import { aD as WebPlugin } from "./index-BOxz7WYs.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
-import "./vendor-icons-D755iyGz.js";
+import "./vendor-icons-BS2iD42h.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 class AppWeb extends WebPlugin {
   constructor() {

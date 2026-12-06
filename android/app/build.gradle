@@ -1,4 +1,6 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def keystoreFile = file("jarvis-signing.keystore")
 def keystoreBase64File = file("jarvis-signing.keystore.base64")
@@ -28,6 +30,16 @@ android {
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    buildFeatures {
+        compose true
     }
     signingConfigs {
         jarvisPersistent {
@@ -66,6 +78,41 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+
+    // Kotlin Coroutines & Lifecycle
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.6"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6"
+
+    // Jetpack Compose (Material 3 HUD Settings UI)
+    def composeBom = platform("androidx.compose:compose-bom:2024.10.00")
+    implementation composeBom
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-tooling-preview"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.activity:activity-compose:1.9.2"
+
+    // DataStore Preferences (User Personalization & Auto-Pilot Config)
+    implementation "androidx.datastore:datastore-preferences:1.1.1"
+
+    // Room + SQLCipher Local Encryption (100% Local-First Encrypted Call Logs & Recordings DB)
+    implementation "androidx.room:room-runtime:2.6.1"
+    implementation "androidx.room:room-ktx:2.6.1"
+    implementation "net.zetetic:sqlcipher-android:4.6.1@aar"
+    implementation "androidx.sqlite:sqlite-ktx:2.4.0"
+
+    // Media3 ExoPlayer (Voice-Controlled On-Demand Call Recording Playback)
+    implementation "androidx.media3:media3-exoplayer:1.4.1"
+    implementation "androidx.media3:media3-common:1.4.1"
+
+    // WorkManager (Self-Healing Background Watchdog)
+    implementation "androidx.work:work-runtime-ktx:2.9.1"
+
+    // Google libphonenumber + Offline Geocoder (Pre-Call Telecom Circle & Region Language Engine)
+    implementation "com.googlecode.libphonenumber:libphonenumber:8.13.48"
+    implementation "com.googlecode.libphonenumber:geocoder:2.226"
+
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

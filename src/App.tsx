@@ -68,9 +68,14 @@ import {
   fetchBridgeHardwareStats,
   getBridgeUrl,
   getBridgeToken,
+  evaluateVoiceOverrideCommand,
+  parseOutboundCallCommand,
+  startOutboundAutonomousAiCall,
   type BridgeHealthResult,
   type BridgeHardwareStats,
 } from './lib/automationBridge';
+import { AutoPilotHudPanel } from './components/AutoPilotHudPanel';
+import { LiveAutonomousCallHud } from './components/LiveAutonomousCallHud';
 import { isNativeApp } from './lib/apiConfig';
 import {
   addManualMemory,
@@ -1473,6 +1478,15 @@ function JarvisShell() {
           setLockedAssistantLanguage(langCmd.language);
         }
 
+        // High-priority Voice Command Override check (forces Full Autonomous Auto-Reply even if toggles are OFF)
+        void evaluateVoiceOverrideCommand({ utterance: targetUserMessage.text });
+
+        // Instant Outbound AI Call Intent check ("Call [Contact] and talk about [Topic]")
+        const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
+        if (outboundIntent.isOutboundAiCall) {
+          void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+        }
+
         while (roundTrips < 3) {
           let pendingToolCalls: ToolCallItem[] = [];
           let modelToolContent: ChatContentTurn | null = null;
@@ -2621,6 +2635,9 @@ function JarvisShell() {
             </button>
 
             <div className="flex items-center gap-1.5">
+              <AutoPilotHudPanel
+                onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
+              />
               <PWAInstallButton variant="compact" />
               <ReminderNotificationBell
                 variant="mobile"
@@ -2935,6 +2952,10 @@ function JarvisShell() {
                     </button>
                   )}
                 </div>
+
+                <AutoPilotHudPanel
+                  onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
+                />
 
                 <ReminderNotificationBell
                   variant="desktop"
@@ -3384,6 +3405,11 @@ function JarvisShell() {
           onBack={() => setRemindersOpen(false)}
         />
       )}
+
+      {/* Unified Live Autonomous Call HUD (Inbound & Outbound AI Calling + Pre-Call Geo-Language) */}
+      <LiveAutonomousCallHud
+        onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
+      />
 
       {/* Global Audio-Safe Active Reminder Alert Toast & Consolidated Missed Summary */}
       <ReminderAlertOverlay onOpenReminders={handleOpenReminders} />

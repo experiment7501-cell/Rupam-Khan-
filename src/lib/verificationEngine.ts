@@ -596,12 +596,17 @@ function isSafeToAutoRetry(
   const status = String(result.response?.status ?? '').toLowerCase();
   const summaryLower = (result.summary || '').toLowerCase();
 
-  // Never retry permission gates, missing app installs, offline PC bridge, unsupported commands, or user confirmation blocks
+  // Never retry permission gates, missing app installs, offline PC bridge, unsupported commands, user confirmation blocks, or visually verified screen blockers
   if (
     status === 'accessibility_required' ||
     status === 'accessibility_disabled' ||
     status === 'permission_required' ||
     status === 'sign_in_required' ||
+    status === 'login_required' ||
+    status === 'app_lock' ||
+    status === 'no_friend_stories' ||
+    status === 'contact_not_found' ||
+    status === 'loading' ||
     status === 'not_installed' ||
     status === 'native_apk_required' ||
     status === 'unsupported_command' ||
@@ -618,6 +623,7 @@ function isSafeToAutoRetry(
     status === 'messenger_redirect_blocked' ||
     Boolean(result.response?.requiresAccessibility) ||
     Boolean(result.response?.permissionRequired) ||
+    Boolean(result.response?.visionGrounded) ||
     summaryLower.includes('not installed') ||
     summaryLower.includes('unsupported') ||
     summaryLower.includes('clipboard write permission') ||
@@ -627,7 +633,8 @@ function isSafeToAutoRetry(
     summaryLower.includes('multiple matching facebook') ||
     summaryLower.includes('no message was sent') ||
     summaryLower.includes('stopped safely without sending') ||
-    summaryLower.includes('read-only broadcast channel')
+    summaryLower.includes('read-only broadcast channel') ||
+    summaryLower.includes('locked by app lock')
   ) {
     return false;
   }

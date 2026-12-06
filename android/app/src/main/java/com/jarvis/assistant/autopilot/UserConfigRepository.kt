@@ -1,0 +1,324 @@
+package com.jarvis.assistant.autopilot
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.jarvisAutoPilotDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "jarvis_autopilot_user_config_v1"
+)
+
+enum class MessagingAutoPilotMode(val wireValue: String) {
+    ASK_BEFORE_REPLYING("ask_before_replying"),
+    FULL_AUTONOMOUS("full_autonomous");
+
+    companion object {
+        fun fromWire(raw: String?): MessagingAutoPilotMode {
+            return if (raw.equals("ask_before_replying", ignoreCase = true)) {
+                ASK_BEFORE_REPLYING
+            } else {
+                FULL_AUTONOMOUS
+            }
+        }
+    }
+}
+
+data class UserPersonalizationConfig(
+    val userName: String = "Rupam",
+    val userHonorific: String = "Sir",
+    val assistantName: String = "JARVIS",
+    val autoPilotEnabled: Boolean = false,
+    val messagingMode: MessagingAutoPilotMode = MessagingAutoPilotMode.FULL_AUTONOMOUS,
+    val callAssistantEnabled: Boolean = false,
+    val pickupDelaySeconds: Int = 12,
+    val whitelistedPackages: Set<String> = DEFAULT_WHITELISTED_PACKAGES,
+    val voiceOverrideActive: Boolean = false,
+    val voiceOverrideReason: String = "",
+    val voiceOverrideUpdatedAtMs: Long = 0L
+) {
+    /**
+     * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
+     * E.g. "Rupam Sir", "Rupam Bhai", or "Rupam" if honorific is empty/None.
+     */
+    val formattedUserTitle: String
+        get() {
+            val cleanName = userName.trim().ifEmpty { "User" }
+            val cleanHon = userHonorific.trim()
+            return if (cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true)) {
+                cleanName
+            } else {
+                "$cleanName $cleanHon"
+            }
+        }
+
+    /**
+     * Hindi transliteration of common default names/honorifics for natural Devanagari TTS output.
+     */
+    val formattedHindiUserTitle: String
+        get() {
+            val cleanName = userName.trim().ifEmpty { "यूज़र" }
+            val hindiName = if (cleanName.equals("Rupam", ignoreCase = true)) "रुपम" else cleanName
+            val cleanHon = userHonorific.trim()
+            val hindiHon = when {
+                cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true) -> ""
+                cleanHon.equals("Sir", ignoreCase = true) -> "सर"
+                cleanHon.equals("Ma'am", ignoreCase = true) || cleanHon.equals("Mam", ignoreCase = true) -> "मैम"
+                cleanHon.equals("Bhai", ignoreCase = true) -> "भाई"
+                else -> cleanHon
+            }
+            return if (hindiHon.isEmpty()) hindiName else "$hindiName $hindiHon"
+        }
+
+    val effectiveAutoPilotActive: Boolean
+        get() = voiceOverrideActive || autoPilotEnabled
+
+    val effectiveCallAssistantActive: Boolean
+        get() = voiceOverrideActive || callAssistantEnabled
+
+    val effectiveMessagingMode: MessagingAutoPilotMode
+        get() = if (voiceOverrideActive) {
+            MessagingAutoPilotMode.FULL_AUTONOMOUS
+        } else {
+            messagingMode
+        }
+
+    fun toJsonObject(): JSONObject {
+        return JSONObject().apply {
+            put("userName", userName)
+            put("userHonorific", userHonorific)
+            put("assistantName", assistantName)
+            put("formattedUserTitle", formattedUserTitle)
+            put("autoPilotEnabled", autoPilotEnabled)
+            put("messagingMode", messagingMode.wireValue)
+            put("callAssistantEnabled", callAssistantEnabled)
+            put("pickupDelaySeconds", pickupDelaySeconds.coerceIn(5, 25))
+            put("whitelistedPackages", JSONArray(whitelistedPackages.toList()))
+            put("voiceOverrideActive", voiceOverrideActive)
+            put("voiceOverrideReason", voiceOverrideReason)
+            put("voiceOverrideUpdatedAtMs", voiceOverrideUpdatedAtMs)
+            put("effectiveAutoPilotActive", effectiveAutoPilotActive)
+            put("effectiveCallAssistantActive", effectiveCallAssistantActive)
+            put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
+            put("sampleOpeningGreeting", buildOpeningCallGreeting("hi-IN"))
+            put("sampleClosingMessage", buildPoliteCallClosing("hi-IN"))
+        }
+    }
+
+    /**
+     * Dynamically injects {{USER_NAME}}, {{HONORIFIC}}, and {{ASSISTANT_NAME}} into the initial
+     * call greeting. By default starts in Hindi/Hinglish as configured by the user, then auto-switches
+     * on the caller's first utterance.
+     */
+    fun buildOpeningCallGreeting(languageCode: String = "hi-IN"): String {
+        val lang = languageCode.lowercase()
+        val assistantLabel = assistantName.trim().ifEmpty { "JARVIS" }
+        val hindiAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "जार्विस" else assistantLabel
+        return when {
+            lang.startsWith("bn") ->
+                "নমস্কার, $formattedUserTitle এখন ফোনের पासে নেই। ওনার অনুপস্থিতিতে আমি ओनार অ্যাসিস্ট্যান্ট $assistantLabel बात बोलছি। বলুন কী ব্যাপার?"
+            lang.startsWith("en") ->
+                "Hello, $formattedUserTitle is away from the phone right now. In their absence, I am their assistant $assistantLabel speaking. How may I help you?"
+            else ->
+                "नमस्ते, $formattedHindiUserTitle अभी फोन के पास नहीं हैं। उनके ना होने पर मैं उनका असिस्टेंट $hindiAssistant बात कर रहा हूँ। बताइए क्या बात है?"
+        }
+    }
+
+    /**
+     * Mandatory polite call wrap-up in the caller's detected language before disconnecting.
+     */
+    fun buildPoliteCallClosing(languageCode: String = "hi-IN"): String {
+        val lang = languageCode.lowercase()
+        return when {
+            lang.startsWith("bn") ->
+                "জি নিশ্চয়ই, $formattedUserTitle ফিরলেই আমি ওনাকে तुरंत জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে बात করে নেবেন। ধন্যবাদ!"
+            lang.startsWith("mr") ->
+                "हो नक्कीच, $formattedUserTitle येताच मी त्यांना लगेच कळवेन, ते तुम्हाला परत कॉल करून बोलतील. धन्यवाद!"
+            lang.startsWith("ta") ->
+                "நிச்சயமாக, $formattedUserTitle வந்ததும் நான் உடனடியாகத் தெரிவிக்கிறேன், அவர் உங்களைத் திரும்ப அழைத்துப் பேசுவார். நன்றி!"
+            lang.startsWith("te") ->
+                "తప్పకుండా, $formattedUserTitle రాగానే నేను వెంటనే తెలియజేస్తాను, వారు మీకు తిరిగి కాల్ చేసి మాట్లాడతారు. ధన్యవాదాలు!"
+            lang.startsWith("en") ->
+                "Certainly, as soon as $formattedUserTitle returns I will inform them immediately, and they will call you back. Thank you!"
+            else ->
+                "जी बिल्कुल, $formattedHindiUserTitle के आते ही मैं उन्हें तुरंत बता दूँगा, वे आपको वापस कॉल करके बात कर लेंगे। धन्यवाद!"
+        }
+    }
+
+    /**
+     * Proactive return briefing announcement (strictly zero text summary; direct audio playback offer).
+     */
+    fun buildReturnBriefingPrompt(callerDisplay: String, unbriefedCount: Int = 1): String {
+        val cleanCaller = callerDisplay.trim().ifEmpty { "Unknown Caller" }
+        return if (unbriefedCount > 1) {
+            "वेलकम बैक $formattedHindiUserTitle, आपकी अनुपस्थिति में $cleanCaller सहित $unbriefedCount कॉल आए थे। क्या मैं कॉल रिकॉर्डिंग चला दूँ?"
+        } else {
+            "वेलकम बैक $formattedHindiUserTitle, आपकी अनुपस्थिति में $cleanCaller का कॉल आया था। क्या मैं कॉल रिकॉर्डिंग चला दूँ?"
+        }
+    }
+
+    companion object {
+        val DEFAULT_WHITELISTED_PACKAGES: Set<String> = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+            "com.instagram.android",
+            "com.facebook.katana",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging"
+        )
+    }
+}
+
+class UserConfigRepository private constructor(private val appContext: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_HONORIFIC = stringPreferencesKey("user_honorific")
+        val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
+        val AUTO_PILOT_ENABLED = booleanPreferencesKey("auto_pilot_enabled")
+        val MESSAGING_MODE = stringPreferencesKey("messaging_mode")
+        val CALL_ASSISTANT_ENABLED = booleanPreferencesKey("call_assistant_enabled")
+        val PICKUP_DELAY_SECONDS = intPreferencesKey("pickup_delay_seconds")
+        val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_packages")
+        val VOICE_OVERRIDE_ACTIVE = booleanPreferencesKey("voice_override_active")
+        val VOICE_OVERRIDE_REASON = stringPreferencesKey("voice_override_reason")
+        val VOICE_OVERRIDE_UPDATED_AT = stringPreferencesKey("voice_override_updated_at")
+    }
+
+    private val _configFlow = MutableStateFlow(UserPersonalizationConfig())
+    val configFlow: StateFlow<UserPersonalizationConfig> = _configFlow.asStateFlow()
+
+    val currentConfig: UserPersonalizationConfig
+        get() = _configFlow.value
+
+    init {
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.data.collectLatest { prefs ->
+                val loaded = UserPersonalizationConfig(
+                    userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
+                    userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: "Sir",
+                    assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
+                    autoPilotEnabled = prefs[Keys.AUTO_PILOT_ENABLED] ?: false,
+                    messagingMode = MessagingAutoPilotMode.fromWire(prefs[Keys.MESSAGING_MODE]),
+                    callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: false,
+                    pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: 12).coerceIn(5, 25),
+                    whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES]
+                        ?: UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES,
+                    voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: false,
+                    voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: "",
+                    voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull() ?: 0L
+                )
+                _configFlow.value = loaded
+            }
+        }
+    }
+
+    fun updateIdentity(userName: String?, userHonorific: String?, assistantName: String?) {
+        val nextName = userName?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName
+        val nextHon = userHonorific?.trim() ?: _configFlow.value.userHonorific
+        val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName
+        _configFlow.value = _configFlow.value.copy(
+            userName = nextName,
+            userHonorific = nextHon,
+            assistantName = nextAssistant
+        )
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.USER_NAME] = nextName
+                prefs[Keys.USER_HONORIFIC] = nextHon
+                prefs[Keys.ASSISTANT_NAME] = nextAssistant
+            }
+        }
+    }
+
+    fun updateAutoPilotControls(
+        autoPilotEnabled: Boolean? = null,
+        messagingMode: MessagingAutoPilotMode? = null,
+        callAssistantEnabled: Boolean? = null,
+        pickupDelaySeconds: Int? = null,
+        whitelistedPackages: Set<String>? = null
+    ) {
+        val cur = _configFlow.value
+        val nextAutoPilot = autoPilotEnabled ?: cur.autoPilotEnabled
+        val nextMode = messagingMode ?: cur.messagingMode
+        val nextCall = callAssistantEnabled ?: cur.callAssistantEnabled
+        val nextDelay = (pickupDelaySeconds ?: cur.pickupDelaySeconds).coerceIn(5, 25)
+        val nextWhitelist = whitelistedPackages ?: cur.whitelistedPackages
+
+        // If user explicitly toggles both OFF manually in UI, also clear active voice override
+        val shouldClearOverride = (autoPilotEnabled == false && callAssistantEnabled == false)
+        val nextOverride = if (shouldClearOverride) false else cur.voiceOverrideActive
+
+        _configFlow.value = cur.copy(
+            autoPilotEnabled = nextAutoPilot,
+            messagingMode = nextMode,
+            callAssistantEnabled = nextCall,
+            pickupDelaySeconds = nextDelay,
+            whitelistedPackages = nextWhitelist,
+            voiceOverrideActive = nextOverride
+        )
+
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.AUTO_PILOT_ENABLED] = nextAutoPilot
+                prefs[Keys.MESSAGING_MODE] = nextMode.wireValue
+                prefs[Keys.CALL_ASSISTANT_ENABLED] = nextCall
+                prefs[Keys.PICKUP_DELAY_SECONDS] = nextDelay
+                prefs[Keys.WHITELISTED_PACKAGES] = nextWhitelist
+                if (shouldClearOverride) {
+                    prefs[Keys.VOICE_OVERRIDE_ACTIVE] = false
+                    prefs[Keys.VOICE_OVERRIDE_REASON] = ""
+                }
+            }
+        }
+    }
+
+    fun setVoiceOverride(active: Boolean, reason: String = "") {
+        val now = System.currentTimeMillis()
+        val cur = _configFlow.value
+        _configFlow.value = cur.copy(
+            voiceOverrideActive = active,
+            voiceOverrideReason = if (active) reason else "",
+            voiceOverrideUpdatedAtMs = now
+        )
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
+                prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
+                prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
+            }
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var INSTANCE: UserConfigRepository? = null
+
+        @JvmStatic
+        fun getInstance(context: Context): UserConfigRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: UserConfigRepository(context.applicationContext).also {
+                    INSTANCE = it
+                }
+            }
+        }
+    }
+}

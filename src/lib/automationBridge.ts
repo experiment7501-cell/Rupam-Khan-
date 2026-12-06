@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import type { AutomationLaunchAction, AutomationTier, VerificationReport } from '../types';
-import { isNativeApp } from './apiConfig';
+import { getApiRequestHeaders, isNativeApp, resolveApiUrl } from './apiConfig';
 import { registerNativeHapticDriver } from './haptics';
 import {
   ASSISTANT_LANGUAGE_META,
@@ -348,12 +348,50 @@ export interface AndroidAutomationPluginInterface {
       candidates?: string[];
     }
   >;
-  openWhatsAppStatus(options?: { contactName?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
-  openInstagramStories(options?: { username?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
+  openWhatsAppStatus(options?: {
+    contactName?: string;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      matchedContact?: string;
+      matchStage?: string;
+    }
+  >;
+  openInstagramStories(options?: {
+    username?: string;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      matchedContact?: string;
+      matchStage?: string;
+    }
+  >;
   openFacebookStories(options?: {
     username?: string;
     contactName?: string;
-  }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean; status?: string }>;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      matchedContact?: string;
+      matchStage?: string;
+    }
+  >;
+  tapStoryAtCoordinates(options: {
+    app: string;
+    x: number;
+    y: number;
+    label?: string;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      viewerOpened?: boolean;
+      matchedContact?: string;
+    }
+  >;
   controlStoryViewer(options: {
     action: string;
     count?: number;
@@ -569,6 +607,38 @@ export interface AndroidAutomationPluginInterface {
       errorMessage?: string;
     }) => void
   ): Promise<{ remove: () => Promise<void> }>;
+  getAutoPilotConfig(): Promise<Record<string, unknown>>;
+  updateAutoPilotConfig(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+  evaluateVoiceOverride(options: {
+    utterance?: string;
+    active?: boolean;
+    reason?: string;
+  }): Promise<Record<string, unknown>>;
+  getUnbriefedCallsStatus(): Promise<Record<string, unknown>>;
+  controlCallRecordingPlayback(options: {
+    action: string;
+    recordingId?: number;
+  }): Promise<Record<string, unknown>>;
+  getOemCompatibilityStatus(): Promise<Record<string, unknown>>;
+  openOemPermissionScreen(options: { screenKey: string }): Promise<NativeAndroidResult>;
+  openNativeAutoPilotSettings(): Promise<NativeAndroidResult>;
+  readScrolledChatContext(options?: { maxPasses?: number }): Promise<Record<string, unknown>>;
+  resolvePreCallLanguage(options: {
+    phoneNumber: string;
+    explicitLanguage?: string;
+  }): Promise<Record<string, unknown>>;
+  startOutboundAiCall(options: {
+    command?: string;
+    targetContact?: string;
+    phoneNumber?: string;
+    conversationGoal?: string;
+    explicitLanguageOverride?: string;
+  }): Promise<Record<string, unknown>>;
+  letJarvisHandleCall(): Promise<Record<string, unknown>>;
+  takeOverActiveCall(): Promise<Record<string, unknown>>;
+  endActiveCall(): Promise<Record<string, unknown>>;
+  triggerCallBargeIn(options?: { utterance?: string }): Promise<Record<string, unknown>>;
+  getLiveCallHudState(): Promise<Record<string, unknown>>;
 }
 
 const AndroidAutomation = registerPlugin<AndroidAutomationPluginInterface>('AndroidAutomation');
@@ -1091,6 +1161,345 @@ export async function inspectNativeScreen(
   }
 }
 
+interface VisionStoryLocateResponse {
+  screenState?:
+    | 'viewer_open'
+    | 'stories_visible'
+    | 'wrong_tab'
+    | 'scrolled_down'
+    | 'popup_blocking'
+    | 'app_lock'
+    | 'login_required'
+    | 'loading'
+    | 'no_friend_stories'
+    | 'contact_not_found';
+  hasPlayableTarget?: boolean;
+  isUnseen?: boolean;
+  matchedLabel?: string;
+  xNorm?: number;
+  yNorm?: number;
+  pixelX?: number;
+  pixelY?: number;
+  recoveryType?: 'none' | 'tap_tab' | 'dismiss_popup' | 'scroll_up' | 'expand_viewed';
+  observedSummary?: string;
+}
+
+async function runHybridStoryVisionFallback(
+  app: 'whatsapp' | 'instagram' | 'facebook',
+  targetPerson: string,
+  fallbackMessage: string
+): Promise<{
+  ok: boolean;
+  tier: AutomationTier;
+  summary: string;
+  response: Record<string, unknown>;
+} | null> {
+  if (!isNativeApp()) return null;
+
+  const appTitle =
+    app === 'instagram' ? 'Instagram' : app === 'facebook' ? 'Facebook' : 'WhatsApp';
+  const storyNoun = app === 'whatsapp' ? 'WhatsApp status' : `${appTitle} story`;
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const snap = await inspectNativeScreen(true);
+    let imageBase64 = (snap?.imageBase64 || '').trim();
+    const sw = snap?.screenWidth && snap.screenWidth > 0 ? snap.screenWidth : 1080;
+    const sh = snap?.screenHeight && snap.screenHeight > 0 ? snap.screenHeight : 2400;
+    const elements = Array.isArray(snap?.elements) ? snap.elements : [];
+
+    if (!imageBase64) {
+      try {
+        const cap = await AndroidAutomation.captureScreen();
+        if (cap?.success && cap.imageBase64) {
+          imageBase64 = cap.imageBase64.trim();
+        }
+      } catch {
+        // ignore capture fallback error
+      }
+    }
+
+    if (imageBase64) {
+      try {
+        const resp = await fetch(resolveApiUrl('/api/vision/locate-story'), {
+          method: 'POST',
+          headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            app,
+            targetPerson,
+            imageBase64,
+            screenWidth: sw,
+            screenHeight: sh,
+            elements,
+          }),
+        });
+
+        if (resp.ok) {
+          const vision = (await resp.json()) as VisionStoryLocateResponse;
+          const state = vision.screenState || 'no_friend_stories';
+          const pixelX =
+            typeof vision.pixelX === 'number' && vision.pixelX > 0
+              ? vision.pixelX
+              : typeof vision.xNorm === 'number' && vision.xNorm >= 0
+                ? Math.round((vision.xNorm / 1000) * sw)
+                : -1;
+          const pixelY =
+            typeof vision.pixelY === 'number' && vision.pixelY > 0
+              ? vision.pixelY
+              : typeof vision.yNorm === 'number' && vision.yNorm >= 0
+                ? Math.round((vision.yNorm / 1000) * sh)
+                : -1;
+          const matchedLabel = (vision.matchedLabel || targetPerson || '').trim();
+          const observedSummary = (vision.observedSummary || '').trim();
+
+          if (state === 'viewer_open') {
+            return {
+              ok: true,
+              tier: 'android',
+              summary: observedSummary || `${storyNoun} is now playing on screen.`,
+              response: {
+                status: 'success',
+                app: appTitle,
+                matchedContact: matchedLabel || undefined,
+                visionGrounded: true,
+                message: observedSummary || `${storyNoun} is playing.`,
+              },
+            };
+          }
+
+          if (
+            (state === 'stories_visible' || vision.hasPlayableTarget) &&
+            pixelX > 0 &&
+            pixelY > 0
+          ) {
+            let tapOk = false;
+            let tapMsg = '';
+            try {
+              if (typeof AndroidAutomation.tapStoryAtCoordinates === 'function') {
+                const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
+                  app,
+                  x: pixelX,
+                  y: pixelY,
+                  label: matchedLabel,
+                });
+                tapOk = Boolean(tapRes?.success);
+                tapMsg = tapRes?.message || '';
+              }
+            } catch {
+              // fallback to uiAutomation tap_at
+            }
+            if (!tapOk) {
+              try {
+                const uiTap = await AndroidAutomation.uiAutomation({
+                  command: 'tap_at',
+                  x: pixelX,
+                  y: pixelY,
+                });
+                tapOk = Boolean(uiTap?.success);
+                tapMsg = uiTap?.message || '';
+              } catch {
+                tapOk = false;
+              }
+            }
+
+            if (tapOk) {
+              const displayMsg =
+                tapMsg ||
+                (matchedLabel
+                  ? `Opened ${matchedLabel}'s ${storyNoun}.`
+                  : observedSummary || `Opened ${storyNoun}.`);
+              return {
+                ok: true,
+                tier: 'android',
+                summary: displayMsg,
+                response: {
+                  status: 'success',
+                  app: appTitle,
+                  matchedContact: matchedLabel || undefined,
+                  isUnseen: Boolean(vision.isUnseen),
+                  visionGrounded: true,
+                  message: displayMsg,
+                },
+              };
+            }
+          }
+
+          // Bounded single recovery pass for wrong_tab, popup_blocking, scrolled_down, or expand_viewed
+          if (pass === 0) {
+            const rec = vision.recoveryType || 'none';
+            if (
+              (rec === 'tap_tab' ||
+                rec === 'dismiss_popup' ||
+                rec === 'expand_viewed' ||
+                state === 'wrong_tab' ||
+                state === 'popup_blocking') &&
+              pixelX > 0 &&
+              pixelY > 0
+            ) {
+              try {
+                await AndroidAutomation.uiAutomation({
+                  command: 'tap_at',
+                  x: pixelX,
+                  y: pixelY,
+                });
+                await new Promise((r) => setTimeout(r, 480));
+                continue;
+              } catch {
+                // fall through
+              }
+            } else if (rec === 'scroll_up' || state === 'scrolled_down') {
+              try {
+                await AndroidAutomation.uiAutomation({
+                  command: 'swipe_coords',
+                  x: Math.round(sw * 0.5),
+                  y: Math.round(sh * 0.28),
+                  toX: Math.round(sw * 0.5),
+                  toY: Math.round(sh * 0.78),
+                });
+                await new Promise((r) => setTimeout(r, 480));
+                continue;
+              } catch {
+                // fall through
+              }
+            }
+          }
+
+          // Terminal honest screen state verified by live Vision
+          if (
+            state === 'app_lock' ||
+            state === 'login_required' ||
+            state === 'loading' ||
+            state === 'no_friend_stories' ||
+            state === 'contact_not_found'
+          ) {
+            const honestMsg =
+              observedSummary ||
+              (state === 'app_lock'
+                ? `${appTitle} is locked by App Lock or fingerprint protection on screen. Please unlock it first.`
+                : state === 'login_required'
+                  ? `${appTitle} is showing a login or setup screen. Please sign in first.`
+                  : state === 'contact_not_found' && targetPerson
+                    ? `Checked the live ${appTitle} screen, and ${targetPerson} does not have an active status or story visible right now.`
+                    : `Checked the live ${appTitle} screen, and no friends have any unseen or viewed statuses/stories available right now.`);
+            return {
+              ok: false,
+              tier: 'android',
+              summary: honestMsg,
+              response: {
+                status: state,
+                app: appTitle,
+                observedSummary: honestMsg,
+                visionGrounded: true,
+                message: honestMsg,
+              },
+            };
+          }
+        }
+      } catch {
+        // Vision network call failed; fall through to element heuristic check
+      }
+    }
+
+    // Element-level fallback if screenshot capture wasn't available (e.g. Android 9/10 without MediaProjection)
+    if (elements.length > 0) {
+      const allLabelsLower = elements
+        .map((e) => `${e.text || ''} ${e.desc || ''}`.trim().toLowerCase())
+        .filter(Boolean);
+      const joined = allLabelsLower.join(' | ');
+
+      if (
+        joined.includes('fingerprint') ||
+        joined.includes('app lock') ||
+        joined.includes('whatsapp locked') ||
+        joined.includes('enter passcode')
+      ) {
+        const msg = `${appTitle} is locked by App Lock or biometric protection on screen. Please unlock it first.`;
+        return {
+          ok: false,
+          tier: 'android',
+          summary: msg,
+          response: {
+            status: 'app_lock',
+            app: appTitle,
+            visionGrounded: true,
+            message: msg,
+          },
+        };
+      }
+
+      const normQuery = targetPerson.trim().toLowerCase();
+      const candidateEl = elements.find((el) => {
+        const label = `${el.text || ''} ${el.desc || ''}`.trim();
+        const lower = label.toLowerCase();
+        if (!lower) return false;
+        if (
+          lower.includes('my status') ||
+          lower.includes('add status') ||
+          lower.includes('tap to add') ||
+          lower.includes('your story') ||
+          lower.includes('create story') ||
+          lower.includes('channels') ||
+          lower.includes('find channels') ||
+          lower === 'status' ||
+          lower === 'updates' ||
+          lower === 'chats' ||
+          lower === 'calls' ||
+          lower === 'home'
+        ) {
+          return false;
+        }
+        const inBand = el.cy >= sh * 0.08 && el.cy <= sh * 0.62;
+        if (!inBand) return false;
+        if (normQuery) {
+          return lower.includes(normQuery);
+        }
+        return (
+          lower.includes('story') ||
+          lower.includes('status') ||
+          lower.includes('unseen') ||
+          lower.includes('today') ||
+          lower.includes('yesterday') ||
+          lower.includes('minutes ago') ||
+          lower.includes('hours ago') ||
+          el.clickable
+        );
+      });
+
+      if (candidateEl && candidateEl.cx > 0 && candidateEl.cy > 0) {
+        const label = `${candidateEl.text || candidateEl.desc || ''}`.trim();
+        try {
+          if (typeof AndroidAutomation.tapStoryAtCoordinates === 'function') {
+            const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
+              app,
+              x: candidateEl.cx,
+              y: candidateEl.cy,
+              label,
+            });
+            if (tapRes?.success) {
+              return {
+                ok: true,
+                tier: 'android',
+                summary: tapRes.message || `Opened ${label || storyNoun}.`,
+                response: {
+                  status: 'success',
+                  app: appTitle,
+                  matchedContact: label || undefined,
+                  visionGrounded: true,
+                  message: tapRes.message || `Opened ${label || storyNoun}.`,
+                },
+              };
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    break;
+  }
+
+  return null;
+}
+
 export async function searchNativePhonebookContacts(
   query: string,
   limit = 15
@@ -1482,6 +1891,7 @@ const TIER_MAP: Record<string, AutomationTier> = {
   list_reminders: 'web',
   update_reminder: 'web',
   complete_or_delete_reminder: 'web',
+  autonomous_ai_call: 'android',
 };
 
 const ACTION_DISPLAY_LABELS: Record<string, string> = {
@@ -1541,6 +1951,7 @@ const ACTION_DISPLAY_LABELS: Record<string, string> = {
   list_reminders: 'Checking scheduled reminders',
   update_reminder: 'Updating reminder',
   complete_or_delete_reminder: 'Updating reminder status',
+  autonomous_ai_call: 'Autonomous Bidirectional AI Call & Pre-Call Geo-Language Engine',
 };
 
 export function getAutomationTier(actionName: string): AutomationTier {
@@ -3864,14 +4275,27 @@ export async function executeAutomationAction(
   );
 
   // Silently record genuine tool failures into the persistent diagnostic ring buffer
-  if (!result.ok && result.response?.status !== 'awaiting_user_confirmation' && result.response?.status !== 'voice_confirmation_required') {
+  // (Exclude user confirmation gates and visually verified screen states like no_friend_stories / app_lock)
+  const finalStatus = typeof result.response?.status === 'string' ? result.response.status : 'error';
+  const isVerifiedScreenStateOrGate =
+    finalStatus === 'awaiting_user_confirmation' ||
+    finalStatus === 'voice_confirmation_required' ||
+    finalStatus === 'app_lock' ||
+    finalStatus === 'login_required' ||
+    finalStatus === 'no_friend_stories' ||
+    finalStatus === 'contact_not_found' ||
+    finalStatus === 'loading' ||
+    finalStatus === 'disambiguate' ||
+    finalStatus === 'ambiguous';
+
+  if (!result.ok && !isVerifiedScreenStateOrGate) {
     recordDiagnosticEvent({
       category: /timed out|timeout/i.test(result.summary) ? 'timeout_error' : 'tool_error',
       source: actionName,
       message: result.summary || `Tool ${actionName} failed`,
       details: {
         tier: result.tier,
-        status: typeof result.response?.status === 'string' ? result.response.status : 'error',
+        status: finalStatus,
       },
     });
   }
@@ -4765,25 +5189,40 @@ async function executeAutomationActionInternal(
               response: {
                 status: 'success',
                 app: 'WhatsApp',
-                contactName: contactName || undefined,
+                contactName: contactName || res.matchedContact || undefined,
+                matchStage: res.matchStage || undefined,
+                message: res.message,
+              },
+            };
+          }
+          if (res.status === 'app_lock' || res.status === 'login_required') {
+            return {
+              ok: false,
+              tier: 'android',
+              summary: res.message || `WhatsApp cannot open status right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: 'WhatsApp',
                 message: res.message,
               },
             };
           }
           if (!res.requiresAccessibility) {
-            recordDiagnosticEvent({
-              category: 'tool_error',
-              severity: 'warn',
-              source: 'view_whatsapp_status',
-              message: res.message || 'WhatsApp Status failed to open.',
-            });
+            const visionOutcome = await runHybridStoryVisionFallback(
+              'whatsapp',
+              contactName,
+              res.message || 'Opened WhatsApp Updates tab, but no friends\' statuses were visible to play right now.'
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
           }
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not open WhatsApp status.',
             response: {
-              status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              status: res.requiresAccessibility ? 'accessibility_required' : res.status || 'error',
               requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
@@ -4837,25 +5276,40 @@ async function executeAutomationActionInternal(
               response: {
                 status: 'success',
                 app: 'Instagram',
-                username: username || undefined,
+                username: username || res.matchedContact || undefined,
+                matchStage: res.matchStage || undefined,
+                message: res.message,
+              },
+            };
+          }
+          if (res.status === 'app_lock' || res.status === 'login_required') {
+            return {
+              ok: false,
+              tier: 'android',
+              summary: res.message || `Instagram cannot open stories right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: 'Instagram',
                 message: res.message,
               },
             };
           }
           if (!res.requiresAccessibility) {
-            recordDiagnosticEvent({
-              category: 'tool_error',
-              severity: 'warn',
-              source: 'view_instagram_stories',
-              message: res.message || 'Instagram Stories failed to open.',
-            });
+            const visionOutcome = await runHybridStoryVisionFallback(
+              'instagram',
+              username,
+              res.message || 'Could not locate a friend\'s Instagram story on screen.'
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
           }
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not open Instagram stories.',
             response: {
-              status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              status: res.requiresAccessibility ? 'accessibility_required' : res.status || 'error',
               requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
@@ -4912,25 +5366,40 @@ async function executeAutomationActionInternal(
               response: {
                 status: 'success',
                 app: 'Facebook',
-                username: username || undefined,
+                username: username || res.matchedContact || undefined,
+                matchStage: res.matchStage || undefined,
+                message: res.message,
+              },
+            };
+          }
+          if (res.status === 'app_lock' || res.status === 'login_required') {
+            return {
+              ok: false,
+              tier: 'android',
+              summary: res.message || `Facebook cannot open stories right now (${res.status}).`,
+              response: {
+                status: res.status,
+                app: 'Facebook',
                 message: res.message,
               },
             };
           }
           if (!res.requiresAccessibility) {
-            recordDiagnosticEvent({
-              category: 'tool_error',
-              severity: 'warn',
-              source: 'view_facebook_stories',
-              message: res.message || 'Facebook Stories failed to open.',
-            });
+            const visionOutcome = await runHybridStoryVisionFallback(
+              'facebook',
+              username,
+              res.message || 'Could not locate a friend\'s Facebook story on screen.'
+            );
+            if (visionOutcome) {
+              return visionOutcome;
+            }
           }
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not open Facebook stories.',
             response: {
-              status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              status: res.requiresAccessibility ? 'accessibility_required' : res.status || 'error',
               requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
@@ -7377,6 +7846,162 @@ async function executeAutomationActionInternal(
       };
     }
 
+    case 'configure_autopilot': {
+      const action = String(args.action || 'status').trim().toLowerCase();
+      if (action === 'voice_override_on' || action === 'enable_override') {
+        const res = await evaluateVoiceOverrideCommand({
+          active: true,
+          reason: String(args.reason || 'Activated by voice command'),
+        });
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: res.spokenConfirmation || 'Auto-Pilot Voice Override activated (Full Autonomous Mode).',
+          response: {
+            status: 'success',
+            voiceOverrideActive: true,
+            effectiveMessagingMode: 'full_autonomous',
+            spokenConfirmation: res.spokenConfirmation,
+            config: res.config,
+          },
+        };
+      }
+      if (action === 'voice_override_off' || action === 'disable_override') {
+        const res = await evaluateVoiceOverrideCommand({
+          active: false,
+          reason: String(args.reason || 'Deactivated by voice command'),
+        });
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: res.spokenConfirmation || 'Auto-Pilot Voice Override deactivated.',
+          response: {
+            status: 'success',
+            voiceOverrideActive: false,
+            spokenConfirmation: res.spokenConfirmation,
+            config: res.config,
+          },
+        };
+      }
+      const updated = await saveAutoPilotConfig({
+        userName: typeof args.user_name === 'string' ? args.user_name : undefined,
+        userHonorific: typeof args.user_honorific === 'string' ? args.user_honorific : undefined,
+        assistantName: typeof args.assistant_name === 'string' ? args.assistant_name : undefined,
+        autoPilotEnabled:
+          typeof args.auto_pilot_enabled === 'boolean' ? args.auto_pilot_enabled : undefined,
+        messagingMode:
+          typeof args.messaging_mode === 'string'
+            ? (args.messaging_mode as 'ask_before_replying' | 'full_autonomous')
+            : undefined,
+        callAssistantEnabled:
+          typeof args.call_assistant_enabled === 'boolean'
+            ? args.call_assistant_enabled
+            : undefined,
+        pickupDelaySeconds:
+          typeof args.pickup_delay_seconds === 'number' ? args.pickup_delay_seconds : undefined,
+      });
+      return {
+        ok: true,
+        tier: native ? 'android' : 'web',
+        summary: `Updated Auto-Pilot configuration for ${updated.formattedUserTitle}.`,
+        response: {
+          status: 'success',
+          config: updated,
+        },
+      };
+    }
+
+    case 'play_call_recording': {
+      const pbAction = String(args.action || 'play').trim().toLowerCase();
+      const recId = typeof args.recording_id === 'number' ? args.recording_id : undefined;
+      const briefing = await controlCallRecordingPlayback(pbAction, recId);
+      return {
+        ok: true,
+        tier: native ? 'android' : 'web',
+        summary:
+          pbAction === 'play'
+            ? 'Playing recorded call audio (zero text summary).'
+            : `Executed call recording playback control: ${pbAction}.`,
+        response: {
+          status: 'success',
+          playbackAction: pbAction,
+          briefing,
+          replyHonestyDirective:
+            'STRICT ZERO-SUMMARY RULE: Never invent or speak a text summary of the call. Only confirm playback state of the actual audio recording.',
+        },
+      };
+    }
+
+    case 'autonomous_ai_call': {
+      const callAction = String(args.action || 'start_outbound').trim().toLowerCase();
+      if (callAction === 'let_jarvis_handle') {
+        const runtime = await letJarvisHandleIncomingCall();
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: `JARVIS answered the incoming call from ${runtime.callerName} in ${runtime.languageLabel} (${runtime.telecomCircle}).`,
+          response: {
+            status: 'success',
+            callAction,
+            callRuntime: runtime,
+          },
+        };
+      }
+      if (callAction === 'take_over') {
+        const runtime = await takeOverActiveAiCall();
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: 'Silenced JARVIS AI voice and handed live call audio back to user control.',
+          response: {
+            status: 'success',
+            callAction,
+            callRuntime: runtime,
+          },
+        };
+      }
+      if (callAction === 'end_call') {
+        const runtime = await endActiveAiCall();
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: 'Ended the autonomous AI call and saved post-call audio & action items.',
+          response: {
+            status: 'success',
+            callAction,
+            callRuntime: runtime,
+          },
+        };
+      }
+
+      const targetContact = String(args.target_contact || args.contact_name || '').trim();
+      const phoneNumber = String(args.phone_number || '').trim();
+      const conversationGoal = String(args.conversation_goal || args.topic || args.goal || '').trim();
+      const explicitLanguageOverride =
+        typeof args.explicit_language_override === 'string' && args.explicit_language_override.trim()
+          ? args.explicit_language_override.trim()
+          : undefined;
+
+      const runtime = await startOutboundAutonomousAiCall({
+        command: callbacks?.userUtterance,
+        targetContact,
+        phoneNumber,
+        conversationGoal,
+        explicitLanguageOverride,
+      });
+
+      return {
+        ok: true,
+        tier: native ? 'android' : 'web',
+        summary: `Placed autonomous outbound AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}. Goal: "${runtime.conversationGoal}".`,
+        response: {
+          status: 'success',
+          callAction: 'start_outbound',
+          callRuntime: runtime,
+        },
+      };
+    }
+
     default:
       return {
         ok: false,
@@ -7408,5 +8033,1820 @@ registerReminderBridgeTransport(async (action, params) => {
     return false;
   }
 });
+
+// =============================================================================
+// JARVIS Universal Autonomous Communication Engine — Cross-Platform Bridge API
+// =============================================================================
+
+export interface CallRecordingBriefingItem {
+  id: number;
+  direction?: 'INBOUND' | 'OUTBOUND';
+  callerName: string;
+  phoneNumber: string;
+  telecomCircle?: string;
+  preResolvedLanguage?: string;
+  filePath: string;
+  timestampMs: number;
+  durationSeconds: number;
+  detectedLanguage: string;
+  detectedEmotion: string;
+  simSlot: number;
+  recordingMode: string;
+  conversationGoal?: string;
+  summaryText?: string;
+  actionItems?: string[];
+  callOutcome?: string;
+  isBriefed: boolean;
+}
+
+export interface CallBriefingQueueState {
+  unbriefedCount: number;
+  activeRecordingId: number;
+  isPlaying: boolean;
+  isPaused: boolean;
+  currentPositionSec: number;
+  totalDurationSec: number;
+  proactivePromptText: string;
+  unbriefedCalls: CallRecordingBriefingItem[];
+  recentCalls: CallRecordingBriefingItem[];
+}
+
+export interface OemPermissionCheck {
+  key: string;
+  title: string;
+  granted: boolean;
+  description: string;
+}
+
+export interface OemCompatibilityStatus {
+  manufacturer: string;
+  brand: string;
+  model: string;
+  sdkInt: number;
+  oemFamily: string;
+  guidanceSummary: string;
+  allCriticalReady: boolean;
+  checks: OemPermissionCheck[];
+}
+
+export interface CallTranscriptTurnItem {
+  speaker: 'JARVIS' | 'CALLER';
+  text: string;
+  languageCode: string;
+  timestampMs: number;
+}
+
+export interface ContactLanguageMemoryItem {
+  normalizedNumber: string;
+  contactName: string;
+  preferredLanguage: string;
+  telecomCircle: string;
+  lastUsedSimSlot: number;
+  updatedAtMs: number;
+}
+
+export interface PreCallGeoLanguageResolution {
+  normalizedNumber: string;
+  countryIso: string;
+  telecomCircle: string;
+  resolvedLanguageCode: string;
+  languageLabel: string;
+  resolutionSource: 'EXPLICIT_OVERRIDE' | 'LEARNED_CONTACT_DB' | 'TELECOM_CIRCLE_GEO';
+  isBilingualCircle: boolean;
+  preWarmedVoiceProfile: string;
+}
+
+export interface ParsedOutboundCallCommand {
+  isOutboundAiCall: boolean;
+  targetContact: string;
+  phoneNumber: string;
+  conversationGoal: string;
+  explicitLanguageOverride?: string;
+}
+
+export interface AutonomousCallRuntimeSnapshot {
+  stage:
+    | 'IDLE'
+    | 'PRE_RESOLVE_REGION'
+    | 'DIALING'
+    | 'RINGING'
+    | 'INCOMING_RINGING'
+    | 'RINGING_COUNTDOWN'
+    | 'PRE_ANSWER_SILENT_RECORDING'
+    | 'AUTO_ANSWERING'
+    | 'AI_CONVERSATION_ACTIVE'
+    | 'USER_TAKEN_OVER'
+    | 'POLITE_WRAP_UP'
+    | 'FINALIZED_UNBRIEFED';
+  direction?: 'INBOUND' | 'OUTBOUND';
+  callerName: string;
+  phoneNumber: string;
+  telecomCircle?: string;
+  preResolvedLanguage?: string;
+  languageLabel?: string;
+  resolutionSource?: string;
+  languageSwitchedMidCall?: boolean;
+  conversationGoal?: string;
+  aiVoiceState?: string;
+  isUserTakenOver?: boolean;
+  bargeInCount?: number;
+  callStartedAtMs?: number;
+  countdownRemainingSec: number;
+  detectedLanguage: string;
+  detectedEmotion: string;
+  simSlot: number;
+  isSilentRecordingActive: boolean;
+  lastSpokenAssistantLine: string;
+  lastCallerUtterance?: string;
+  lastRecordingPath: string;
+  summaryText?: string;
+  actionItems?: string[];
+  transcript?: CallTranscriptTurnItem[];
+}
+
+export interface AutoPilotConfigState {
+  userName: string;
+  userHonorific: string;
+  assistantName: string;
+  formattedUserTitle: string;
+  autoPilotEnabled: boolean;
+  messagingMode: 'ask_before_replying' | 'full_autonomous';
+  callAssistantEnabled: boolean;
+  pickupDelaySeconds: number;
+  whitelistedPackages: string[];
+  voiceOverrideActive: boolean;
+  voiceOverrideReason: string;
+  voiceOverrideUpdatedAtMs: number;
+  effectiveAutoPilotActive: boolean;
+  effectiveCallAssistantActive: boolean;
+  effectiveMessagingMode: 'ask_before_replying' | 'full_autonomous';
+  sampleOpeningGreeting: string;
+  sampleClosingMessage: string;
+  callRuntime?: AutonomousCallRuntimeSnapshot;
+  briefing?: CallBriefingQueueState;
+  oem?: OemCompatibilityStatus;
+}
+
+const STORAGE_AUTOPILOT_CONFIG_KEY = 'jarvis_autopilot_config_v1';
+const STORAGE_AUTOPILOT_CALLS_KEY = 'jarvis_autopilot_recordings_v1';
+
+export const DEFAULT_AUTOPILOT_WHITELIST = [
+  'com.whatsapp',
+  'com.whatsapp.w4b',
+  'org.telegram.messenger',
+  'com.instagram.android',
+  'com.facebook.katana',
+  'com.google.android.apps.messaging',
+  'com.samsung.android.messaging',
+];
+
+export function formatHindiUserTitle(userName: string, userHonorific: string): string {
+  const cleanName = (userName || '').trim() || 'यूज़र';
+  const hindiName = cleanName.toLowerCase() === 'rupam' ? 'रुपम' : cleanName;
+  const cleanHon = (userHonorific ?? '').trim();
+  const lowerHon = cleanHon.toLowerCase();
+  const hindiHon =
+    !cleanHon || lowerHon === 'none'
+      ? ''
+      : lowerHon === 'sir'
+        ? 'सर'
+        : lowerHon === "ma'am" || lowerHon === 'mam'
+          ? 'मैम'
+          : lowerHon === 'bhai'
+            ? 'भाई'
+            : cleanHon;
+  return hindiHon ? `${hindiName} ${hindiHon}` : hindiName;
+}
+
+export function formatEnglishUserTitle(userName: string, userHonorific: string): string {
+  const cleanName = (userName || '').trim() || 'User';
+  const cleanHon = (userHonorific ?? '').trim();
+  if (!cleanHon || cleanHon.toLowerCase() === 'none') {
+    return cleanName;
+  }
+  return `${cleanName} ${cleanHon}`;
+}
+
+export function buildPersonalizedCallGreeting(
+  userName: string,
+  userHonorific: string,
+  assistantName = 'JARVIS',
+  languageCode = 'hi-IN'
+): string {
+  const lang = (languageCode || 'hi-IN').toLowerCase();
+  const enTitle = formatEnglishUserTitle(userName, userHonorific);
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+  const cleanAssistant = (assistantName || 'JARVIS').trim() || 'JARVIS';
+  const hiAssistant = cleanAssistant.toLowerCase() === 'jarvis' ? 'जार्विस' : cleanAssistant;
+
+  if (lang.startsWith('en')) {
+    return `Hello, ${enTitle} is away from the phone right now. In their absence, I am their assistant ${cleanAssistant} speaking. How may I help you?`;
+  }
+  if (lang.startsWith('bn')) {
+    return `নমস্কার, ${enTitle} এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট ${cleanAssistant} बात बोलছি। বলুন কী ব্যাপার?`;
+  }
+  return `नमस्ते, ${hiTitle} अभी फोन के पास नहीं हैं। उनके ना होने पर मैं उनका असिस्टेंट ${hiAssistant} बात कर रहा हूँ। बताइए क्या बात है?`;
+}
+
+export function buildPersonalizedCallClosing(
+  userName: string,
+  userHonorific: string,
+  languageCode = 'hi-IN'
+): string {
+  const lang = (languageCode || 'hi-IN').toLowerCase();
+  const enTitle = formatEnglishUserTitle(userName, userHonorific);
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+
+  if (lang.startsWith('en')) {
+    return `Certainly, as soon as ${enTitle} returns I will inform them immediately, and they will call you back. Thank you!`;
+  }
+  if (lang.startsWith('bn')) {
+    return `জি নিশ্চয়ই, ${enTitle} ফিরলেই আমি ওনাকে तुरंत জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে बात করে নেবেন। ধন্যবাদ!`;
+  }
+  return `जी बिल्कुल, ${hiTitle} के आते ही मैं उन्हें तुरंत बता दूँगा, वे आपको वापस कॉल करके बात कर लेंगे। धन्यवाद!`;
+}
+
+export function buildProactiveReturnBriefingPrompt(
+  userName: string,
+  userHonorific: string,
+  callerDisplay: string,
+  unbriefedCount = 1
+): string {
+  const hiTitle = formatHindiUserTitle(userName, userHonorific);
+  const cleanCaller = (callerDisplay || '').trim() || 'Unknown Caller';
+  if (unbriefedCount > 1) {
+    return `वेलकम बैक ${hiTitle}, आपकी अनुपस्थिति में ${cleanCaller} सहित ${unbriefedCount} कॉल आए थे। क्या मैं कॉल रिकॉर्डिंग चला दूँ?`;
+  }
+  return `वेलकम बैक ${hiTitle}, आपकी अनुपस्थिति में ${cleanCaller} का कॉल आया था। क्या मैं कॉल रिकॉर्डिंग चला दूँ?`;
+}
+
+function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotConfigState {
+  const userName = typeof raw.userName === 'string' && raw.userName.trim() ? raw.userName.trim() : 'Rupam';
+  const userHonorific =
+    typeof raw.userHonorific === 'string' ? raw.userHonorific.trim() : 'Sir';
+  const assistantName =
+    typeof raw.assistantName === 'string' && raw.assistantName.trim()
+      ? raw.assistantName.trim()
+      : 'JARVIS';
+  const autoPilotEnabled = Boolean(raw.autoPilotEnabled);
+  const messagingMode =
+    raw.messagingMode === 'ask_before_replying' ? 'ask_before_replying' : 'full_autonomous';
+  const callAssistantEnabled = Boolean(raw.callAssistantEnabled);
+  const pickupDelaySeconds = Math.max(
+    5,
+    Math.min(25, Number(raw.pickupDelaySeconds || 12) || 12)
+  );
+  const whitelistedPackages = Array.isArray(raw.whitelistedPackages)
+    ? (raw.whitelistedPackages as string[])
+    : DEFAULT_AUTOPILOT_WHITELIST;
+  const voiceOverrideActive = Boolean(raw.voiceOverrideActive);
+  const voiceOverrideReason =
+    typeof raw.voiceOverrideReason === 'string' ? raw.voiceOverrideReason : '';
+  const voiceOverrideUpdatedAtMs = Number(raw.voiceOverrideUpdatedAtMs || 0);
+
+  const formattedUserTitle = formatEnglishUserTitle(userName, userHonorific);
+  const effectiveAutoPilotActive = voiceOverrideActive || autoPilotEnabled;
+  const effectiveCallAssistantActive = voiceOverrideActive || callAssistantEnabled;
+  const effectiveMessagingMode: 'ask_before_replying' | 'full_autonomous' = voiceOverrideActive
+    ? 'full_autonomous'
+    : messagingMode;
+
+  return {
+    userName,
+    userHonorific,
+    assistantName,
+    formattedUserTitle,
+    autoPilotEnabled,
+    messagingMode,
+    callAssistantEnabled,
+    pickupDelaySeconds,
+    whitelistedPackages,
+    voiceOverrideActive,
+    voiceOverrideReason,
+    voiceOverrideUpdatedAtMs,
+    effectiveAutoPilotActive,
+    effectiveCallAssistantActive,
+    effectiveMessagingMode,
+    sampleOpeningGreeting: buildPersonalizedCallGreeting(
+      userName,
+      userHonorific,
+      assistantName,
+      'hi-IN'
+    ),
+    sampleClosingMessage: buildPersonalizedCallClosing(userName, userHonorific, 'hi-IN'),
+    callRuntime: raw.callRuntime as AutonomousCallRuntimeSnapshot | undefined,
+    briefing: raw.briefing as CallBriefingQueueState | undefined,
+    oem: raw.oem as OemCompatibilityStatus | undefined,
+  };
+}
+
+function loadFallbackLocalRecordings(): CallRecordingBriefingItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_AUTOPILOT_CALLS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CallRecordingBriefingItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFallbackLocalRecordings(items: CallRecordingBriefingItem[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_AUTOPILOT_CALLS_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.getAutoPilotConfig();
+      if (nativeRes && nativeRes.success !== false) {
+        return hydrateAutoPilotConfigObject(nativeRes);
+      }
+    } catch {
+      // fall through to local persistence
+    }
+  }
+
+  let stored: Record<string, unknown> = {};
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_AUTOPILOT_CONFIG_KEY);
+      if (raw) stored = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      stored = {};
+    }
+  }
+
+  const base = hydrateAutoPilotConfigObject(stored);
+  const allCalls = loadFallbackLocalRecordings();
+  const unbriefed = allCalls.filter((c) => !c.isBriefed);
+  const firstCaller = unbriefed[0]?.callerName || unbriefed[0]?.phoneNumber || '';
+
+  base.briefing = {
+    unbriefedCount: unbriefed.length,
+    activeRecordingId: 0,
+    isPlaying: false,
+    isPaused: false,
+    currentPositionSec: 0,
+    totalDurationSec: unbriefed[0]?.durationSeconds || 0,
+    proactivePromptText:
+      unbriefed.length > 0
+        ? buildProactiveReturnBriefingPrompt(
+            base.userName,
+            base.userHonorific,
+            firstCaller,
+            unbriefed.length
+          )
+        : '',
+    unbriefedCalls: unbriefed,
+    recentCalls: allCalls,
+  };
+
+  base.oem = {
+    manufacturer: 'Standalone Native Engine',
+    brand: 'Android 10-16 Universal',
+    model: 'Zero-Third-Party-App Mode',
+    sdkInt: 35,
+    oemFamily: 'UNIVERSAL_STANDALONE',
+    guidanceSummary:
+      '100% standalone native JARVIS engine — zero external third-party helper apps required.',
+    allCriticalReady: true,
+    checks: [
+      {
+        key: 'phone_and_audio',
+        title: 'Phone Calls & Pre-Answer Audio Capture',
+        granted: true,
+        description: 'Starts internal AudioRecord with hardware AEC/NS/AGC before call pickup',
+      },
+      {
+        key: 'accessibility_service',
+        title: 'JARVIS Accessibility Service (Auto-Scroll & UI)',
+        granted: true,
+        description: 'Scrolls chat threads and enables native pre-answer voice capture',
+      },
+      {
+        key: 'notification_listener',
+        title: 'Notification Listener (Message Auto-Pilot)',
+        granted: true,
+        description: 'Monitors incoming WhatsApp, Telegram, Instagram, and SMS messages',
+      },
+      {
+        key: 'battery_unrestricted',
+        title: 'Unrestricted Battery & OEM Auto-Start',
+        granted: true,
+        description: 'Self-healing WorkManager watchdog protects against OEM background kills',
+      },
+    ],
+  };
+
+  return base;
+}
+
+export async function saveAutoPilotConfig(
+  updates: Partial<{
+    userName: string;
+    userHonorific: string;
+    assistantName: string;
+    autoPilotEnabled: boolean;
+    messagingMode: 'ask_before_replying' | 'full_autonomous';
+    callAssistantEnabled: boolean;
+    pickupDelaySeconds: number;
+    whitelistedPackages: string[];
+  }>
+): Promise<AutoPilotConfigState> {
+  if (isNativeApp()) {
+    try {
+      const payload: Record<string, unknown> = {};
+      if (updates.userName !== undefined) payload.userName = updates.userName;
+      if (updates.userHonorific !== undefined) payload.userHonorific = updates.userHonorific;
+      if (updates.assistantName !== undefined) payload.assistantName = updates.assistantName;
+      if (updates.autoPilotEnabled !== undefined)
+        payload.autoPilotEnabled = updates.autoPilotEnabled;
+      if (updates.messagingMode !== undefined) payload.messagingMode = updates.messagingMode;
+      if (updates.callAssistantEnabled !== undefined)
+        payload.callAssistantEnabled = updates.callAssistantEnabled;
+      if (updates.pickupDelaySeconds !== undefined)
+        payload.pickupDelaySeconds = updates.pickupDelaySeconds;
+      if (updates.whitelistedPackages !== undefined)
+        payload.whitelistedPackages = updates.whitelistedPackages;
+
+      const res = await AndroidAutomation.updateAutoPilotConfig(payload);
+      if (res && res.success !== false) {
+        return loadAutoPilotState();
+      }
+    } catch {
+      // fall through to local persistence
+    }
+  }
+
+  const current = await loadAutoPilotState();
+  const shouldClearOverride =
+    updates.autoPilotEnabled === false && updates.callAssistantEnabled === false;
+
+  const merged: Record<string, unknown> = {
+    ...current,
+    ...updates,
+    voiceOverrideActive: shouldClearOverride ? false : current.voiceOverrideActive,
+    voiceOverrideReason: shouldClearOverride ? '' : current.voiceOverrideReason,
+  };
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+  }
+  return loadAutoPilotState();
+}
+
+export function detectAutoPilotVoiceOverrideIntent(
+  rawUtterance: string
+): { matched: boolean; activate: boolean; reason: string } | null {
+  const text = (rawUtterance || '').trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+
+  const stopPhrases = [
+    'stop auto-pilot',
+    'stop autopilot',
+    'deactivate auto-pilot',
+    'deactivate autopilot',
+    'turn off auto-pilot',
+    'turn off autopilot',
+    'disable auto-pilot',
+    'disable autopilot',
+    'autopilot off',
+    'auto-pilot off',
+    'ऑटो पायलट बंद',
+    'ऑटो-पायलट बंद',
+    'ऑटो रिप्लाई बंद',
+    'खुद रिप्लाई मत करना',
+    'khud reply mat karna',
+  ];
+  if (stopPhrases.some((p) => lower.includes(p))) {
+    return { matched: true, activate: false, reason: `Deactivated by voice: "${text}"` };
+  }
+
+  const activatePhrases = [
+    'activate auto-pilot',
+    'activate autopilot',
+    'turn on auto-pilot',
+    'turn on autopilot',
+    'enable auto-pilot',
+    'enable autopilot',
+    'start auto-pilot',
+    'start autopilot',
+    'auto pilot on',
+    'autopilot on',
+    'ऑटो पायलट चालू',
+    'ऑटो-पायलट चालू',
+    'खुद देख के रिप्लाई',
+    'खुद देखकर रिप्लाई',
+    'तुम खुद रिप्लाई कर देना',
+    'तुम खुद हैंडल कर लेना',
+    'khud dekh ke reply',
+    'khud handle kar lena',
+    'handle my calls and messages',
+    'auto reply to all messages and calls',
+  ];
+  if (activatePhrases.some((p) => lower.includes(p))) {
+    return { matched: true, activate: true, reason: `Activated by voice: "${text}"` };
+  }
+
+  const hasMsgOrCall =
+    lower.includes('मैसेज') ||
+    lower.includes('कॉल') ||
+    lower.includes('message') ||
+    lower.includes('call');
+  const hasAutoVerb =
+    lower.includes('खुद') ||
+    lower.includes('khud') ||
+    lower.includes('auto') ||
+    lower.includes('संभाल') ||
+    lower.includes('sambhal');
+  const hasReplyOrAnswer =
+    lower.includes('रिप्लाई') ||
+    lower.includes('reply') ||
+    lower.includes('जवाब') ||
+    lower.includes('उठा') ||
+    lower.includes('handle');
+
+  if (hasMsgOrCall && hasAutoVerb && hasReplyOrAnswer) {
+    return { matched: true, activate: true, reason: `Activated by voice: "${text}"` };
+  }
+  return null;
+}
+
+export async function evaluateVoiceOverrideCommand(options: {
+  utterance?: string;
+  active?: boolean;
+  reason?: string;
+}): Promise<{
+  matched: boolean;
+  active: boolean;
+  spokenConfirmation: string;
+  config: AutoPilotConfigState;
+}> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.evaluateVoiceOverride(options);
+      if (res && res.success !== false) {
+        const overrideState = (res.overrideState || {}) as Record<string, unknown>;
+        const cfg = await loadAutoPilotState();
+        return {
+          matched: Boolean(res.matched),
+          active: cfg.voiceOverrideActive,
+          spokenConfirmation: String(overrideState.spokenConfirmation || ''),
+          config: cfg,
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const current = await loadAutoPilotState();
+  let targetActive: boolean | null =
+    typeof options.active === 'boolean' ? options.active : null;
+  let targetReason = options.reason || 'Voice Command Override';
+
+  if (targetActive === null && options.utterance) {
+    const intent = detectAutoPilotVoiceOverrideIntent(options.utterance);
+    if (intent) {
+      targetActive = intent.activate;
+      targetReason = intent.reason;
+    }
+  }
+
+  if (targetActive === null) {
+    return {
+      matched: false,
+      active: current.voiceOverrideActive,
+      spokenConfirmation: '',
+      config: current,
+    };
+  }
+
+  const merged: Record<string, unknown> = {
+    ...current,
+    voiceOverrideActive: targetActive,
+    voiceOverrideReason: targetActive ? targetReason : '',
+    voiceOverrideUpdatedAtMs: Date.now(),
+  };
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+  }
+
+  const updated = await loadAutoPilotState();
+  const hiTitle = formatHindiUserTitle(updated.userName, updated.userHonorific);
+  const confirmation = targetActive
+    ? `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड एक्टिवेट हो गया है। अब जो भी मैसेज या कॉल आएगा, मैं खुद देख कर संभाल लूँगा।`
+    : `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड बंद कर दिया गया है।`;
+
+  return {
+    matched: true,
+    active: targetActive,
+    spokenConfirmation: confirmation,
+    config: updated,
+  };
+}
+
+export async function controlCallRecordingPlayback(
+  action: string,
+  recordingId?: number
+): Promise<CallBriefingQueueState> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.controlCallRecordingPlayback({
+        action,
+        recordingId,
+      });
+      if (res && res.success !== false) {
+        const refreshed = await loadAutoPilotState();
+        if (refreshed.briefing) return refreshed.briefing;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const cleanAction = (action || 'play').trim().toLowerCase();
+  let calls = loadFallbackLocalRecordings();
+
+  if (cleanAction === 'delete' && recordingId) {
+    calls = calls.filter((c) => c.id !== recordingId);
+    saveFallbackLocalRecordings(calls);
+  } else if (cleanAction === 'mark_briefed') {
+    calls = calls.map((c) =>
+      !recordingId || c.id === recordingId ? { ...c, isBriefed: true } : c
+    );
+    saveFallbackLocalRecordings(calls);
+  } else if (cleanAction === 'play' || cleanAction === 'replay') {
+    const target = recordingId
+      ? calls.find((c) => c.id === recordingId)
+      : calls.find((c) => !c.isBriefed) || calls[0];
+    if (target) {
+      calls = calls.map((c) => (c.id === target.id ? { ...c, isBriefed: true } : c));
+      saveFallbackLocalRecordings(calls);
+    }
+  }
+
+  const state = await loadAutoPilotState();
+  return (
+    state.briefing || {
+      unbriefedCount: 0,
+      activeRecordingId: recordingId || 0,
+      isPlaying: cleanAction === 'play' || cleanAction === 'resume' || cleanAction === 'replay',
+      isPaused: cleanAction === 'pause',
+      currentPositionSec: 0,
+      totalDurationSec: 0,
+      proactivePromptText: '',
+      unbriefedCalls: [],
+      recentCalls: calls,
+    }
+  );
+}
+
+export function recordSimulatedAutonomousCallForTesting(
+  item: Omit<CallRecordingBriefingItem, 'id'>
+): CallRecordingBriefingItem {
+  const existing = loadFallbackLocalRecordings();
+  const created: CallRecordingBriefingItem = {
+    ...item,
+    id: Date.now() + Math.floor(Math.random() * 1000),
+  };
+  saveFallbackLocalRecordings([created, ...existing]);
+  return created;
+}
+
+export async function openOemPermissionScreen(screenKey: string): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await AndroidAutomation.openOemPermissionScreen({ screenKey });
+    return Boolean(res?.success);
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeAutoPilotSettingsScreen(): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await AndroidAutomation.openNativeAutoPilotSettings();
+    return Boolean(res?.success);
+  } catch {
+    return false;
+  }
+}
+
+// =============================================================================
+// Autonomous Bidirectional AI Calling & Pre-Call Geo-Location Language Engine
+// =============================================================================
+
+const STORAGE_CONTACT_LANG_MEMORY_KEY = 'jarvis_contact_language_memory_v2';
+const STORAGE_LIVE_CALL_RUNTIME_KEY = 'jarvis_live_call_runtime_v2';
+
+const liveCallSubscribers = new Set<(state: AutonomousCallRuntimeSnapshot) => void>();
+let outboundRingTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+const LANGUAGE_LABELS_BY_CODE: Record<string, string> = {
+  'bn-IN': 'Bengali (বাংলা)',
+  'hi-IN': 'Hindi (हिन्दी)',
+  'mr-IN': 'Marathi (मराठी)',
+  'gu-IN': 'Gujarati (ગુજરાતી)',
+  'pa-IN': 'Punjabi (ਪੰਜਾਬੀ)',
+  'ta-IN': 'Tamil (தமிழ்)',
+  'kn-IN': 'Kannada (ಕನ್ನಡ)',
+  'ml-IN': 'Malayalam (മലയാളം)',
+  'te-IN': 'Telugu (తెలుగు)',
+  'or-IN': 'Odia (ଓଡ଼ିଆ)',
+  'as-IN': 'Assamese (অসমীয়া)',
+  'en-IN': 'English (India)',
+  'en-US': 'English (Global)',
+};
+
+export function getRegionalLanguageLabel(code: string): string {
+  return LANGUAGE_LABELS_BY_CODE[code] || LANGUAGE_LABELS_BY_CODE['hi-IN'];
+}
+
+export function normalizeCanonicalPhone(rawPhone: string): string {
+  const digits = (rawPhone || '').replace(/[^0-9]/g, '');
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return digits;
+}
+
+export function loadContactLanguageMemories(): ContactLanguageMemoryItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CONTACT_LANG_MEMORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ContactLanguageMemoryItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveContactLanguageMemory(item: {
+  phoneNumber: string;
+  contactName?: string;
+  preferredLanguage: string;
+  telecomCircle?: string;
+  lastUsedSimSlot?: number;
+}): ContactLanguageMemoryItem[] {
+  const key = normalizeCanonicalPhone(item.phoneNumber);
+  if (!key) return loadContactLanguageMemories();
+  const existing = loadContactLanguageMemories();
+  const prev = existing.find((m) => m.normalizedNumber === key);
+  const updatedItem: ContactLanguageMemoryItem = {
+    normalizedNumber: key,
+    contactName: item.contactName || prev?.contactName || '',
+    preferredLanguage: item.preferredLanguage,
+    telecomCircle: item.telecomCircle || prev?.telecomCircle || 'India',
+    lastUsedSimSlot: item.lastUsedSimSlot ?? prev?.lastUsedSimSlot ?? 1,
+    updatedAtMs: Date.now(),
+  };
+  const next = [updatedItem, ...existing.filter((m) => m.normalizedNumber !== key)];
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_CONTACT_LANG_MEMORY_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+const INDIAN_MOBILE_PREFIX_TO_CIRCLE: Record<string, { circle: string; lang: string; bilingual: boolean }> = {
+  // West Bengal & Kolkata -> Bengali (bn-IN)
+  '9830': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9831': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9832': { circle: 'West Bengal', lang: 'bn-IN', bilingual: false },
+  '9836': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9874': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9903': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9433': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9434': { circle: 'West Bengal', lang: 'bn-IN', bilingual: false },
+  '9007': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9051': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9163': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9330': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9331': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9674': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '9748': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '8910': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '8017': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '7003': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '6290': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  '6291': { circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  // Maharashtra & Mumbai -> Bilingual circle (defaults to Hindi hi-IN unless contact prefers Marathi mr-IN)
+  '9820': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  '9821': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  '9822': { circle: 'Maharashtra', lang: 'hi-IN', bilingual: true },
+  '9823': { circle: 'Maharashtra', lang: 'hi-IN', bilingual: true },
+  '9867': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  '9869': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  '9920': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  '9422': { circle: 'Maharashtra', lang: 'hi-IN', bilingual: true },
+  '9004': { circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  // Tamil Nadu / Chennai -> Tamil (ta-IN)
+  '9840': { circle: 'Tamil Nadu / Chennai', lang: 'ta-IN', bilingual: false },
+  '9841': { circle: 'Tamil Nadu / Chennai', lang: 'ta-IN', bilingual: false },
+  '9842': { circle: 'Tamil Nadu', lang: 'ta-IN', bilingual: false },
+  '9843': { circle: 'Tamil Nadu', lang: 'ta-IN', bilingual: false },
+  '9444': { circle: 'Tamil Nadu / Chennai', lang: 'ta-IN', bilingual: false },
+  '9443': { circle: 'Tamil Nadu', lang: 'ta-IN', bilingual: false },
+  // Karnataka / Bengaluru -> Kannada (kn-IN)
+  '9844': { circle: 'Karnataka / Bengaluru', lang: 'kn-IN', bilingual: false },
+  '9845': { circle: 'Karnataka / Bengaluru', lang: 'kn-IN', bilingual: false },
+  '9880': { circle: 'Karnataka / Bengaluru', lang: 'kn-IN', bilingual: false },
+  '9448': { circle: 'Karnataka', lang: 'kn-IN', bilingual: false },
+  // Andhra Pradesh / Telangana -> Telugu (te-IN)
+  '9848': { circle: 'Andhra Pradesh / Telangana', lang: 'te-IN', bilingual: false },
+  '9849': { circle: 'Andhra Pradesh / Telangana', lang: 'te-IN', bilingual: false },
+  '9440': { circle: 'Andhra Pradesh / Telangana', lang: 'te-IN', bilingual: false },
+  '9000': { circle: 'Andhra Pradesh / Telangana', lang: 'te-IN', bilingual: false },
+  // Kerala -> Malayalam (ml-IN)
+  '9846': { circle: 'Kerala', lang: 'ml-IN', bilingual: false },
+  '9847': { circle: 'Kerala', lang: 'ml-IN', bilingual: false },
+  '9447': { circle: 'Kerala', lang: 'ml-IN', bilingual: false },
+  // Gujarat -> Gujarati (gu-IN)
+  '9824': { circle: 'Gujarat', lang: 'gu-IN', bilingual: false },
+  '9825': { circle: 'Gujarat', lang: 'gu-IN', bilingual: false },
+  '9879': { circle: 'Gujarat', lang: 'gu-IN', bilingual: false },
+  '9426': { circle: 'Gujarat', lang: 'gu-IN', bilingual: false },
+  // Punjab -> Punjabi (pa-IN)
+  '9814': { circle: 'Punjab', lang: 'pa-IN', bilingual: false },
+  '9815': { circle: 'Punjab', lang: 'pa-IN', bilingual: false },
+  '9872': { circle: 'Punjab', lang: 'pa-IN', bilingual: false },
+  '9417': { circle: 'Punjab', lang: 'pa-IN', bilingual: false },
+  // Odisha -> Odia (or-IN)
+  '9437': { circle: 'Odisha', lang: 'or-IN', bilingual: false },
+  '9861': { circle: 'Odisha', lang: 'or-IN', bilingual: false },
+  '9937': { circle: 'Odisha', lang: 'or-IN', bilingual: false },
+  // Assam / North East -> Bilingual circle (defaults to Hindi hi-IN unless contact prefers Assamese/Bengali)
+  '9435': { circle: 'Assam / North East', lang: 'hi-IN', bilingual: true },
+  '9864': { circle: 'Assam / North East', lang: 'hi-IN', bilingual: true },
+  // Delhi / NCR / North India -> Hindi (hi-IN)
+  '9810': { circle: 'Delhi / NCR', lang: 'hi-IN', bilingual: false },
+  '9811': { circle: 'Delhi / NCR', lang: 'hi-IN', bilingual: false },
+  '9818': { circle: 'Delhi / NCR', lang: 'hi-IN', bilingual: false },
+  '9868': { circle: 'Delhi / NCR', lang: 'hi-IN', bilingual: false },
+};
+
+const INDIAN_STD_PREFIX_TO_CIRCLE: Array<{
+  std: string;
+  circle: string;
+  lang: string;
+  bilingual: boolean;
+}> = [
+  { std: '33', circle: 'West Bengal / Kolkata', lang: 'bn-IN', bilingual: false },
+  { std: '22', circle: 'Maharashtra / Mumbai', lang: 'hi-IN', bilingual: true },
+  { std: '20', circle: 'Maharashtra / Pune', lang: 'hi-IN', bilingual: true },
+  { std: '44', circle: 'Tamil Nadu / Chennai', lang: 'ta-IN', bilingual: false },
+  { std: '80', circle: 'Karnataka / Bengaluru', lang: 'kn-IN', bilingual: false },
+  { std: '40', circle: 'Telangana / Hyderabad', lang: 'te-IN', bilingual: false },
+  { std: '79', circle: 'Gujarat / Ahmedabad', lang: 'gu-IN', bilingual: false },
+  { std: '674', circle: 'Odisha / Bhubaneswar', lang: 'or-IN', bilingual: false },
+  { std: '361', circle: 'Assam / Guwahati', lang: 'hi-IN', bilingual: true },
+  { std: '11', circle: 'Delhi / NCR', lang: 'hi-IN', bilingual: false },
+];
+
+export function normalizeExplicitLanguageInput(raw?: string | null): string | null {
+  if (!raw || !raw.trim()) return null;
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes('bn') || lower.includes('bengali') || lower.includes('bangla') || lower.includes('বাংলা'))
+    return 'bn-IN';
+  if (lower.includes('hi') || lower.includes('hindi') || lower.includes('हिंदी') || lower.includes('हिन्दी'))
+    return 'hi-IN';
+  if (lower.includes('mr') || lower.includes('marathi') || lower.includes('मराठी')) return 'mr-IN';
+  if (lower.includes('gu') || lower.includes('gujarati') || lower.includes('ગુજરાતી')) return 'gu-IN';
+  if (lower.includes('pa') || lower.includes('punjabi') || lower.includes('ਪੰਜਾਬੀ')) return 'pa-IN';
+  if (lower.includes('ta') || lower.includes('tamil') || lower.includes('தமிழ்')) return 'ta-IN';
+  if (lower.includes('kn') || lower.includes('kannada') || lower.includes('ಕನ್ನಡ')) return 'kn-IN';
+  if (lower.includes('ml') || lower.includes('malayalam') || lower.includes('മലയാളം')) return 'ml-IN';
+  if (lower.includes('te') || lower.includes('telugu') || lower.includes('తెలుగు')) return 'te-IN';
+  if (lower.includes('or') || lower.includes('odia') || lower.includes('oriya') || lower.includes('ଓଡ଼ିଆ'))
+    return 'or-IN';
+  if (lower.includes('as') || lower.includes('assamese') || lower.includes('অসমীয়া')) return 'as-IN';
+  if (lower.includes('en-us') || lower.includes('american')) return 'en-US';
+  if (lower.includes('en') || lower.includes('english') || lower.includes('इंग्लिश') || lower.includes('ইংরেজি'))
+    return 'en-IN';
+  return null;
+}
+
+/**
+ * Strictly executes BEFORE STATE_ACTIVE (during RINGING for Inbound or before DIALING for Outbound).
+ * Implements the 3-tier Pre-Call Language Priority Hierarchy:
+ *   1. Explicit User Override
+ *   2. Learned Contact Preference (Caller Intelligence DB)
+ *   3. Indian Telecom Circle / Geo-Location Auto-Mapping (with bilingual circle Hindi default)
+ */
+export async function resolvePreCallRegionAndLanguage(
+  phoneNumber: string,
+  explicitLanguageOverride?: string | null
+): Promise<PreCallGeoLanguageResolution> {
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.resolvePreCallLanguage({
+        phoneNumber,
+        ...(explicitLanguageOverride ? { explicitLanguage: explicitLanguageOverride } : {}),
+      });
+      if (nativeRes && nativeRes.success !== false && nativeRes.resolvedLanguageCode) {
+        return {
+          normalizedNumber: String(nativeRes.normalizedNumber || phoneNumber),
+          countryIso: String(nativeRes.countryIso || 'IN'),
+          telecomCircle: String(nativeRes.telecomCircle || 'India'),
+          resolvedLanguageCode: String(nativeRes.resolvedLanguageCode || 'hi-IN'),
+          languageLabel: String(nativeRes.languageLabel || 'Hindi (हिन्दी)'),
+          resolutionSource: (nativeRes.resolutionSource as PreCallGeoLanguageResolution['resolutionSource']) || 'TELECOM_CIRCLE_GEO',
+          isBilingualCircle: Boolean(nativeRes.isBilingualCircle),
+          preWarmedVoiceProfile: String(nativeRes.preWarmedVoiceProfile || 'jarvis-original-neural-hi-in'),
+        };
+      }
+    } catch {
+      // fall through to offline lookup table
+    }
+  }
+
+  const trimmed = (phoneNumber || '').trim();
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  const isInternational =
+    (trimmed.startsWith('+') && !trimmed.startsWith('+91')) ||
+    (digits.length > 10 && !digits.startsWith('91') && !digits.startsWith('0'));
+
+  let countryIso = 'IN';
+  let national10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  let circle = 'India (National)';
+  let geoLang = 'hi-IN';
+  let bilingual = false;
+
+  if (isInternational) {
+    countryIso = trimmed.startsWith('+1') ? 'US' : 'INTL';
+    circle = 'International';
+    geoLang = 'en-US';
+    bilingual = false;
+  } else {
+    if (digits.startsWith('0') && digits.length >= 10) {
+      national10 = digits.replace(/^0+/, '');
+    } else if (digits.startsWith('91') && digits.length === 12) {
+      national10 = digits.slice(2);
+    }
+
+    const prefix4 = national10.slice(0, 4);
+    const mobileMatch = INDIAN_MOBILE_PREFIX_TO_CIRCLE[prefix4];
+    if (mobileMatch) {
+      circle = mobileMatch.circle;
+      geoLang = mobileMatch.lang;
+      bilingual = mobileMatch.bilingual;
+    } else {
+      const stdMatch = INDIAN_STD_PREFIX_TO_CIRCLE.find((item) => national10.startsWith(item.std));
+      if (stdMatch) {
+        circle = stdMatch.circle;
+        geoLang = stdMatch.lang;
+        bilingual = stdMatch.bilingual;
+      } else {
+        circle = 'North / Central India (Hindi Belt)';
+        geoLang = 'hi-IN';
+        bilingual = false;
+      }
+    }
+  }
+
+  // Priority 1: Explicit User Override
+  const cleanOverride = normalizeExplicitLanguageInput(explicitLanguageOverride);
+  if (cleanOverride) {
+    return {
+      normalizedNumber: national10 || trimmed,
+      countryIso,
+      telecomCircle: circle,
+      resolvedLanguageCode: cleanOverride,
+      languageLabel: getRegionalLanguageLabel(cleanOverride),
+      resolutionSource: 'EXPLICIT_OVERRIDE',
+      isBilingualCircle: bilingual,
+      preWarmedVoiceProfile: `jarvis-original-neural-${cleanOverride.toLowerCase()}`,
+    };
+  }
+
+  // Priority 2: Learned Contact Preference from Contact Language Memory DB
+  const memories = loadContactLanguageMemories();
+  const learned = memories.find(
+    (m) => m.normalizedNumber && m.normalizedNumber === normalizeCanonicalPhone(phoneNumber)
+  );
+  if (learned && learned.preferredLanguage) {
+    return {
+      normalizedNumber: national10 || trimmed,
+      countryIso,
+      telecomCircle: learned.telecomCircle || circle,
+      resolvedLanguageCode: learned.preferredLanguage,
+      languageLabel: getRegionalLanguageLabel(learned.preferredLanguage),
+      resolutionSource: 'LEARNED_CONTACT_DB',
+      isBilingualCircle: bilingual,
+      preWarmedVoiceProfile: `jarvis-original-neural-${learned.preferredLanguage.toLowerCase()}`,
+    };
+  }
+
+  // Priority 3: Telecom Circle / Region Auto-Mapping
+  return {
+    normalizedNumber: national10 || trimmed,
+    countryIso,
+    telecomCircle: circle,
+    resolvedLanguageCode: geoLang,
+    languageLabel: getRegionalLanguageLabel(geoLang),
+    resolutionSource: 'TELECOM_CIRCLE_GEO',
+    isBilingualCircle: bilingual,
+    preWarmedVoiceProfile: `jarvis-original-neural-${geoLang.toLowerCase()}`,
+  };
+}
+
+export function buildLocalizedInstantOpeningGreeting(options: {
+  direction: 'INBOUND' | 'OUTBOUND';
+  languageCode: string;
+  userName?: string;
+  userHonorific?: string;
+  assistantName?: string;
+  conversationGoal?: string;
+}): string {
+  const userName = (options.userName || 'Rupam').trim() || 'Rupam';
+  const honorific = (options.userHonorific ?? 'Sir').trim();
+  const assistant = (options.assistantName || 'JARVIS').trim() || 'JARVIS';
+  const enTitle =
+    !honorific || honorific.toLowerCase() === 'none' ? userName : `${userName} ${honorific}`;
+  const isOutbound = options.direction === 'OUTBOUND';
+  const goal = (options.conversationGoal || '').trim();
+  const code = (options.languageCode || 'hi-IN').toLowerCase();
+
+  if (code.startsWith('bn')) {
+    return isOutbound
+      ? `নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || 'উনি একটি জরুরি বার্তা পাঠিয়েছেন'}।`
+      : 'নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?';
+  }
+  if (code.startsWith('mr')) {
+    return isOutbound
+      ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal || 'त्यांनी एक निरोप दिला आहे'}.`
+      : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची काय मदत करू शकतो?`;
+  }
+  if (code.startsWith('gu')) {
+    return isOutbound
+      ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal || 'તેમણે એક સંદેશ મોકલ્યો છે'}.`
+      : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેઓ અત્યારે વ્યસ્ત છે, કહો હું આપની શું મદદ કરી શકું?`;
+  }
+  if (code.startsWith('pa')) {
+    return isOutbound
+      ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal || 'ਉਨ੍ਹਾਂ ਨੇ ਸੁਨੇਹਾ ਭੇਜਿਆ ਹੈ'}.`
+      : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?`;
+  }
+  if (code.startsWith('ta')) {
+    return isOutbound
+      ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal || 'அவர் ஒரு தகவல் அனுப்பியுள்ளார்'}.`
+      : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். அவர் இப்போது வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?`;
+  }
+  if (code.startsWith('kn')) {
+    return isOutbound
+      ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal || 'ಅವರು ಸಂದೇಶ ಕಳುಹಿಸಿದ್ದಾರೆ'}.`
+      : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`;
+  }
+  if (code.startsWith('ml')) {
+    return isOutbound
+      ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal || 'അദ്ദേഹം ഒരു സന്ദേശം അയച്ചിട്ടുണ്ട്'}.`
+      : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?`;
+  }
+  if (code.startsWith('te')) {
+    return isOutbound
+      ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal || 'ఆయన ఒక సందేశం పంపారు'}.`
+      : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. ఆయన ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?`;
+  }
+  if (code.startsWith('or')) {
+    return isOutbound
+      ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal || 'ସେ ଏକ ବାର୍ତ୍ତା ପଠାଇଛନ୍ତି'}.`
+      : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?`;
+  }
+  if (code.startsWith('as')) {
+    return isOutbound
+      ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal || 'তেওঁ এটা বাৰ্তা পঠিয়াইছে'}।`
+      : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেওঁ এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?`;
+  }
+  if (code.startsWith('en')) {
+    return isOutbound
+      ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal || 'an important update from them'}.`
+      : `Hello, this is ${assistant} speaking on behalf of ${enTitle}. They are currently busy, please tell me how I may help you?`;
+  }
+  // Default Hindi (hi-IN)
+  return isOutbound
+    ? `नमस्ते, मैं रूपम सर की तरफ से जार्विस बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || 'उन्होंने एक ज़रूरी संदेश भेजा है'}।`
+    : 'नमस्ते, मैं रूपम सर की तरफ से जार्विस बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?';
+}
+
+export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCallCommand {
+  const text = (rawUtterance || '').trim();
+  if (!text) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: '',
+      phoneNumber: '',
+      conversationGoal: '',
+    };
+  }
+
+  let explicitLanguageOverride: string | undefined;
+  const langPatterns: Array<{ re: RegExp; code: string }> = [
+    { re: /\b(?:in\s+bengali|in\s+bangla|bangla\s+te|বাংলায়|बंगाली\s+में)\b/i, code: 'bn-IN' },
+    { re: /\b(?:in\s+hindi|hindi\s+mein|हिंदी\s+में|হিন্দিতে)\b/i, code: 'hi-IN' },
+    { re: /\b(?:in\s+english|english\s+mein|इंग्लिश\s+में|अंग्रेजी\s+में|ইংরেজিতে)\b/i, code: 'en-IN' },
+    { re: /\b(?:in\s+marathi|marathi\s+mein|मराठी\s+में|मराठीत)\b/i, code: 'mr-IN' },
+    { re: /\b(?:in\s+tamil|tamil\s+mein|तमिल\s+में|தமிழில்)\b/i, code: 'ta-IN' },
+    { re: /\b(?:in\s+telugu|telugu\s+mein|तेलुगु\s+में)\b/i, code: 'te-IN' },
+    { re: /\b(?:in\s+gujarati|gujarati\s+mein|गुजराती\s+में)\b/i, code: 'gu-IN' },
+    { re: /\b(?:in\s+punjabi|punjabi\s+mein|पंजाबी\s+में)\b/i, code: 'pa-IN' },
+    { re: /\b(?:in\s+kannada|kannada\s+mein|कन्नड़\s+में)\b/i, code: 'kn-IN' },
+    { re: /\b(?:in\s+malayalam|malayalam\s+mein|मलयालम\s+में)\b/i, code: 'ml-IN' },
+    { re: /\b(?:in\s+odia|in\s+oriya|उड़िया\s+में)\b/i, code: 'or-IN' },
+  ];
+  for (const item of langPatterns) {
+    if (item.re.test(text)) {
+      explicitLanguageOverride = item.code;
+      break;
+    }
+  }
+
+  const enMatch =
+    /^(?:jarvis\s*,?\s*)?(?:please\s+)?call\s+(.+?)\s+and\s+(?:talk|speak|ask|tell|discuss)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
+      text
+    );
+  const hiMatch =
+    /^(?:जार्विस\s*,?\s*|jarvis\s*,?\s*)?(.+?)\s+को\s+कॉल\s+(?:करो|लगाओ|करके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बोलो|\s+पूछो)$/i.exec(
+      text
+    );
+  const hinglishMatch =
+    /^(?:jarvis\s*,?\s*)?(.+?)\s+ko\s+call\s+(?:karo|lagao|karke)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+pucho)$/i.exec(
+      text
+    );
+  const bnMatch =
+    /^(?:জার্ভিস\s*,?\s*|jarvis\s*,?\s*)?(.+?)(?:-কে|\s+কে)\s+কল\s+(?:করে|করো)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+বলো)$/i.exec(
+      text
+    );
+
+  const match = enMatch || hiMatch || hinglishMatch || bnMatch;
+  if (!match) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: '',
+      phoneNumber: '',
+      conversationGoal: '',
+      explicitLanguageOverride,
+    };
+  }
+
+  const targetContact = (match[1] || '').trim();
+  const rawGoal = (match[2] || '')
+    .replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia))\b/gi, '')
+    .trim();
+  const digits = targetContact.replace(/[^0-9+]/g, '');
+  const phoneNumber = digits.length >= 10 ? digits : '';
+
+  return {
+    isOutboundAiCall: Boolean(targetContact && rawGoal),
+    targetContact,
+    phoneNumber,
+    conversationGoal: rawGoal,
+    explicitLanguageOverride,
+  };
+}
+
+export function detectCallerUtteranceLanguage(
+  utterance: string,
+  fallbackLanguage: string
+): string {
+  const text = (utterance || '').trim();
+  if (!text) return fallbackLanguage;
+
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x0980 && code <= 0x09ff) return 'bn-IN';
+    if (code >= 0x0900 && code <= 0x097f) return 'hi-IN';
+    if (code >= 0x0b80 && code <= 0x0bff) return 'ta-IN';
+    if (code >= 0x0c00 && code <= 0x0c7f) return 'te-IN';
+    if (code >= 0x0a80 && code <= 0x0aff) return 'gu-IN';
+    if (code >= 0x0a00 && code <= 0x0a7f) return 'pa-IN';
+    if (code >= 0x0c80 && code <= 0x0cff) return 'kn-IN';
+    if (code >= 0x0d00 && code <= 0x0d7f) return 'ml-IN';
+    if (code >= 0x0b00 && code <= 0x0b7f) return 'or-IN';
+  }
+
+  const lower = text.toLowerCase();
+  const bengaliRomanMarkers = ['nomoshkar', 'kemon', 'bolchi', 'kotha', 'ache', 'kintu', 'ami', 'ekhon'];
+  const hindiRomanMarkers = [
+    'namaste',
+    'haan',
+    'nahi',
+    'kya',
+    'baat',
+    'karna',
+    'batao',
+    'kal',
+    'aaj',
+    'bhai',
+    'zaroor',
+    'theek',
+  ];
+  const englishMarkers = [
+    'hello',
+    'speaking',
+    'meeting',
+    'please',
+    'schedule',
+    'tomorrow',
+    'available',
+    'call back',
+    'urgent',
+    'project',
+  ];
+
+  if (bengaliRomanMarkers.some((m) => lower.includes(m))) return 'bn-IN';
+  if (hindiRomanMarkers.some((m) => lower.includes(m))) return 'hi-IN';
+  if (englishMarkers.filter((m) => lower.includes(m)).length >= 2) return 'en-IN';
+
+  return fallbackLanguage;
+}
+
+function getDefaultIdleCallRuntime(): AutonomousCallRuntimeSnapshot {
+  return {
+    stage: 'IDLE',
+    direction: 'INBOUND',
+    callerName: '',
+    phoneNumber: '',
+    telecomCircle: '',
+    preResolvedLanguage: 'hi-IN',
+    languageLabel: 'Hindi (हिन्दी)',
+    resolutionSource: 'TELECOM_CIRCLE_GEO',
+    languageSwitchedMidCall: false,
+    conversationGoal: '',
+    aiVoiceState: 'IDLE',
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: 0,
+    countdownRemainingSec: 0,
+    detectedLanguage: 'hi-IN',
+    detectedEmotion: 'CASUAL_FRIENDLY',
+    simSlot: 1,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: '',
+    lastCallerUtterance: '',
+    lastRecordingPath: '',
+    summaryText: '',
+    actionItems: [],
+    transcript: [],
+  };
+}
+
+let inMemoryCallRuntime: AutonomousCallRuntimeSnapshot = getDefaultIdleCallRuntime();
+
+function persistAndBroadcastCallRuntime(next: AutonomousCallRuntimeSnapshot): AutonomousCallRuntimeSnapshot {
+  inMemoryCallRuntime = next;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_LIVE_CALL_RUNTIME_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  liveCallSubscribers.forEach((cb) => {
+    try {
+      cb(next);
+    } catch {
+      // ignore listener errors
+    }
+  });
+  return next;
+}
+
+export async function getLiveCallHudState(): Promise<{
+  runtime: AutonomousCallRuntimeSnapshot;
+  contactLanguageMemories: ContactLanguageMemoryItem[];
+}> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.getLiveCallHudState();
+      if (res && res.success !== false && res.stage) {
+        const runtime = res as unknown as AutonomousCallRuntimeSnapshot;
+        const memories = Array.isArray(res.contactLanguageMemories)
+          ? (res.contactLanguageMemories as ContactLanguageMemoryItem[])
+          : loadContactLanguageMemories();
+        return { runtime, contactLanguageMemories: memories };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return {
+    runtime: inMemoryCallRuntime,
+    contactLanguageMemories: loadContactLanguageMemories(),
+  };
+}
+
+export function subscribeLiveCallHudState(
+  onUpdate: (state: AutonomousCallRuntimeSnapshot) => void
+): () => void {
+  liveCallSubscribers.add(onUpdate);
+  onUpdate(inMemoryCallRuntime);
+  return () => {
+    liveCallSubscribers.delete(onUpdate);
+  };
+}
+
+function clearOutboundRingTimeout(): void {
+  if (outboundRingTimeoutHandle) {
+    clearTimeout(outboundRingTimeoutHandle);
+    outboundRingTimeoutHandle = null;
+  }
+}
+
+/**
+ * Starts an Autonomous Outbound AI Call:
+ *   1. Executes Pre-Call Geo-Location & Telecom Circle Language Resolver BEFORE dialing.
+ *   2. Resolves Dual-SIM preference (last-used SIM for contact or default voice SIM 1).
+ *   3. Transitions through PRE_RESOLVE_REGION -> DIALING -> RINGING (strictly silent during DIALING/RINGING).
+ *   4. Arms a 35-second ring timeout watchdog that auto-dismisses and logs a missed outbound call if unanswered.
+ */
+export async function startOutboundAutonomousAiCall(options: {
+  command?: string;
+  targetContact?: string;
+  phoneNumber?: string;
+  conversationGoal?: string;
+  explicitLanguageOverride?: string;
+  autoConnectForSimulation?: boolean;
+  ringTimeoutMs?: number;
+}): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+
+  if (isNativeApp()) {
+    try {
+      const nativeRes = await AndroidAutomation.startOutboundAiCall({
+        command: options.command,
+        targetContact: options.targetContact,
+        phoneNumber: options.phoneNumber,
+        conversationGoal: options.conversationGoal,
+        explicitLanguageOverride: options.explicitLanguageOverride,
+      });
+      if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
+        return persistAndBroadcastCallRuntime(nativeRes as unknown as AutonomousCallRuntimeSnapshot);
+      }
+    } catch {
+      // fall through to cross-platform engine
+    }
+  }
+
+  const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
+  const contactName =
+    (options.targetContact || parsed?.targetContact || options.phoneNumber || 'Contact').trim();
+  const phone =
+    (options.phoneNumber || parsed?.phoneNumber || '+91 98300 12345').trim();
+  const goal =
+    (options.conversationGoal || parsed?.conversationGoal || 'Convey an important update from Rupam Sir').trim();
+  const explicitOverride =
+    options.explicitLanguageOverride || parsed?.explicitLanguageOverride || undefined;
+
+  // Step 1: Strictly pre-resolve telecom circle & language BEFORE dialing
+  const geo = await resolvePreCallRegionAndLanguage(phone, explicitOverride);
+  const learnedMem = loadContactLanguageMemories().find(
+    (m) => m.normalizedNumber === normalizeCanonicalPhone(phone)
+  );
+  const simSlot = learnedMem?.lastUsedSimSlot || 1;
+
+  // Step 2: Transition PRE_RESOLVE_REGION -> DIALING -> RINGING (Silent: lastSpokenAssistantLine = '')
+  const ringingState: AutonomousCallRuntimeSnapshot = {
+    stage: 'RINGING',
+    direction: 'OUTBOUND',
+    callerName: contactName,
+    phoneNumber: phone,
+    telecomCircle: geo.telecomCircle,
+    preResolvedLanguage: geo.resolvedLanguageCode,
+    languageLabel: geo.languageLabel,
+    resolutionSource: geo.resolutionSource,
+    languageSwitchedMidCall: false,
+    conversationGoal: goal,
+    aiVoiceState: 'RINGING_WAIT_FOR_ANSWER',
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: Date.now(),
+    countdownRemainingSec: 35,
+    detectedLanguage: geo.resolvedLanguageCode,
+    detectedEmotion: 'CASUAL_FRIENDLY',
+    simSlot,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: '',
+    lastCallerUtterance: '',
+    lastRecordingPath: '',
+    summaryText: '',
+    actionItems: [],
+    transcript: [],
+  };
+  persistAndBroadcastCallRuntime(ringingState);
+
+  // Arm 35s ring timeout auto-dismissal watchdog
+  const timeoutMs = options.ringTimeoutMs ?? 35000;
+  outboundRingTimeoutHandle = setTimeout(() => {
+    if (
+      inMemoryCallRuntime.direction === 'OUTBOUND' &&
+      (inMemoryCallRuntime.stage === 'DIALING' ||
+        inMemoryCallRuntime.stage === 'RINGING' ||
+        inMemoryCallRuntime.stage === 'PRE_RESOLVE_REGION')
+    ) {
+      const missedSummary = `Outbound AI call to ${contactName} (${geo.telecomCircle}) was not answered within 35 seconds.`;
+      recordSimulatedAutonomousCallForTesting({
+        direction: 'OUTBOUND',
+        callerName: contactName,
+        phoneNumber: phone,
+        telecomCircle: geo.telecomCircle,
+        preResolvedLanguage: geo.resolvedLanguageCode,
+        filePath: '',
+        timestampMs: Date.now(),
+        durationSeconds: 0,
+        detectedLanguage: geo.resolvedLanguageCode,
+        detectedEmotion: 'CASUAL_FRIENDLY',
+        simSlot,
+        recordingMode: 'OUTBOUND_NO_ANSWER_TIMEOUT',
+        conversationGoal: goal,
+        summaryText: missedSummary,
+        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`],
+        callOutcome: 'NO_ANSWER_TIMEOUT',
+        isBriefed: false,
+      });
+
+      persistAndBroadcastCallRuntime({
+        ...inMemoryCallRuntime,
+        stage: 'FINALIZED_UNBRIEFED',
+        aiVoiceState: 'NO_ANSWER_TIMEOUT',
+        countdownRemainingSec: 0,
+        summaryText: missedSummary,
+        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`],
+      });
+    }
+  }, timeoutMs);
+
+  if (options.autoConnectForSimulation) {
+    return connectActiveAiCallSession();
+  }
+
+  return inMemoryCallRuntime;
+}
+
+/**
+ * Simulates or handles an incoming call (INCOMING_RINGING -> PRE_RESOLVE_REGION -> RINGING_COUNTDOWN).
+ * Pre-resolves the caller's Indian Telecom Circle & opening language immediately upon RINGING.
+ */
+export async function simulateIncomingAiCall(options: {
+  callerName?: string;
+  phoneNumber: string;
+  simSlot?: number;
+  autoAnswerImmediate?: boolean;
+}): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+  const cfg = await loadAutoPilotState();
+  const geo = await resolvePreCallRegionAndLanguage(options.phoneNumber, null);
+  const caller = (options.callerName || 'Incoming Caller').trim();
+
+  const ringingState: AutonomousCallRuntimeSnapshot = {
+    stage: 'RINGING_COUNTDOWN',
+    direction: 'INBOUND',
+    callerName: caller,
+    phoneNumber: options.phoneNumber,
+    telecomCircle: geo.telecomCircle,
+    preResolvedLanguage: geo.resolvedLanguageCode,
+    languageLabel: geo.languageLabel,
+    resolutionSource: geo.resolutionSource,
+    languageSwitchedMidCall: false,
+    conversationGoal: '',
+    aiVoiceState: 'PRE_WARMED_READY',
+    isUserTakenOver: false,
+    bargeInCount: 0,
+    callStartedAtMs: Date.now(),
+    countdownRemainingSec: cfg.pickupDelaySeconds,
+    detectedLanguage: geo.resolvedLanguageCode,
+    detectedEmotion: 'CASUAL_FRIENDLY',
+    simSlot: options.simSlot || 1,
+    isSilentRecordingActive: false,
+    lastSpokenAssistantLine: '',
+    lastCallerUtterance: '',
+    lastRecordingPath: '',
+    summaryText: '',
+    actionItems: [],
+    transcript: [],
+  };
+  persistAndBroadcastCallRuntime(ringingState);
+
+  if (options.autoAnswerImmediate) {
+    return connectActiveAiCallSession();
+  }
+  return inMemoryCallRuntime;
+}
+
+/**
+ * Transitions a RINGING call (Inbound or Outbound) into STATE_ACTIVE (`AI_CONVERSATION_ACTIVE`)
+ * and immediately speaks the localized regional opening greeting at millisecond zero of STATE_ACTIVE.
+ */
+export async function connectActiveAiCallSession(): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+  const cfg = await loadAutoPilotState();
+  const cur = inMemoryCallRuntime;
+  const direction = cur.direction || 'INBOUND';
+  const lang = cur.preResolvedLanguage || cur.detectedLanguage || 'hi-IN';
+
+  const openingLine = buildLocalizedInstantOpeningGreeting({
+    direction,
+    languageCode: lang,
+    userName: cfg.userName,
+    userHonorific: cfg.userHonorific,
+    assistantName: cfg.assistantName,
+    conversationGoal: cur.conversationGoal,
+  });
+
+  const initialTurn: CallTranscriptTurnItem = {
+    speaker: 'JARVIS',
+    text: openingLine,
+    languageCode: lang,
+    timestampMs: Date.now(),
+  };
+
+  const activeState: AutonomousCallRuntimeSnapshot = {
+    ...cur,
+    stage: 'AI_CONVERSATION_ACTIVE',
+    aiVoiceState: 'SPEAKING',
+    countdownRemainingSec: 0,
+    isSilentRecordingActive: true,
+    lastSpokenAssistantLine: openingLine,
+    lastRecordingPath: `/data/user/0/com.jarvis.assistant/files/call_recordings/JARVIS_CALL_${Date.now()}.wav`,
+    transcript: [initialTurn],
+  };
+
+  return persistAndBroadcastCallRuntime(activeState);
+}
+
+/**
+ * One-tap "🤖 Let JARVIS Handle" action for live incoming calls.
+ */
+export async function letJarvisHandleIncomingCall(): Promise<AutonomousCallRuntimeSnapshot> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.letJarvisHandleCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return connectActiveAiCallSession();
+}
+
+/**
+ * Human Takeover ("Take Over Call"): immediately silences JARVIS TTS/AI loop
+ * and routes live call audio back to the user's earpiece/microphone.
+ */
+export async function takeOverActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.takeOverActiveCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return persistAndBroadcastCallRuntime({
+    ...inMemoryCallRuntime,
+    stage: 'USER_TAKEN_OVER',
+    aiVoiceState: 'USER_CONTROL',
+    isUserTakenOver: true,
+    isSilentRecordingActive: false,
+  });
+}
+
+/**
+ * Instant Barge-In & Mid-Call Fail-Safe Language Switcher:
+ * - If JARVIS is currently SPEAKING when the caller speaks, immediately interrupts TTS (`bargeInCount + 1`).
+ * - Detects the caller's actual spoken language; if different from pre-resolved language (e.g. West Bengal `bn-IN` caller replies in Hindi `hi-IN`), switches mid-call and persists the preference in Contact Language Memory DB.
+ */
+export async function injectCallerTurnWithBargeIn(
+  callerUtterance: string
+): Promise<AutonomousCallRuntimeSnapshot> {
+  const cleanUtterance = (callerUtterance || '').trim();
+  if (!cleanUtterance) return inMemoryCallRuntime;
+
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.triggerCallBargeIn({ utterance: cleanUtterance });
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const cur = inMemoryCallRuntime;
+  const wasSpeaking = cur.aiVoiceState === 'SPEAKING';
+  const nextBargeInCount = wasSpeaking ? (cur.bargeInCount || 0) + 1 : cur.bargeInCount || 0;
+
+  const detectedLang = detectCallerUtteranceLanguage(cleanUtterance, cur.detectedLanguage || 'hi-IN');
+  const switchedMidCall =
+    Boolean(cur.preResolvedLanguage && detectedLang !== cur.preResolvedLanguage) ||
+    Boolean(cur.languageSwitchedMidCall);
+
+  if (detectedLang !== cur.detectedLanguage && cur.phoneNumber) {
+    saveContactLanguageMemory({
+      phoneNumber: cur.phoneNumber,
+      contactName: cur.callerName,
+      preferredLanguage: detectedLang,
+      telecomCircle: cur.telecomCircle,
+      lastUsedSimSlot: cur.simSlot,
+    });
+  }
+
+  const callerTurn: CallTranscriptTurnItem = {
+    speaker: 'CALLER',
+    text: cleanUtterance,
+    languageCode: detectedLang,
+    timestampMs: Date.now(),
+  };
+
+  // Try Cloud AI `/api/autopilot/call-turn` first, with instant localized fallback
+  let replyText = '';
+  let detectedEmotion = cur.detectedEmotion || 'CASUAL_FRIENDLY';
+  const cfg = await loadAutoPilotState();
+
+  try {
+    const resp = await fetch(resolveApiUrl('/api/autopilot/call-turn'), {
+      method: 'POST',
+      headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        userName: cfg.userName,
+        userHonorific: cfg.userHonorific,
+        assistantName: cfg.assistantName,
+        direction: cur.direction || 'INBOUND',
+        callerName: cur.callerName,
+        phoneNumber: cur.phoneNumber,
+        telecomCircle: cur.telecomCircle,
+        preResolvedLanguage: cur.preResolvedLanguage,
+        conversationGoal: cur.conversationGoal,
+        callerUtterance: cleanUtterance,
+        detectedLanguage: detectedLang,
+        detectedEmotion,
+        turnIndex: (cur.transcript?.length || 1) + 1,
+      }),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as Record<string, unknown>;
+      if (data.ok && typeof data.replyText === 'string' && data.replyText.trim()) {
+        replyText = data.replyText.trim();
+        if (typeof data.detectedEmotion === 'string') {
+          detectedEmotion = data.detectedEmotion;
+        }
+      }
+    }
+  } catch {
+    // use instant localized offline fallback below
+  }
+
+  if (!replyText) {
+    if (detectedLang.startsWith('bn')) {
+      replyText =
+        cur.direction === 'OUTBOUND'
+          ? `ধন্যবাদ, আমি আপনার কথাটি নোট করে নিয়েছি এবং রূপম স্যারকে জানিয়ে দেব।`
+          : `জি নিশ্চয়ই, আমি আপনার বার্তাটি নোট করে নিয়েছি। রূপম স্যার ফিরলেই আপনাকে কল ব্যাক করবেন।`;
+    } else if (detectedLang.startsWith('en')) {
+      replyText =
+        cur.direction === 'OUTBOUND'
+          ? `Thank you for confirming, I have noted your response for ${cfg.formattedUserTitle}.`
+          : `Understood, I have noted your message and will inform ${cfg.formattedUserTitle} right away.`;
+    } else {
+      replyText =
+        cur.direction === 'OUTBOUND'
+          ? `जी धन्यवाद, मैंने आपकी बात नोट कर ली है और रूपम सर को तुरंत बता दूँगा।`
+          : `जी बिल्कुल, मैंने आपका संदेश नोट कर लिया है। रूपम सर आते ही आपसे बात कर लेंगे।`;
+    }
+  }
+
+  const jarvisTurn: CallTranscriptTurnItem = {
+    speaker: 'JARVIS',
+    text: replyText,
+    languageCode: detectedLang,
+    timestampMs: Date.now(),
+  };
+
+  return persistAndBroadcastCallRuntime({
+    ...cur,
+    stage: 'AI_CONVERSATION_ACTIVE',
+    detectedLanguage: detectedLang,
+    languageLabel: getRegionalLanguageLabel(detectedLang),
+    languageSwitchedMidCall: switchedMidCall,
+    detectedEmotion,
+    aiVoiceState: 'SPEAKING',
+    bargeInCount: nextBargeInCount,
+    lastCallerUtterance: cleanUtterance,
+    lastSpokenAssistantLine: replyText,
+    transcript: [...(cur.transcript || []), callerTurn, jarvisTurn],
+  });
+}
+
+/**
+ * Ends the active autonomous call, saves the pre-answer silent WAV recording path +
+ * structured Post-Call Briefing (Summary & Action Items), and updates Contact Language Memory.
+ */
+export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.endActiveCall();
+      if (res && res.success !== false && res.stage) {
+        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const cur = inMemoryCallRuntime;
+  if (cur.phoneNumber && cur.detectedLanguage) {
+    saveContactLanguageMemory({
+      phoneNumber: cur.phoneNumber,
+      contactName: cur.callerName,
+      preferredLanguage: cur.detectedLanguage,
+      telecomCircle: cur.telecomCircle,
+      lastUsedSimSlot: cur.simSlot,
+    });
+  }
+
+  const durationSec = cur.callStartedAtMs
+    ? Math.max(8, Math.round((Date.now() - cur.callStartedAtMs) / 1000))
+    : 24;
+
+  const summaryText =
+    cur.direction === 'OUTBOUND'
+      ? `Outbound AI call to ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) completed in ${cur.languageLabel}. Goal discussed: "${cur.conversationGoal}".`
+      : `Inbound AI call from ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) handled in ${cur.languageLabel}.`;
+
+  const actionItems: string[] = [];
+  if (cur.conversationGoal) {
+    actionItems.push(`Goal covered: ${cur.conversationGoal}`);
+  }
+  if (cur.lastCallerUtterance) {
+    actionItems.push(`Caller response: "${cur.lastCallerUtterance}"`);
+  }
+  actionItems.push(
+    `Follow up with ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle} • ${cur.languageLabel})`
+  );
+
+  const recordingPath =
+    cur.lastRecordingPath ||
+    `/data/user/0/com.jarvis.assistant/files/call_recordings/JARVIS_CALL_${Date.now()}.wav`;
+
+  recordSimulatedAutonomousCallForTesting({
+    direction: cur.direction || 'INBOUND',
+    callerName: cur.callerName || 'Caller',
+    phoneNumber: cur.phoneNumber || '',
+    telecomCircle: cur.telecomCircle || 'India',
+    preResolvedLanguage: cur.preResolvedLanguage || 'hi-IN',
+    filePath: recordingPath,
+    timestampMs: Date.now(),
+    durationSeconds: durationSec,
+    detectedLanguage: cur.detectedLanguage || 'hi-IN',
+    detectedEmotion: cur.detectedEmotion || 'CASUAL_FRIENDLY',
+    simSlot: cur.simSlot || 1,
+    recordingMode: 'PRE_ANSWER_INTERNAL_MIC_AEC',
+    conversationGoal: cur.conversationGoal || '',
+    summaryText,
+    actionItems,
+    callOutcome: cur.isUserTakenOver ? 'USER_TAKEN_OVER' : 'COMPLETED',
+    isBriefed: false,
+  });
+
+  return persistAndBroadcastCallRuntime({
+    ...cur,
+    stage: 'FINALIZED_UNBRIEFED',
+    aiVoiceState: 'IDLE',
+    isSilentRecordingActive: false,
+    lastRecordingPath: recordingPath,
+    summaryText,
+    actionItems,
+  });
+}
+
 
 

@@ -2905,6 +2905,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 if (acc == null) {
                     JSObject ret = new JSObject();
                     ret.put("success", false);
+                    ret.put("status", "accessibility_required");
                     ret.put("requiresAccessibility", true);
                     ret.put("message", "Opened WhatsApp. Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can automatically open Statuses.");
                     call.resolve(ret);
@@ -2913,6 +2914,13 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 JarvisAccessibilityService.ActionOutcome outcome = acc.openWhatsAppStatus(contactName);
                 JSObject ret = new JSObject();
                 ret.put("success", outcome.success);
+                ret.put("status", outcome.status);
+                if (!outcome.matchedContact.isEmpty()) {
+                    ret.put("matchedContact", outcome.matchedContact);
+                }
+                if (!outcome.matchStage.isEmpty()) {
+                    ret.put("matchStage", outcome.matchStage);
+                }
                 ret.put("message", outcome.message);
                 call.resolve(ret);
             } catch (Exception e) {
@@ -2984,6 +2992,12 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 JSObject ret = new JSObject();
                 ret.put("success", outcome.success);
                 ret.put("status", outcome.status);
+                if (!outcome.matchedContact.isEmpty()) {
+                    ret.put("matchedContact", outcome.matchedContact);
+                }
+                if (!outcome.matchStage.isEmpty()) {
+                    ret.put("matchStage", outcome.matchStage);
+                }
                 ret.put("message", outcome.message);
                 call.resolve(ret);
             } catch (Exception e) {
@@ -3234,6 +3248,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 if (acc == null) {
                     JSObject ret = new JSObject();
                     ret.put("success", false);
+                    ret.put("status", "accessibility_required");
                     ret.put("requiresAccessibility", true);
                     ret.put("message", "Opened Instagram. Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can automatically open Stories.");
                     call.resolve(ret);
@@ -3242,10 +3257,54 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 JarvisAccessibilityService.ActionOutcome outcome = acc.openInstagramStories(username);
                 JSObject ret = new JSObject();
                 ret.put("success", outcome.success);
+                ret.put("status", outcome.status);
+                if (!outcome.matchedContact.isEmpty()) {
+                    ret.put("matchedContact", outcome.matchedContact);
+                }
+                if (!outcome.matchStage.isEmpty()) {
+                    ret.put("matchStage", outcome.matchStage);
+                }
                 ret.put("message", outcome.message);
                 call.resolve(ret);
             } catch (Exception e) {
                 resolveFailure(call, "Instagram Stories navigation failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void tapStoryAtCoordinates(PluginCall call) {
+        final String appHint = call.getString("app", "whatsapp");
+        final Integer rawX = call.getInt("x", 0);
+        final Integer rawY = call.getInt("y", 0);
+        final String label = call.getString("label", "");
+        final int x = rawX != null ? rawX : 0;
+        final int y = rawY != null ? rawY : 0;
+
+        bgExecutor.execute(() -> {
+            try {
+                JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+                if (acc == null) {
+                    JSObject ret = new JSObject();
+                    ret.put("success", false);
+                    ret.put("status", "accessibility_required");
+                    ret.put("requiresAccessibility", true);
+                    ret.put("message", "Accessibility service is not active.");
+                    call.resolve(ret);
+                    return;
+                }
+                JarvisAccessibilityService.ActionOutcome outcome = acc.tapStoryCoordinateAndVerify(appHint, x, y, label);
+                JSObject ret = new JSObject();
+                ret.put("success", outcome.success);
+                ret.put("status", outcome.status);
+                ret.put("viewerOpened", "viewer_open".equals(outcome.status));
+                if (!outcome.matchedContact.isEmpty()) {
+                    ret.put("matchedContact", outcome.matchedContact);
+                }
+                ret.put("message", outcome.message);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Story coordinate tap failed: " + e.getMessage());
             }
         });
     }
@@ -6009,6 +6068,402 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 } catch (Exception e) {
                     resolveFailure(call, "Failed flushing issues to Notes: " + e.getMessage());
                 }
+            }
+        });
+    }
+
+    // =========================================================================
+    // JARVIS Universal Autonomous Communication Engine Bridge (Kotlin Module)
+    // =========================================================================
+
+    private JSObject jsonObjectToJSObject(JSONObject src) {
+        if (src == null) return new JSObject();
+        try {
+            return JSObject.fromJSONObject(src);
+        } catch (Exception e) {
+            return new JSObject();
+        }
+    }
+
+    @PluginMethod
+    public void getAutoPilotConfig(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.ServiceHealthMonitor.schedulePeriodicWatchdog(ctx);
+                com.jarvis.assistant.autopilot.UserConfigRepository repo =
+                    com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(ctx);
+                com.jarvis.assistant.autopilot.UserPersonalizationConfig cfg = repo.getCurrentConfig();
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState callState =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx).getRuntimeState().getValue();
+                com.jarvis.assistant.autopilot.CallBriefingPlaybackState briefingState =
+                    com.jarvis.assistant.autopilot.PostCallBriefingManager.getInstance(ctx).refreshUnbriefedQueue();
+                com.jarvis.assistant.autopilot.OemCompatibilityReport oemReport =
+                    com.jarvis.assistant.autopilot.OemCompatibilityWizard.inspectDeviceCompatibility(ctx);
+
+                JSObject ret = jsonObjectToJSObject(cfg.toJsonObject());
+                ret.put("success", true);
+                ret.put("callRuntime", jsonObjectToJSObject(callState.toJsonObject()));
+                ret.put("briefing", jsonObjectToJSObject(briefingState.toJsonObject()));
+                ret.put("oem", jsonObjectToJSObject(oemReport.toJsonObject()));
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed loading Auto-Pilot config: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void updateAutoPilotConfig(PluginCall call) {
+        final Context ctx = getContext();
+        final String userName = call.getString("userName", null);
+        final String userHonorific = call.getString("userHonorific", null);
+        final String assistantName = call.getString("assistantName", null);
+        final Boolean autoPilotEnabled = call.hasOption("autoPilotEnabled") ? call.getBoolean("autoPilotEnabled") : null;
+        final String messagingModeStr = call.getString("messagingMode", null);
+        final Boolean callAssistantEnabled = call.hasOption("callAssistantEnabled") ? call.getBoolean("callAssistantEnabled") : null;
+        final Integer pickupDelaySeconds = call.hasOption("pickupDelaySeconds") ? call.getInt("pickupDelaySeconds") : null;
+        final JSArray whitelistedArr = call.getArray("whitelistedPackages");
+
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.UserConfigRepository repo =
+                    com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(ctx);
+
+                if (userName != null || userHonorific != null || assistantName != null) {
+                    repo.updateIdentity(userName, userHonorific, assistantName);
+                }
+
+                Set<String> whitelistSet = null;
+                if (whitelistedArr != null) {
+                    whitelistSet = new HashSet<>();
+                    for (int i = 0; i < whitelistedArr.length(); i++) {
+                        String pkg = whitelistedArr.optString(i, "").trim();
+                        if (!pkg.isEmpty()) whitelistSet.add(pkg);
+                    }
+                }
+
+                com.jarvis.assistant.autopilot.MessagingAutoPilotMode modeEnum =
+                    messagingModeStr != null
+                        ? com.jarvis.assistant.autopilot.MessagingAutoPilotMode.Companion.fromWire(messagingModeStr)
+                        : null;
+
+                if (autoPilotEnabled != null || modeEnum != null || callAssistantEnabled != null
+                        || pickupDelaySeconds != null || whitelistSet != null) {
+                    repo.updateAutoPilotControls(
+                        autoPilotEnabled,
+                        modeEnum,
+                        callAssistantEnabled,
+                        pickupDelaySeconds,
+                        whitelistSet
+                    );
+                }
+
+                com.jarvis.assistant.autopilot.UserPersonalizationConfig updated = repo.getCurrentConfig();
+                if (updated.getEffectiveAutoPilotActive() || updated.getEffectiveCallAssistantActive()) {
+                    com.jarvis.assistant.autopilot.JarvisAutonomousCallService.ensureRunning(ctx);
+                }
+
+                JSObject ret = jsonObjectToJSObject(updated.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed updating Auto-Pilot config: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void evaluateVoiceOverride(PluginCall call) {
+        final Context ctx = getContext();
+        final String utterance = call.getString("utterance", "").trim();
+        final Boolean explicitActive = call.hasOption("active") ? call.getBoolean("active") : null;
+        final String reason = call.getString("reason", "Voice Command Override");
+
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.VoiceOverrideController controller =
+                    com.jarvis.assistant.autopilot.VoiceOverrideController.getInstance(ctx);
+                com.jarvis.assistant.autopilot.VoiceOverrideState state = null;
+
+                if (explicitActive != null) {
+                    state = explicitActive
+                        ? controller.activateOverride(reason)
+                        : controller.deactivateOverride(reason);
+                } else if (!utterance.isEmpty()) {
+                    state = controller.evaluateAndApplyVoiceCommand(utterance);
+                }
+
+                com.jarvis.assistant.autopilot.UserPersonalizationConfig cfg =
+                    com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(ctx).getCurrentConfig();
+
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("matched", state != null);
+                if (state != null) {
+                    ret.put("overrideState", jsonObjectToJSObject(state.toJsonObject()));
+                }
+                ret.put("config", jsonObjectToJSObject(cfg.toJsonObject()));
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed evaluating voice override: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getUnbriefedCallsStatus(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.CallBriefingPlaybackState state =
+                    com.jarvis.assistant.autopilot.PostCallBriefingManager.getInstance(ctx).refreshUnbriefedQueue();
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed loading unbriefed call recordings: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void controlCallRecordingPlayback(PluginCall call) {
+        final Context ctx = getContext();
+        final String action = call.getString("action", "play").trim();
+        final Long recordingId = call.hasOption("recordingId")
+            ? Long.valueOf(call.getInt("recordingId", 0).longValue())
+            : null;
+
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.CallBriefingPlaybackState state =
+                    com.jarvis.assistant.autopilot.PostCallBriefingManager.getInstance(ctx)
+                        .handlePlaybackAction(action, recordingId);
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Playback control error: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getOemCompatibilityStatus(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.OemCompatibilityReport report =
+                    com.jarvis.assistant.autopilot.OemCompatibilityWizard.inspectDeviceCompatibility(ctx);
+                JSObject ret = jsonObjectToJSObject(report.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed inspecting OEM compatibility: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void openOemPermissionScreen(PluginCall call) {
+        final Context ctx = getContext();
+        final String screenKey = call.getString("screenKey", "autostart").trim();
+        boolean opened = com.jarvis.assistant.autopilot.OemCompatibilityWizard.openOemScreenByKey(ctx, screenKey);
+        JSObject ret = new JSObject();
+        ret.put("success", opened);
+        ret.put("screenKey", screenKey);
+        ret.put("message", opened ? "Opened OEM settings screen: " + screenKey : "Unable to open OEM settings screen");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openNativeAutoPilotSettings(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            Intent intent = new Intent(ctx, com.jarvis.assistant.autopilot.AutoPilotSettingsActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            resolveSuccess(call, "Opened JARVIS Native Auto-Pilot Settings");
+        } catch (Exception e) {
+            resolveFailure(call, "Failed opening native Auto-Pilot settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void readScrolledChatContext(PluginCall call) {
+        final int maxPasses = call.getInt("maxPasses", 3);
+        bgExecutor.execute(() -> {
+            try {
+                JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+                if (acc == null) {
+                    resolveFailure(call, "JARVIS Accessibility Service is not enabled.");
+                    return;
+                }
+                com.jarvis.assistant.autopilot.ScrolledChatContext ctxObj =
+                    com.jarvis.assistant.autopilot.ChatScrollReader.readDeepChatHistory(acc, maxPasses);
+                JSObject ret = jsonObjectToJSObject(ctxObj.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed scrolling chat history: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void resolvePreCallLanguage(PluginCall call) {
+        final Context ctx = getContext();
+        final String phoneNumber = call.getString("phoneNumber", "").trim();
+        final String explicitLanguage = call.getString("explicitLanguage", null);
+
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.PreCallLanguageResolution res =
+                    com.jarvis.assistant.autopilot.PreCallGeoLanguageResolver.INSTANCE
+                        .resolvePreCallRegionAndLanguage(ctx, phoneNumber, explicitLanguage);
+                JSObject ret = jsonObjectToJSObject(res.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed resolving pre-call telecom circle language: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void startOutboundAiCall(PluginCall call) {
+        final Context ctx = getContext();
+        final String command = call.getString("command", null);
+        final String targetContact = call.getString("targetContact", null);
+        final String phoneNumber = call.getString("phoneNumber", null);
+        final String conversationGoal = call.getString("conversationGoal", null);
+        final String explicitLanguageOverride = call.getString("explicitLanguageOverride", null);
+
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .startOutboundAiCall(
+                            command,
+                            targetContact,
+                            phoneNumber,
+                            conversationGoal,
+                            explicitLanguageOverride
+                        );
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed starting outbound AI call: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void letJarvisHandleCall(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                boolean ok = com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                    .letJarvisHandleActiveIncomingCall();
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .getRuntimeState().getValue();
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", ok);
+                ret.put("message", ok ? "JARVIS took over the incoming call." : "No active incoming call found.");
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed handing incoming call to JARVIS: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void takeOverActiveCall(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .takeOverActiveCall();
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                ret.put("message", "Call handed back to user control.");
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed taking over active call: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void endActiveCall(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .endActiveCall();
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                ret.put("message", "Autonomous call ended.");
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed ending active call: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void triggerCallBargeIn(PluginCall call) {
+        final Context ctx = getContext();
+        final String utterance = call.getString("utterance", "").trim();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.CallerIntelligencePipeline pipeline =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx).getActivePipeline();
+                if (pipeline != null) {
+                    if (!utterance.isEmpty()) {
+                        pipeline.injectCallerUtteranceForTurn(utterance);
+                    } else {
+                        pipeline.triggerBargeInInterrupt();
+                    }
+                }
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .getRuntimeState().getValue();
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed triggering call barge-in: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getLiveCallHudState(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
+                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
+                        .getRuntimeState().getValue();
+                java.util.List<com.jarvis.assistant.autopilot.ContactLanguagePreference> memories =
+                    com.jarvis.assistant.autopilot.JarvisAutonomousDatabase.getInstance(ctx)
+                        .getAllContactLanguagePreferences();
+                JSArray memArr = new JSArray();
+                for (com.jarvis.assistant.autopilot.ContactLanguagePreference pref : memories) {
+                    memArr.put(jsonObjectToJSObject(pref.toJsonObject()));
+                }
+                JSObject ret = jsonObjectToJSObject(state.toJsonObject());
+                ret.put("success", true);
+                ret.put("contactLanguageMemories", memArr);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed fetching live call HUD state: " + e.getMessage());
             }
         });
     }

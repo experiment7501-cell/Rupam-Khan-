@@ -1065,6 +1065,40 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'autonomous_ai_call',
+    description:
+      'Places an autonomous outbound AI phone call where JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and conducts the conversation autonomously in JARVIS’s original AI voice about the specified topic/goal. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: start_outbound (default when user says "Call X and talk about Y"), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
+        },
+        target_contact: {
+          type: Type.STRING,
+          description: 'Contact name or phone number to call (e.g. "Rahul", "+91 98300 12345").',
+        },
+        phone_number: {
+          type: Type.STRING,
+          description: 'Optional resolved phone number if already known.',
+        },
+        conversation_goal: {
+          type: Type.STRING,
+          description:
+            'The topic, message, question, or objective JARVIS should discuss with the person on the call (e.g. "ask about the 5 PM meeting", "tell him I will arrive in 15 minutes").',
+        },
+        explicit_language_override: {
+          type: Type.STRING,
+          description:
+            'Optional BCP-47 language code ONLY if the user explicitly requested a specific language for the call (e.g. "bn-IN", "hi-IN", "en-IN", "mr-IN", "ta-IN"). Leave empty to use Pre-Call Geo-Location & Telecom Circle auto-detection.',
+        },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
@@ -2169,6 +2203,218 @@ async function startServer() {
     }
   });
 
+  app.post('/api/vision/locate-story', async (req, res) => {
+    try {
+      const {
+        app: rawApp,
+        targetPerson: rawTargetPerson,
+        imageBase64: rawImageBase64,
+        mimeType: rawMimeType,
+        screenWidth: rawSw,
+        screenHeight: rawSh,
+        elements: rawElements,
+      } = req.body as {
+        app?: string;
+        targetPerson?: string;
+        imageBase64?: string;
+        mimeType?: string;
+        screenWidth?: number;
+        screenHeight?: number;
+        elements?: Array<Record<string, unknown>>;
+      };
+
+      const appName =
+        rawApp === 'instagram' ? 'instagram' : rawApp === 'facebook' ? 'facebook' : 'whatsapp';
+      const targetPerson = typeof rawTargetPerson === 'string' ? rawTargetPerson.trim() : '';
+      const sw = typeof rawSw === 'number' && rawSw > 0 ? rawSw : 1080;
+      const sh = typeof rawSh === 'number' && rawSh > 0 ? rawSh : 2400;
+      const elements = Array.isArray(rawElements) ? rawElements.slice(0, 60) : [];
+
+      const rawB64 = typeof rawImageBase64 === 'string' ? rawImageBase64.trim() : '';
+      const cleanB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+      const mimeType =
+        typeof rawMimeType === 'string' && rawMimeType.startsWith('image/')
+          ? rawMimeType
+          : 'image/jpeg';
+
+      // Compact UI element summary for hybrid grounding
+      const compactElements = elements
+        .map((el, idx) => {
+          const text = typeof el.text === 'string' ? el.text.trim() : '';
+          const desc = typeof el.desc === 'string' ? el.desc.trim() : '';
+          const id = typeof el.id === 'string' ? el.id.trim() : '';
+          const cx = typeof el.cx === 'number' ? Math.round((el.cx / sw) * 1000) : -1;
+          const cy = typeof el.cy === 'number' ? Math.round((el.cy / sh) * 1000) : -1;
+          const label = [text, desc].filter(Boolean).join(' / ');
+          if (!label && !id) return '';
+          return `[#${idx} xNorm=${cx} yNorm=${cy} label="${label.slice(0, 70)}" id="${id.slice(-32)}"]`;
+        })
+        .filter(Boolean)
+        .slice(0, 45)
+        .join('\n');
+
+      if (!cleanB64) {
+        res.status(400).json({
+          error: 'No live screenshot image was provided for visual story grounding.',
+        });
+        return;
+      }
+
+      const headerKey = extractHeaderApiKey(req);
+      const envKey = (process.env.GEMINI_API_KEY || '').trim();
+      const clientsToTry: GoogleGenAI[] = [];
+      if (headerKey) {
+        clientsToTry.push(createGeminiClient(headerKey));
+      }
+      if (envKey && envKey !== headerKey) {
+        clientsToTry.push(createGeminiClient());
+      }
+      if (clientsToTry.length === 0) {
+        clientsToTry.push(createGeminiClient());
+      }
+
+      const appLabel =
+        appName === 'instagram'
+          ? 'Instagram'
+          : appName === 'facebook'
+            ? 'Facebook'
+            : 'WhatsApp';
+
+      const visionPrompt = `You are JARVIS's See-Before-Decide Android Screen Vision inspector.
+Inspect the attached live Android screenshot for ${appLabel} (${sw}x${sh}px).
+User goal: ${
+        targetPerson
+          ? `Open and play the status/story of "${targetPerson}" on ${appLabel}.`
+          : `Open and play a friend's status/story on ${appLabel} (prioritize UNSEEN / ringed statuses or stories first; if only already-viewed friend statuses/stories exist, pick the first VIEWED friend status/story).`
+      }
+
+STRICT RULES:
+1. NEVER select self-creation tiles ("My status", "Add status", "Tap to add status update", "Your story", "Add to story", "Create story", "Create a story") or WhatsApp "Channels" / "Find channels" / "Follow" items.
+2. First determine the exact live screenState from what is visually on screen:
+   - "viewer_open": A full-screen story or status is ALREADY playing on screen.
+   - "stories_visible": One or more friend status/story cards, rings, or rows are visible on screen (or ${targetPerson ? `"${targetPerson}"'s status/story is visible` : 'at least one unseen or viewed friend status/story is visible'}). Set hasPlayableTarget=true and return its exact center in xNorm (0..1000) and yNorm (0..1000).
+   - "wrong_tab": The app is open on the wrong tab (e.g., WhatsApp Chats/Calls tab instead of Updates/Status tab, or Instagram/Facebook Profile/Notifications/Messages instead of Home feed). Set recoveryType="tap_tab" and return xNorm, yNorm of the Updates/Status or Home tab icon.
+   - "scrolled_down": The screen is on Updates or Home feed, but scrolled down into Channels or feed posts so the top Status/Story section is off-screen, OR "Viewed updates" is collapsed and needs tapping. If "Viewed updates" / "Seen updates" toggle is visible and collapsed, set recoveryType="expand_viewed" and return its xNorm, yNorm; otherwise set recoveryType="scroll_up".
+   - "popup_blocking": A modal popup/dialog ("Not now", "Skip", "Dismiss", "Later", "Close") is covering the screen. Set recoveryType="dismiss_popup" and return the dismiss button's xNorm, yNorm.
+   - "app_lock": App Lock, fingerprint, PIN, or biometric prompt is locking the app.
+   - "login_required": The app is logged out or asking to sign in / enter phone number.
+   - "loading": The screen is still loading/blank/spinner with no loaded status or story items yet.
+   - "contact_not_found": ${targetPerson ? `The Updates/Stories tray is clearly visible and loaded, but "${targetPerson}" has no status/story visible.` : 'Not applicable when no specific person was requested.'}
+   - "no_friend_stories": The Updates/Stories section is clearly visible (e.g. only "My status" / "Create story" is shown), and zero friends have any unseen or viewed statuses/stories available right now.
+3. Be 100% factual in observedSummary: describe what is actually visible on the screen in 1 concise sentence.
+
+Accessibility tree elements currently reported by Android (may be incomplete on custom OEM skins):
+${compactElements || '(none exposed by OEM skin)'}`;
+
+      const storyVisionSchema = {
+        type: Type.OBJECT,
+        properties: {
+          screenState: {
+            type: Type.STRING,
+            enum: [
+              'viewer_open',
+              'stories_visible',
+              'wrong_tab',
+              'scrolled_down',
+              'popup_blocking',
+              'app_lock',
+              'login_required',
+              'loading',
+              'no_friend_stories',
+              'contact_not_found',
+            ],
+          },
+          hasPlayableTarget: { type: Type.BOOLEAN },
+          isUnseen: { type: Type.BOOLEAN },
+          matchedLabel: { type: Type.STRING },
+          xNorm: { type: Type.NUMBER },
+          yNorm: { type: Type.NUMBER },
+          recoveryType: {
+            type: Type.STRING,
+            enum: ['none', 'tap_tab', 'dismiss_popup', 'scroll_up', 'expand_viewed'],
+          },
+          observedSummary: { type: Type.STRING },
+        },
+        required: [
+          'screenState',
+          'hasPlayableTarget',
+          'isUnseen',
+          'matchedLabel',
+          'xNorm',
+          'yNorm',
+          'recoveryType',
+          'observedSummary',
+        ],
+      };
+
+      const visionModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+      let parsedResult: Record<string, unknown> | null = null;
+      let lastErr: unknown = null;
+
+      outerVisionLoop: for (const client of clientsToTry) {
+        for (const model of visionModels) {
+          try {
+            const response = await client.models.generateContent({
+              model,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType,
+                        data: cleanB64,
+                      },
+                    },
+                    { text: visionPrompt },
+                  ],
+                },
+              ],
+              config: {
+                thinkingConfig: {
+                  thinkingLevel:
+                    model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+                },
+                responseMimeType: 'application/json',
+                responseSchema: storyVisionSchema,
+              },
+            });
+            const rawText = (response.text || '').trim();
+            if (rawText) {
+              parsedResult = JSON.parse(rawText) as Record<string, unknown>;
+              break outerVisionLoop;
+            }
+          } catch (err) {
+            lastErr = err;
+            continue;
+          }
+        }
+      }
+
+      if (!parsedResult) {
+        throw lastErr || new Error('Vision grounding failed to analyze screenshot.');
+      }
+
+      const xNorm = Number(parsedResult.xNorm ?? -1);
+      const yNorm = Number(parsedResult.yNorm ?? -1);
+      const pixelX =
+        xNorm >= 0 && xNorm <= 1000 ? Math.round((xNorm / 1000) * sw) : -1;
+      const pixelY =
+        yNorm >= 0 && yNorm <= 1000 ? Math.round((yNorm / 1000) * sh) : -1;
+
+      res.json({
+        ...parsedResult,
+        pixelX,
+        pixelY,
+        screenWidth: sw,
+        screenHeight: sh,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   // Embeddings endpoint using gemini-embedding-2 for semantic memory recall
   app.post('/api/embed', async (req, res) => {
     try {
@@ -2335,6 +2581,279 @@ async function startServer() {
     } catch (err) {
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message, memories: [] });
+    }
+  });
+
+  // ===========================================================================
+  // JARVIS Autonomous Communication Engine Cloud AI Routes (Retry-Hardened)
+  // ===========================================================================
+  const invokeHydrogenJsonWithRetry = async (
+    prompt: string,
+    systemInstruction: string,
+    responseSchema: Record<string, unknown>,
+    customKey?: string
+  ): Promise<Record<string, unknown>> => {
+    const ai = createGeminiClient(customKey);
+    const backoffMs = [0, 250, 600];
+    let lastError: unknown = null;
+
+    for (const waitMs of backoffMs) {
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      try {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        });
+        const rawText = (response.text || '{}')
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '');
+        return JSON.parse(rawText) as Record<string, unknown>;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError || new Error('Autonomous AI pipeline failed after retries');
+  };
+
+  app.post('/api/autopilot/call-turn', async (req, res) => {
+    try {
+      const customKey = req.header('X-Gemini-Api-Key');
+      const {
+        userName = 'Rupam',
+        userHonorific = 'Sir',
+        assistantName = 'JARVIS',
+        direction = 'INBOUND',
+        callerName = 'Caller',
+        phoneNumber = '',
+        telecomCircle = '',
+        preResolvedLanguage = 'hi-IN',
+        conversationGoal = '',
+        callerUtterance = '',
+        detectedLanguage = 'hi-IN',
+        detectedEmotion = 'CASUAL_FRIENDLY',
+        turnIndex = 1,
+      } = (req.body || {}) as Record<string, unknown>;
+
+      const cleanName = String(userName || 'Rupam').trim();
+      const cleanHon = String(userHonorific ?? 'Sir').trim();
+      const userTitle =
+        !cleanHon || cleanHon.toLowerCase() === 'none'
+          ? cleanName
+          : `${cleanName} ${cleanHon}`;
+      const isOutbound = String(direction || 'INBOUND').toUpperCase() === 'OUTBOUND';
+
+      const systemInstruction = [
+        isOutbound
+          ? `You are ${String(assistantName || 'JARVIS')}, conducting a live autonomous OUTBOUND phone call on behalf of ${userTitle} to ${String(callerName || 'the contact')}. Your specific conversation goal is: "${String(conversationGoal || 'Convey a message and confirm details')}".`
+          : `You are ${String(assistantName || 'JARVIS')}, the live autonomous phone-call assistant answering an INBOUND call on behalf of ${userTitle}, who is currently busy/away from the phone.`,
+        `CRITICAL RULES:`,
+        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India')}" with opening language "${String(preResolvedLanguage || detectedLanguage)}". However, ALWAYS detect the remote speaker's actual spoken language from their latest utterance ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN"). If they replied in a different language than the pre-resolved language, seamlessly switch 100% to their actual spoken language!`,
+        `2. Classify the remote speaker's emotional register into one of: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, SPAM_TELEMARKETING.`,
+        `3. Adapt your tone immediately: calm & reassuring for URGENT_PANICKED, deeply empathetic & de-escalating for ANGRY_FRUSTRATED, warm & conversational for CASUAL_FRIENDLY, crisp & structured for FORMAL_BUSINESS, and brief & privacy-protective for SPAM_TELEMARKETING.`,
+        `4. Keep your spoken response concise (1-2 natural spoken sentences) in JARVIS's original AI voice persona, suitable for live phone TTS.`,
+      ].join('\n');
+
+      const prompt = JSON.stringify({
+        direction: isOutbound ? 'OUTBOUND' : 'INBOUND',
+        userTitle,
+        callerName: String(callerName || 'Unknown Caller'),
+        phoneNumber: String(phoneNumber || ''),
+        telecomCircle: String(telecomCircle || ''),
+        preResolvedLanguage: String(preResolvedLanguage || detectedLanguage || 'hi-IN'),
+        conversationGoal: String(conversationGoal || ''),
+        callerUtterance: String(callerUtterance || ''),
+        initialLanguageHint: String(detectedLanguage || 'hi-IN'),
+        initialEmotionHint: String(detectedEmotion || 'CASUAL_FRIENDLY'),
+        turnIndex: Number(turnIndex || 1),
+      });
+
+      const parsed = await invokeHydrogenJsonWithRetry(
+        prompt,
+        systemInstruction,
+        {
+          type: Type.OBJECT,
+          properties: {
+            detectedLanguage: {
+              type: Type.STRING,
+              description:
+                'BCP-47 language code of the caller utterance (hi-IN, bn-IN, en-IN, mr-IN, ta-IN, te-IN, gu-IN, pa-IN, kn-IN, ml-IN, or-IN, as-IN).',
+            },
+            detectedEmotion: {
+              type: Type.STRING,
+              description:
+                'One of: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, SPAM_TELEMARKETING.',
+            },
+            replyText: {
+              type: Type.STRING,
+              description: 'Natural 1-2 sentence spoken response in the caller language.',
+            },
+            shouldWrapUp: {
+              type: Type.BOOLEAN,
+              description:
+                'True if the conversation goal is fulfilled or the caller has stated their message and the call is ready for polite closing.',
+            },
+          },
+          required: ['detectedLanguage', 'detectedEmotion', 'replyText', 'shouldWrapUp'],
+        },
+        customKey
+      );
+
+      res.json({
+        ok: true,
+        detectedLanguage: String(parsed.detectedLanguage || detectedLanguage),
+        detectedEmotion: String(parsed.detectedEmotion || detectedEmotion),
+        replyText: String(parsed.replyText || ''),
+        shouldWrapUp: Boolean(parsed.shouldWrapUp),
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ ok: false, error: formatted.message });
+    }
+  });
+
+  app.post('/api/autopilot/post-call-brief', async (req, res) => {
+    try {
+      const customKey = req.header('X-Gemini-Api-Key');
+      const {
+        direction = 'INBOUND',
+        callerName = 'Caller',
+        phoneNumber = '',
+        telecomCircle = '',
+        preResolvedLanguage = 'hi-IN',
+        finalLanguage = 'hi-IN',
+        conversationGoal = '',
+        transcript = [],
+      } = (req.body || {}) as Record<string, unknown>;
+
+      const systemInstruction = [
+        `You are JARVIS generating a structured Post-Call Intelligence Briefing after finishing an autonomous ${String(direction || 'INBOUND')} AI phone call.`,
+        `Analyze the call transcript and produce:`,
+        `1. summaryText: A concise 1-2 sentence executive summary of what was discussed and agreed upon.`,
+        `2. actionItems: An array of 1 to 4 concrete, actionable follow-up items or key takeaways from the call.`,
+      ].join('\n');
+
+      const prompt = JSON.stringify({
+        direction: String(direction || 'INBOUND'),
+        callerName: String(callerName || 'Caller'),
+        phoneNumber: String(phoneNumber || ''),
+        telecomCircle: String(telecomCircle || ''),
+        preResolvedLanguage: String(preResolvedLanguage || 'hi-IN'),
+        finalLanguage: String(finalLanguage || 'hi-IN'),
+        conversationGoal: String(conversationGoal || ''),
+        transcript: Array.isArray(transcript) ? transcript : [],
+      });
+
+      const parsed = await invokeHydrogenJsonWithRetry(
+        prompt,
+        systemInstruction,
+        {
+          type: Type.OBJECT,
+          properties: {
+            summaryText: {
+              type: Type.STRING,
+              description: 'Concise 1-2 sentence executive summary of the call.',
+            },
+            actionItems: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '1 to 4 concrete action items or key points from the call.',
+            },
+          },
+          required: ['summaryText', 'actionItems'],
+        },
+        customKey
+      );
+
+      res.json({
+        ok: true,
+        summaryText: String(parsed.summaryText || ''),
+        actionItems: Array.isArray(parsed.actionItems)
+          ? parsed.actionItems.map((x) => String(x))
+          : [],
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({
+        ok: false,
+        error: formatted.message,
+        summaryText: '',
+        actionItems: [],
+      });
+    }
+  });
+
+  app.post('/api/autopilot/chat-reply', async (req, res) => {
+    try {
+      const customKey = req.header('X-Gemini-Api-Key');
+      const {
+        userName = 'Rupam',
+        userHonorific = 'Sir',
+        assistantName = 'JARVIS',
+        appPackage = 'com.whatsapp',
+        senderName = 'Friend',
+        incomingMessage = '',
+        conversationHistory = [],
+      } = (req.body || {}) as Record<string, unknown>;
+
+      const cleanName = String(userName || 'Rupam').trim();
+      const cleanHon = String(userHonorific ?? 'Sir').trim();
+      const userTitle =
+        !cleanHon || cleanHon.toLowerCase() === 'none'
+          ? cleanName
+          : `${cleanName} ${cleanHon}`;
+
+      const systemInstruction = [
+        `You are ${String(assistantName || 'JARVIS')}, replying to an incoming chat message in Auto-Pilot mode on behalf of ${userTitle}.`,
+        `Match the language (Hindi, Hinglish, English, Bengali, etc.) and conversational register (casual with friends/family, polite/formal with work contacts) of the sender's message and recent history.`,
+        `Keep the reply concise (1-2 sentences), helpful, and natural.`,
+      ].join('\n');
+
+      const prompt = JSON.stringify({
+        userTitle,
+        assistantName: String(assistantName || 'JARVIS'),
+        appPackage: String(appPackage || ''),
+        senderName: String(senderName || ''),
+        incomingMessage: String(incomingMessage || ''),
+        conversationHistory: Array.isArray(conversationHistory) ? conversationHistory.slice(-10) : [],
+      });
+
+      const parsed = await invokeHydrogenJsonWithRetry(
+        prompt,
+        systemInstruction,
+        {
+          type: Type.OBJECT,
+          properties: {
+            replyText: {
+              type: Type.STRING,
+              description: 'Style-matched natural chat reply in the sender language.',
+            },
+            detectedLanguage: {
+              type: Type.STRING,
+              description: 'Detected language of the message (hi-IN, en-IN, bn-IN, etc.).',
+            },
+          },
+          required: ['replyText', 'detectedLanguage'],
+        },
+        customKey
+      );
+
+      res.json({
+        ok: true,
+        replyText: String(parsed.replyText || ''),
+        detectedLanguage: String(parsed.detectedLanguage || 'hi-IN'),
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ ok: false, error: formatted.message });
     }
   });
 
