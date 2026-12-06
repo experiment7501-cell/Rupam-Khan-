@@ -333,9 +333,32 @@ export interface AndroidAutomationPluginInterface {
       candidates?: string[];
     }
   >;
+  sendFacebook(options: {
+    recipient?: string;
+    candidateNames?: string[];
+    text: string;
+    mode?: string;
+    autoSend?: boolean;
+  }): Promise<
+    NativeAndroidResult & {
+      requiresAccessibility?: boolean;
+      status?: string;
+      matchedContact?: string;
+      matchStage?: string;
+      candidates?: string[];
+    }
+  >;
   openWhatsAppStatus(options?: { contactName?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
   openInstagramStories(options?: { username?: string }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
-  controlStoryViewer(options: { action: string; count?: number }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
+  openFacebookStories(options?: {
+    username?: string;
+    contactName?: string;
+  }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean; status?: string }>;
+  controlStoryViewer(options: {
+    action: string;
+    count?: number;
+    app?: string;
+  }): Promise<NativeAndroidResult & { requiresAccessibility?: boolean }>;
   makeCall(options: {
     phoneNumber?: string;
     contactName?: string;
@@ -1413,7 +1436,9 @@ const TIER_MAP: Record<string, AutomationTier> = {
   view_whatsapp_status: 'android',
   send_instagram: 'android',
   send_telegram: 'android',
+  send_facebook: 'android',
   view_instagram_stories: 'android',
+  view_facebook_stories: 'android',
   control_story_status: 'android',
   make_call: 'android',
   send_sms: 'android',
@@ -1470,7 +1495,9 @@ const ACTION_DISPLAY_LABELS: Record<string, string> = {
   view_whatsapp_status: 'Opening WhatsApp Status',
   send_instagram: 'Sending Instagram message',
   send_telegram: 'Sending Telegram message',
+  send_facebook: 'Sending Facebook message',
   view_instagram_stories: 'Opening Instagram Stories',
+  view_facebook_stories: 'Opening Facebook Stories',
   control_story_status: 'Controlling Story / Status',
   make_call: 'Connecting phone call',
   send_sms: 'Opening native SMS composer',
@@ -4552,6 +4579,176 @@ async function executeAutomationActionInternal(
       });
     }
 
+    case 'send_facebook': {
+      const recipient = String(
+        args.recipient || args.contact_name || args.contactName || args.name || args.username || ''
+      ).trim();
+      const text = String(args.message || args.text || '').trim();
+      const rawMode = String(args.mode || 'auto').trim().toLowerCase();
+      const mode =
+        rawMode === 'notification' || rawMode === 'open_chat' || rawMode === 'auto'
+          ? rawMode
+          : 'auto';
+      const rawTarget = String(args.target || args.platform || 'auto').trim().toLowerCase();
+      const utteranceMentionsPc =
+        /\b(?:on\s+(?:my\s+)?(?:pc|computer|laptop|desktop|windows|mac)|(?:pc|computer|laptop|desktop|windows)\s+(?:pe|par|me|mein|e|te))\b/i.test(
+          callbacks?.userUtterance || ''
+        );
+      const routeToPc = rawTarget === 'pc' || rawTarget === 'desktop' || rawTarget === 'windows' || utteranceMentionsPc;
+
+      if (!text) {
+        return {
+          ok: false,
+          tier: routeToPc ? 'pc_bridge' : native || androidDevice ? 'android' : 'web',
+          summary: 'Please provide the message text to send on Facebook.',
+          response: { status: 'error', message: 'Missing message text.' },
+        };
+      }
+
+      const candidateNames = buildTelegramCandidateNames(recipient);
+      if (recipient && !recipient.startsWith('@')) {
+        try {
+          const { getLocalContacts } = await import('./googleContacts');
+          const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
+          for (const match of localRanked.slice(0, 2)) {
+            if (
+              match.displayName &&
+              !candidateNames.some((c) => c.toLowerCase() === match.displayName.toLowerCase())
+            ) {
+              candidateNames.push(match.displayName);
+            }
+          }
+        } catch {
+          // ignore local contact lookup errors
+        }
+      }
+
+      if (routeToPc) {
+        const pcRes = await executeBridgeCommand('send_facebook', {
+          recipient,
+          candidateNames,
+          message: text,
+          mode,
+        });
+        if (pcRes.ok || pcRes.response?.status !== 'offline') {
+          return pcRes;
+        }
+      }
+
+      if (native) {
+        try {
+          const res = await AndroidAutomation.sendFacebook({
+            recipient,
+            candidateNames,
+            text,
+            mode,
+            autoSend: true,
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: 'android',
+              summary: res.message,
+              response: {
+                status: res.status || 'sent',
+                app: 'Facebook',
+                recipient: recipient || undefined,
+                matchedContact: res.matchedContact || recipient || undefined,
+                matchStage: res.matchStage || undefined,
+                candidateNames,
+                mode,
+                text,
+                native: true,
+                autoSent: true,
+              },
+            };
+          }
+          if (res.requiresAccessibility) {
+            return {
+              ok: false,
+              tier: 'android',
+              summary: res.message,
+              response: {
+                status: 'accessibility_required',
+                appName: 'Facebook',
+                recipient: recipient || undefined,
+                mode,
+                text,
+              },
+              launchAction: {
+                uri: '#open_android_permissions',
+                label: 'Enable Screen Control',
+                requiresTap: true,
+                actionType: 'open_settings',
+              },
+            };
+          }
+          const isNotInstalled = /not installed/i.test(res.message || '');
+          const outcomeStatus = isNotInstalled ? 'not_installed' : (res.status || 'error');
+          if (outcomeStatus === 'error') {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'send_facebook',
+              message: res.message || 'Facebook in-app send failed.',
+            });
+          }
+          return {
+            ok: false,
+            tier: 'android',
+            summary: res.message || 'Could not send Facebook message automatically.',
+            response: {
+              status: outcomeStatus,
+              appName: 'Facebook',
+              recipient: recipient || undefined,
+              matchedContact: res.matchedContact || undefined,
+              matchStage: res.matchStage || undefined,
+              candidates: Array.isArray(res.candidates) && res.candidates.length > 0 ? res.candidates : undefined,
+              mode,
+              text,
+              message: res.message,
+            },
+          };
+        } catch (err) {
+          recordDiagnosticEvent({
+            category: 'tool_error',
+            severity: 'error',
+            source: 'send_facebook',
+            message: err instanceof Error ? err.message : 'Native Facebook send threw an error.',
+          });
+        }
+      }
+
+      // Safe Web/PC fallback (Main Facebook Messages web URL — never standalone Messenger app scheme)
+      const fbMessagesUrl = androidDevice
+        ? 'https://m.facebook.com/messages/'
+        : 'https://www.facebook.com/messages/';
+      const tabOpened = openWebTabInBrowser(fbMessagesUrl);
+      const summary = recipient
+        ? `Opened Facebook Messages in browser for ${recipient}. Review and press Send to deliver "${text}".`
+        : `Opened Facebook Messages in browser. Review and press Send to deliver "${text}".`;
+      return {
+        ok: true,
+        tier: androidDevice ? 'android' : 'web',
+        summary,
+        response: {
+          status: 'opened_composer',
+          app: 'Facebook',
+          recipient: recipient || undefined,
+          text,
+          url: fbMessagesUrl,
+          webFallback: true,
+        },
+        launchAction: {
+          uri: fbMessagesUrl,
+          label: 'Open Facebook Messages',
+          appName: 'Facebook',
+          requiresTap: !tabOpened,
+          actionType: 'web_url',
+        },
+      };
+    }
+
     case 'view_whatsapp_status': {
       const contactName = String(
         args.contact_name || args.contactName || args.name || args.person || ''
@@ -4573,14 +4770,33 @@ async function executeAutomationActionInternal(
               },
             };
           }
+          if (!res.requiresAccessibility) {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'view_whatsapp_status',
+              message: res.message || 'WhatsApp Status failed to open.',
+            });
+          }
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not open WhatsApp status.',
             response: {
               status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
+            ...(res.requiresAccessibility
+              ? {
+                  launchAction: {
+                    uri: '#open_android_permissions',
+                    label: 'Enable Screen Control',
+                    requiresTap: true,
+                    actionType: 'open_settings',
+                  },
+                }
+              : {}),
           };
         } catch (err) {
           return {
@@ -4626,14 +4842,33 @@ async function executeAutomationActionInternal(
               },
             };
           }
+          if (!res.requiresAccessibility) {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'view_instagram_stories',
+              message: res.message || 'Instagram Stories failed to open.',
+            });
+          }
           return {
             ok: false,
             tier: 'android',
             summary: res.message || 'Could not open Instagram stories.',
             response: {
               status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
+            ...(res.requiresAccessibility
+              ? {
+                  launchAction: {
+                    uri: '#open_android_permissions',
+                    label: 'Enable Screen Control',
+                    requiresTap: true,
+                    actionType: 'open_settings',
+                  },
+                }
+              : {}),
           };
         } catch (err) {
           return {
@@ -4656,16 +4891,122 @@ async function executeAutomationActionInternal(
       };
     }
 
+    case 'view_facebook_stories': {
+      const username = String(
+        args.username || args.handle || args.contact_name || args.contactName || args.name || args.person || ''
+      )
+        .trim()
+        .replace(/^@+/, '');
+
+      if (native) {
+        try {
+          const res = await AndroidAutomation.openFacebookStories({
+            username,
+            contactName: username,
+          });
+          if (res.success) {
+            return {
+              ok: true,
+              tier: 'android',
+              summary: res.message || 'Opened Facebook story.',
+              response: {
+                status: 'success',
+                app: 'Facebook',
+                username: username || undefined,
+                message: res.message,
+              },
+            };
+          }
+          if (!res.requiresAccessibility) {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'view_facebook_stories',
+              message: res.message || 'Facebook Stories failed to open.',
+            });
+          }
+          return {
+            ok: false,
+            tier: 'android',
+            summary: res.message || 'Could not open Facebook stories.',
+            response: {
+              status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              requiresAccessibility: Boolean(res.requiresAccessibility),
+              message: res.message,
+            },
+            ...(res.requiresAccessibility
+              ? {
+                  launchAction: {
+                    uri: '#open_android_permissions',
+                    label: 'Enable Screen Control',
+                    requiresTap: true,
+                    actionType: 'open_settings',
+                  },
+                }
+              : {}),
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            tier: 'android',
+            summary: err instanceof Error ? err.message : 'Facebook Stories automation failed.',
+            response: { status: 'error', message: err instanceof Error ? err.message : 'Failed' },
+          };
+        }
+      }
+
+      // Safe Web/PC fallback
+      const fbStoriesUrl = androidDevice
+        ? 'https://m.facebook.com/stories/'
+        : 'https://www.facebook.com/stories/';
+      const tabOpened = openWebTabInBrowser(fbStoriesUrl);
+      const summary = username
+        ? `Opened Facebook Stories in browser (for ${username}).`
+        : 'Opened Facebook Stories in browser.';
+      return {
+        ok: true,
+        tier: androidDevice ? 'android' : 'web',
+        summary,
+        response: {
+          status: 'opened_viewer',
+          app: 'Facebook',
+          username: username || undefined,
+          url: fbStoriesUrl,
+          webFallback: true,
+        },
+        launchAction: {
+          uri: fbStoriesUrl,
+          label: 'Open Facebook Stories',
+          appName: 'Facebook',
+          requiresTap: !tabOpened,
+          actionType: 'web_url',
+        },
+      };
+    }
+
     case 'control_story_status': {
       const rawAction = String(args.action || args.command || 'next').trim().toLowerCase();
       const rawCount = Number(args.count ?? 1);
       const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(5, Math.round(rawCount))) : 1;
+      const explicitApp = String(args.app || '').trim().toLowerCase();
+      const utterance = String(callbacks?.userUtterance || '');
+      const inferredApp =
+        explicitApp && explicitApp !== 'auto'
+          ? explicitApp
+          : /\b(?:facebook|fb)\b/i.test(utterance)
+            ? 'facebook'
+            : /\b(?:instagram|insta|ig)\b/i.test(utterance)
+              ? 'instagram'
+              : /\b(?:whatsapp|wa)\b/i.test(utterance)
+                ? 'whatsapp'
+                : 'auto';
 
       if (native) {
         try {
           const res = await AndroidAutomation.controlStoryViewer({
             action: rawAction || 'next',
             count,
+            app: inferredApp,
           });
           if (res.success) {
             return {
@@ -4675,10 +5016,19 @@ async function executeAutomationActionInternal(
               response: {
                 status: 'success',
                 action: rawAction,
+                app: inferredApp,
                 count,
                 message: res.message,
               },
             };
+          }
+          if (!res.requiresAccessibility) {
+            recordDiagnosticEvent({
+              category: 'tool_error',
+              severity: 'warn',
+              source: 'control_story_status',
+              message: res.message || `Story control (${rawAction}) failed.`,
+            });
           }
           return {
             ok: false,
@@ -4686,8 +5036,19 @@ async function executeAutomationActionInternal(
             summary: res.message || 'Could not control story/status playback.',
             response: {
               status: res.requiresAccessibility ? 'accessibility_required' : 'error',
+              requiresAccessibility: Boolean(res.requiresAccessibility),
               message: res.message,
             },
+            ...(res.requiresAccessibility
+              ? {
+                  launchAction: {
+                    uri: '#open_android_permissions',
+                    label: 'Enable Screen Control',
+                    requiresTap: true,
+                    actionType: 'open_settings',
+                  },
+                }
+              : {}),
           };
         } catch (err) {
           return {
@@ -4705,7 +5066,7 @@ async function executeAutomationActionInternal(
         summary: 'Story and status skipping requires the JARVIS Android APK with Screen Control enabled.',
         response: {
           status: 'native_apk_required',
-          message: 'Use the JARVIS Android APK to skip stories and statuses.',
+          message: 'Use the JARVIS Android APK to play or skip stories and statuses.',
         },
       };
     }
@@ -5536,6 +5897,64 @@ async function executeAutomationActionInternal(
               : rawDir === 'right'
                 ? 'swipe_right'
                 : 'swipe_up';
+      }
+
+      // Story & Status commands mistakenly routed to android_ui_automation -> delegate to control_story_status
+      const storyCommandMap: Record<string, string> = {
+        play_story: 'play',
+        play_status: 'play',
+        play_stories: 'play',
+        play_facebook_story: 'play',
+        play_instagram_story: 'play',
+        play_whatsapp_status: 'play',
+        resume_story: 'play',
+        pause_story: 'pause',
+        pause_status: 'pause',
+        pause_facebook_story: 'pause',
+        pause_instagram_story: 'pause',
+        like_story: 'like',
+        like_facebook_story: 'like',
+        like_instagram_story: 'like',
+        mute_story: 'mute',
+        unmute_story: 'unmute',
+        next_story: 'next',
+        next_status: 'next',
+        next_facebook_story: 'next',
+        next_instagram_story: 'next',
+        next_whatsapp_status: 'next',
+        skip_story: 'next',
+        skip_status: 'next',
+        next_slide: 'next',
+        previous_story: 'previous',
+        prev_story: 'previous',
+        previous_facebook_story: 'previous',
+        previous_instagram_story: 'previous',
+        previous_status: 'previous',
+        prev_status: 'previous',
+        next_person: 'next_person',
+        skip_person: 'next_person',
+        previous_person: 'previous_person',
+        prev_person: 'previous_person',
+        close_story: 'close',
+        close_status: 'close',
+        close_facebook_story: 'close',
+        close_instagram_story: 'close',
+      };
+      if (storyCommandMap[command]) {
+        const inferredStoryApp =
+          rawApp ||
+          (command.includes('facebook')
+            ? 'facebook'
+            : command.includes('instagram')
+              ? 'instagram'
+              : command.includes('whatsapp')
+                ? 'whatsapp'
+                : '');
+        return executeAutomationAction(
+          'control_story_status',
+          { action: storyCommandMap[command], count, ...(inferredStoryApp ? { app: inferredStoryApp } : {}) },
+          callbacks
+        );
       }
 
       if (command === 'toggle_flashlight' || command === 'flashlight') {

@@ -188,9 +188,9 @@ async function runPreActionCheck(
         !phone
       ) {
         const snap = await sensors.inspectAndroidScreen(false);
-        const pkg = (snap.packageName || '').toLowerCase();
+        const pkg = (snap?.packageName || '').toLowerCase();
         if (
-          snap.success &&
+          snap?.success &&
           (pkg === 'com.whatsapp' || pkg === 'com.whatsapp.w4b') &&
           Array.isArray(snap.elements) &&
           snap.elements.length > 0
@@ -241,9 +241,9 @@ async function runPreActionCheck(
         recipient
       ) {
         const snap = await sensors.inspectAndroidScreen(false);
-        const pkg = (snap.packageName || '').toLowerCase();
+        const pkg = (snap?.packageName || '').toLowerCase();
         if (
-          snap.success &&
+          snap?.success &&
           (pkg.includes('telegram') || pkg.includes('challegram')) &&
           Array.isArray(snap.elements)
         ) {
@@ -269,6 +269,59 @@ async function runPreActionCheck(
       };
     }
 
+    case 'send_facebook': {
+      const text = String(args.message ?? args.text ?? '').trim();
+      const recipient = String(
+        args.recipient ?? args.contact_name ?? args.contactName ?? args.name ?? args.username ?? ''
+      ).trim();
+      const rawMode = String(args.mode ?? 'auto').trim().toLowerCase();
+      const replyMode =
+        rawMode === 'notification' || rawMode === 'open_chat' || rawMode === 'auto'
+          ? rawMode
+          : 'auto';
+
+      if (!text) {
+        return {
+          passed: false,
+          traceStep: 'Pre-check failed: empty Facebook message text',
+          sanitizedArgs: args,
+          failureReason: 'Facebook message text is empty. Please tell me what message to send.',
+        };
+      }
+      if (
+        sensors.isNativeAndroid &&
+        sensors.inspectAndroidScreen &&
+        (replyMode === 'open_chat' || mode === 'strict') &&
+        recipient
+      ) {
+        const snap = await sensors.inspectAndroidScreen(false);
+        const pkg = (snap?.packageName || '').toLowerCase();
+        if (
+          snap?.success &&
+          (pkg === 'com.facebook.katana' || pkg === 'com.facebook.lite') &&
+          Array.isArray(snap.elements)
+        ) {
+          const candidateNeedles = buildTelegramCandidateNames(recipient)
+            .map((c) => normalizeRecipientToken(c))
+            .filter((n) => n.length >= 2);
+          const headerMatched = snap.elements
+            .filter((el) => el.cy < 360)
+            .some((el) => {
+              const combined = `${el.text || ''} ${el.desc || ''}`.toLowerCase();
+              return candidateNeedles.some((needle) => combined.includes(needle));
+            });
+          if (!headerMatched && replyMode === 'open_chat') {
+            args.mode = 'auto';
+          }
+        }
+      }
+      return {
+        passed: true,
+        traceStep: recipient ? `Facebook target validated (${recipient})` : `Facebook mode validated (${replyMode})`,
+        sanitizedArgs: args,
+      };
+    }
+
     case 'send_instagram': {
       const text = String(args.message ?? args.text ?? '').trim();
       const username = String(
@@ -285,6 +338,17 @@ async function runPreActionCheck(
       return {
         passed: true,
         traceStep: username ? `Instagram target validated (@${username.replace(/^@+/, '')})` : 'Instagram DM validated',
+        sanitizedArgs: args,
+      };
+    }
+
+    case 'view_facebook_stories':
+    case 'view_instagram_stories':
+    case 'view_whatsapp_status':
+    case 'control_story_status': {
+      return {
+        passed: true,
+        traceStep: `Story/Status action validated (${actionName})`,
         sanitizedArgs: args,
       };
     }
@@ -375,7 +439,7 @@ async function runPreActionCheck(
         const rawIdx = Number(args.element_index ?? args.elementIndex ?? args.index ?? -1);
         const targetLabel = String(args.target ?? args.label ?? '').trim().toLowerCase();
         const snap = await sensors.inspectAndroidScreen(false);
-        if (snap.success && Array.isArray(snap.elements) && snap.elements.length > 0) {
+        if (snap?.success && Array.isArray(snap.elements) && snap.elements.length > 0) {
           if (Number.isFinite(rawIdx) && rawIdx >= 0) {
             const matchedEl = snap.elements.find((e) => e.index === rawIdx);
             if (!matchedEl && targetLabel) {
@@ -551,6 +615,7 @@ function isSafeToAutoRetry(
     status === 'not_found' ||
     status === 'header_mismatch' ||
     status === 'channel_readonly' ||
+    status === 'messenger_redirect_blocked' ||
     Boolean(result.response?.requiresAccessibility) ||
     Boolean(result.response?.permissionRequired) ||
     summaryLower.includes('not installed') ||
@@ -559,7 +624,9 @@ function isSafeToAutoRetry(
     summaryLower.includes('enable jarvis screen control') ||
     summaryLower.includes('desktop bridge is offline') ||
     summaryLower.includes('multiple matching telegram') ||
+    summaryLower.includes('multiple matching facebook') ||
     summaryLower.includes('no message was sent') ||
+    summaryLower.includes('stopped safely without sending') ||
     summaryLower.includes('read-only broadcast channel')
   ) {
     return false;
@@ -572,9 +639,11 @@ function isSafeToAutoRetry(
     'run_android_os_action',
     'send_whatsapp',
     'send_telegram',
+    'send_facebook',
     'send_instagram',
     'view_whatsapp_status',
     'view_instagram_stories',
+    'view_facebook_stories',
     'control_story_status',
     'open_android_app',
     'open_pc_app',
@@ -615,6 +684,10 @@ function buildCorrectiveRetryArgs(
     if (String(nextArgs.mode || '') === 'open_chat' && summaryLower.includes('no open telegram chat')) {
       nextArgs.mode = 'auto';
     }
+  } else if (actionName === 'send_facebook') {
+    if (String(nextArgs.mode || '') === 'open_chat' && summaryLower.includes('no open facebook')) {
+      nextArgs.mode = 'auto';
+    }
   }
 
   return nextArgs;
@@ -650,7 +723,7 @@ async function evaluatePostActionOutcome(
       ? resp.candidates.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [];
     const reason =
-      actionName === 'send_telegram' &&
+      (actionName === 'send_telegram' || actionName === 'send_facebook') &&
       status === 'ambiguous' &&
       candidateList.length > 0 &&
       !baseReason.toLowerCase().includes(candidateList[0].toLowerCase())
@@ -676,9 +749,11 @@ async function evaluatePostActionOutcome(
   const isManualTapRequired = Boolean(result.launchAction?.requiresTap);
   const isWebFallbackComposer =
     status === 'opened_composer' ||
+    status === 'opened_viewer' ||
     status === 'composer_opened' ||
     status === 'dialer_opened' ||
     status === 'intent_launched' ||
+    Boolean(resp.webFallback) ||
     summaryLower.includes('tap send') ||
     summaryLower.includes('press send') ||
     summaryLower.includes('enable jarvis screen control') ||
@@ -692,12 +767,14 @@ async function evaluatePostActionOutcome(
   if (
     (actionName === 'send_whatsapp' ||
       actionName === 'send_telegram' ||
+      actionName === 'send_facebook' ||
       actionName === 'send_instagram') &&
     sensors.isNativeAndroid
   ) {
     if (
       summaryLower.includes('opened whatsapp chat') ||
       summaryLower.includes('opened telegram') ||
+      summaryLower.includes('opened facebook') ||
       summaryLower.includes('opened instagram')
     ) {
       const accEnabled = sensors.checkAndroidAccessibility
@@ -710,6 +787,7 @@ async function evaluatePostActionOutcome(
   } else if (
     (actionName === 'send_whatsapp' ||
       actionName === 'send_telegram' ||
+      actionName === 'send_facebook' ||
       actionName === 'send_instagram' ||
       actionName === 'send_sms' ||
       actionName === 'make_call' ||
@@ -717,7 +795,7 @@ async function evaluatePostActionOutcome(
     !sensors.isNativeAndroid &&
     result.tier !== 'pc_bridge'
   ) {
-    // Browser / Mobile Web URI scheme handoff (whatsapp://, tg://, tel:, smsto:) has no OS readback
+    // Browser / Mobile Web URI scheme handoff (whatsapp://, tg://, tel:, smsto:, web fallback) has no OS readback
     isUnverifiedMessagingHandoff = true;
   }
 

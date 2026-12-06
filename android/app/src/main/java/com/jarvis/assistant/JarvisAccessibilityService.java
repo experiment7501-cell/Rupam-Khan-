@@ -288,6 +288,11 @@ private long screenshotStartedAtMs = 0L;
         "org.telegram.plus"
     };
 
+    private static final String[] FACEBOOK_PACKAGES = new String[]{
+        "com.facebook.katana",
+        "com.facebook.lite"
+    };
+
     // Armed Telegram auto-send state (open chat, tg://resolve profile/chat, visible chat/contact list, or in-app search)
     private volatile boolean telegramAutoSendArmed = false;
     private volatile long telegramAutoSendExpiresAt = 0L;
@@ -1965,6 +1970,61 @@ private long screenshotStartedAtMs = 0L;
             || "org.telegram.messenger.web".equals(pkg)
             || "org.thunderdog.challegram".equals(pkg)
             || "org.telegram.plus".equals(pkg);
+    }
+
+    private static boolean isFacebookPackage(@Nullable String pkg) {
+        if (pkg == null) return false;
+        return "com.facebook.katana".equalsIgnoreCase(pkg)
+            || "com.facebook.lite".equalsIgnoreCase(pkg);
+    }
+
+    public static boolean isFacebookChatCurrentlyOpen() {
+        JarvisAccessibilityService svc = instance;
+        if (svc == null) return false;
+        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            CharSequence p = root.getPackageName();
+            String pkg = p != null ? p.toString() : "";
+            if (!isFacebookPackage(pkg)) return false;
+            AccessibilityNodeInfo entry = svc.findFacebookComposerEntry(root, pkg);
+            if (entry != null) {
+                svc.safeRecycleIfNotRoot(entry, root);
+                return true;
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            svc.safeRecycle(root);
+        }
+    }
+
+    public static boolean isFacebookChatOpenForRecipient(
+        @Nullable String recipient,
+        @Nullable List<String> candidateNames
+    ) {
+        JarvisAccessibilityService svc = instance;
+        if (svc == null) return false;
+        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            CharSequence p = root.getPackageName();
+            String pkg = p != null ? p.toString() : "";
+            if (!isFacebookPackage(pkg)) return false;
+            AccessibilityNodeInfo entry = svc.findFacebookComposerEntry(root, pkg);
+            if (entry == null) return false;
+            svc.safeRecycleIfNotRoot(entry, root);
+            if (recipient == null || recipient.trim().isEmpty()) {
+                return true;
+            }
+            List<String> candidates = buildJavaTelegramCandidates(recipient.trim(), candidateNames);
+            return svc.findMatchingFacebookHeaderTitle(root, recipient.trim(), candidates) != null;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            svc.safeRecycle(root);
+        }
     }
 
     public static boolean isTelegramChatCurrentlyOpen() {
@@ -5691,10 +5751,12 @@ private long screenshotStartedAtMs = 0L;
         String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
         boolean isWhatsApp = isWhatsAppPackage(pkg);
         boolean isTelegram = isTelegramPackage(pkg);
+        boolean isFacebook = isFacebookPackage(pkg);
         String hintLower = targetFieldHint != null ? targetFieldHint.trim().toLowerCase(Locale.ROOT) : "";
         boolean explicitlySearching = hintLower.contains("search");
         boolean typedIntoWhatsAppComposer = false;
         boolean typedIntoTelegramComposer = false;
+        boolean typedIntoFacebookComposer = false;
         boolean typed = false;
 
         try {
@@ -5705,6 +5767,9 @@ private long screenshotStartedAtMs = 0L;
             } else if (isTelegram && !explicitlySearching) {
                 // Inside Telegram chat, prioritize bottom composer (never top Search field)
                 target = findTelegramComposerEntry(root, pkg);
+            } else if (isFacebook && !explicitlySearching) {
+                // Inside Main Facebook in-app chat, prioritize genuine chat composer (never feed comment/search)
+                target = findFacebookComposerEntry(root, pkg);
             }
             if (target == null && !hintLower.isEmpty()) {
                 target = findMatchingEditableNode(root, hintLower);
@@ -5727,6 +5792,7 @@ private long screenshotStartedAtMs = 0L;
             try {
                 typedIntoWhatsAppComposer = isWhatsAppChatComposer(target, pkg);
                 typedIntoTelegramComposer = isTelegramChatComposer(target, pkg);
+                typedIntoFacebookComposer = isFacebookChatComposer(target, pkg);
                 typed = setTextOnNodeWithFallback(target, text);
             } finally {
                 safeRecycleIfNotRoot(target, root);
@@ -5871,6 +5937,69 @@ private long screenshotStartedAtMs = 0L;
             );
         }
 
+        if (typedIntoFacebookComposer) {
+            if (offMainThread) {
+                sleepQuietly(280L); // Allow Facebook composer to swap Thumbs-Up / Mic -> Send button
+            }
+            for (int attempt = 0; attempt < 3; attempt++) {
+                AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+                if (freshRoot != null) {
+                    try {
+                        String freshPkg = freshRoot.getPackageName() != null ? freshRoot.getPackageName().toString() : pkg;
+                        if (isFacebookPackage(freshPkg)) {
+                            AccessibilityNodeInfo freshEntry = findFacebookComposerEntry(freshRoot, freshPkg);
+                            if (freshEntry != null) {
+                                try {
+                                    if (isEditableNodeEffectivelyEmpty(freshEntry) && attempt == 0) {
+                                        pasteTextIntoNode(freshEntry, text);
+                                    } else if (!isEditableNodeEffectivelyEmpty(freshEntry)) {
+                                        if (clickFacebookSendButtonVerified(freshRoot, freshPkg, freshEntry)) {
+                                            if (!offMainThread) {
+                                                return new ActionOutcome(true, "Typed and sent Facebook message: \"" + text + "\"");
+                                            }
+                                            sleepQuietly(240L);
+                                            boolean verifiedCleared = false;
+                                            AccessibilityNodeInfo postRoot = getRootInActiveWindow();
+                                            if (postRoot != null) {
+                                                try {
+                                                    String postPkg = postRoot.getPackageName() != null ? postRoot.getPackageName().toString() : freshPkg;
+                                                    AccessibilityNodeInfo postEntry = findFacebookComposerEntry(postRoot, postPkg);
+                                                    if (postEntry != null) {
+                                                        try {
+                                                            verifiedCleared = isEditableNodeEffectivelyEmpty(postEntry);
+                                                        } finally {
+                                                            safeRecycleIfNotRoot(postEntry, postRoot);
+                                                        }
+                                                    } else {
+                                                        verifiedCleared = true;
+                                                    }
+                                                } finally {
+                                                    safeRecycle(postRoot);
+                                                }
+                                            }
+                                            if (verifiedCleared) {
+                                                return new ActionOutcome(true, "Typed and sent Facebook message: \"" + text + "\"");
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    safeRecycleIfNotRoot(freshEntry, freshRoot);
+                                }
+                            }
+                        }
+                    } finally {
+                        safeRecycle(freshRoot);
+                    }
+                }
+                if (!offMainThread) break;
+                sleepQuietly(260L);
+            }
+            return new ActionOutcome(
+                false,
+                "Typed \"" + text + "\" in Facebook chat, but Send could not be confirmed (thumbs-up/mic protected)."
+            );
+        }
+
         // Standard apps (Search bars, Instagram, browsers, etc.): wait briefly and submit on a FRESH tree
         if (offMainThread) {
             sleepQuietly(180L);
@@ -6003,6 +6132,16 @@ private long screenshotStartedAtMs = 0L;
                     if (entry != null) {
                         try {
                             return clickTelegramSendButtonVerified(root, pkg, entry);
+                        } finally {
+                            safeRecycleIfNotRoot(entry, root);
+                        }
+                    }
+                }
+                if (isFacebookPackage(pkg) && (isFacebookChatComposer(focused, pkg) || !isFacebookSearchField(focused))) {
+                    AccessibilityNodeInfo entry = findFacebookComposerEntry(root, pkg);
+                    if (entry != null) {
+                        try {
+                            return clickFacebookSendButtonVerified(root, pkg, entry);
                         } finally {
                             safeRecycleIfNotRoot(entry, root);
                         }
@@ -8216,6 +8355,1796 @@ private long screenshotStartedAtMs = 0L;
         return cleanSnippet(cleaned, 36);
     }
 
+    // =========================================================================
+    // Autonomous Facebook Stories & Verified Main-Facebook In-App Chat
+    // =========================================================================
+
+    private AccessibilityNodeInfo findFacebookHomeTabNode(AccessibilityNodeInfo root, int sh) {
+        String[] labels = new String[]{"home", "news feed", "feed", "home tab", "होम", "হোম"};
+        return findTabNodeRecursive(root, labels, sh, true);
+    }
+
+    private boolean isInsideFacebookStoryViewer(@Nullable AccessibilityNodeInfo root, int sh) {
+        if (root == null) return false;
+        AccessibilityNodeInfo homeTab = findFacebookHomeTabNode(root, sh);
+        if (homeTab != null) {
+            safeRecycleIfNotRoot(homeTab, root);
+            // Make sure we're truly on main Facebook feed toolbar (check Notifications/Menu tab too so false match is impossible)
+            if (treeRegionContainsKeyword(root, new String[]{"notifications", "menu", "create story", "what's on your mind"}, 0, sh)) {
+                return false;
+            }
+        }
+        String[] storyIds = new String[]{
+            ":id/story_viewer",
+            ":id/stories_viewer",
+            ":id/story_progress",
+            ":id/story_bucket",
+            ":id/story_reply_composer",
+            ":id/story_feedback"
+        };
+        for (String id : storyIds) {
+            AccessibilityNodeInfo hit = findNodeByViewIdSuffix(root, id);
+            if (hit != null) {
+                safeRecycleIfNotRoot(hit, root);
+                return true;
+            }
+        }
+        AccessibilityNodeInfo closeBtn = findNodeByExactOrDesc(root, new String[]{
+            "close story", "close stories", "mute story", "unmute story", "pause story", "play story"
+        });
+        if (closeBtn != null) {
+            safeRecycleIfNotRoot(closeBtn, root);
+            return true;
+        }
+        AccessibilityNodeInfo replyBox = findNodeByExactOrDesc(root, new String[]{
+            "send message", "send a message", "reply to story", "reply"
+        });
+        if (replyBox != null) {
+            Rect rr = new Rect();
+            replyBox.getBoundsInScreen(rr);
+            safeRecycleIfNotRoot(replyBox, root);
+            if (rr.centerY() >= sh * 0.78f && !treeRegionContainsKeyword(root, new String[]{"what's on your mind", "write a comment"}, 0, sh)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Autonomously opens Main Facebook (or Facebook Lite) -> Home feed -> top Stories tray ->
+     * skips "Create story" / "Add to story" -> plays requested friend's story or first unseen friend's story.
+     * MUST be called from a background worker thread.
+     */
+    public ActionOutcome openFacebookStories(@Nullable String targetUser) {
+        if (!waitForPackageForeground(FACEBOOK_PACKAGES, 4200L)) {
+            return new ActionOutcome(false, "Facebook did not open in time. Please try again.");
+        }
+        String fgPkg = getForegroundPackageName();
+        if (isFacebookPackage(fgPkg)) {
+            lastStoryAppPackage = fgPkg;
+        }
+        sleepQuietly(520L);
+
+        int[] size = getRealScreenSize();
+        int sw = size[0];
+        int sh = size[1];
+        String targetQuery = normalizePersonQuery(targetUser);
+
+        // If already inside Facebook Story Viewer and no specific friend requested, keep playing seamlessly
+        AccessibilityNodeInfo initialRoot = getRootInActiveWindow();
+        if (initialRoot != null) {
+            boolean alreadyViewing = false;
+            try {
+                alreadyViewing = isInsideFacebookStoryViewer(initialRoot, sh);
+            } finally {
+                safeRecycle(initialRoot);
+            }
+            if (alreadyViewing) {
+                if (targetQuery.isEmpty()) {
+                    return new ActionOutcome(true, "Facebook story is already playing.");
+                }
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                sleepQuietly(500L);
+            }
+        }
+
+        // Step 1: Return to Facebook Home Feed tab (back out of Chats, Notifications, Profile, or Reels up to 4 times)
+        boolean navigatedHome = false;
+        for (int backAttempt = 0; backAttempt < 4; backAttempt++) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    String curPkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+                    if (isFacebookPackage(curPkg)) {
+                        AccessibilityNodeInfo homeTab = findFacebookHomeTabNode(root, sh);
+                        if (homeTab != null) {
+                            Rect r = new Rect();
+                            homeTab.getBoundsInScreen(r);
+                            boolean clicked = performClickOnNodeOrParent(homeTab);
+                            if (!clicked && !r.isEmpty()) {
+                                clicked = dispatchBlockingTap(r.centerX(), r.centerY(), 65L);
+                            }
+                            safeRecycleIfNotRoot(homeTab, root);
+                            if (clicked) {
+                                navigatedHome = true;
+                                sleepQuietly(580L);
+                                break;
+                            }
+                        }
+                    }
+                } finally {
+                    safeRecycle(root);
+                }
+            }
+            if (backAttempt < 3) {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                sleepQuietly(480L);
+            }
+        }
+
+        // Step 2: Ensure Home feed is scrolled to top so the Stories tray is visible
+        int[] trayMeta = new int[]{0, (int) (sh * 0.30f)};
+        List<StoryItemCandidate> initialCheck = new ArrayList<>();
+        AccessibilityNodeInfo checkRoot = getRootInActiveWindow();
+        if (checkRoot != null) {
+            try {
+                collectFacebookStoryCandidates(checkRoot, sw, sh, initialCheck, trayMeta);
+            } finally {
+                safeRecycle(checkRoot);
+            }
+        }
+        if (initialCheck.isEmpty()) {
+            // Scroll News Feed upward semantically first (avoids triggering pull-to-refresh)
+            for (int scrollUp = 0; scrollUp < 2; scrollUp++) {
+                AccessibilityNodeInfo sRoot = getRootInActiveWindow();
+                if (sRoot == null) break;
+                try {
+                    AccessibilityNodeInfo scrollable = findLargestScrollableNode(sRoot);
+                    if (scrollable != null) {
+                        try {
+                            scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                        } finally {
+                            safeRecycleIfNotRoot(scrollable, sRoot);
+                        }
+                    }
+                } finally {
+                    safeRecycle(sRoot);
+                }
+                sleepQuietly(420L);
+            }
+            List<StoryItemCandidate> afterScroll = new ArrayList<>();
+            AccessibilityNodeInfo checkRoot2 = getRootInActiveWindow();
+            if (checkRoot2 != null) {
+                try {
+                    collectFacebookStoryCandidates(checkRoot2, sw, sh, afterScroll, trayMeta);
+                } finally {
+                    safeRecycle(checkRoot2);
+                }
+            }
+            if (afterScroll.isEmpty() && navigatedHome) {
+                AccessibilityNodeInfo hRoot = getRootInActiveWindow();
+                if (hRoot != null) {
+                    try {
+                        AccessibilityNodeInfo homeTab = findFacebookHomeTabNode(hRoot, sh);
+                        if (homeTab != null) {
+                            performClickOnNodeOrParent(homeTab);
+                            safeRecycleIfNotRoot(homeTab, hRoot);
+                        }
+                    } finally {
+                        safeRecycle(hRoot);
+                    }
+                }
+                sleepQuietly(560L);
+            }
+        }
+
+        // Step 3: Scan top Stories tray (skipping "Create story" / "Add to story")
+        int maxScanRounds = targetQuery.isEmpty() ? 3 : 5;
+        for (int round = 0; round < maxScanRounds; round++) {
+            List<StoryItemCandidate> candidates = new ArrayList<>();
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    collectFacebookStoryCandidates(root, sw, sh, candidates, trayMeta);
+                } finally {
+                    safeRecycle(root);
+                }
+            }
+
+            StoryItemCandidate picked = null;
+            if (!targetQuery.isEmpty()) {
+                for (StoryItemCandidate c : candidates) {
+                    if (matchesPersonQuery(c, targetQuery)) {
+                        picked = c;
+                        break;
+                    }
+                }
+            } else if (!candidates.isEmpty()) {
+                for (StoryItemCandidate c : candidates) {
+                    if (c.unseen) {
+                        picked = c;
+                        break;
+                    }
+                }
+                if (picked == null) {
+                    picked = candidates.get(0);
+                }
+            }
+
+            if (picked != null) {
+                boolean tapped = clickBoundsOrMatchingNode(picked.bounds, picked.label);
+                sleepQuietly(520L);
+                boolean enteredViewer = false;
+                AccessibilityNodeInfo verifyRoot = getRootInActiveWindow();
+                if (verifyRoot != null) {
+                    try {
+                        enteredViewer = isInsideFacebookStoryViewer(verifyRoot, sh);
+                    } finally {
+                        safeRecycle(verifyRoot);
+                    }
+                }
+                if (!enteredViewer) {
+                    tapped = dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 70L);
+                    sleepQuietly(520L);
+                    AccessibilityNodeInfo verifyRoot2 = getRootInActiveWindow();
+                    if (verifyRoot2 != null) {
+                        try {
+                            enteredViewer = isInsideFacebookStoryViewer(verifyRoot2, sh);
+                        } finally {
+                            safeRecycle(verifyRoot2);
+                        }
+                    }
+                }
+                if (enteredViewer || tapped) {
+                    String cleanName = cleanFacebookStoryDisplayName(picked.label);
+                    return new ActionOutcome(
+                        true,
+                        cleanName.isEmpty()
+                            ? "Opened Facebook story."
+                            : "Opened " + cleanName + "'s Facebook story."
+                    );
+                }
+            }
+
+            if (round < maxScanRounds - 1) {
+                float swipeY = trayMeta[1] > 0 ? trayMeta[1] : sh * 0.30f;
+                dispatchBlockingSwipe(sw * 0.85f, swipeY, sw * 0.16f, swipeY, 240L);
+                sleepQuietly(480L);
+            }
+        }
+
+        // Step 4: Named friend fallback via Facebook In-App Search -> Profile -> "View story"
+        if (targetUser != null && !targetQuery.isEmpty()) {
+            ActionOutcome searchStoryOutcome = tryOpenNamedFacebookProfileStory(targetUser.trim(), targetQuery, sw, sh);
+            if (searchStoryOutcome != null) {
+                return searchStoryOutcome;
+            }
+            return new ActionOutcome(
+                false,
+                "Opened Facebook Home stories tray, but could not find an active story from " + targetUser.trim() + "."
+            );
+        }
+
+        return new ActionOutcome(
+            false,
+            "Opened Facebook Home feed, but no friend's story was visible in the top tray right now."
+        );
+    }
+
+    @Nullable
+    private ActionOutcome tryOpenNamedFacebookProfileStory(String rawName, String targetQuery, int sw, int sh) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        boolean searchOpened = false;
+        try {
+            AccessibilityNodeInfo searchBtn = findNodeByExactOrDesc(root, new String[]{
+                "search facebook", "search", "खोजें", "সার্চ"
+            });
+            if (searchBtn == null) {
+                searchBtn = findSearchTriggerNode(root);
+            }
+            if (searchBtn != null) {
+                searchOpened = performClickOnNodeOrParent(searchBtn);
+                safeRecycleIfNotRoot(searchBtn, root);
+            }
+        } finally {
+            safeRecycle(root);
+        }
+        if (!searchOpened) return null;
+        sleepQuietly(520L);
+
+        AccessibilityNodeInfo searchRoot = getRootInActiveWindow();
+        if (searchRoot == null) return null;
+        boolean typedSearch = false;
+        try {
+            AccessibilityNodeInfo searchInput = findTelegramSearchInput(searchRoot);
+            if (searchInput == null) {
+                searchInput = findFirstEditableNode(searchRoot);
+            }
+            if (searchInput != null) {
+                typedSearch = setTextOnNodeWithFallback(searchInput, rawName);
+                if (typedSearch) {
+                    sleepQuietly(180L);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        searchInput.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                    }
+                }
+                safeRecycleIfNotRoot(searchInput, searchRoot);
+            }
+        } finally {
+            safeRecycle(searchRoot);
+        }
+        if (!typedSearch) return null;
+        sleepQuietly(1150L);
+
+        // Prefer "People" filter tab if visible
+        AccessibilityNodeInfo resRoot = getRootInActiveWindow();
+        if (resRoot != null) {
+            try {
+                AccessibilityNodeInfo peopleTab = findNodeByExactOrDesc(resRoot, new String[]{"people", "लोग", "ব্যক্তি"});
+                if (peopleTab != null) {
+                    performClickOnNodeOrParent(peopleTab);
+                    safeRecycleIfNotRoot(peopleTab, resRoot);
+                    sleepQuietly(850L);
+                }
+            } finally {
+                safeRecycle(resRoot);
+            }
+        }
+
+        List<String> cands = buildJavaTelegramCandidates(rawName, null);
+        List<TelegramRowCandidate> hits = extractScreenFacebookChatCandidates(targetQuery, cands, 0, sw, sh, false);
+        if (hits.isEmpty()) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            return null;
+        }
+        List<TelegramRowCandidate> ranked = dedupeAndRankCandidates(hits, false);
+        if (hasAmbiguousTopTie(ranked)) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            return new ActionOutcome(
+                false,
+                "Multiple Facebook profiles match \"" + rawName + "\". Tell me the exact full name to open their story."
+            );
+        }
+
+        TelegramRowCandidate profileHit = ranked.get(0);
+        if (!dispatchBlockingTap(profileHit.bounds.centerX(), profileHit.bounds.centerY(), 60L)) {
+            return null;
+        }
+        sleepQuietly(1200L);
+
+        AccessibilityNodeInfo profRoot = getRootInActiveWindow();
+        if (profRoot == null) return null;
+        try {
+            AccessibilityNodeInfo viewStoryBtn = findNodeByExactOrDesc(profRoot, new String[]{
+                "view story", "see story", "watch story", "स्टोरी देखें", "স্টোরি দেখুন"
+            });
+            if (viewStoryBtn != null) {
+                boolean opened = performClickOnNodeOrParent(viewStoryBtn);
+                safeRecycleIfNotRoot(viewStoryBtn, profRoot);
+                if (opened) {
+                    sleepQuietly(520L);
+                    return new ActionOutcome(true, "Opened " + profileHit.displayTitle + "'s Facebook story.");
+                }
+            }
+            // Also check profile picture if contentDescription mentions story ("has a story" / "view story")
+            AccessibilityNodeInfo picWithStory = findFacebookProfileStoryAvatar(profRoot, sw, sh);
+            if (picWithStory != null) {
+                boolean opened = performClickOnNodeOrParent(picWithStory);
+                safeRecycleIfNotRoot(picWithStory, profRoot);
+                if (opened) {
+                    sleepQuietly(520L);
+                    return new ActionOutcome(true, "Opened " + profileHit.displayTitle + "'s Facebook story.");
+                }
+            }
+        } finally {
+            safeRecycle(profRoot);
+        }
+        return null;
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookProfileStoryAvatar(AccessibilityNodeInfo node, int sw, int sh) {
+        if (node == null) return null;
+        if (node.isVisibleToUser()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.top >= (int) (sh * 0.08f) && r.bottom <= (int) (sh * 0.52f)) {
+                String desc = node.getContentDescription() != null
+                    ? node.getContentDescription().toString().toLowerCase(Locale.ROOT)
+                    : "";
+                if (desc.contains("view story") || desc.contains("has a story") || desc.contains("unseen story")) {
+                    return node;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo m = findFacebookProfileStoryAvatar(child, sw, sh);
+                if (m != null) {
+                    if (m != child) safeRecycle(child);
+                    return m;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    private void collectFacebookStoryCandidates(
+        AccessibilityNodeInfo root,
+        int sw,
+        int sh,
+        List<StoryItemCandidate> out,
+        int[] trayMeta
+    ) {
+        AccessibilityNodeInfo tray = findTopFacebookStoryTrayContainer(root, sw, sh);
+        AccessibilityNodeInfo searchRoot = tray != null ? tray : root;
+        if (tray != null) {
+            Rect tr = new Rect();
+            tray.getBoundsInScreen(tr);
+            if (!tr.isEmpty()) {
+                trayMeta[0] = 1;
+                trayMeta[1] = tr.centerY();
+            }
+        }
+        collectFacebookStoryNodesRecursive(searchRoot, sw, sh, tray != null, out, trayMeta, 0);
+        if (tray != null && tray != root) {
+            safeRecycle(tray);
+        }
+        Collections.sort(out, (a, b) -> Integer.compare(a.bounds.centerX(), b.bounds.centerX()));
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findTopFacebookStoryTrayContainer(AccessibilityNodeInfo node, int sw, int sh) {
+        if (node == null) return null;
+        if (node.isVisibleToUser()) {
+            CharSequence cls = node.getClassName();
+            String clsStr = cls != null ? cls.toString() : "";
+            boolean isScrollTray = clsStr.contains("RecyclerView") || clsStr.contains("HorizontalScrollView");
+            if (isScrollTray) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                if (r.top >= (int) (sh * 0.10f)
+                        && r.bottom <= (int) (sh * 0.62f)
+                        && r.width() >= (int) (sw * 0.78f)
+                        && r.height() >= (int) (sh * 0.11f)
+                        && r.height() <= (int) (sh * 0.38f)) {
+                    return node;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo match = findTopFacebookStoryTrayContainer(child, sw, sh);
+                if (match != null) {
+                    if (match != child) safeRecycle(child);
+                    return match;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    private void collectFacebookStoryNodesRecursive(
+        AccessibilityNodeInfo node,
+        int sw,
+        int sh,
+        boolean insideKnownTray,
+        List<StoryItemCandidate> out,
+        int[] trayMeta,
+        int depth
+    ) {
+        if (node == null || depth > 14 || out.size() >= 18) return;
+        if (!node.isVisibleToUser()) return;
+
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        if (r.isEmpty()) return;
+        if (!insideKnownTray && (r.top > sh * 0.56f || r.bottom < sh * 0.12f)) {
+            if (r.top > sh * 0.56f) return;
+        }
+
+        String desc = node.getContentDescription() != null
+            ? node.getContentDescription().toString().trim()
+            : "";
+        String descLower = desc.toLowerCase(Locale.ROOT);
+        String resId = node.getViewIdResourceName() != null
+            ? node.getViewIdResourceName().toLowerCase(Locale.ROOT)
+            : "";
+
+        boolean inStoryBand = r.top >= (int) (sh * 0.10f) && r.bottom <= (int) (sh * 0.60f);
+        boolean goodCardSize = r.width() >= (int) (sw * 0.14f)
+            && r.width() <= (int) (sw * 0.44f)
+            && r.height() >= (int) (sh * 0.10f)
+            && r.height() <= (int) (sh * 0.36f);
+
+        boolean looksLikeStoryCard = inStoryBand && goodCardSize
+            && (descLower.contains("story")
+                || descLower.contains("unseen")
+                || descLower.contains("unread")
+                || descLower.contains("स्टोरी")
+                || descLower.contains("স্টোরি")
+                || resId.contains("story")
+                || (insideKnownTray && node.isClickable()));
+
+        if (looksLikeStoryCard) {
+            String label = !desc.isEmpty() ? desc : collectNodeCombinedLabel(node);
+            if (!isExcludedFacebookStoryLabel(label)) {
+                if (!hasOverlappingCandidate(out, r)) {
+                    String lower = label.toLowerCase(Locale.ROOT);
+                    boolean unseen = lower.contains("unseen")
+                        || lower.contains("unread")
+                        || lower.contains("new story")
+                        || (!lower.contains("viewed") && !lower.contains("seen all"));
+                    out.add(new StoryItemCandidate(label, new Rect(r), unseen));
+                    trayMeta[0] = 1;
+                    trayMeta[1] = r.centerY();
+                    return;
+                }
+            }
+        }
+
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                collectFacebookStoryNodesRecursive(child, sw, sh, insideKnownTray, out, trayMeta, depth + 1);
+                safeRecycle(child);
+            }
+        }
+    }
+
+    private boolean isExcludedFacebookStoryLabel(String rawLabel) {
+        String lower = rawLabel.toLowerCase(Locale.ROOT).trim();
+        if (lower.isEmpty()) return true;
+        return lower.contains("create story")
+            || lower.contains("create a story")
+            || lower.contains("add to story")
+            || lower.contains("add story")
+            || lower.contains("your story")
+            || lower.contains("स्टोरी बनाएं")
+            || lower.contains("স্টোরি তৈরি করুন")
+            || lower.equals("stories")
+            || lower.equals("reels")
+            || lower.equals("music")
+            || lower.equals("selfie")
+            || lower.equals("boomerang")
+            || lower.equals("text")
+            || lower.equals("home")
+            || lower.equals("friends")
+            || lower.equals("video")
+            || lower.equals("watch")
+            || lower.equals("marketplace")
+            || lower.equals("groups")
+            || lower.equals("notifications")
+            || lower.equals("menu")
+            || lower.equals("search")
+            || lower.equals("photo")
+            || lower.equals("live")
+            || lower.contains("what's on your mind");
+    }
+
+    private String cleanFacebookStoryDisplayName(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim();
+        int apo = cleaned.toLowerCase(Locale.ROOT).indexOf("'s story");
+        if (apo > 0) {
+            cleaned = cleaned.substring(0, apo).trim();
+        }
+        int comma = cleaned.indexOf(',');
+        if (comma > 0) {
+            cleaned = cleaned.substring(0, comma).trim();
+        }
+        cleaned = cleaned.replaceAll("(?i)\\s+(?:unseen|unread|seen|viewed|new story).*$", "").trim();
+        return cleanSnippet(cleaned, 36);
+    }
+
+    // -------------------------------------------------------------------------
+    // Verified Main-Facebook In-App Chat Messaging & Replying (Strictly NO Messenger App)
+    // -------------------------------------------------------------------------
+
+    private boolean isFacebookSearchField(@Nullable AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        String shortId = extractShortId(node.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+        if (shortId.contains("search")) return true;
+        String hint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.getHintText() != null
+            ? node.getHintText().toString().toLowerCase(Locale.ROOT)
+            : "";
+        String desc = node.getContentDescription() != null
+            ? node.getContentDescription().toString().toLowerCase(Locale.ROOT)
+            : "";
+        String txt = node.getText() != null
+            ? node.getText().toString().toLowerCase(Locale.ROOT)
+            : "";
+        String combined = hint + " " + desc + " " + txt;
+        return combined.contains("search")
+            || combined.contains("what's on your mind")
+            || combined.contains("write a comment")
+            || combined.contains("comment as")
+            || combined.contains("add a comment")
+            || combined.contains("create post");
+    }
+
+    private boolean isFacebookChatComposer(@Nullable AccessibilityNodeInfo node, String pkg) {
+        if (node == null || !isFacebookPackage(pkg) || !node.isEditable()) return false;
+        if (isFacebookSearchField(node)) return false;
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        int[] sz = getRealScreenSize();
+        return r.top >= (int) (sz[1] * 0.40f) && r.width() > 40 && r.height() > 16;
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookComposerEntry(AccessibilityNodeInfo root, String pkg) {
+        if (root == null || !isFacebookPackage(pkg)) return null;
+        AccessibilityNodeInfo rootCheck = root;
+        int[] sz = getRealScreenSize();
+        int sh = sz[1];
+        // Never mistake a public Feed comment box or "What's on your mind?" feed box for a private chat composer
+        if (treeRegionContainsKeyword(rootCheck, new String[]{"what's on your mind", "write a comment", "most relevant", "all comments"}, 0, sh)) {
+            return null;
+        }
+        return findFacebookComposerRecursive(rootCheck, (int) (sh * 0.42f));
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookComposerRecursive(AccessibilityNodeInfo node, int minComposerY) {
+        if (node == null) return null;
+        AccessibilityNodeInfo bestMatch = null;
+        int bestTop = -1;
+        if (node.isVisibleToUser() && node.isEditable() && node.isEnabled() && !isFacebookSearchField(node)) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.top >= minComposerY && r.width() > 40 && r.height() > 16) {
+                bestMatch = node;
+                bestTop = r.top;
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo sub = findFacebookComposerRecursive(child, minComposerY);
+                if (sub != null) {
+                    Rect sr = new Rect();
+                    sub.getBoundsInScreen(sr);
+                    if (bestMatch == null || sr.top > bestTop) {
+                        safeRecycleIfNotRoot(bestMatch, node);
+                        bestMatch = sub;
+                        bestTop = sr.top;
+                    } else if (sub != child) {
+                        safeRecycle(sub);
+                    }
+                }
+                if (bestMatch != child) {
+                    safeRecycle(child);
+                }
+            }
+        }
+        return bestMatch;
+    }
+
+    private boolean isFacebookNonSendComposerAction(@Nullable AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        String shortId = extractShortId(node.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+        if (shortId.contains("like")
+                || shortId.contains("thumb")
+                || shortId.contains("emoji")
+                || shortId.contains("sticker")
+                || shortId.contains("gif")
+                || shortId.contains("attach")
+                || shortId.contains("camera")
+                || shortId.contains("photo")
+                || shortId.contains("gallery")
+                || shortId.contains("mic")
+                || shortId.contains("voice")
+                || shortId.contains("audio")
+                || shortId.contains("plus")
+                || shortId.contains("more")
+                || shortId.contains("poll")) {
+            return true;
+        }
+        String desc = node.getContentDescription() != null
+            ? node.getContentDescription().toString().trim().toLowerCase(Locale.ROOT)
+            : "";
+        String txt = node.getText() != null
+            ? node.getText().toString().trim().toLowerCase(Locale.ROOT)
+            : "";
+        String combined = desc + " " + txt;
+        return combined.contains("like")
+            || combined.contains("thumb")
+            || combined.contains("emoji")
+            || combined.contains("sticker")
+            || combined.contains("gif")
+            || combined.contains("camera")
+            || combined.contains("photo")
+            || combined.contains("gallery")
+            || combined.contains("location")
+            || combined.contains("more actions")
+            || combined.contains("voice")
+            || combined.contains("record");
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookSendByLabelOrId(
+        AccessibilityNodeInfo node,
+        @Nullable Rect entryRect,
+        int screenHeight
+    ) {
+        if (node == null) return null;
+        if (node.isVisibleToUser() && node.isEnabled() && !node.isEditable()
+                && !isVoiceOrMediaActionNode(node) && !isFacebookNonSendComposerAction(node)) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (isAlignedWithComposer(r, entryRect, screenHeight)) {
+                String d = node.getContentDescription() != null
+                    ? node.getContentDescription().toString().trim().toLowerCase(Locale.ROOT)
+                    : "";
+                String t = node.getText() != null
+                    ? node.getText().toString().trim().toLowerCase(Locale.ROOT)
+                    : "";
+                if ("send".equals(d) || "send".equals(t)
+                        || "send message".equals(d) || "send message".equals(t)
+                        || "bhejein".equals(d) || "भेजें".equals(d) || "পাঠান".equals(d)
+                        || (d.startsWith("send") && !d.contains("voice") && !d.contains("like") && !d.contains("thumb"))) {
+                    return node;
+                }
+                String resId = node.getViewIdResourceName();
+                if (resId != null) {
+                    String lowerId = resId.toLowerCase(Locale.ROOT);
+                    if (lowerId.endsWith(":id/send") || lowerId.endsWith(":id/send_button") || lowerId.endsWith(":id/composer_send_button")) {
+                        return node;
+                    }
+                }
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo match = findFacebookSendByLabelOrId(child, entryRect, screenHeight);
+                if (match != null) {
+                    if (match != child) safeRecycle(child);
+                    return match;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookRightAlignedSendFallback(
+        AccessibilityNodeInfo node,
+        Rect entryRect,
+        int screenWidth,
+        int screenHeight
+    ) {
+        if (node == null) return null;
+        if (node.isVisibleToUser() && node.isEnabled() && !node.isEditable() && node.isClickable()
+                && !isVoiceOrMediaActionNode(node) && !isFacebookNonSendComposerAction(node)) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            int maxHeight = Math.max(entryRect.height() * 2 + 24, (int) (screenHeight * 0.12f));
+            if (isAlignedWithComposer(r, entryRect, screenHeight)
+                    && r.left >= entryRect.right - 28
+                    && r.right >= (int) (screenWidth * 0.78f)
+                    && r.width() <= (int) (screenWidth * 0.24f)
+                    && r.height() <= maxHeight) {
+                return node;
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo match = findFacebookRightAlignedSendFallback(child, entryRect, screenWidth, screenHeight);
+                if (match != null) {
+                    if (match != child) safeRecycle(child);
+                    return match;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    private boolean clickFacebookSendButtonVerified(
+        AccessibilityNodeInfo root,
+        String pkg,
+        @Nullable AccessibilityNodeInfo preFoundEntry
+    ) {
+        AccessibilityNodeInfo entryBox = preFoundEntry;
+        boolean ownsEntry = false;
+        if (entryBox == null) {
+            entryBox = findFacebookComposerEntry(root, pkg);
+            ownsEntry = (entryBox != null);
+        }
+        if (entryBox == null) {
+            return false;
+        }
+        try {
+            // HARD INVARIANT: Never click Send when composer is empty (prevents accidental Like/Thumbs-up/Voice)
+            if (isEditableNodeEffectivelyEmpty(entryBox)) {
+                return false;
+            }
+            Rect entryRect = new Rect();
+            entryBox.getBoundsInScreen(entryRect);
+            int[] size = getRealScreenSize();
+            int sw = size[0];
+            int sh = size[1];
+
+            AccessibilityNodeInfo sendBtn = findFacebookSendByLabelOrId(root, entryRect, sh);
+            if (sendBtn != null) {
+                try {
+                    Rect r = new Rect();
+                    sendBtn.getBoundsInScreen(r);
+                    if (!isVoiceOrMediaActionNode(sendBtn) && !isFacebookNonSendComposerAction(sendBtn)) {
+                        if (sendBtn.isClickable() && sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return true;
+                        }
+                        if (performClickOnNodeOrParent(sendBtn)) {
+                            return true;
+                        }
+                        if (r.width() > 10 && r.height() > 10) {
+                            return dispatchBlockingTap(r.centerX(), r.centerY(), 55L);
+                        }
+                    }
+                } finally {
+                    safeRecycleIfNotRoot(sendBtn, root);
+                }
+            }
+
+            AccessibilityNodeInfo rightBtn = findFacebookRightAlignedSendFallback(root, entryRect, sw, sh);
+            if (rightBtn != null) {
+                try {
+                    Rect r = new Rect();
+                    rightBtn.getBoundsInScreen(r);
+                    if (rightBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return true;
+                    }
+                    if (performClickOnNodeOrParent(rightBtn)) {
+                        return true;
+                    }
+                    if (r.width() > 10 && r.height() > 10) {
+                        return dispatchBlockingTap(r.centerX(), r.centerY(), 55L);
+                    }
+                } finally {
+                    safeRecycleIfNotRoot(rightBtn, root);
+                }
+            }
+            return false;
+        } finally {
+            if (ownsEntry) {
+                safeRecycleIfNotRoot(entryBox, root);
+            }
+        }
+    }
+
+    @Nullable
+    private String findMatchingFacebookHeaderTitle(
+        AccessibilityNodeInfo root,
+        String needleRaw,
+        @Nullable List<String> candidates
+    ) {
+        String needle = needleRaw != null ? needleRaw.toLowerCase(Locale.ROOT).replaceAll("^@+", "").trim() : "";
+        if (root == null || needle.isEmpty()) return null;
+        int[] size = getRealScreenSize();
+        int maxHeaderY = (int) (size[1] * 0.22f);
+        return findMatchingFacebookHeaderTitleRecursive(root, needle, candidates, 0, maxHeaderY);
+    }
+
+    @Nullable
+    private String findMatchingFacebookHeaderTitleRecursive(
+        AccessibilityNodeInfo node,
+        String needle,
+        @Nullable List<String> candidates,
+        int minTop,
+        int maxBottom
+    ) {
+        if (node == null) return null;
+        if (node.isVisibleToUser() && !node.isEditable()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.top >= minTop && r.bottom <= maxBottom) {
+                String txt = node.getText() != null ? node.getText().toString().trim() : "";
+                String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
+                String tLower = txt.toLowerCase(Locale.ROOT);
+                String dLower = desc.toLowerCase(Locale.ROOT);
+                if (!txt.isEmpty() && !isFacebookNonPersonTitle(tLower) && scoreTelegramContactMatch(txt, needle, candidates) >= 86) {
+                    return extractPrimaryTelegramRowTitle(txt);
+                }
+                if (!desc.isEmpty() && !isFacebookNonPersonTitle(dLower) && scoreTelegramContactMatch(desc, needle, candidates) >= 86) {
+                    return extractPrimaryTelegramRowTitle(desc);
+                }
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                String found = findMatchingFacebookHeaderTitleRecursive(child, needle, candidates, minTop, maxBottom);
+                safeRecycle(child);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isFacebookNonPersonTitle(@Nullable String lower) {
+        if (lower == null || lower.isEmpty()) return true;
+        return lower.equals("chats")
+            || lower.equals("messages")
+            || lower.equals("messaging")
+            || lower.equals("messenger")
+            || lower.equals("facebook")
+            || lower.equals("facebook lite")
+            || lower.equals("active now")
+            || lower.equals("people")
+            || lower.equals("requests")
+            || lower.equals("message requests")
+            || lower.equals("marketplace")
+            || lower.equals("communities")
+            || lower.equals("notifications")
+            || lower.equals("menu")
+            || lower.equals("home")
+            || lower.equals("search")
+            || lower.equals("new message")
+            || lower.equals("see all")
+            || lower.equals("recent")
+            || lower.equals("more")
+            || lower.startsWith("search for ");
+    }
+
+    public ActionOutcome sendFacebookInOpenChat(String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return new ActionOutcome(false, "Please provide the reply text for Facebook.");
+        }
+        String cleanMsg = message.trim();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                sleepQuietly(220L);
+                continue;
+            }
+            try {
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+                if (!isFacebookPackage(pkg)) {
+                    return new ActionOutcome(false, "Facebook in-app chat is not currently active on screen.");
+                }
+                AccessibilityNodeInfo entry = findFacebookComposerEntry(root, pkg);
+                if (entry == null) {
+                    sleepQuietly(260L);
+                    continue;
+                }
+                boolean typedOk;
+                try {
+                    typedOk = setTextOnNodeWithFallback(entry, cleanMsg);
+                } finally {
+                    safeRecycleIfNotRoot(entry, root);
+                }
+                if (!typedOk) {
+                    sleepQuietly(220L);
+                    continue;
+                }
+
+                sleepQuietly(320L);
+                for (int sendTry = 0; sendTry < 3; sendTry++) {
+                    AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+                    if (freshRoot != null) {
+                        try {
+                            String freshPkg = freshRoot.getPackageName() != null ? freshRoot.getPackageName().toString() : pkg;
+                            if (isFacebookPackage(freshPkg)) {
+                                AccessibilityNodeInfo freshEntry = findFacebookComposerEntry(freshRoot, freshPkg);
+                                if (freshEntry != null) {
+                                    try {
+                                        if (isEditableNodeEffectivelyEmpty(freshEntry)) {
+                                            pasteTextIntoNode(freshEntry, cleanMsg);
+                                            sleepQuietly(240L);
+                                        } else if (clickFacebookSendButtonVerified(freshRoot, freshPkg, freshEntry)) {
+                                            sleepQuietly(260L);
+                                            boolean verifiedCleared = false;
+                                            AccessibilityNodeInfo postRoot = getRootInActiveWindow();
+                                            if (postRoot != null) {
+                                                try {
+                                                    String postPkg = postRoot.getPackageName() != null ? postRoot.getPackageName().toString() : freshPkg;
+                                                    AccessibilityNodeInfo postEntry = findFacebookComposerEntry(postRoot, postPkg);
+                                                    if (postEntry != null) {
+                                                        try {
+                                                            verifiedCleared = isEditableNodeEffectivelyEmpty(postEntry);
+                                                        } finally {
+                                                            safeRecycleIfNotRoot(postEntry, postRoot);
+                                                        }
+                                                    } else {
+                                                        verifiedCleared = true;
+                                                    }
+                                                } finally {
+                                                    safeRecycle(postRoot);
+                                                }
+                                            }
+                                            if (verifiedCleared) {
+                                                return new ActionOutcome(true, "Sent Facebook reply: \"" + cleanMsg + "\"");
+                                            }
+                                        }
+                                    } finally {
+                                        safeRecycleIfNotRoot(freshEntry, freshRoot);
+                                    }
+                                }
+                            }
+                        } finally {
+                            safeRecycle(freshRoot);
+                        }
+                    }
+                    sleepQuietly(240L);
+                }
+            } finally {
+                safeRecycle(root);
+            }
+        }
+        return new ActionOutcome(false, "Could not locate or confirm the Send button inside Facebook in-app chat.");
+    }
+
+    public ActionOutcome replyToFacebookNotification(@Nullable String senderFilter, String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return new ActionOutcome(false, "Please provide the reply text for the Facebook notification.");
+        }
+        String cleanMsg = message.trim();
+        String senderLower = senderFilter != null ? senderFilter.trim().replaceAll("^@+", "").toLowerCase(Locale.ROOT) : "";
+
+        if (!performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)) {
+            return new ActionOutcome(false, "Could not open the Android Notification Shade.");
+        }
+        sleepQuietly(760L);
+
+        int[] size = getRealScreenSize();
+        int sw = size[0];
+        int sh = size[1];
+
+        for (int pass = 0; pass < 2; pass++) {
+            List<AccessibilityNodeInfo> roots = collectInteractiveRoots();
+            AccessibilityNodeInfo bestCard = null;
+            try {
+                for (AccessibilityNodeInfo r : roots) {
+                    if (r == null) continue;
+                    String pkg = r.getPackageName() != null ? r.getPackageName().toString().toLowerCase(Locale.ROOT) : "";
+                    if (!pkg.isEmpty() && !pkg.contains("systemui") && !pkg.contains("notification") && !pkg.contains("android")) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo found = findFacebookNotificationCard(r, senderLower, sw, sh);
+                    if (found != null) {
+                        bestCard = found;
+                        break;
+                    }
+                }
+                if (bestCard == null) break;
+
+                AccessibilityNodeInfo replyBtn = findNotificationActionButton(bestCard, new String[]{
+                    "reply", "उत्तर दें", "উত্তর দিন"
+                });
+                if (replyBtn != null) {
+                    boolean clickedReply = performClickOnNodeOrParent(replyBtn);
+                    safeRecycleIfNotRoot(replyBtn, bestCard);
+                    if (clickedReply) {
+                        safeRecycle(bestCard);
+                        bestCard = null;
+                        recycleNodeList(roots, null, null);
+                        roots.clear();
+                        sleepQuietly(480L);
+
+                        List<AccessibilityNodeInfo> replyRoots = collectInteractiveRoots();
+                        try {
+                            AccessibilityNodeInfo remoteInput = findNotificationRemoteInputField(replyRoots);
+                            if (remoteInput != null) {
+                                Rect riRect = new Rect();
+                                remoteInput.getBoundsInScreen(riRect);
+                                boolean typed = setTextOnNodeWithFallback(remoteInput, cleanMsg);
+                                safeRecycle(remoteInput);
+                                if (typed) {
+                                    sleepQuietly(260L);
+                                    List<AccessibilityNodeInfo> sendRoots = collectInteractiveRoots();
+                                    try {
+                                        AccessibilityNodeInfo sendBtn = findNotificationReplySendButton(sendRoots, riRect, sw, sh);
+                                        if (sendBtn != null) {
+                                            Rect sbRect = new Rect();
+                                            sendBtn.getBoundsInScreen(sbRect);
+                                            boolean sent = performClickOnNodeOrParent(sendBtn)
+                                                || (sbRect.width() > 8 && dispatchBlockingTap(sbRect.centerX(), sbRect.centerY(), 55L));
+                                            safeRecycle(sendBtn);
+                                            if (sent) {
+                                                sleepQuietly(260L);
+                                                performGlobalAction(GLOBAL_ACTION_BACK);
+                                                String targetNote = !senderLower.isEmpty() ? " to " + senderFilter.trim() : "";
+                                                return new ActionOutcome(true, "Replied on Facebook notification" + targetNote + ": \"" + cleanMsg + "\"");
+                                            }
+                                        }
+                                    } finally {
+                                        recycleNodeList(sendRoots, null, null);
+                                    }
+                                }
+                            }
+                        } finally {
+                            recycleNodeList(replyRoots, null, null);
+                        }
+                    }
+                }
+
+                if (pass == 0) {
+                    AccessibilityNodeInfo expandBtn = findNotificationExpandButton(bestCard);
+                    if (expandBtn != null) {
+                        boolean expanded = performClickOnNodeOrParent(expandBtn);
+                        safeRecycle(expandBtn);
+                        if (expanded) {
+                            sleepQuietly(420L);
+                            continue;
+                        }
+                    }
+                }
+                break;
+            } finally {
+                if (bestCard != null && !roots.contains(bestCard)) {
+                    safeRecycle(bestCard);
+                }
+                recycleNodeList(roots, null, null);
+            }
+        }
+
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        return new ActionOutcome(
+            false,
+            !senderLower.isEmpty()
+                ? "No active inline Facebook notification from \"" + senderFilter.trim() + "\" found."
+                : "No active inline Facebook notification found."
+        );
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookNotificationCard(
+        AccessibilityNodeInfo node,
+        String senderLower,
+        int sw,
+        int sh
+    ) {
+        if (node == null) return null;
+        if (node.isVisibleToUser()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.width() >= (int) (sw * 0.55f) && r.height() >= 68 && r.height() <= (int) (sh * 0.65f)) {
+                boolean hasFbMarker = treeRegionContainsKeyword(node, new String[]{"facebook"}, r.top, r.bottom);
+                if (hasFbMarker && (senderLower.isEmpty() || treeContainsAnyKeyword(node, new String[]{senderLower}))) {
+                    if (findNotificationActionButton(node, new String[]{"reply", "उत्तर दें", "উত্তর দিন"}) != null) {
+                        return node;
+                    }
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo m = findFacebookNotificationCard(child, senderLower, sw, sh);
+                if (m != null) {
+                    if (m != child) safeRecycle(child);
+                    return m;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo findFacebookChatsTriggerNode(AccessibilityNodeInfo root, int sw, int sh) {
+        AccessibilityNodeInfo named = findNodeByExactOrDesc(root, new String[]{
+            "messaging", "messages", "chats", "messenger", "चैट", "মেসেজ"
+        });
+        if (named != null) {
+            Rect nr = new Rect();
+            named.getBoundsInScreen(nr);
+            if (nr.top <= (int) (sh * 0.24f) && nr.left >= (int) (sw * 0.36f)) {
+                return named;
+            }
+            safeRecycleIfNotRoot(named, root);
+        }
+        return null;
+    }
+
+    private boolean isFacebookChatsScreen(@Nullable AccessibilityNodeInfo root, int sw, int sh) {
+        if (root == null) return false;
+        int topMax = (int) (sh * 0.22f);
+        boolean hasChatsTitle = treeRegionContainsKeyword(root, new String[]{"chats", "messages", "new message"}, 0, topMax);
+        boolean hasFeedComposer = treeRegionContainsKeyword(root, new String[]{"what's on your mind", "create story"}, 0, (int) (sh * 0.60f));
+        return hasChatsTitle && !hasFeedComposer;
+    }
+
+    private boolean openFacebookInAppChatsList(int sw, int sh) {
+        for (int step = 0; step < 3; step++) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                sleepQuietly(260L);
+                continue;
+            }
+            boolean triggered = false;
+            try {
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+                if (!isFacebookPackage(pkg)) return false;
+                if (isFacebookChatsScreen(root, sw, sh)) return true;
+
+                AccessibilityNodeInfo chatsBtn = findFacebookChatsTriggerNode(root, sw, sh);
+                if (chatsBtn != null) {
+                    Rect r = new Rect();
+                    chatsBtn.getBoundsInScreen(r);
+                    triggered = performClickOnNodeOrParent(chatsBtn)
+                        || (!r.isEmpty() && dispatchBlockingTap(r.centerX(), r.centerY(), 60L));
+                    safeRecycleIfNotRoot(chatsBtn, root);
+                }
+            } finally {
+                safeRecycle(root);
+            }
+            if (triggered) {
+                sleepQuietly(850L);
+                String nowPkg = getForegroundPackageName();
+                if (!isFacebookPackage(nowPkg)) {
+                    // Guardrail: If Facebook tried to bounce into standalone Messenger app (com.facebook.orca), abort & back right into main Facebook app
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    sleepQuietly(620L);
+                    return false;
+                }
+                AccessibilityNodeInfo postRoot = getRootInActiveWindow();
+                if (postRoot != null) {
+                    try {
+                        if (isFacebookChatsScreen(postRoot, sw, sh)) return true;
+                    } finally {
+                        safeRecycle(postRoot);
+                    }
+                }
+                return true;
+            }
+            if (step < 2) {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                sleepQuietly(460L);
+            }
+        }
+        return false;
+    }
+
+    private List<TelegramRowCandidate> extractScreenFacebookChatCandidates(
+        String needleLower,
+        List<String> candidates,
+        int scrollPass,
+        int sw,
+        int sh,
+        boolean searchMode
+    ) {
+        List<TelegramRowCandidate> out = new ArrayList<>();
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return out;
+        try {
+            int minTop = (int) (sh * 0.14f);
+            int maxBottom = (int) (sh * 0.90f);
+            collectFacebookChatViewportRows(root, needleLower, candidates, sw, sh, minTop, maxBottom, searchMode, scrollPass, out, 0);
+        } finally {
+            safeRecycle(root);
+        }
+        return out;
+    }
+
+    private void collectFacebookChatViewportRows(
+        AccessibilityNodeInfo node,
+        String needleLower,
+        List<String> candidates,
+        int sw,
+        int sh,
+        int minTop,
+        int maxBottom,
+        boolean searchMode,
+        int scrollPass,
+        List<TelegramRowCandidate> scoredOut,
+        int depth
+    ) {
+        if (node == null || depth > 22) return;
+        if (depth > 0 && node.isVisibleToUser() && !node.isEditable()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.top >= minTop && r.bottom <= maxBottom
+                    && r.height() >= 44 && r.height() <= (int) (sh * 0.24f)
+                    && r.width() >= (int) (sw * 0.40f)) {
+                String txt = node.getText() != null ? node.getText().toString().trim() : "";
+                String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
+                String combined = !desc.isEmpty() ? desc : txt;
+                if (combined.isEmpty() && node.isClickable() && r.height() >= 60) {
+                    String childFirst = extractFirstTelegramRowTextChild(node, 0);
+                    if (childFirst != null) combined = childFirst;
+                }
+                String title = extractPrimaryTelegramRowTitle(combined);
+                String lowerTitle = title.toLowerCase(Locale.ROOT).trim();
+                if (!lowerTitle.isEmpty() && !isFacebookNonPersonTitle(lowerTitle) && !isTelegramNonPersonRow(lowerTitle)) {
+                    int contactScore = scoreTelegramContactMatch(title, needleLower, candidates);
+                    if (contactScore >= 86 && !isTelegramRowAlreadyTracked(scoredOut, lowerTitle, r)) {
+                        int effScore = contactScore + (searchMode ? 4 : 0);
+                        scoredOut.add(new TelegramRowCandidate(title, combined, contactScore, effScore, scrollPass, r));
+                        return;
+                    }
+                }
+                if (node.isClickable() && r.height() >= 64) {
+                    return;
+                }
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                collectFacebookChatViewportRows(child, needleLower, candidates, sw, sh, minTop, maxBottom, searchMode, scrollPass, scoredOut, depth + 1);
+                safeRecycle(child);
+            }
+        }
+    }
+
+    /**
+     * Gate 4/5: Verify open Facebook in-app chat composer + top header match before typing or sending.
+     * Enforces strictly main Facebook package (com.facebook.katana / com.facebook.lite).
+     */
+    private ActionOutcome verifyFacebookHeaderAndSend(
+        String cleanRecipient,
+        @Nullable String expectedDisplayTitle,
+        List<String> candidates,
+        String message,
+        String matchStage,
+        boolean autoSend
+    ) {
+        List<String> verifyPool = new ArrayList<>(candidates);
+        if (expectedDisplayTitle != null && !expectedDisplayTitle.trim().isEmpty()) {
+            verifyPool.add(expectedDisplayTitle.trim());
+        }
+        String verifyNeedle = !cleanRecipient.isEmpty()
+            ? cleanRecipient
+            : (expectedDisplayTitle != null ? expectedDisplayTitle.trim() : "");
+
+        String verifiedHeader = expectedDisplayTitle != null && !expectedDisplayTitle.isEmpty()
+            ? expectedDisplayTitle
+            : cleanRecipient;
+        boolean sawComposer = false;
+        boolean headerMatched = false;
+
+        for (int waitIdx = 0; waitIdx < 6; waitIdx++) {
+            String curFg = getForegroundPackageName();
+            if (!isFacebookPackage(curFg)) {
+                if (curFg.toLowerCase(Locale.ROOT).contains("orca")) {
+                    // Guardrail: never send through standalone Messenger app
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    sleepQuietly(520L);
+                    return new ActionOutcome(
+                        false,
+                        "Facebook tried to switch to standalone Messenger, so I stopped safely inside the main Facebook app.",
+                        "messenger_redirect_blocked",
+                        "",
+                        matchStage,
+                        null
+                    );
+                }
+                sleepQuietly(280L);
+                continue;
+            }
+
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                sleepQuietly(260L);
+                continue;
+            }
+            try {
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : curFg;
+                AccessibilityNodeInfo entry = findFacebookComposerEntry(root, pkg);
+                if (entry == null) {
+                    // If tapping search/profile opened Facebook Profile screen, click in-app "Message" button once
+                    AccessibilityNodeInfo msgBtn = findNodeByExactOrDesc(root, new String[]{
+                        "message", "send message", "संदेश", "মেসেজ"
+                    });
+                    if (msgBtn != null && !msgBtn.isEditable()) {
+                        boolean clicked = performClickOnNodeOrParent(msgBtn);
+                        safeRecycleIfNotRoot(msgBtn, root);
+                        if (clicked) {
+                            sleepQuietly(680L);
+                            continue;
+                        }
+                    } else if (msgBtn != null) {
+                        safeRecycleIfNotRoot(msgBtn, root);
+                    }
+                    sleepQuietly(280L);
+                    continue;
+                }
+                safeRecycleIfNotRoot(entry, root);
+                sawComposer = true;
+
+                String foundHeader = findMatchingFacebookHeaderTitle(root, verifyNeedle, verifyPool);
+                if (foundHeader != null && !foundHeader.isEmpty()) {
+                    verifiedHeader = foundHeader;
+                    headerMatched = true;
+                    break;
+                }
+                if (waitIdx >= 2) break;
+            } finally {
+                safeRecycle(root);
+            }
+            sleepQuietly(260L);
+        }
+
+        if (!sawComposer) {
+            return new ActionOutcome(
+                false,
+                "Could not open Facebook's in-app chat box for \"" + cleanRecipient + "\". Stopped safely without sending.",
+                "not_found",
+                "",
+                matchStage,
+                null
+            );
+        }
+        if (!headerMatched) {
+            AccessibilityNodeInfo mismatchRoot = getRootInActiveWindow();
+            if (mismatchRoot != null) {
+                try {
+                    navigateTelegramBackOnce(mismatchRoot);
+                } finally {
+                    safeRecycle(mismatchRoot);
+                }
+            }
+            return new ActionOutcome(
+                false,
+                "Safety stop: Opened Facebook chat header did not match \"" + cleanRecipient + "\". No message was sent.",
+                "header_mismatch",
+                "",
+                matchStage,
+                null
+            );
+        }
+
+        if (!autoSend) {
+            return new ActionOutcome(
+                true,
+                "Opened verified Facebook chat with " + verifiedHeader + ".",
+                "opened",
+                verifiedHeader,
+                matchStage,
+                null
+            );
+        }
+
+        ActionOutcome sendOutcome = sendFacebookInOpenChat(message);
+        if (sendOutcome.success) {
+            return new ActionOutcome(
+                true,
+                "Sent Facebook message to " + verifiedHeader + ".",
+                "sent",
+                verifiedHeader,
+                matchStage,
+                null
+            );
+        }
+        return new ActionOutcome(
+            false,
+            sendOutcome.message,
+            "error",
+            verifiedHeader,
+            matchStage,
+            null
+        );
+    }
+
+    /**
+     * Strict 4-Gate Verified Main-Facebook In-App Chat Resolution & Send Pipeline.
+     * Strictly stays inside com.facebook.katana / com.facebook.lite (NEVER Messenger app).
+     * Stops safely without sending if contact is ambiguous or not found.
+     * MUST run off the main thread.
+     */
+    public ActionOutcome sendFacebookVerified(
+        String rawRecipient,
+        @Nullable List<String> extraCandidates,
+        String message,
+        boolean autoSend
+    ) {
+        String cleanRecipient = rawRecipient != null ? rawRecipient.trim().replaceAll("^@+", "").trim() : "";
+        String cleanMessage = message != null ? message.trim() : "";
+        if (cleanMessage.isEmpty()) {
+            return new ActionOutcome(false, "Please provide the message text to send on Facebook.", "error", "", "", null);
+        }
+        if (!waitForPackageForeground(FACEBOOK_PACKAGES, 4800L)) {
+            return new ActionOutcome(false, "Facebook did not come to foreground in time.", "error", "", "", null);
+        }
+        sleepQuietly(480L);
+
+        List<String> candidates = buildJavaTelegramCandidates(cleanRecipient, extraCandidates);
+        String needleLower = cleanRecipient.toLowerCase(Locale.ROOT);
+        int[] screenSize = getRealScreenSize();
+        int sw = screenSize[0];
+        int sh = screenSize[1];
+
+        // GATE 0: Inspect active screen — reply directly if matching open in-app chat, else clean back
+        for (int cleanStep = 0; cleanStep < 4; cleanStep++) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                sleepQuietly(220L);
+                continue;
+            }
+            try {
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+                if (!isFacebookPackage(pkg)) break;
+
+                AccessibilityNodeInfo composer = findFacebookComposerEntry(root, pkg);
+                if (composer != null) {
+                    safeRecycleIfNotRoot(composer, root);
+                    if (cleanRecipient.isEmpty()) {
+                        ActionOutcome sent = sendFacebookInOpenChat(cleanMessage);
+                        return new ActionOutcome(
+                            sent.success,
+                            sent.message,
+                            sent.success ? "sent" : "error",
+                            "",
+                            "active_chat_header",
+                            null
+                        );
+                    }
+                    String activeHeader = findMatchingFacebookHeaderTitle(root, cleanRecipient, candidates);
+                    if (activeHeader != null) {
+                        if (!autoSend) {
+                            return new ActionOutcome(true, "Opened Facebook chat with " + activeHeader + ".", "opened", activeHeader, "active_chat_header", null);
+                        }
+                        ActionOutcome sent = sendFacebookInOpenChat(cleanMessage);
+                        return new ActionOutcome(
+                            sent.success,
+                            sent.success ? ("Sent Facebook message to " + activeHeader + ".") : sent.message,
+                            sent.success ? "sent" : "error",
+                            activeHeader,
+                            "active_chat_header",
+                            null
+                        );
+                    }
+                    navigateTelegramBackOnce(root);
+                    sleepQuietly(380L);
+                    continue;
+                }
+                break;
+            } finally {
+                safeRecycle(root);
+            }
+        }
+
+        if (cleanRecipient.isEmpty()) {
+            return new ActionOutcome(
+                false,
+                "No open Facebook in-app chat detected on screen. Please tell me the contact name to message on Facebook.",
+                "not_found",
+                "",
+                "active_chat_header",
+                null
+            );
+        }
+
+        // GATE 1: Open Main Facebook in-app Chats view & scan/scroll recent chats
+        boolean chatsOpened = openFacebookInAppChatsList(sw, sh);
+        if (chatsOpened) {
+            List<TelegramRowCandidate> recentPool = new ArrayList<>();
+            for (int pass = 0; pass < 4; pass++) {
+                List<TelegramRowCandidate> pageHits = extractScreenFacebookChatCandidates(needleLower, candidates, pass, sw, sh, false);
+                recentPool.addAll(pageHits);
+                if (!recentPool.isEmpty()) {
+                    List<TelegramRowCandidate> rankedNow = dedupeAndRankCandidates(recentPool, true);
+                    if (hasAmbiguousTopTie(rankedNow)) {
+                        List<String> ambig = new ArrayList<>();
+                        for (int i = 0; i < Math.min(4, rankedNow.size()); i++) ambig.add(rankedNow.get(i).displayTitle);
+                        return new ActionOutcome(
+                            false,
+                            "Multiple matching Facebook contacts found (" + String.join(", ", ambig) + "). Please clarify the exact name before I send.",
+                            "ambiguous",
+                            "",
+                            "facebook_inapp_chats",
+                            ambig
+                        );
+                    }
+                    TelegramRowCandidate top = rankedNow.get(0);
+                    if (top.score >= 100 && dispatchBlockingTap(top.bounds.centerX(), top.bounds.centerY(), 60L)) {
+                        sleepQuietly(580L);
+                        return verifyFacebookHeaderAndSend(cleanRecipient, top.displayTitle, candidates, cleanMessage, "facebook_inapp_chats", autoSend);
+                    }
+                }
+                if (pass < 3) {
+                    AccessibilityNodeInfo sRoot = getRootInActiveWindow();
+                    boolean scrolled = false;
+                    if (sRoot != null) {
+                        try {
+                            scrolled = scrollTelegramListDown(sRoot, sw, sh);
+                        } finally {
+                            safeRecycle(sRoot);
+                        }
+                    }
+                    if (!scrolled) break;
+                    sleepQuietly(380L);
+                }
+            }
+
+            // Pick best accumulated match if confident and unambiguous
+            if (!recentPool.isEmpty()) {
+                List<TelegramRowCandidate> rankedRecent = dedupeAndRankCandidates(recentPool, true);
+                if (hasAmbiguousTopTie(rankedRecent)) {
+                    List<String> ambig = new ArrayList<>();
+                    for (int i = 0; i < Math.min(4, rankedRecent.size()); i++) ambig.add(rankedRecent.get(i).displayTitle);
+                    return new ActionOutcome(
+                        false,
+                        "Multiple matching Facebook contacts found (" + String.join(", ", ambig) + "). Please clarify the exact name before I send.",
+                        "ambiguous",
+                        "",
+                        "facebook_inapp_chats",
+                        ambig
+                    );
+                }
+            }
+
+            // GATE 2: In-app Chats Search bar inside Facebook Chats screen
+            AccessibilityNodeInfo chatSearchRoot = getRootInActiveWindow();
+            boolean chatSearchTyped = false;
+            if (chatSearchRoot != null) {
+                try {
+                    AccessibilityNodeInfo searchNode = findFirstEditableNode(chatSearchRoot);
+                    if (searchNode == null) {
+                        AccessibilityNodeInfo searchTrigger = findSearchTriggerNode(chatSearchRoot);
+                        if (searchTrigger != null) {
+                            performClickOnNodeOrParent(searchTrigger);
+                            safeRecycleIfNotRoot(searchTrigger, chatSearchRoot);
+                            sleepQuietly(380L);
+                        }
+                    } else {
+                        safeRecycleIfNotRoot(searchNode, chatSearchRoot);
+                    }
+                } finally {
+                    safeRecycle(chatSearchRoot);
+                }
+                AccessibilityNodeInfo inputRoot = getRootInActiveWindow();
+                if (inputRoot != null) {
+                    try {
+                        AccessibilityNodeInfo edit = findTelegramSearchInput(inputRoot);
+                        if (edit == null) edit = findFirstEditableNode(inputRoot);
+                        if (edit != null) {
+                            chatSearchTyped = setTextOnNodeWithFallback(edit, cleanRecipient);
+                            safeRecycleIfNotRoot(edit, inputRoot);
+                        }
+                    } finally {
+                        safeRecycle(inputRoot);
+                    }
+                }
+            }
+            if (chatSearchTyped) {
+                sleepQuietly(720L);
+                List<TelegramRowCandidate> searchHits = extractScreenFacebookChatCandidates(needleLower, candidates, 0, sw, sh, true);
+                if (!searchHits.isEmpty()) {
+                    List<TelegramRowCandidate> rankedSearch = dedupeAndRankCandidates(searchHits, false);
+                    if (hasAmbiguousTopTie(rankedSearch)) {
+                        List<String> ambig = new ArrayList<>();
+                        for (int i = 0; i < Math.min(4, rankedSearch.size()); i++) ambig.add(rankedSearch.get(i).displayTitle);
+                        return new ActionOutcome(
+                            false,
+                            "Multiple matching Facebook contacts found (" + String.join(", ", ambig) + "). Please clarify the exact full name before I send.",
+                            "ambiguous",
+                            "",
+                            "facebook_inapp_chat_search",
+                            ambig
+                        );
+                    }
+                    TelegramRowCandidate hit = rankedSearch.get(0);
+                    if (dispatchBlockingTap(hit.bounds.centerX(), hit.bounds.centerY(), 60L)) {
+                        sleepQuietly(580L);
+                        return verifyFacebookHeaderAndSend(cleanRecipient, hit.displayTitle, candidates, cleanMessage, "facebook_inapp_chat_search", autoSend);
+                    }
+                }
+            }
+        }
+
+        // GATE 3: Fallback — Facebook Main In-App People Search -> Profile -> In-app "Message" button
+        for (int b = 0; b < 3; b++) {
+            AccessibilityNodeInfo backCheck = getRootInActiveWindow();
+            if (backCheck == null) break;
+            try {
+                AccessibilityNodeInfo homeTab = findFacebookHomeTabNode(backCheck, sh);
+                if (homeTab != null) {
+                    safeRecycleIfNotRoot(homeTab, backCheck);
+                    break;
+                }
+            } finally {
+                safeRecycle(backCheck);
+            }
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            sleepQuietly(420L);
+        }
+
+        AccessibilityNodeInfo searchBtnRoot = getRootInActiveWindow();
+        boolean fbSearchOpened = false;
+        if (searchBtnRoot != null) {
+            try {
+                AccessibilityNodeInfo searchBtn = findNodeByExactOrDesc(searchBtnRoot, new String[]{"search facebook", "search", "खोजें", "সার্চ"});
+                if (searchBtn == null) searchBtn = findSearchTriggerNode(searchBtnRoot);
+                if (searchBtn != null) {
+                    fbSearchOpened = performClickOnNodeOrParent(searchBtn);
+                    safeRecycleIfNotRoot(searchBtn, searchBtnRoot);
+                }
+            } finally {
+                safeRecycle(searchBtnRoot);
+            }
+        }
+        if (fbSearchOpened) {
+            sleepQuietly(520L);
+            AccessibilityNodeInfo typeRoot = getRootInActiveWindow();
+            boolean typedPeople = false;
+            if (typeRoot != null) {
+                try {
+                    AccessibilityNodeInfo searchEdit = findTelegramSearchInput(typeRoot);
+                    if (searchEdit == null) searchEdit = findFirstEditableNode(typeRoot);
+                    if (searchEdit != null) {
+                        typedPeople = setTextOnNodeWithFallback(searchEdit, cleanRecipient);
+                        if (typedPeople) {
+                            sleepQuietly(180L);
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                searchEdit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                            }
+                        }
+                        safeRecycleIfNotRoot(searchEdit, typeRoot);
+                    }
+                } finally {
+                    safeRecycle(typeRoot);
+                }
+            }
+            if (typedPeople) {
+                sleepQuietly(1100L);
+                AccessibilityNodeInfo peopleTabRoot = getRootInActiveWindow();
+                if (peopleTabRoot != null) {
+                    try {
+                        AccessibilityNodeInfo peopleTab = findNodeByExactOrDesc(peopleTabRoot, new String[]{"people", "लोग", "ব্যক্তি"});
+                        if (peopleTab != null) {
+                            performClickOnNodeOrParent(peopleTab);
+                            safeRecycleIfNotRoot(peopleTab, peopleTabRoot);
+                            sleepQuietly(850L);
+                        }
+                    } finally {
+                        safeRecycle(peopleTabRoot);
+                    }
+                }
+                List<TelegramRowCandidate> peopleHits = extractScreenFacebookChatCandidates(needleLower, candidates, 0, sw, sh, true);
+                if (!peopleHits.isEmpty()) {
+                    List<TelegramRowCandidate> rankedPeople = dedupeAndRankCandidates(peopleHits, false);
+                    if (hasAmbiguousTopTie(rankedPeople)) {
+                        List<String> ambig = new ArrayList<>();
+                        for (int i = 0; i < Math.min(4, rankedPeople.size()); i++) ambig.add(rankedPeople.get(i).displayTitle);
+                        return new ActionOutcome(
+                            false,
+                            "Multiple matching Facebook people found (" + String.join(", ", ambig) + "). Please specify the exact full name before I send.",
+                            "ambiguous",
+                            "",
+                            "facebook_people_search",
+                            ambig
+                        );
+                    }
+                    TelegramRowCandidate profileHit = rankedPeople.get(0);
+                    if (dispatchBlockingTap(profileHit.bounds.centerX(), profileHit.bounds.centerY(), 60L)) {
+                        sleepQuietly(1050L);
+                        return verifyFacebookHeaderAndSend(cleanRecipient, profileHit.displayTitle, candidates, cleanMessage, "facebook_people_search", autoSend);
+                    }
+                }
+            }
+            performGlobalAction(GLOBAL_ACTION_BACK);
+        }
+
+        return new ActionOutcome(
+            false,
+            "Could not find a verified Facebook contact for \"" + cleanRecipient + "\" inside the main Facebook app. Stopped safely without sending.",
+            "not_found",
+            "",
+            "not_found",
+            null
+        );
+    }
+
     public ActionOutcome controlStoryOrStatus(@Nullable String rawAction, int rawCount) {
         return controlStoryOrStatus(rawAction, rawCount, null);
     }
@@ -8224,7 +10153,7 @@ private long screenshotStartedAtMs = 0L;
      * Precision story/status playback controller for WhatsApp Status, Instagram Stories,
      * Facebook Stories, and Snapchat Stories.
      * - Verifies foreground app & whether viewer is open (never blindly taps JARVIS UI)
-     * - Auto-opens story/status when user asks "play"/"start" on WhatsApp/Instagram feed
+     * - Auto-opens story/status when user asks "play"/"start" on WhatsApp/Instagram/Facebook feed
      * - next (default "skip"): crisp tap on upper-right quiet edge (91% x, 28% y) avoiding center stickers & top/bottom bars
      * - previous: crisp tap on upper-left quiet edge (9% x, 28% y)
      * - next_person: smooth right-to-left swipe (84% -> 16% at 42% y, 230ms) avoiding system back edge zone
@@ -8253,11 +10182,11 @@ private long screenshotStartedAtMs = 0L;
         // If user isn't inside a story-capable app yet, do NOT tap the wrong app / JARVIS screen!
         if (!isStoryCapablePackage(fgLower)) {
             if ("close".equals(action) || "exit".equals(action) || "dismiss".equals(action)) {
-                return new ActionOutcome(false, "No Instagram Story or WhatsApp Status is currently open on screen.");
+                return new ActionOutcome(false, "No Instagram, Facebook Story, or WhatsApp Status is currently open on screen.");
             }
             return new ActionOutcome(
                 false,
-                "Open WhatsApp Status or Instagram Stories first (or tell me 'open WhatsApp status' / 'open Instagram stories') so JARVIS can control it cleanly."
+                "Open WhatsApp Status, Instagram Stories, or Facebook Stories first (or ask me to open them) so JARVIS can control playback cleanly."
             );
         }
 
@@ -8265,8 +10194,9 @@ private long screenshotStartedAtMs = 0L;
 
         boolean isInstagram = fgLower.equals("com.instagram.android");
         boolean isWhatsApp = isWhatsAppPackage(fgLower);
+        boolean isFacebook = isFacebookPackage(fgLower);
 
-        // If user is sitting on Instagram Home/Feed or WhatsApp Chats/Updates list rather than inside a story viewer:
+        // If user is sitting on Home/Feed/Updates list rather than inside a story viewer:
         AccessibilityNodeInfo checkRoot = getRootInActiveWindow();
         boolean viewerOpen = true;
         if (checkRoot != null) {
@@ -8275,6 +10205,8 @@ private long screenshotStartedAtMs = 0L;
                     viewerOpen = isInsideInstagramStoryViewer(checkRoot, (int) sh);
                 } else if (isWhatsApp) {
                     viewerOpen = isInsideWhatsAppStatusViewer(checkRoot, (int) sh);
+                } else if (isFacebook) {
+                    viewerOpen = isInsideFacebookStoryViewer(checkRoot, (int) sh);
                 }
             } finally {
                 safeRecycle(checkRoot);
@@ -8285,6 +10217,9 @@ private long screenshotStartedAtMs = 0L;
                 || "open".equals(action) || "next".equals(action) || "skip".equals(action))) {
             if (isInstagram || "instagram".equals(appHint)) {
                 return openInstagramStories(null);
+            }
+            if (isFacebook || "facebook".equals(appHint)) {
+                return openFacebookStories(null);
             }
             if (isWhatsApp || "whatsapp".equals(appHint)) {
                 return openWhatsAppStatus(null);
@@ -8305,9 +10240,14 @@ private long screenshotStartedAtMs = 0L;
 
         if ("play".equals(action) || "resume".equals(action) || "start".equals(action) || "unpause".equals(action)) {
             if (viewerOpen) {
-                return new ActionOutcome(true, isInstagram ? "Instagram story is playing." : "WhatsApp status is playing.");
+                String label = isInstagram
+                    ? "Instagram story is playing."
+                    : (isFacebook ? "Facebook story is playing." : "WhatsApp status is playing.");
+                return new ActionOutcome(true, label);
             }
-            return isInstagram ? openInstagramStories(null) : openWhatsAppStatus(null);
+            if (isInstagram) return openInstagramStories(null);
+            if (isFacebook) return openFacebookStories(null);
+            return openWhatsAppStatus(null);
         }
 
         if ("pause".equals(action) || "hold".equals(action) || "stop".equals(action)) {
@@ -8459,10 +10399,14 @@ private long screenshotStartedAtMs = 0L;
         if (isTelegramPackage(pkg) && isTelegramChatComposer(focused, pkg)) {
             return clickTelegramSendButtonVerified(root, pkg, focused);
         }
+        if (isFacebookPackage(pkg) && isFacebookChatComposer(focused, pkg)) {
+            return clickFacebookSendButtonVerified(root, pkg, focused);
+        }
         if (focused != null
             && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
             && !isWhatsAppPackage(pkg)
-            && (!isTelegramPackage(pkg) || isTelegramSearchField(focused))) {
+            && (!isTelegramPackage(pkg) || isTelegramSearchField(focused))
+            && (!isFacebookPackage(pkg) || isFacebookSearchField(focused))) {
             if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
                 return true;
             }

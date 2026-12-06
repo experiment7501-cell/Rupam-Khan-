@@ -2921,6 +2921,292 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         });
     }
 
+    @Nullable
+    private String findInstalledFacebookPackage(PackageManager pm) {
+        // Strictly use main Facebook app or Facebook Lite for in-app Stories & Chats (NEVER standalone Messenger com.facebook.orca)
+        String[] pkgs = new String[]{
+            "com.facebook.katana",
+            "com.facebook.lite"
+        };
+        for (String pkg : pkgs) {
+            try {
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    return pkg;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    @PluginMethod
+    public void openFacebookStories(PluginCall call) {
+        String rawUser = call.getString("username", "");
+        if (rawUser == null || rawUser.trim().isEmpty()) {
+            rawUser = call.getString("contactName", "");
+        }
+        final String username = rawUser != null ? rawUser.trim() : "";
+        Context ctx = getContext();
+        PackageManager pm = ctx.getPackageManager();
+        String fbPkg = findInstalledFacebookPackage(pm);
+        if (fbPkg == null) {
+            resolveFailure(call, "Facebook is not installed on your Android device.");
+            return;
+        }
+
+        Intent launchFb = pm.getLaunchIntentForPackage(fbPkg);
+        if (launchFb == null) {
+            resolveFailure(call, "Facebook could not be launched on your Android device.");
+            return;
+        }
+
+        try {
+            launchFb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(launchFb);
+        } catch (Exception e) {
+            resolveFailure(call, "Could not launch Facebook: " + e.getMessage());
+            return;
+        }
+
+        bgExecutor.execute(() -> {
+            try {
+                JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+                if (acc == null) {
+                    JSObject ret = new JSObject();
+                    ret.put("success", false);
+                    ret.put("status", "accessibility_required");
+                    ret.put("requiresAccessibility", true);
+                    ret.put("message", "Opened Facebook. Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can automatically open Stories.");
+                    call.resolve(ret);
+                    return;
+                }
+                JarvisAccessibilityService.ActionOutcome outcome = acc.openFacebookStories(username);
+                JSObject ret = new JSObject();
+                ret.put("success", outcome.success);
+                ret.put("status", outcome.status);
+                ret.put("message", outcome.message);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Facebook Stories navigation failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void sendFacebook(PluginCall call) {
+        String rawRecipient = call.getString("recipient", "").trim();
+        String cleanRecipient = rawRecipient.replaceAll("^@+", "").trim();
+        String text = call.getString("text", "").trim();
+        String rawMode = call.getString("mode", "auto");
+        String mode = rawMode != null ? rawMode.trim().toLowerCase(Locale.ROOT) : "auto";
+        Boolean autoSend = call.getBoolean("autoSend", true);
+
+        List<String> candidateNames = new ArrayList<>();
+        try {
+            com.getcapacitor.JSArray candArr = call.getArray("candidateNames");
+            if (candArr != null) {
+                for (int i = 0; i < candArr.length(); i++) {
+                    String val = candArr.optString(i, "").trim();
+                    if (!val.isEmpty()) {
+                        candidateNames.add(val);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (text.isEmpty()) {
+            resolveFailure(call, "Please provide the message text to send on Facebook.");
+            return;
+        }
+
+        Context ctx = getContext();
+        PackageManager pm = ctx.getPackageManager();
+        String fbPkg = findInstalledFacebookPackage(pm);
+        JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
+
+        boolean explicitNotificationMode = "notification".equals(mode);
+        boolean openChatAlreadyActive = JarvisAccessibilityService.isFacebookChatCurrentlyOpen();
+
+        if (explicitNotificationMode) {
+            if (acc == null) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("status", "accessibility_required");
+                ret.put("requiresAccessibility", true);
+                ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings to reply to Facebook notifications hands-free.");
+                call.resolve(ret);
+                return;
+            }
+            bgExecutor.execute(() -> {
+                try {
+                    JarvisAccessibilityService.ActionOutcome outcome = acc.replyToFacebookNotification(cleanRecipient, text);
+                    JSObject ret = new JSObject();
+                    ret.put("success", outcome.success);
+                    ret.put("status", outcome.status);
+                    ret.put("matchedContact", outcome.matchedContact);
+                    ret.put("matchStage", outcome.matchStage);
+                    ret.put("message", outcome.message);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    resolveFailure(call, "Facebook notification reply failed: " + e.getMessage());
+                }
+            });
+            return;
+        }
+
+        boolean matchesActiveChat = openChatAlreadyActive
+            && (cleanRecipient.isEmpty() || JarvisAccessibilityService.isFacebookChatOpenForRecipient(cleanRecipient, candidateNames));
+
+        if ("open_chat".equals(mode) || (Boolean.TRUE.equals(autoSend) && matchesActiveChat)) {
+            if (acc == null) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("status", "accessibility_required");
+                ret.put("requiresAccessibility", true);
+                ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can type and send inside the open Facebook chat.");
+                call.resolve(ret);
+                return;
+            }
+            if (!openChatAlreadyActive) {
+                resolveFailure(call, "No open Facebook in-app chat detected on screen right now.");
+                return;
+            }
+            bgExecutor.execute(() -> {
+                try {
+                    JarvisAccessibilityService.ActionOutcome outcome = acc.sendFacebookInOpenChat(text);
+                    JSObject ret = new JSObject();
+                    ret.put("success", outcome.success);
+                    ret.put("status", outcome.status);
+                    ret.put("matchedContact", !cleanRecipient.isEmpty() ? cleanRecipient : outcome.matchedContact);
+                    ret.put("matchStage", "active_chat_header");
+                    ret.put("message", outcome.message);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    resolveFailure(call, "Facebook open-chat reply failed: " + e.getMessage());
+                }
+            });
+            return;
+        }
+
+        // Empty recipient & outside Facebook -> check Notification Shade first, then active Facebook open chat
+        if (cleanRecipient.isEmpty()) {
+            if (acc == null) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("status", "accessibility_required");
+                ret.put("requiresAccessibility", true);
+                ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can reply to Facebook notifications or open chats hands-free.");
+                call.resolve(ret);
+                return;
+            }
+            bgExecutor.execute(() -> {
+                try {
+                    JarvisAccessibilityService.ActionOutcome notifOutcome = acc.replyToFacebookNotification("", text);
+                    if (notifOutcome.success) {
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        ret.put("status", "sent");
+                        ret.put("matchStage", "notification_reply");
+                        ret.put("message", notifOutcome.message);
+                        call.resolve(ret);
+                        return;
+                    }
+                    if (fbPkg != null) {
+                        Intent launchFb = pm.getLaunchIntentForPackage(fbPkg);
+                        if (launchFb != null) {
+                            launchFb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(launchFb);
+                            try {
+                                Thread.sleep(850L);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                            }
+                            if (JarvisAccessibilityService.isFacebookChatCurrentlyOpen()) {
+                                JarvisAccessibilityService.ActionOutcome chatOutcome = acc.sendFacebookInOpenChat(text);
+                                JSObject ret = new JSObject();
+                                ret.put("success", chatOutcome.success);
+                                ret.put("status", chatOutcome.status);
+                                ret.put("matchStage", "active_chat_header");
+                                ret.put("message", chatOutcome.message);
+                                call.resolve(ret);
+                                return;
+                            }
+                        }
+                    }
+                    resolveFailure(
+                        call,
+                        fbPkg == null
+                            ? "Facebook is not installed on your Android device."
+                            : "No active Facebook notification or open Facebook chat found. Tell me who to message on Facebook."
+                    );
+                } catch (Exception e) {
+                    resolveFailure(call, "Facebook reply failed: " + e.getMessage());
+                }
+            });
+            return;
+        }
+
+        if (fbPkg == null) {
+            resolveFailure(call, "Facebook is not installed on your Android device.");
+            return;
+        }
+
+        if (acc == null) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("status", "accessibility_required");
+            ret.put("requiresAccessibility", true);
+            ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings so JARVIS can safely verify your Facebook contact before sending.");
+            call.resolve(ret);
+            return;
+        }
+
+        Intent launchFb = pm.getLaunchIntentForPackage(fbPkg);
+        if (launchFb == null) {
+            resolveFailure(call, "Facebook could not be launched on this Android device.");
+            return;
+        }
+
+        try {
+            launchFb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(launchFb);
+            final boolean shouldAutoSend = Boolean.TRUE.equals(autoSend);
+            bgExecutor.execute(() -> {
+                try {
+                    JarvisAccessibilityService.ActionOutcome outcome = acc.sendFacebookVerified(
+                        rawRecipient,
+                        candidateNames,
+                        text,
+                        shouldAutoSend
+                    );
+                    JSObject ret = new JSObject();
+                    ret.put("success", outcome.success);
+                    ret.put("status", outcome.status);
+                    if (!outcome.matchedContact.isEmpty()) {
+                        ret.put("matchedContact", outcome.matchedContact);
+                    }
+                    if (!outcome.matchStage.isEmpty()) {
+                        ret.put("matchStage", outcome.matchStage);
+                    }
+                    if (outcome.candidates != null && !outcome.candidates.isEmpty()) {
+                        com.getcapacitor.JSArray candArr = new com.getcapacitor.JSArray();
+                        for (String c : outcome.candidates) {
+                            candArr.put(c);
+                        }
+                        ret.put("candidates", candArr);
+                    }
+                    ret.put("message", outcome.message);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    resolveFailure(call, "Facebook verified send failed: " + e.getMessage());
+                }
+            });
+        } catch (Exception e) {
+            resolveFailure(call, "Facebook launch failed: " + e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void openInstagramStories(PluginCall call) {
         String rawUser = call.getString("username", "");
@@ -2968,8 +3254,13 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     public void controlStoryViewer(PluginCall call) {
         String rawAction = call.getString("action", "next");
         final String action = rawAction != null ? rawAction.trim() : "next";
+        String rawApp = call.getString("app", "auto");
+        final String appHint = rawApp != null ? rawApp.trim().toLowerCase(Locale.ROOT) : "auto";
         Integer rawCount = call.getInt("count", 1);
         final int count = rawCount != null ? Math.max(1, Math.min(5, rawCount)) : 1;
+
+        Context ctx = getContext();
+        PackageManager pm = ctx.getPackageManager();
 
         bgExecutor.execute(() -> {
             try {
@@ -2977,12 +3268,63 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 if (acc == null) {
                     JSObject ret = new JSObject();
                     ret.put("success", false);
+                    ret.put("status", "accessibility_required");
                     ret.put("requiresAccessibility", true);
-                    ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings to skip or navigate stories and statuses.");
+                    ret.put("message", "Enable JARVIS Screen Control in Android Accessibility settings to play, skip, or control stories and statuses.");
                     call.resolve(ret);
                     return;
                 }
-                JarvisAccessibilityService.ActionOutcome outcome = acc.controlStoryOrStatus(action, count);
+
+                String fgPkg = acc.getForegroundPackageName();
+                String normalizedAction = action.toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+                boolean isPlayOrOpen = "play".equals(normalizedAction) || "start".equals(normalizedAction)
+                    || "resume".equals(normalizedAction) || "open".equals(normalizedAction);
+
+                // Recover foreground cleanly if JARVIS UI or launcher is currently focused
+                if (!acc.isStoryCapablePackage(fgPkg) && !"close".equals(normalizedAction)
+                        && !"exit".equals(normalizedAction) && !"dismiss".equals(normalizedAction)) {
+                    String recoverPkg = null;
+                    if ("instagram".equals(appHint) || "ig".equals(appHint)) {
+                        recoverPkg = "com.instagram.android";
+                    } else if ("whatsapp".equals(appHint) || "wa".equals(appHint)) {
+                        recoverPkg = pm.getLaunchIntentForPackage("com.whatsapp") != null ? "com.whatsapp" : "com.whatsapp.w4b";
+                    } else if ("facebook".equals(appHint) || "fb".equals(appHint)) {
+                        recoverPkg = findInstalledFacebookPackage(pm);
+                    } else if (!acc.getLastStoryAppPackage().isEmpty()) {
+                        recoverPkg = acc.getLastStoryAppPackage();
+                    }
+
+                    if (recoverPkg != null) {
+                        Intent recoverIntent = pm.getLaunchIntentForPackage(recoverPkg);
+                        if (recoverIntent != null) {
+                            recoverIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(recoverIntent);
+                            try {
+                                Thread.sleep(850L);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                            }
+                            if (isPlayOrOpen) {
+                                JarvisAccessibilityService.ActionOutcome playOutcome;
+                                if ("com.instagram.android".equalsIgnoreCase(recoverPkg)) {
+                                    playOutcome = acc.openInstagramStories(null);
+                                } else if ("com.facebook.katana".equalsIgnoreCase(recoverPkg)
+                                        || "com.facebook.lite".equalsIgnoreCase(recoverPkg)) {
+                                    playOutcome = acc.openFacebookStories(null);
+                                } else {
+                                    playOutcome = acc.openWhatsAppStatus(null);
+                                }
+                                JSObject ret = new JSObject();
+                                ret.put("success", playOutcome.success);
+                                ret.put("message", playOutcome.message);
+                                call.resolve(ret);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                JarvisAccessibilityService.ActionOutcome outcome = acc.controlStoryOrStatus(action, count, appHint);
                 JSObject ret = new JSObject();
                 ret.put("success", outcome.success);
                 ret.put("message", outcome.message);
