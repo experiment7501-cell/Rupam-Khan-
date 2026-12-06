@@ -104,12 +104,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             recentSignatures.entries.removeIf { it.value < cutoff }
         }
 
+        val sbnKey = notificationSbn.key ?: return
         val replyAction = findRemoteInputAction(notification)
         if (replyAction != null) {
             val remoteInputs = replyAction.remoteInputs
-            if (remoteInputs != null && remoteInputs.isNotEmpty() && replyAction.actionIntent != null) {
-                cachedReplyActions[notificationSbn.key] = CachedRemoteReplyAction(
-                    actionIntent = replyAction.actionIntent,
+            val actionIntent = replyAction.actionIntent
+            if (remoteInputs != null && remoteInputs.isNotEmpty() && actionIntent != null) {
+                cachedReplyActions[sbnKey] = CachedRemoteReplyAction(
+                    actionIntent = actionIntent,
                     remoteInputs = remoteInputs,
                     senderName = title,
                     packageName = pkg,
@@ -123,7 +125,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         val event = IncomingChatNotification(
-            key = notificationSbn.key,
+            key = sbnKey,
             packageName = pkg,
             senderName = title,
             messageText = text,
@@ -154,7 +156,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     incomingMessage = text
                 )
                 if (replyText.isNotBlank()) {
-                    val sent = sendDirectRemoteReply(notificationSbn.key, replyText)
+                    val sent = sendDirectRemoteReply(sbnKey, replyText)
                     if (sent) {
                         val updated = event.copy(autoReplied = true, generatedReply = replyText)
                         _incomingFlow.emit(updated)

@@ -346,7 +346,7 @@ fun AutoPilotSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Autonomous Inbound Calls", color = Color(0xFFF4EEE6), fontWeight = FontWeight.SemiBold)
+                            Text("Autonomous Incoming Calls", color = Color(0xFFF4EEE6), fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Answer unanswered calls and save a summary",
                                 color = Color(0xFFA89C8E),

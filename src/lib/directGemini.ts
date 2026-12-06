@@ -1041,18 +1041,18 @@ const automationToolDeclarations: FunctionDeclaration[] = [
   {
     name: 'autonomous_ai_call',
     description:
-      'Places an autonomous outbound AI phone call where JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and conducts the conversation autonomously in JARVIS’s original AI voice about the specified topic/goal. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
+      'Places an autonomous outbound AI phone call internally whenever the user asks JARVIS to call someone (with or without a specific topic). JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and talks autonomously in JARVIS’s original AI voice. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'One of: start_outbound (default when user says "Call X and talk about Y"), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
+            'One of: start_outbound (default whenever user asks to call someone), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
         },
         target_contact: {
           type: Type.STRING,
-          description: 'Contact name or phone number to call (e.g. "Rahul", "+91 98300 12345").',
+          description: 'Contact name or phone number spoken by the user.',
         },
         phone_number: {
           type: Type.STRING,
@@ -1061,7 +1061,7 @@ const automationToolDeclarations: FunctionDeclaration[] = [
         conversation_goal: {
           type: Type.STRING,
           description:
-            'The topic, message, question, or objective JARVIS should discuss with the person on the call (e.g. "ask about the 5 PM meeting", "tell him I will arrive in 15 minutes").',
+            'Optional topic, message, question, or objective JARVIS should discuss on the call if the user specified one.',
         },
         explicit_language_override: {
           type: Type.STRING,

@@ -1,4 +1,4 @@
-import { aO as WebPlugin } from "./index-I0jFf4Ir.js";
+import { aM as WebPlugin } from "./index-BNlZFfqQ.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-icons-C6tmm5zv.js";

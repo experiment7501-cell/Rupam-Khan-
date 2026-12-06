@@ -7990,10 +7990,24 @@ async function executeAutomationActionInternal(
         explicitLanguageOverride,
       });
 
+      if (!runtime.phoneNumber || runtime.stage === 'IDLE') {
+        const missingLabel = targetContact || 'that contact';
+        return {
+          ok: false,
+          tier: native ? 'android' : 'web',
+          summary: `Could not find a saved phone number for ${missingLabel}. Sync contacts or provide the phone number to place the autonomous call.`,
+          response: {
+            status: 'not_found',
+            callAction: 'start_outbound',
+            targetContact: missingLabel,
+          },
+        };
+      }
+
       return {
         ok: true,
         tier: native ? 'android' : 'web',
-        summary: `Placed autonomous outbound AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}. Goal: "${runtime.conversationGoal}".`,
+        summary: `Placed autonomous outgoing AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}.${runtime.conversationGoal ? ` Goal: "${runtime.conversationGoal}".` : ''}`,
         response: {
           status: 'success',
           callAction: 'start_outbound',
@@ -9203,24 +9217,67 @@ export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCa
     }
   }
 
-  const enMatch =
-    /^(?:jarvis\s*,?\s*)?(?:please\s+)?call\s+(.+?)\s+and\s+(?:talk|speak|ask|tell|discuss)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
-      text
+  const textWithoutWake = text
+    .replace(/^(?:hey\s+)?(?:jarvis|जार्विस|জার্ভিস)[,\s]+/i, '')
+    .trim();
+
+  // Ignore non-outbound call control commands (recording playback, call control, meta queries)
+  if (
+    /\b(?:play|pause|stop|replay|delete|end|cut|disconnect|hang\s*up|answer|pick\s*up|take\s*over|recording|missed\s+call|call\s+history|call\s+log|call\s+me\s+back)\b/i.test(
+      textWithoutWake
+    ) ||
+    /(?:रिकॉर्डिंग|बंद\s*करो|काट\s*दो|उठाओ)/.test(textWithoutWake)
+  ) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: '',
+      phoneNumber: '',
+      conversationGoal: '',
+      explicitLanguageOverride,
+    };
+  }
+
+  const enGoalMatch =
+    /^(?:please\s+)?(?:call|phone|dial)\s+(.+?)\s+(?:and\s+)?(?:talk|speak|ask|tell|discuss|say)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
+      textWithoutWake
     );
-  const hiMatch =
-    /^(?:जार्विस\s*,?\s*|jarvis\s*,?\s*)?(.+?)\s+को\s+कॉल\s+(?:करो|लगाओ|करके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बोलो|\s+पूछो)$/i.exec(
-      text
+  const hiGoalMatch =
+    /^(.+?)\s+को\s+(?:कॉल|फोन)\s+(?:करो|लगाओ|करके|लगाके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बात\s+करो|\s+बोलो|\s+बताओ|\s+पूछो)?$/i.exec(
+      textWithoutWake
     );
-  const hinglishMatch =
-    /^(?:jarvis\s*,?\s*)?(.+?)\s+ko\s+call\s+(?:karo|lagao|karke)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+pucho)$/i.exec(
-      text
+  const hinglishGoalMatch =
+    /^(.+?)\s+ko\s+(?:call|phone)\s+(?:karo|kar\s*do|lagao|laga\s*do|karke|lagake)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+batao|\s+pucho)?$/i.exec(
+      textWithoutWake
     );
-  const bnMatch =
-    /^(?:জার্ভিস\s*,?\s*|jarvis\s*,?\s*)?(.+?)(?:-কে|\s+কে)\s+কল\s+(?:করে|করো)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+বলো)$/i.exec(
-      text
+  const bnGoalMatch =
+    /^(.+?)(?:-?কে|\s+কে|\s+ke)\s+(?:কল|ফোন|call|phone)\s+(?:করে|করো|kore|koro)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+কথা\s+বলো|\s+বলো|\s+bolo)?$/i.exec(
+      textWithoutWake
     );
 
-  const match = enMatch || hiMatch || hinglishMatch || bnMatch;
+  // Direct voice call without explicit topic: "Call Rahul", "Rahul ko call karo", "Mom ko phone lagao", "রাহুলকে কল করো"
+  const hiSimpleMatch =
+    /^(.+?)\s+को\s+(?:कॉल|फोन)\s+(?:करो|कर\s*दो|लगाओ|लगा\s*दो|मिलाओ|करके\s+बात\s+करो)(?:\s+और\s+बात\s+करो)?$/i.exec(
+      textWithoutWake
+    );
+  const hinglishSimpleMatch =
+    /^(.+?)\s+ko\s+(?:call|phone)\s+(?:karo|kar\s*do|lagao|laga\s*do|milao|karke\s+baat\s+karo)(?:\s+aur\s+baat\s+karo)?$/i.exec(
+      textWithoutWake
+    );
+  const bnSimpleMatch =
+    /^(.+?)(?:-?কে|\s+কে|\s+ke)\s+(?:কল|ফোন|call|phone)\s+(?:করো|করে\s+কথা\s+বলো|লাগাও|koro|kore\s+kotha\s+bolo|lagao)$/i.exec(
+      textWithoutWake
+    );
+  const enSimpleMatch =
+    /^(?:please\s+)?(?:call|phone|dial)\s+(.+?)(?:\s+and\s+(?:talk|speak)(?:\s+to\s+(?:him|her|them))?)?$/i.exec(
+      textWithoutWake
+    );
+
+  const goalMatch = enGoalMatch || hiGoalMatch || hinglishGoalMatch || bnGoalMatch;
+  const simpleMatch = !goalMatch
+    ? hiSimpleMatch || hinglishSimpleMatch || bnSimpleMatch || enSimpleMatch
+    : null;
+
+  const match = goalMatch || simpleMatch;
   if (!match) {
     return {
       isOutboundAiCall: false,
@@ -9231,15 +9288,36 @@ export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCa
     };
   }
 
-  const targetContact = (match[1] || '').trim();
-  const rawGoal = (match[2] || '')
+  const targetContact = (match[1] || '')
     .replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, '')
+    .replace(/^(?:my\s+|mere\s+|meri\s+)/i, '')
     .trim();
+  const rawGoal = goalMatch
+    ? (match[2] || '')
+        .replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, '')
+        .replace(/^(?:talk|speak|baat\s+karo|kotha\s+bolo)$/i, '')
+        .trim()
+    : '';
   const digits = targetContact.replace(/[^0-9+]/g, '');
   const phoneNumber = digits.length >= 10 ? digits : '';
 
+  // Reject vague pronouns and "call me <nickname>" phrasing when no specific contact/number was provided
+  if (
+    !targetContact ||
+    /^(?:me|him|her|them|someone|anybody|anyone|back|it|this|that|us|you)$/i.test(targetContact) ||
+    /^me\s+/i.test(targetContact)
+  ) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: '',
+      phoneNumber: '',
+      conversationGoal: '',
+      explicitLanguageOverride,
+    };
+  }
+
   return {
-    isOutboundAiCall: Boolean(targetContact && rawGoal),
+    isOutboundAiCall: Boolean(targetContact),
     targetContact,
     phoneNumber,
     conversationGoal: rawGoal,
@@ -9535,14 +9613,27 @@ export async function startOutboundAutonomousAiCall(options: {
   ringTimeoutMs?: number;
 }): Promise<AutonomousCallRuntimeSnapshot> {
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
-  const contactName =
-    (options.targetContact || parsed?.targetContact || options.phoneNumber || 'Contact').trim();
-  const phone =
-    (options.phoneNumber || parsed?.phoneNumber || '+91 98300 12345').trim();
-  const goal =
-    (options.conversationGoal || parsed?.conversationGoal || 'Convey an important update').trim();
+  let contactName =
+    (options.targetContact || parsed?.targetContact || options.phoneNumber || '').trim();
+  let phone = (options.phoneNumber || parsed?.phoneNumber || '').trim();
+  const goal = (options.conversationGoal || parsed?.conversationGoal || '').trim();
   const explicitOverride =
     options.explicitLanguageOverride || parsed?.explicitLanguageOverride || undefined;
+
+  // Resolve spoken contact name against synced local contacts when no explicit phone number was provided
+  if (!phone && contactName) {
+    try {
+      const { getLocalContacts } = await import('./googleContacts');
+      const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      const topMatch = ranked.find((item) => Boolean(item.phones?.[0]?.value?.trim()));
+      if (topMatch) {
+        phone = topMatch.phones[0].value.trim();
+        contactName = topMatch.displayName?.trim() || contactName;
+      }
+    } catch {
+      // Fall through to native Android phonebook resolver
+    }
+  }
 
   // Idempotent Deduplication Guard: If an outbound call to the same contact/number is already ringing or active within 8s, reuse it!
   const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
@@ -9567,18 +9658,28 @@ export async function startOutboundAutonomousAiCall(options: {
     try {
       const nativeRes = (await AndroidAutomation.startOutboundAiCall({
         command: options.command || '',
-        targetContact: options.targetContact,
-        phoneNumber: options.phoneNumber,
-        conversationGoal: options.conversationGoal,
-        explicitLanguageOverride: options.explicitLanguageOverride,
+        targetContact: contactName || options.targetContact,
+        phoneNumber: phone || options.phoneNumber,
+        conversationGoal: goal || options.conversationGoal,
+        explicitLanguageOverride: explicitOverride,
       })) as Record<string, unknown>;
       if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
-        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(nativeRes));
+        const hydrated = hydrateNativeCallRuntime(nativeRes);
+        if (hydrated.stage !== 'IDLE' || hydrated.phoneNumber) {
+          return persistAndBroadcastCallRuntime(hydrated);
+        }
       }
     } catch {
       // fall through to cross-platform engine
     }
   }
+
+  // Never dial a hardcoded placeholder number when no real contact/number exists
+  if (!phone || phone.replace(/\D/g, '').length < 4) {
+    return getDefaultIdleCallRuntime();
+  }
+
+  const finalContactName = contactName || phone;
 
   // Step 1: Strictly pre-resolve telecom circle & language BEFORE dialing
   const geo = await resolvePreCallRegionAndLanguage(phone, explicitOverride);
@@ -9591,7 +9692,7 @@ export async function startOutboundAutonomousAiCall(options: {
   const ringingState: AutonomousCallRuntimeSnapshot = {
     stage: 'RINGING',
     direction: 'OUTBOUND',
-    callerName: contactName,
+    callerName: finalContactName,
     phoneNumber: phone,
     telecomCircle: geo.telecomCircle,
     preResolvedLanguage: geo.resolvedLanguageCode,

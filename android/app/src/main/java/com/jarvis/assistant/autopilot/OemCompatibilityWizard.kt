@@ -118,9 +118,9 @@ object OemCompatibilityWizard {
         val checks = listOf(
             OemPermissionCheckItem(
                 key = "phone_and_audio",
-                title = "Phone Calls, Outbound Dialing & Pre-Answer Audio Capture",
+                title = "Phone Calls, Outgoing Dialing & Pre-Answer Audio Capture",
                 granted = phonePermsGranted,
-                description = "Required to place outbound AI calls, answer ringing calls, and record call audio internally"
+                description = "Required to place outgoing AI calls, answer ringing calls, and record call audio internally"
             ),
             OemPermissionCheckItem(
                 key = "telecom_roles",

@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-B5Uh3aW0.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-C6tmm5zv.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-CAuaaAZ5.js","assets/googleContacts-C__tkX21.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-DYgEyJ2_.js","assets/LiveVoiceMode-Cf1JyR9V.js","assets/LiveVisionMode-WmK-A0iw.js","assets/SettingsSheetContent-DeRnVGOU.js","assets/GoogleContactsSheet-h0_fFvus.js","assets/AutonomousCommunicationSheet-DVU-qbib.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-C9jJs-Lb.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-C6tmm5zv.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-5cyWtMVO.js","assets/googleContacts-Cp1hgU2l.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-Cld5aHoc.js","assets/LiveVoiceMode-a1NcXPj_.js","assets/LiveVisionMode-BlWe_kr8.js","assets/SettingsSheetContent-C_URtaGY.js","assets/GoogleContactsSheet-DTBdMEkC.js","assets/AutonomousCommunicationSheet-CZw8f_y0.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
@@ -15302,17 +15302,17 @@ const automationToolDeclarations = [
   },
   {
     name: "autonomous_ai_call",
-    description: "Places an autonomous outbound AI phone call where JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and conducts the conversation autonomously in JARVIS’s original AI voice about the specified topic/goal. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).",
+    description: "Places an autonomous outbound AI phone call internally whenever the user asks JARVIS to call someone (with or without a specific topic). JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and talks autonomously in JARVIS’s original AI voice. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).",
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
-          description: 'One of: start_outbound (default when user says "Call X and talk about Y"), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.'
+          description: "One of: start_outbound (default whenever user asks to call someone), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call."
         },
         target_contact: {
           type: Type.STRING,
-          description: 'Contact name or phone number to call (e.g. "Rahul", "+91 98300 12345").'
+          description: "Contact name or phone number spoken by the user."
         },
         phone_number: {
           type: Type.STRING,
@@ -15320,7 +15320,7 @@ const automationToolDeclarations = [
         },
         conversation_goal: {
           type: Type.STRING,
-          description: 'The topic, message, question, or objective JARVIS should discuss with the person on the call (e.g. "ask about the 5 PM meeting", "tell him I will arrive in 15 minutes").'
+          description: "Optional topic, message, question, or objective JARVIS should discuss on the call if the user specified one."
         },
         explicit_language_override: {
           type: Type.STRING,
@@ -23750,7 +23750,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-B5Uh3aW0.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-C9jJs-Lb.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23763,7 +23763,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-CAuaaAZ5.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-5cyWtMVO.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -27246,7 +27246,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-C__tkX21.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27807,7 +27807,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-C__tkX21.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28011,7 +28011,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-C__tkX21.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28138,7 +28138,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-C__tkX21.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28688,7 +28688,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-C__tkX21.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28792,7 +28792,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-C__tkX21.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -29848,7 +29848,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-C__tkX21.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -29927,7 +29927,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-C__tkX21.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29992,7 +29992,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-C__tkX21.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-Cp1hgU2l.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30058,7 +30058,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-C__tkX21.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-Cp1hgU2l.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30706,10 +30706,23 @@ ${body}` : body || title
         conversationGoal,
         explicitLanguageOverride
       });
+      if (!runtime.phoneNumber || runtime.stage === "IDLE") {
+        const missingLabel = targetContact || "that contact";
+        return {
+          ok: false,
+          tier: native ? "android" : "web",
+          summary: `Could not find a saved phone number for ${missingLabel}. Sync contacts or provide the phone number to place the autonomous call.`,
+          response: {
+            status: "not_found",
+            callAction: "start_outbound",
+            targetContact: missingLabel
+          }
+        };
+      }
       return {
         ok: true,
         tier: native ? "android" : "web",
-        summary: `Placed autonomous outbound AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}. Goal: "${runtime.conversationGoal}".`,
+        summary: `Placed autonomous outgoing AI call to ${runtime.callerName} (${runtime.phoneNumber}) • Pre-resolved ${runtime.telecomCircle} → ${runtime.languageLabel}.${runtime.conversationGoal ? ` Goal: "${runtime.conversationGoal}".` : ""}`,
         response: {
           status: "success",
           callAction: "start_outbound",
@@ -31517,19 +31530,45 @@ function parseOutboundCallCommand(rawUtterance) {
       break;
     }
   }
-  const enMatch = /^(?:jarvis\s*,?\s*)?(?:please\s+)?call\s+(.+?)\s+and\s+(?:talk|speak|ask|tell|discuss)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
-    text
+  const textWithoutWake = text.replace(/^(?:hey\s+)?(?:jarvis|जार्विस|জার্ভিস)[,\s]+/i, "").trim();
+  if (/\b(?:play|pause|stop|replay|delete|end|cut|disconnect|hang\s*up|answer|pick\s*up|take\s*over|recording|missed\s+call|call\s+history|call\s+log|call\s+me\s+back)\b/i.test(
+    textWithoutWake
+  ) || /(?:रिकॉर्डिंग|बंद\s*करो|काट\s*दो|उठाओ)/.test(textWithoutWake)) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: "",
+      phoneNumber: "",
+      conversationGoal: "",
+      explicitLanguageOverride
+    };
+  }
+  const enGoalMatch = /^(?:please\s+)?(?:call|phone|dial)\s+(.+?)\s+(?:and\s+)?(?:talk|speak|ask|tell|discuss|say)\s+(?:to\s+(?:him|her|them)\s+)?(?:about\s+|that\s+)?(.+)$/i.exec(
+    textWithoutWake
   );
-  const hiMatch = /^(?:जार्विस\s*,?\s*|jarvis\s*,?\s*)?(.+?)\s+को\s+कॉल\s+(?:करो|लगाओ|करके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बोलो|\s+पूछो)$/i.exec(
-    text
+  const hiGoalMatch = /^(.+?)\s+को\s+(?:कॉल|फोन)\s+(?:करो|लगाओ|करके|लगाके)\s+(?:और\s+)?(.+?)(?:\s+के\s+बारे\s+में\s+बात\s+करो|\s+बात\s+करो|\s+बोलो|\s+बताओ|\s+पूछो)?$/i.exec(
+    textWithoutWake
   );
-  const hinglishMatch = /^(?:jarvis\s*,?\s*)?(.+?)\s+ko\s+call\s+(?:karo|lagao|karke)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+pucho)$/i.exec(
-    text
+  const hinglishGoalMatch = /^(.+?)\s+ko\s+(?:call|phone)\s+(?:karo|kar\s*do|lagao|laga\s*do|karke|lagake)\s+(?:aur\s+)?(.+?)(?:\s+ke\s+baare\s+mein\s+baat\s+karo|\s+baat\s+karo|\s+bolo|\s+batao|\s+pucho)?$/i.exec(
+    textWithoutWake
   );
-  const bnMatch = /^(?:জার্ভিস\s*,?\s*|jarvis\s*,?\s*)?(.+?)(?:-কে|\s+কে)\s+কল\s+(?:করে|করো)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+বলো)$/i.exec(
-    text
+  const bnGoalMatch = /^(.+?)(?:-?কে|\s+কে|\s+ke)\s+(?:কল|ফোন|call|phone)\s+(?:করে|করো|kore|koro)\s+(.+?)(?:\s+নিয়ে\s+কথা\s+বলো|\s+কথা\s+বলো|\s+বলো|\s+bolo)?$/i.exec(
+    textWithoutWake
   );
-  const match = enMatch || hiMatch || hinglishMatch || bnMatch;
+  const hiSimpleMatch = /^(.+?)\s+को\s+(?:कॉल|फोन)\s+(?:करो|कर\s*दो|लगाओ|लगा\s*दो|मिलाओ|करके\s+बात\s+करो)(?:\s+और\s+बात\s+करो)?$/i.exec(
+    textWithoutWake
+  );
+  const hinglishSimpleMatch = /^(.+?)\s+ko\s+(?:call|phone)\s+(?:karo|kar\s*do|lagao|laga\s*do|milao|karke\s+baat\s+karo)(?:\s+aur\s+baat\s+karo)?$/i.exec(
+    textWithoutWake
+  );
+  const bnSimpleMatch = /^(.+?)(?:-?কে|\s+কে|\s+ke)\s+(?:কল|ফোন|call|phone)\s+(?:করো|করে\s+কথা\s+বলো|লাগাও|koro|kore\s+kotha\s+bolo|lagao)$/i.exec(
+    textWithoutWake
+  );
+  const enSimpleMatch = /^(?:please\s+)?(?:call|phone|dial)\s+(.+?)(?:\s+and\s+(?:talk|speak)(?:\s+to\s+(?:him|her|them))?)?$/i.exec(
+    textWithoutWake
+  );
+  const goalMatch = enGoalMatch || hiGoalMatch || hinglishGoalMatch || bnGoalMatch;
+  const simpleMatch = !goalMatch ? hiSimpleMatch || hinglishSimpleMatch || bnSimpleMatch || enSimpleMatch : null;
+  const match = goalMatch || simpleMatch;
   if (!match) {
     return {
       isOutboundAiCall: false,
@@ -31539,12 +31578,21 @@ function parseOutboundCallCommand(rawUtterance) {
       explicitLanguageOverride
     };
   }
-  const targetContact = (match[1] || "").trim();
-  const rawGoal = (match[2] || "").replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, "").trim();
+  const targetContact = (match[1] || "").replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, "").replace(/^(?:my\s+|mere\s+|meri\s+)/i, "").trim();
+  const rawGoal = goalMatch ? (match[2] || "").replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, "").replace(/^(?:talk|speak|baat\s+karo|kotha\s+bolo)$/i, "").trim() : "";
   const digits = targetContact.replace(/[^0-9+]/g, "");
   const phoneNumber = digits.length >= 10 ? digits : "";
+  if (!targetContact || /^(?:me|him|her|them|someone|anybody|anyone|back|it|this|that|us|you)$/i.test(targetContact) || /^me\s+/i.test(targetContact)) {
+    return {
+      isOutboundAiCall: false,
+      targetContact: "",
+      phoneNumber: "",
+      conversationGoal: "",
+      explicitLanguageOverride
+    };
+  }
   return {
-    isOutboundAiCall: Boolean(targetContact && rawGoal),
+    isOutboundAiCall: Boolean(targetContact),
     targetContact,
     phoneNumber,
     conversationGoal: rawGoal,
@@ -31694,11 +31742,30 @@ function clearOutboundRingTimeout() {
   }
 }
 async function startOutboundAutonomousAiCall(options) {
+  var _a2;
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
-  const contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || options.phoneNumber || "Contact").trim();
-  const phone = (options.phoneNumber || (parsed == null ? void 0 : parsed.phoneNumber) || "+91 98300 12345").trim();
-  const goal = (options.conversationGoal || (parsed == null ? void 0 : parsed.conversationGoal) || "Convey an important update").trim();
+  let contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || options.phoneNumber || "").trim();
+  let phone = (options.phoneNumber || (parsed == null ? void 0 : parsed.phoneNumber) || "").trim();
+  const goal = (options.conversationGoal || (parsed == null ? void 0 : parsed.conversationGoal) || "").trim();
   const explicitOverride = options.explicitLanguageOverride || (parsed == null ? void 0 : parsed.explicitLanguageOverride) || void 0;
+  if (!phone && contactName) {
+    try {
+      const { getLocalContacts } = await __vitePreload(async () => {
+        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+        return { getLocalContacts: getLocalContacts2 };
+      }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
+      const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      const topMatch = ranked.find((item) => {
+        var _a3, _b, _c;
+        return Boolean((_c = (_b = (_a3 = item.phones) == null ? void 0 : _a3[0]) == null ? void 0 : _b.value) == null ? void 0 : _c.trim());
+      });
+      if (topMatch) {
+        phone = topMatch.phones[0].value.trim();
+        contactName = ((_a2 = topMatch.displayName) == null ? void 0 : _a2.trim()) || contactName;
+      }
+    } catch {
+    }
+  }
   const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
   const nowMs2 = Date.now();
   if (!options.autoConnectForSimulation && inMemoryCallRuntime.direction === "OUTBOUND" && inMemoryCallRuntime.stage !== "IDLE" && inMemoryCallRuntime.stage !== "FINALIZED_UNBRIEFED" && launchSig === lastOutboundLaunchSignature && nowMs2 - lastOutboundLaunchTimestampMs < 8e3) {
@@ -31711,17 +31778,24 @@ async function startOutboundAutonomousAiCall(options) {
     try {
       const nativeRes = await AndroidAutomation.startOutboundAiCall({
         command: options.command || "",
-        targetContact: options.targetContact,
-        phoneNumber: options.phoneNumber,
-        conversationGoal: options.conversationGoal,
-        explicitLanguageOverride: options.explicitLanguageOverride
+        targetContact: contactName || options.targetContact,
+        phoneNumber: phone || options.phoneNumber,
+        conversationGoal: goal || options.conversationGoal,
+        explicitLanguageOverride: explicitOverride
       });
       if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
-        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(nativeRes));
+        const hydrated = hydrateNativeCallRuntime(nativeRes);
+        if (hydrated.stage !== "IDLE" || hydrated.phoneNumber) {
+          return persistAndBroadcastCallRuntime(hydrated);
+        }
       }
     } catch {
     }
   }
+  if (!phone || phone.replace(/\D/g, "").length < 4) {
+    return getDefaultIdleCallRuntime();
+  }
+  const finalContactName = contactName || phone;
   const geo = await resolvePreCallRegionAndLanguage(phone, explicitOverride);
   const learnedMem = loadContactLanguageMemories().find(
     (m) => m.normalizedNumber === normalizeCanonicalPhone(phone)
@@ -31730,7 +31804,7 @@ async function startOutboundAutonomousAiCall(options) {
   const ringingState = {
     stage: "RINGING",
     direction: "OUTBOUND",
-    callerName: contactName,
+    callerName: finalContactName,
     phoneNumber: phone,
     telecomCircle: geo.telecomCircle,
     preResolvedLanguage: geo.resolvedLanguageCode,
@@ -32047,7 +32121,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold uppercase tracking-wider text-[#2C6769] dark:text-[#63BEB9]", children: isOutbound ? "Outbound Call" : "Incoming Call" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold uppercase tracking-wider text-[#2C6769] dark:text-[#63BEB9]", children: isOutbound ? "Outgoing Call" : "Incoming Call" }),
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]", children: [
                   "· SIM ",
                   runtime.simSlot || 1
@@ -38307,7 +38381,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-DYgEyJ2_.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-Cld5aHoc.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -45755,17 +45829,17 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-Cf1JyR9V.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-a1NcXPj_.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-WmK-A0iw.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-BlWe_kr8.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DeRnVGOU.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-C_URtaGY.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-h0_fFvus.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-DTBdMEkC.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-DVU-qbib.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-CZw8f_y0.js"), true ? __vite__mapDeps([13,1,3,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
   }))
 );
@@ -48477,21 +48551,19 @@ export {
   openNativeWriteSettingsPermission as a7,
   requestNativeUnrestrictedBattery as a8,
   openNativeOemAutoStartSettings as a9,
-  buildPersonalizedCallGreeting as aA,
-  ClaySegmentedControl as aB,
-  openOemPermissionScreen as aC,
-  openNativeAutoPilotSettingsScreen as aD,
-  evaluateVoiceOverrideCommand as aE,
-  controlCallRecordingPlayback as aF,
-  startOutboundAutonomousAiCall as aG,
-  saveAutoPilotConfig as aH,
-  requestNativeContactsPermission as aI,
-  listNativePhonebookContacts as aJ,
-  learnContactAlias as aK,
-  findLearnedContactAlias as aL,
-  searchNativePhonebookContacts as aM,
-  evaluateContactResolution as aN,
-  WebPlugin as aO,
+  ClaySegmentedControl as aA,
+  openOemPermissionScreen as aB,
+  openNativeAutoPilotSettingsScreen as aC,
+  evaluateVoiceOverrideCommand as aD,
+  controlCallRecordingPlayback as aE,
+  saveAutoPilotConfig as aF,
+  requestNativeContactsPermission as aG,
+  listNativePhonebookContacts as aH,
+  learnContactAlias as aI,
+  findLearnedContactAlias as aJ,
+  searchNativePhonebookContacts as aK,
+  evaluateContactResolution as aL,
+  WebPlugin as aM,
   setAutoScreenVisionEnabled as aa,
   isAndroidDevice as ab,
   getBridgeUrl as ac,
@@ -48517,7 +48589,7 @@ export {
   removeContactAlias as aw,
   loadAutoPilotState as ax,
   loadContactLanguageMemories as ay,
-  resolvePreCallRegionAndLanguage as az,
+  buildPersonalizedCallGreeting as az,
   buildRichLocalTimeContext as b,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,

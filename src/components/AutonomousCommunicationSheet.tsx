@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import {
   PhoneCall,
-  PhoneOutgoing,
   ShieldCheck,
   Volume2,
   Play,
@@ -13,14 +12,10 @@ import {
   Sliders,
   Mic,
   ExternalLink,
-  MapPin,
-  Languages,
   ListChecks,
   User,
   Smartphone,
   ArrowLeft,
-  Users,
-  AlertCircle,
 } from 'lucide-react';
 import {
   loadAutoPilotState,
@@ -30,14 +25,10 @@ import {
   openOemPermissionScreen,
   openNativeAutoPilotSettingsScreen,
   buildPersonalizedCallGreeting,
-  resolvePreCallRegionAndLanguage,
-  startOutboundAutonomousAiCall,
   loadContactLanguageMemories,
   type AutoPilotConfigState,
-  type PreCallGeoLanguageResolution,
   type ContactLanguageMemoryItem,
 } from '../lib/automationBridge';
-import { getLocalContacts, type ContactRecord } from '../lib/googleContacts';
 import { isNativeApp } from '../lib/apiConfig';
 import { haptics } from '../lib/haptics';
 import { EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
@@ -66,21 +57,6 @@ const SUPPORTED_CHAT_APPS = [
   { pkg: 'com.google.android.apps.messaging', label: 'Google Messages' },
   { pkg: 'com.samsung.android.messaging', label: 'Samsung Messages' },
 ] as const;
-
-const LANGUAGE_OVERRIDE_OPTIONS: ReadonlyArray<ClaySelectOption<string>> = [
-  { value: '', label: 'Automatic', badge: 'From number', description: 'Detect language from caller region or history' },
-  { value: 'hi-IN', label: 'Hindi', badge: 'IN' },
-  { value: 'bn-IN', label: 'Bengali', badge: 'IN' },
-  { value: 'en-IN', label: 'English', badge: 'IN' },
-  { value: 'mr-IN', label: 'Marathi', badge: 'IN' },
-  { value: 'ta-IN', label: 'Tamil', badge: 'IN' },
-  { value: 'gu-IN', label: 'Gujarati', badge: 'IN' },
-  { value: 'te-IN', label: 'Telugu', badge: 'IN' },
-  { value: 'kn-IN', label: 'Kannada', badge: 'IN' },
-  { value: 'ml-IN', label: 'Malayalam', badge: 'IN' },
-  { value: 'pa-IN', label: 'Punjabi', badge: 'IN' },
-  { value: 'or-IN', label: 'Odia', badge: 'IN' },
-];
 
 const GREETING_PREVIEW_LANGUAGES: ReadonlyArray<ClaySelectOption<string>> = [
   { value: 'hi-IN', label: 'Hindi' },
@@ -160,19 +136,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   const [activeTab, setActiveTab] = useState<SectionTab>('controls');
   const [greetingPreviewLang, setGreetingPreviewLang] = useState('hi-IN');
   const identityInitializedRef = useRef(false);
-
-  // Outbound call composer state (clean empty initial values — zero fake defaults)
-  const [targetContactInput, setTargetContactInput] = useState('');
-  const [phoneInput, setPhoneInput] = useState('');
-  const [goalInput, setGoalInput] = useState('');
-  const [languageOverrideInput, setLanguageOverrideInput] = useState('');
-  const [selectedContactId, setSelectedContactId] = useState('');
-  const [callValidationError, setCallValidationError] = useState<string | null>(null);
-  const [isLaunchingCall, setIsLaunchingCall] = useState(false);
-
-  const [geoPreview, setGeoPreview] = useState<PreCallGeoLanguageResolution | null>(null);
   const [contactMemories, setContactMemories] = useState<ContactLanguageMemoryItem[]>([]);
-  const [syncedContacts, setSyncedContacts] = useState<ContactRecord[]>([]);
 
   const nativeAndroid = isNativeApp();
 
@@ -190,65 +154,12 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
   useEffect(() => {
     if (!isOpen) return;
-    setSyncedContacts(
-      getLocalContacts().filter((c) => Boolean(c.phones?.[0]?.value?.trim()))
-    );
     void refreshState();
     const timer = window.setInterval(() => {
       void refreshState();
     }, 4000);
     return () => window.clearInterval(timer);
   }, [isOpen, refreshState]);
-
-  const phoneDigitCount = useMemo(() => phoneInput.replace(/\D/g, '').length, [phoneInput]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    if (phoneDigitCount < 4 && !languageOverrideInput) {
-      setGeoPreview(null);
-      return;
-    }
-    let active = true;
-    const debounceId = window.setTimeout(() => {
-      void resolvePreCallRegionAndLanguage(phoneInput, languageOverrideInput || null).then(
-        (res) => {
-          if (active) setGeoPreview(res);
-        }
-      );
-    }, 160);
-    return () => {
-      active = false;
-      window.clearTimeout(debounceId);
-    };
-  }, [isOpen, phoneInput, phoneDigitCount, languageOverrideInput, contactMemories.length]);
-
-  const contactPickerOptions = useMemo<ReadonlyArray<ClaySelectOption<string>>>(() => {
-    if (syncedContacts.length === 0) return [];
-    return [
-      { value: '', label: 'Select a saved contact' },
-      ...syncedContacts.slice(0, 60).map((c) => {
-        const primaryPhone = c.phones?.[0]?.value?.trim() || '';
-        return {
-          value: c.resourceName,
-          label: c.displayName || primaryPhone,
-          description: primaryPhone,
-          icon: <Users size={13} />,
-        };
-      }),
-    ];
-  }, [syncedContacts]);
-
-  const handleSelectSavedContact = (contactId: string) => {
-    setSelectedContactId(contactId);
-    setCallValidationError(null);
-    if (!contactId) return;
-    const found = syncedContacts.find((c) => c.resourceName === contactId);
-    if (found) {
-      const primaryPhone = found.phones?.[0]?.value?.trim() || '';
-      setTargetContactInput(found.displayName || '');
-      setPhoneInput(primaryPhone);
-    }
-  };
 
   const handleIdentitySave = async (
     nextName: string,
@@ -314,34 +225,6 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     haptics.light();
     await controlCallRecordingPlayback(action, recordingId);
     await refreshState();
-  };
-
-  const handleStartOutboundAiCall = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanPhone = phoneInput.trim();
-    const cleanName = targetContactInput.trim();
-    const cleanGoal = goalInput.trim();
-
-    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 4) {
-      haptics.error();
-      setCallValidationError('Enter a valid phone number before placing an autonomous call.');
-      return;
-    }
-
-    setCallValidationError(null);
-    setIsLaunchingCall(true);
-    haptics.medium();
-    try {
-      await startOutboundAutonomousAiCall({
-        targetContact: cleanName || cleanPhone,
-        phoneNumber: cleanPhone,
-        conversationGoal: cleanGoal,
-        explicitLanguageOverride: languageOverrideInput || undefined,
-      });
-      onClose();
-    } finally {
-      setIsLaunchingCall(false);
-    }
   };
 
   const unbriefedCount = state?.briefing?.unbriefedCount || 0;
@@ -466,148 +349,6 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
         {/* TAB 1: CONTROLS */}
         {activeTab === 'controls' && (
           <div className="space-y-5">
-            {/* Place Outbound Autonomous Call */}
-            <section className="space-y-2">
-              <SectionLabel>Outbound Call</SectionLabel>
-              <form
-                onSubmit={(e) => void handleStartOutboundAiCall(e)}
-                className="rounded-3xl clay-card p-4 space-y-3.5"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0">
-                    <PhoneOutgoing size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
-                      Place Autonomous Call
-                    </h3>
-                    <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] mt-0.5">
-                      Adapts language automatically to the recipient&apos;s region
-                    </p>
-                  </div>
-                </div>
-
-                {contactPickerOptions.length > 0 && (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]">
-                      Saved Contacts
-                    </label>
-                    <ClaySelect
-                      value={selectedContactId}
-                      options={contactPickerOptions}
-                      onChange={handleSelectSavedContact}
-                      ariaLabel="Select a saved contact"
-                      variant="inset"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="auto-call-contact"
-                      className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]"
-                    >
-                      Contact Name
-                    </label>
-                    <input
-                      id="auto-call-contact"
-                      type="text"
-                      value={targetContactInput}
-                      onChange={(e) => {
-                        setTargetContactInput(e.target.value);
-                        setSelectedContactId('');
-                      }}
-                      placeholder="Enter contact name"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm clay-input"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="auto-call-phone"
-                      className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]"
-                    >
-                      Phone Number
-                    </label>
-                    <input
-                      id="auto-call-phone"
-                      type="tel"
-                      inputMode="tel"
-                      value={phoneInput}
-                      onChange={(e) => {
-                        setPhoneInput(e.target.value);
-                        setSelectedContactId('');
-                        if (callValidationError) setCallValidationError(null);
-                      }}
-                      placeholder="Enter phone number"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm font-mono clay-input"
-                    />
-                  </div>
-                </div>
-
-                {/* Live Detected Region & Language (only shown once user enters a number or chooses a language) */}
-                {geoPreview && (
-                  <div className="rounded-2xl clay-inset px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="inline-flex items-center gap-1.5 text-[#1F1B18] dark:text-[#F4EEE6]">
-                      <MapPin size={14} className="text-[#2C6769] dark:text-[#63BEB9] shrink-0" />
-                      <span className="font-medium">{geoPreview.telecomCircle}</span>
-                    </div>
-                    <div className="inline-flex items-center gap-1.5 text-[#2C6769] dark:text-[#63BEB9]">
-                      <Languages size={14} className="shrink-0" />
-                      <span className="font-semibold">{geoPreview.languageLabel}</span>
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auto-call-goal"
-                    className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]"
-                  >
-                    Call Objective
-                  </label>
-                  <input
-                    id="auto-call-goal"
-                    type="text"
-                    value={goalInput}
-                    onChange={(e) => setGoalInput(e.target.value)}
-                    placeholder="Describe what JARVIS should convey or ask"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm clay-input"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]">
-                    Call Language
-                  </label>
-                  <ClaySelect
-                    value={languageOverrideInput}
-                    options={LANGUAGE_OVERRIDE_OPTIONS}
-                    onChange={setLanguageOverrideInput}
-                    ariaLabel="Select call language"
-                    variant="inset"
-                  />
-                </div>
-
-                {callValidationError && (
-                  <div className="rounded-2xl px-3.5 py-2.5 bg-[#DC5537]/10 dark:bg-[#F07A5B]/14 border border-[#DC5537]/25 flex items-center gap-2 text-xs text-[#B63E23] dark:text-[#F5A087]">
-                    <AlertCircle size={14} className="shrink-0" />
-                    <span>{callValidationError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isLaunchingCall}
-                  className="w-full min-h-[48px] px-4 rounded-2xl clay-btn-primary text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  <PhoneOutgoing size={16} />
-                  <span>{isLaunchingCall ? 'Starting Call...' : 'Start Autonomous Call'}</span>
-                </button>
-              </form>
-            </section>
-
             {/* Autonomous Rules & Toggles */}
             <section className="space-y-2">
               <SectionLabel>Automation Rules</SectionLabel>
@@ -643,7 +384,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
                 <div>
                   <ClayToggleRow
-                    title="Autonomous Inbound Calls"
+                    title="Autonomous Incoming Calls"
                     description="Answer missed calls automatically and capture a spoken summary"
                     checked={Boolean(state?.callAssistantEnabled)}
                     onChange={(val) => void handleToggleCallAssistant(val)}
@@ -847,7 +588,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                 <ClayEmptyState
                   icon={<PhoneCall size={20} />}
                   title="No autonomous calls recorded yet"
-                  description="Completed inbound and outbound autonomous calls will appear here with recordings and action items."
+                  description="Completed incoming and outgoing autonomous calls will appear here with recordings and action items."
                   accent="teal"
                 />
               ) : (
@@ -861,7 +602,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                               {rec.callerName || rec.phoneNumber}
                             </span>
                             <span className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
-                              {rec.direction === 'OUTBOUND' ? 'Outbound' : 'Inbound'}
+                              {rec.direction === 'OUTBOUND' ? 'Outgoing' : 'Incoming'}
                             </span>
                             <span className="text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]">
                               · {rec.durationSeconds}s

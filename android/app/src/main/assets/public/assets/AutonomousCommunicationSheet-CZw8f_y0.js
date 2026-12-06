@@ -1,10 +1,8 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion, R as React } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as resolvePreCallRegionAndLanguage, aA as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, aB as ClaySegmentedControl, a0 as ClaySelect, S as SPRING_SNAPPY, $ as ClayEmptyState, aC as openOemPermissionScreen, aD as openNativeAutoPilotSettingsScreen, aE as evaluateVoiceOverrideCommand, aF as controlCallRecordingPlayback, aG as startOutboundAutonomousAiCall, aH as saveAutoPilotConfig } from "./index-I0jFf4Ir.js";
-import { getLocalContacts } from "./googleContacts-C__tkX21.js";
-import { H as Users, aD as SlidersVertical, V as Volume2, aE as User, S as ShieldCheck, aF as Play, P as PhoneOutgoing, M as MapPin, L as Languages, f as CircleAlert, aG as Pause, u as RotateCcw, aH as SkipForward, b as PhoneCall, T as Trash2, aI as ListChecks, l as Mic, J as ExternalLink, O as Smartphone, a6 as ArrowLeft } from "./vendor-icons-C6tmm5zv.js";
+import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, aA as ClaySegmentedControl, S as SPRING_SNAPPY, $ as ClayEmptyState, a0 as ClaySelect, aB as openOemPermissionScreen, aC as openNativeAutoPilotSettingsScreen, aD as evaluateVoiceOverrideCommand, aE as controlCallRecordingPlayback, aF as saveAutoPilotConfig } from "./index-BNlZFfqQ.js";
+import { aD as SlidersVertical, V as Volume2, aE as User, S as ShieldCheck, aF as Play, aG as Pause, u as RotateCcw, aH as SkipForward, b as PhoneCall, T as Trash2, aI as ListChecks, l as Mic, J as ExternalLink, O as Smartphone, a6 as ArrowLeft } from "./vendor-icons-C6tmm5zv.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
-import "./vendor-firebase-tmRaF8-O.js";
 const HONORIFIC_OPTIONS = ["Sir", "Ma'am", "Bhai", "Boss", "None"];
 const SUPPORTED_CHAT_APPS = [
   { pkg: "com.whatsapp", label: "WhatsApp" },
@@ -14,20 +12,6 @@ const SUPPORTED_CHAT_APPS = [
   { pkg: "com.facebook.katana", label: "Facebook" },
   { pkg: "com.google.android.apps.messaging", label: "Google Messages" },
   { pkg: "com.samsung.android.messaging", label: "Samsung Messages" }
-];
-const LANGUAGE_OVERRIDE_OPTIONS = [
-  { value: "", label: "Automatic", badge: "From number", description: "Detect language from caller region or history" },
-  { value: "hi-IN", label: "Hindi", badge: "IN" },
-  { value: "bn-IN", label: "Bengali", badge: "IN" },
-  { value: "en-IN", label: "English", badge: "IN" },
-  { value: "mr-IN", label: "Marathi", badge: "IN" },
-  { value: "ta-IN", label: "Tamil", badge: "IN" },
-  { value: "gu-IN", label: "Gujarati", badge: "IN" },
-  { value: "te-IN", label: "Telugu", badge: "IN" },
-  { value: "kn-IN", label: "Kannada", badge: "IN" },
-  { value: "ml-IN", label: "Malayalam", badge: "IN" },
-  { value: "pa-IN", label: "Punjabi", badge: "IN" },
-  { value: "or-IN", label: "Odia", badge: "IN" }
 ];
 const GREETING_PREVIEW_LANGUAGES = [
   { value: "hi-IN", label: "Hindi" },
@@ -96,16 +80,7 @@ const AutonomousCommunicationSheet = ({
   const [activeTab, setActiveTab] = reactExports.useState("controls");
   const [greetingPreviewLang, setGreetingPreviewLang] = reactExports.useState("hi-IN");
   const identityInitializedRef = reactExports.useRef(false);
-  const [targetContactInput, setTargetContactInput] = reactExports.useState("");
-  const [phoneInput, setPhoneInput] = reactExports.useState("");
-  const [goalInput, setGoalInput] = reactExports.useState("");
-  const [languageOverrideInput, setLanguageOverrideInput] = reactExports.useState("");
-  const [selectedContactId, setSelectedContactId] = reactExports.useState("");
-  const [callValidationError, setCallValidationError] = reactExports.useState(null);
-  const [isLaunchingCall, setIsLaunchingCall] = reactExports.useState(false);
-  const [geoPreview, setGeoPreview] = reactExports.useState(null);
   const [contactMemories, setContactMemories] = reactExports.useState([]);
-  const [syncedContacts, setSyncedContacts] = reactExports.useState([]);
   const nativeAndroid = isNativeApp();
   const refreshState = reactExports.useCallback(async () => {
     const loaded = await loadAutoPilotState();
@@ -120,66 +95,12 @@ const AutonomousCommunicationSheet = ({
   }, []);
   reactExports.useEffect(() => {
     if (!isOpen) return;
-    setSyncedContacts(
-      getLocalContacts().filter((c) => {
-        var _a2, _b2, _c2;
-        return Boolean((_c2 = (_b2 = (_a2 = c.phones) == null ? void 0 : _a2[0]) == null ? void 0 : _b2.value) == null ? void 0 : _c2.trim());
-      })
-    );
     void refreshState();
     const timer = window.setInterval(() => {
       void refreshState();
     }, 4e3);
     return () => window.clearInterval(timer);
   }, [isOpen, refreshState]);
-  const phoneDigitCount = reactExports.useMemo(() => phoneInput.replace(/\D/g, "").length, [phoneInput]);
-  reactExports.useEffect(() => {
-    if (!isOpen) return;
-    if (phoneDigitCount < 4 && !languageOverrideInput) {
-      setGeoPreview(null);
-      return;
-    }
-    let active = true;
-    const debounceId = window.setTimeout(() => {
-      void resolvePreCallRegionAndLanguage(phoneInput, languageOverrideInput || null).then(
-        (res) => {
-          if (active) setGeoPreview(res);
-        }
-      );
-    }, 160);
-    return () => {
-      active = false;
-      window.clearTimeout(debounceId);
-    };
-  }, [isOpen, phoneInput, phoneDigitCount, languageOverrideInput, contactMemories.length]);
-  const contactPickerOptions = reactExports.useMemo(() => {
-    if (syncedContacts.length === 0) return [];
-    return [
-      { value: "", label: "Select a saved contact" },
-      ...syncedContacts.slice(0, 60).map((c) => {
-        var _a2, _b2, _c2;
-        const primaryPhone = ((_c2 = (_b2 = (_a2 = c.phones) == null ? void 0 : _a2[0]) == null ? void 0 : _b2.value) == null ? void 0 : _c2.trim()) || "";
-        return {
-          value: c.resourceName,
-          label: c.displayName || primaryPhone,
-          description: primaryPhone,
-          icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { size: 13 })
-        };
-      })
-    ];
-  }, [syncedContacts]);
-  const handleSelectSavedContact = (contactId) => {
-    var _a2, _b2, _c2;
-    setSelectedContactId(contactId);
-    setCallValidationError(null);
-    if (!contactId) return;
-    const found = syncedContacts.find((c) => c.resourceName === contactId);
-    if (found) {
-      const primaryPhone = ((_c2 = (_b2 = (_a2 = found.phones) == null ? void 0 : _a2[0]) == null ? void 0 : _b2.value) == null ? void 0 : _c2.trim()) || "";
-      setTargetContactInput(found.displayName || "");
-      setPhoneInput(primaryPhone);
-    }
-  };
   const handleIdentitySave = async (nextName, nextHon, nextAssistant) => {
     const cleanHon = nextHon === "None" ? "" : nextHon;
     const updated = await saveAutoPilotConfig({
@@ -227,31 +148,6 @@ const AutonomousCommunicationSheet = ({
     haptics.light();
     await controlCallRecordingPlayback(action, recordingId);
     await refreshState();
-  };
-  const handleStartOutboundAiCall = async (e) => {
-    e.preventDefault();
-    const cleanPhone = phoneInput.trim();
-    const cleanName = targetContactInput.trim();
-    const cleanGoal = goalInput.trim();
-    if (!cleanPhone || cleanPhone.replace(/\D/g, "").length < 4) {
-      haptics.error();
-      setCallValidationError("Enter a valid phone number before placing an autonomous call.");
-      return;
-    }
-    setCallValidationError(null);
-    setIsLaunchingCall(true);
-    haptics.medium();
-    try {
-      await startOutboundAutonomousAiCall({
-        targetContact: cleanName || cleanPhone,
-        phoneNumber: cleanPhone,
-        conversationGoal: cleanGoal,
-        explicitLanguageOverride: languageOverrideInput || void 0
-      });
-      onClose();
-    } finally {
-      setIsLaunchingCall(false);
-    }
   };
   const unbriefedCount = ((_a = state == null ? void 0 : state.briefing) == null ? void 0 : _a.unbriefedCount) || 0;
   const recentCalls = ((_b = state == null ? void 0 : state.briefing) == null ? void 0 : _b.recentCalls) || [];
@@ -368,150 +264,6 @@ const AutonomousCommunicationSheet = ({
         ),
         activeTab === "controls" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-5", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Outbound Call" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "form",
-              {
-                onSubmit: (e) => void handleStartOutboundAiCall(e),
-                className: "rounded-3xl clay-card p-4 space-y-3.5",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOutgoing, { size: 16 }) }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Place Autonomous Call" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E] mt-0.5", children: "Adapts language automatically to the recipient's region" })
-                    ] })
-                  ] }),
-                  contactPickerOptions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]", children: "Saved Contacts" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      ClaySelect,
-                      {
-                        value: selectedContactId,
-                        options: contactPickerOptions,
-                        onChange: handleSelectSavedContact,
-                        ariaLabel: "Select a saved contact",
-                        variant: "inset"
-                      }
-                    )
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "label",
-                        {
-                          htmlFor: "auto-call-contact",
-                          className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]",
-                          children: "Contact Name"
-                        }
-                      ),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "input",
-                        {
-                          id: "auto-call-contact",
-                          type: "text",
-                          value: targetContactInput,
-                          onChange: (e) => {
-                            setTargetContactInput(e.target.value);
-                            setSelectedContactId("");
-                          },
-                          placeholder: "Enter contact name",
-                          className: "w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm clay-input"
-                        }
-                      )
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "label",
-                        {
-                          htmlFor: "auto-call-phone",
-                          className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]",
-                          children: "Phone Number"
-                        }
-                      ),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "input",
-                        {
-                          id: "auto-call-phone",
-                          type: "tel",
-                          inputMode: "tel",
-                          value: phoneInput,
-                          onChange: (e) => {
-                            setPhoneInput(e.target.value);
-                            setSelectedContactId("");
-                            if (callValidationError) setCallValidationError(null);
-                          },
-                          placeholder: "Enter phone number",
-                          className: "w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm font-mono clay-input"
-                        }
-                      )
-                    ] })
-                  ] }),
-                  geoPreview && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl clay-inset px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-[#1F1B18] dark:text-[#F4EEE6]", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(MapPin, { size: 14, className: "text-[#2C6769] dark:text-[#63BEB9] shrink-0" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium", children: geoPreview.telecomCircle })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-[#2C6769] dark:text-[#63BEB9]", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(Languages, { size: 14, className: "shrink-0" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold", children: geoPreview.languageLabel })
-                    ] })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "label",
-                      {
-                        htmlFor: "auto-call-goal",
-                        className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]",
-                        children: "Call Objective"
-                      }
-                    ),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "input",
-                      {
-                        id: "auto-call-goal",
-                        type: "text",
-                        value: goalInput,
-                        onChange: (e) => setGoalInput(e.target.value),
-                        placeholder: "Describe what JARVIS should convey or ask",
-                        className: "w-full min-h-[44px] px-3.5 py-2 rounded-2xl text-sm clay-input"
-                      }
-                    )
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]", children: "Call Language" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      ClaySelect,
-                      {
-                        value: languageOverrideInput,
-                        options: LANGUAGE_OVERRIDE_OPTIONS,
-                        onChange: setLanguageOverrideInput,
-                        ariaLabel: "Select call language",
-                        variant: "inset"
-                      }
-                    )
-                  ] }),
-                  callValidationError && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl px-3.5 py-2.5 bg-[#DC5537]/10 dark:bg-[#F07A5B]/14 border border-[#DC5537]/25 flex items-center gap-2 text-xs text-[#B63E23] dark:text-[#F5A087]", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(CircleAlert, { size: 14, className: "shrink-0" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: callValidationError })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                    "button",
-                    {
-                      type: "submit",
-                      disabled: isLaunchingCall,
-                      className: "w-full min-h-[48px] px-4 rounded-2xl clay-btn-primary text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60",
-                      children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOutgoing, { size: 16 }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isLaunchingCall ? "Starting Call..." : "Start Autonomous Call" })
-                      ]
-                    }
-                  )
-                ]
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Automation Rules" }),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -552,7 +304,7 @@ const AutonomousCommunicationSheet = ({
                 /* @__PURE__ */ jsxRuntimeExports.jsx(
                   ClayToggleRow,
                   {
-                    title: "Autonomous Inbound Calls",
+                    title: "Autonomous Incoming Calls",
                     description: "Answer missed calls automatically and capture a spoken summary",
                     checked: Boolean(state == null ? void 0 : state.callAssistantEnabled),
                     onChange: (val) => void handleToggleCallAssistant(val)
@@ -745,7 +497,7 @@ const AutonomousCommunicationSheet = ({
               {
                 icon: /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneCall, { size: 20 }),
                 title: "No autonomous calls recorded yet",
-                description: "Completed inbound and outbound autonomous calls will appear here with recordings and action items.",
+                description: "Completed incoming and outgoing autonomous calls will appear here with recordings and action items.",
                 accent: "teal"
               }
             ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: recentCalls.map((rec) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card p-4 space-y-2.5", children: [
@@ -753,7 +505,7 @@ const AutonomousCommunicationSheet = ({
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 space-y-0.5", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: rec.callerName || rec.phoneNumber }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: rec.direction === "OUTBOUND" ? "Outbound" : "Inbound" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: rec.direction === "OUTBOUND" ? "Outgoing" : "Incoming" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]", children: [
                       "· ",
                       rec.durationSeconds,

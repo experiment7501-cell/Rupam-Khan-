@@ -153,7 +153,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2C6769] dark:text-[#63BEB9]">
-                {isOutbound ? 'Outbound Call' : 'Incoming Call'}
+                {isOutbound ? 'Outgoing Call' : 'Incoming Call'}
               </span>
               <span className="text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]">
                 · SIM {runtime.simSlot || 1}

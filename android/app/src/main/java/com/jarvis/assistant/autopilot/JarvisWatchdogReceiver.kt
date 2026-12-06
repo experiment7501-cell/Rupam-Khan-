@@ -13,7 +13,8 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
-        val action = intent?.action ?: ""
+        val safeIntent = intent ?: return
+        val action = safeIntent.action ?: ""
 
         val isBootOrReplace = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
@@ -23,9 +24,9 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         )
 
         if (action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
-            val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
+            val stateStr = safeIntent.getStringExtra(TelephonyManager.EXTRA_STATE)
             @Suppress("DEPRECATION")
-            val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+            val incomingNumber = safeIntent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
             val callManager = JarvisCallManager.getInstance(appCtx)
             when (stateStr) {
                 TelephonyManager.EXTRA_STATE_RINGING -> {

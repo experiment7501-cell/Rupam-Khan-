@@ -61,7 +61,7 @@ object OutboundCallCommandParser {
             targetContactQuery = contactQuery,
             resolvedContactName = resolvedName.ifEmpty { contactQuery },
             resolvedPhoneNumber = primaryNumber,
-            conversationGoal = goalText.ifEmpty { "General check-in on behalf of user" },
+            conversationGoal = goalText,
             explicitLanguageOverride = detectedLangOverride,
             multipleNumbersFound = allNumbers
         )
@@ -104,33 +104,71 @@ object OutboundCallCommandParser {
             )
             .trim()
 
-        // English / Hinglish pattern: "Call <Contact> and talk about / tell / ask <Goal>"
+        // Strip leading wake word ("Jarvis, ...") if present
+        val withoutWake = clean
+            .replace(Regex("^(?:hey\\s+)?(?:jarvis|जार्विस|জার্ভিস)[,\\s]+", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+        // English / Hinglish pattern with goal: "Call <Contact> and talk about / tell / ask <Goal>"
         val enRegex = Regex(
             "^(?:please\\s+)?(?:call|phone|dial)\\s+(.+?)\\s+(?:and\\s+)?(?:talk\\s+about|speak\\s+about|tell\\s+(?:him|her|them)?|ask\\s+(?:him|her|them)?|discuss|say\\s+that|bolo|batao)\\s+(.+)$",
             RegexOption.IGNORE_CASE
         )
-        val enMatch = enRegex.find(clean)
+        val enMatch = enRegex.find(withoutWake)
         if (enMatch != null) {
             return enMatch.groupValues[1].trim() to enMatch.groupValues[2].trim()
         }
 
-        // Hindi / Hinglish pattern: "<Contact> को कॉल करके बोलो / बात करो <Goal>"
+        // Hindi / Hinglish pattern with goal: "<Contact> को कॉल करके बोलो / बात करो <Goal>"
         val hiRegex = Regex(
-            "^(.+?)\\s+(?:को|ko)\\s+(?:कॉल|call|फोन|phone)\\s+(?:करके|kar\\s*ke|लगा\\s*के)\\s+(?:बोलो|बताओ|पूछो|बात\\s+करो|bolo|batao|pucho|baat\\s+karo)\\s+(.+)$",
+            "^(.+?)\\s+(?:को|ko)\\s+(?:कॉल|call|फोन|phone)\\s+(?:करके|kar\\s*ke|लगा\\s*के|laga\\s*ke|करो|karo|लगाओ|lagao)\\s+(?:और\\s+|aur\\s+)?(?:बोलो|बताओ|पूछो|बात\\s+करो|bolo|batao|pucho|baat\\s+karo)\\s+(.+)$",
             RegexOption.IGNORE_CASE
         )
-        val hiMatch = hiRegex.find(clean)
+        val hiMatch = hiRegex.find(withoutWake)
         if (hiMatch != null) {
             return hiMatch.groupValues[1].trim() to hiMatch.groupValues[2].trim()
         }
 
-        // Simple fallback: "Call <Contact>"
-        val simpleCall = Regex("^(?:call|dial|phone)\\s+(.+)$", RegexOption.IGNORE_CASE).find(clean)
+        // Bengali pattern with goal: "<Contact>-কে কল করে বলো <Goal>"
+        val bnGoalRegex = Regex(
+            "^(.+?)(?:-?কে|\\s+কে|\\s+ke)\\s+(?:কল|call|ফোন|phone)\\s+(?:করে|করো|kore|koro)\\s+(?:বলো|কথা\\s+বলো|জিজ্ঞেস\\s+করো|bolo|kotha\\s+bolo)\\s+(.+)$",
+            RegexOption.IGNORE_CASE
+        )
+        val bnGoalMatch = bnGoalRegex.find(withoutWake)
+        if (bnGoalMatch != null) {
+            return bnGoalMatch.groupValues[1].trim() to bnGoalMatch.groupValues[2].trim()
+        }
+
+        // Direct Hindi / Hinglish call without explicit topic: "<Contact> ko call karo / phone lagao / baat karo"
+        val hiSimpleRegex = Regex(
+            "^(.+?)\\s+(?:को|ko)\\s+(?:कॉल|call|फोन|phone)\\s+(?:करो|कर\\s*दो|लगाओ|लगा\\s*दो|मिलाओ|करके\\s+बात\\s+करो|karo|kar\\s*do|lagao|laga\\s*do|milao|karke\\s+baat\\s+karo)(?:\\s+(?:और|aur)\\s+(?:बात\\s+करो|baat\\s+karo))?$",
+            RegexOption.IGNORE_CASE
+        )
+        val hiSimpleMatch = hiSimpleRegex.find(withoutWake)
+        if (hiSimpleMatch != null) {
+            return hiSimpleMatch.groupValues[1].trim() to ""
+        }
+
+        // Direct Bengali call without explicit topic: "<Contact>-কে কল করো / ফোন করো"
+        val bnSimpleRegex = Regex(
+            "^(.+?)(?:-?কে|\\s+কে|\\s+ke)\\s+(?:কল|call|ফোন|phone)\\s+(?:করো|করে\\s+কথা\\s+বলো|লাগাও|koro|kore\\s+kotha\\s+bolo|lagao)$",
+            RegexOption.IGNORE_CASE
+        )
+        val bnSimpleMatch = bnSimpleRegex.find(withoutWake)
+        if (bnSimpleMatch != null) {
+            return bnSimpleMatch.groupValues[1].trim() to ""
+        }
+
+        // Simple English fallback: "Call <Contact>" or "Call <Contact> and talk"
+        val simpleCall = Regex(
+            "^(?:please\\s+)?(?:call|dial|phone)\\s+(.+?)(?:\\s+and\\s+(?:talk|speak)(?:\\s+to\\s+(?:him|her|them))?)?$",
+            RegexOption.IGNORE_CASE
+        ).find(withoutWake)
         if (simpleCall != null) {
             return simpleCall.groupValues[1].trim() to ""
         }
 
-        return clean to ""
+        return withoutWake to ""
     }
 
     private fun resolveContactFromPhonebook(

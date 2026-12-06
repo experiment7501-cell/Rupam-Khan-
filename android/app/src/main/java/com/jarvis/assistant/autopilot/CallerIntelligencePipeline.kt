@@ -173,7 +173,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             bargeInIncrement: Boolean,
             newTurn: CallTranscriptTurn?
         ) -> Unit,
-        onConversationReadyToClose: (
+        onConversationReadyToClose: suspend (
             finalLang: String,
             switchedMidCall: Boolean,
             finalEmotion: CallerEmotionCategory,
@@ -444,7 +444,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     ): PostCallStructuredBrief {
         if (callOutcome != "COMPLETED") {
             val outcomeNote = when (callOutcome) {
-                "NO_ANSWER_35S" -> "Outbound AI call to $callerName ($telecomCircle) rang for 35s with no answer; auto-dismissed."
+                "NO_ANSWER_35S" -> "Outgoing AI call to $callerName ($telecomCircle) rang for 35s with no answer; auto-dismissed."
                 "BUSY" -> "Line was busy for $callerName ($telecomCircle)."
                 "REJECTED" -> "Call was declined/rejected by $callerName."
                 else -> "Call ended ($callOutcome)."
@@ -489,9 +489,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         val callerStatements = transcriptTurns.filter { it.speaker == "CALLER" }.joinToString(" | ") { it.text }
         val fallbackSummary = if (direction.equals("OUTBOUND", ignoreCase = true)) {
-            "Completed outbound AI call to $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)} regarding: ${conversationGoal.ifEmpty { "user request" }}."
+            "Completed outgoing AI call to $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)} regarding: ${conversationGoal.ifEmpty { "user request" }}."
         } else {
-            "Handled inbound call from $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)}.${if (callerStatements.isNotEmpty()) " Caller message: $callerStatements" else ""}"
+            "Handled incoming call from $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)}.${if (callerStatements.isNotEmpty()) " Caller message: $callerStatements" else ""}"
         }
         val fallbackActions = if (callerStatements.isNotEmpty()) {
             listOf("Review recorded audio & return call to $callerName ($phoneNumber)", "Caller note: $callerStatements")
