@@ -159,6 +159,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
+            <!-- Required by Android 10-16 RoleManager.ROLE_DIALER for native InCallService control -->
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+
         </activity>
 
         <!-- Native Jetpack Compose Auto-Pilot & Call Handler Settings Activity -->
@@ -198,7 +209,7 @@
             android:name=".autopilot.JarvisNotificationListenerService"
             android:label="JARVIS Auto-Pilot Message Monitor"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
@@ -245,7 +256,7 @@
             android:name=".JarvisAccessibilityService"
             android:label="@string/jarvis_accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>

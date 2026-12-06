@@ -31,7 +31,6 @@ class JarvisConnectionService : ConnectionService() {
     ): Connection {
         return JarvisNativeConnection().apply {
             setDialing()
-            setActive()
         }
     }
 
@@ -75,6 +74,25 @@ class JarvisConnectionService : ConnectionService() {
             return try {
                 val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
                 rm?.isRoleHeld(RoleManager.ROLE_DIALER) ?: false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JvmStatic
+        fun requestDialerRoleIfNeeded(activity: Activity): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            return try {
+                val rm = activity.getSystemService(Context.ROLE_SERVICE) as? RoleManager ?: return false
+                if (rm.isRoleAvailable(RoleManager.ROLE_DIALER) &&
+                    !rm.isRoleHeld(RoleManager.ROLE_DIALER)
+                ) {
+                    val intent = rm.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+                    activity.startActivityForResult(intent, REQUEST_CODE_ROLE_DIALER)
+                    true
+                } else {
+                    false
+                }
             } catch (_: Exception) {
                 false
             }

@@ -1,5 +1,6 @@
 package com.jarvis.assistant.autopilot
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -15,17 +17,20 @@ import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
  * Persistent Android 10–16+ Foreground Service for JARVIS Autonomous Call & Auto-Pilot Engine.
- * Declares explicit Android 14/15/16 ForegroundServiceType flags (PHONE_CALL | MICROPHONE | SPECIAL_USE)
- * and keeps Telephony state monitoring active across all OEM power managers.
+ * Dynamically computes Android 14/15/16 ForegroundServiceType flags based on currently granted
+ * runtime permissions (SPECIAL_USE + MICROPHONE / PHONE_CALL when granted) to prevent
+ * SecurityException crashes before onboarding completes.
  */
 class JarvisAutonomousCallService : Service() {
 
@@ -61,22 +66,50 @@ class JarvisAutonomousCallService : Service() {
     override fun onDestroy() {
         isRunning = false
         unregisterTelephonyStateMonitor()
+        scope.cancel()
         super.onDestroy()
     }
 
     private fun promoteToForeground(notification: Notification) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                startForeground(NOTIFICATION_ID, notification, fgsType)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (_: Exception) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             try {
                 startForeground(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {
+            }
+            return
+        }
+
+        val hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasPhonePerm = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS) ==
+            PackageManager.PERMISSION_GRANTED
+        val canUsePhoneCallType = hasPhonePerm && (
+            JarvisConnectionService.isDialerRoleHeld(this) ||
+                JarvisInCallService.hasActiveOrRingingCall()
+            )
+
+        val candidateTypes = mutableListOf<Int>()
+        if (hasMicPerm && canUsePhoneCallType) {
+            candidateTypes.add(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+            )
+        }
+        if (hasMicPerm) {
+            candidateTypes.add(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        }
+        candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+
+        for (fgsType in candidateTypes) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, fgsType)
+                return
             } catch (_: Exception) {
             }
         }

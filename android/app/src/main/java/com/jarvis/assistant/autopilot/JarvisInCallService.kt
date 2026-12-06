@@ -1,5 +1,6 @@
 package com.jarvis.assistant.autopilot
 
+import android.os.Build
 import android.telecom.Call
 import android.telecom.DisconnectCause
 import android.telecom.InCallService
@@ -26,16 +27,34 @@ class JarvisInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        activeCalls.add(call)
+        if (!activeCalls.contains(call)) {
+            activeCalls.add(call)
+        }
         call.registerCallback(callCallback)
-        notifyCallManager(call, call.state)
+        notifyCallManager(call, getSafeCallState(call))
     }
 
     override fun onCallRemoved(call: Call) {
-        call.unregisterCallback(callCallback)
-        activeCalls.remove(call)
-        notifyCallManager(call, Call.STATE_DISCONNECTED)
+        try {
+            call.unregisterCallback(callCallback)
+        } catch (_: Exception) {
+        }
+        val wasTracked = activeCalls.remove(call)
+        if (wasTracked) {
+            notifyCallManager(call, Call.STATE_DISCONNECTED)
+        }
         super.onCallRemoved(call)
+    }
+
+    override fun onDestroy() {
+        for (call in activeCalls) {
+            try {
+                call.unregisterCallback(callCallback)
+            } catch (_: Exception) {
+            }
+        }
+        activeCalls.clear()
+        super.onDestroy()
     }
 
     private fun notifyCallManager(call: Call, state: Int) {
@@ -51,10 +70,19 @@ class JarvisInCallService : InCallService() {
     companion object {
         private val activeCalls = CopyOnWriteArrayList<Call>()
 
+        private fun getSafeCallState(call: Call): Int {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                call.details?.state ?: Call.STATE_NEW
+            } else {
+                @Suppress("DEPRECATION")
+                call.state
+            }
+        }
+
         @JvmStatic
         fun hasActiveOrRingingCall(): Boolean {
             return activeCalls.any { call ->
-                val st = call.state
+                val st = getSafeCallState(call)
                 st == Call.STATE_RINGING ||
                     st == Call.STATE_DIALING ||
                     st == Call.STATE_ACTIVE ||
@@ -64,12 +92,12 @@ class JarvisInCallService : InCallService() {
 
         @JvmStatic
         fun isCallCurrentlyStateActive(): Boolean {
-            return activeCalls.any { it.state == Call.STATE_ACTIVE }
+            return activeCalls.any { getSafeCallState(it) == Call.STATE_ACTIVE }
         }
 
         @JvmStatic
         fun acceptActiveRingingCall(): Boolean {
-            val ringing = activeCalls.firstOrNull { it.state == Call.STATE_RINGING } ?: return false
+            val ringing = activeCalls.firstOrNull { getSafeCallState(it) == Call.STATE_RINGING } ?: return false
             return try {
                 ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
                 true
@@ -81,10 +109,11 @@ class JarvisInCallService : InCallService() {
         @JvmStatic
         fun disconnectActiveCall(): Boolean {
             val active = activeCalls.firstOrNull {
-                it.state == Call.STATE_ACTIVE ||
-                    it.state == Call.STATE_DIALING ||
-                    it.state == Call.STATE_CONNECTING ||
-                    it.state == Call.STATE_RINGING
+                val st = getSafeCallState(it)
+                st == Call.STATE_ACTIVE ||
+                    st == Call.STATE_DIALING ||
+                    st == Call.STATE_CONNECTING ||
+                    st == Call.STATE_RINGING
             } ?: return false
             return try {
                 active.disconnect()

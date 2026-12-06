@@ -32,6 +32,7 @@ data class ContactLanguageMemoryEntity(
             put("normalizedNumber", normalizedNumber)
             put("contactName", contactName)
             put("confirmedLanguageCode", confirmedLanguageCode)
+            put("preferredLanguage", confirmedLanguageCode)
             put("telecomCircle", telecomCircle)
             put("lastUsedSimSlot", lastUsedSimSlot)
             put("updatedAtMs", updatedAtMs)

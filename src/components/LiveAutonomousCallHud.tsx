@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   PhoneIncoming,
   PhoneOutgoing,
@@ -21,6 +21,7 @@ import {
   injectCallerTurnWithBargeIn,
   type AutonomousCallRuntimeSnapshot,
 } from '../lib/automationBridge';
+import { isNativeApp } from '../lib/apiConfig';
 
 interface LiveAutonomousCallHudProps {
   onSpeakText?: (text: string) => void;
@@ -31,32 +32,54 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
   const [callerInput, setCallerInput] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isSubmittingTurn, setIsSubmittingTurn] = useState(false);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    void getLiveCallHudState().then(({ runtime: initial }) => {
-      setRuntime(initial);
-    });
+    let active = true;
+    const syncHud = () => {
+      void getLiveCallHudState().then(({ runtime: latest }) => {
+        if (active) setRuntime({ ...latest });
+      });
+    };
+    syncHud();
     const unsub = subscribeLiveCallHudState((next) => {
-      setRuntime({ ...next });
+      if (active) setRuntime({ ...next });
     });
-    return unsub;
+    const nativePoll = isNativeApp() ? window.setInterval(syncHud, 1000) : null;
+    return () => {
+      active = false;
+      unsub();
+      if (nativePoll !== null) window.clearInterval(nativePoll);
+    };
   }, []);
 
+  const stageStr = runtime ? String(runtime.stage) : 'IDLE';
+  const isTerminalStage =
+    !runtime ||
+    stageStr === 'IDLE' ||
+    stageStr === 'FINALIZED_UNBRIEFED' ||
+    stageStr === 'DISCONNECTED' ||
+    stageStr === 'NO_ANSWER_TIMEOUT';
+
   useEffect(() => {
-    if (!runtime || runtime.stage === 'IDLE' || runtime.stage === 'FINALIZED_UNBRIEFED') {
+    if (isTerminalStage) {
       setElapsedSec(0);
       return;
     }
     const updateTimer = () => {
-      const started = runtime.callStartedAtMs || Date.now();
+      const started = runtime?.callStartedAtMs || Date.now();
       setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
     };
     updateTimer();
     const timer = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(timer);
-  }, [runtime?.stage, runtime?.callStartedAtMs]);
+  }, [isTerminalStage, runtime?.callStartedAtMs]);
 
-  if (!runtime || runtime.stage === 'IDLE' || runtime.stage === 'FINALIZED_UNBRIEFED') {
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [runtime?.transcript?.length]);
+
+  if (isTerminalStage || !runtime) {
     return null;
   }
 
@@ -239,6 +262,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
             </div>
           ))
         )}
+        <div ref={transcriptEndRef} />
       </div>
 
       {/* Live Caller Reply / Instant Barge-In & Mid-Call Language Switch Simulator */}

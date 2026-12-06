@@ -65,22 +65,33 @@ data class AutonomousCallRuntimeState(
     val bargeInCount: Int = 0,
     val callStartedAtMs: Long = 0L,
     val lastSpokenAssistantLine: String = "",
+    val lastCallerUtterance: String = "",
     val lastRecordingPath: String = "",
+    val summaryText: String = "",
+    val actionItems: List<String> = emptyList(),
     val transcriptTurns: List<CallTranscriptTurn> = emptyList()
 ) {
     fun toJsonObject(): JSONObject {
+        val canonicalStage = if (stage == AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER) {
+            "USER_TAKEN_OVER"
+        } else {
+            stage.wireName
+        }
         return JSONObject().apply {
             put("direction", direction)
-            put("stage", stage.wireName)
+            put("stage", canonicalStage)
             put("aiActivityState", aiActivityState)
+            put("aiVoiceState", aiActivityState)
             put("callerName", callerName)
             put("phoneNumber", phoneNumber)
             put("conversationGoal", conversationGoal)
             put("telecomCircle", telecomCircle)
             put("preSetLanguage", preSetLanguage)
+            put("preResolvedLanguage", preSetLanguage)
             put("preSetLanguageLabel", preSetLanguageLabel)
             put("detectedLanguage", detectedLanguage)
             put("detectedLanguageLabel", detectedLanguageLabel)
+            put("languageLabel", if (languageSwitchedMidCall) detectedLanguageLabel else preSetLanguageLabel)
             put("languageSwitchedMidCall", languageSwitchedMidCall)
             put("resolutionSource", resolutionSource)
             put("countdownRemainingSec", countdownRemainingSec)
@@ -88,13 +99,20 @@ data class AutonomousCallRuntimeState(
             put("simSlot", simSlot)
             put("isSilentRecordingActive", isSilentRecordingActive)
             put("isTakenOverByUser", isTakenOverByUser)
+            put("isUserTakenOver", isTakenOverByUser)
             put("bargeInCount", bargeInCount)
             put("callStartedAtMs", callStartedAtMs)
             put("lastSpokenAssistantLine", lastSpokenAssistantLine)
+            put("lastCallerUtterance", lastCallerUtterance)
             put("lastRecordingPath", lastRecordingPath)
+            put("summaryText", summaryText)
+            val actionsArr = JSONArray()
+            actionItems.forEach { actionsArr.put(it) }
+            put("actionItems", actionsArr)
             val arr = JSONArray()
             transcriptTurns.forEach { arr.put(it.toJsonObject()) }
             put("transcriptTurns", arr)
+            put("transcript", arr)
         }
     }
 }
@@ -123,6 +141,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     private val autoAnsweredOrDialedByJarvis = AtomicBoolean(false)
     private val takenOverByUserFlag = AtomicBoolean(false)
     private val conversationLoopStartedFlag = AtomicBoolean(false)
+    private val sessionFinalizedFlag = AtomicBoolean(false)
     private val transcriptList = CopyOnWriteArrayList<CallTranscriptTurn>()
 
     private val _runtimeState = MutableStateFlow(AutonomousCallRuntimeState())
@@ -160,7 +179,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
      */
     @SuppressLint("MissingPermission")
     fun startOutboundAiCall(
-        rawCommand: String,
+        rawCommand: String? = "",
         explicitTarget: String? = null,
         explicitPhoneNumber: String? = null,
         explicitGoal: String? = null,
@@ -168,7 +187,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     ): AutonomousCallRuntimeState {
         val parsed = OutboundCallCommandParser.parseAndResolveOutboundCommand(
             context = appContext,
-            rawCommand = rawCommand,
+            rawCommand = rawCommand ?: "",
             explicitTarget = explicitTarget,
             explicitGoal = explicitGoal,
             explicitLang = explicitLanguageOverride
@@ -204,6 +223,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         transcriptList.clear()
         takenOverByUserFlag.set(false)
         conversationLoopStartedFlag.set(false)
+        sessionFinalizedFlag.set(false)
         autoAnsweredOrDialedByJarvis.set(true)
         isCallRingingOrActiveFlag.set(true)
 
@@ -232,7 +252,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             isSilentRecordingActive = recStarted
         )
 
-        placeNativeOutboundCall(geo.normalizedNumber.ifEmpty { targetNumber })
+        placeNativeOutboundCall(geo.normalizedNumber.ifEmpty { targetNumber }, simSlot)
 
         // 35-second outbound ring timeout watchdog (auto-dismiss & log missed call if unanswered)
         outboundRingTimeoutJob = scope.launch {
@@ -405,16 +425,51 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     }
 
     private fun handleIncomingRinging(incomingNumberRaw: String?) {
+        val currentSnap = _runtimeState.value
+        val activeRingJob = ringCountdownJob
+        val incomingTrimmed = incomingNumberRaw?.trim() ?: ""
+
+        // Guard against duplicate CALL_STATE_RINGING broadcasts on Dual-SIM / VoLTE devices:
+        // If we are already in INCOMING_RINGING or RINGING_COUNTDOWN, enrich the caller number/geo without resetting the countdown!
+        if ((currentSnap.stage == AutonomousCallLifecycleStage.RINGING_COUNTDOWN ||
+                currentSnap.stage == AutonomousCallLifecycleStage.INCOMING_RINGING) &&
+            activeRingJob != null && activeRingJob.isActive
+        ) {
+            if (incomingTrimmed.isNotEmpty() &&
+                (currentSnap.phoneNumber.isEmpty() || currentSnap.phoneNumber == "Unknown Number")
+            ) {
+                val resolvedName = resolveContactDisplayName(incomingTrimmed)
+                val geo = PreCallGeoLanguageResolver.resolvePreCallRegionAndLanguage(
+                    context = appContext,
+                    phoneNumberRaw = incomingTrimmed,
+                    explicitLanguageOverride = null
+                )
+                intelligencePipeline.preWarmLanguageProfile(geo.languageCode)
+                _runtimeState.value = currentSnap.copy(
+                    callerName = resolvedName,
+                    phoneNumber = geo.normalizedNumber.ifEmpty { incomingTrimmed },
+                    telecomCircle = geo.telecomCircle,
+                    preSetLanguage = geo.languageCode,
+                    preSetLanguageLabel = geo.languageLabel,
+                    detectedLanguage = geo.languageCode,
+                    detectedLanguageLabel = geo.languageLabel,
+                    resolutionSource = geo.resolutionSource
+                )
+            }
+            return
+        }
+
         val cfg = configRepo.currentConfig
         ringCountdownJob?.cancel()
         autoAnsweredOrDialedByJarvis.set(false)
         takenOverByUserFlag.set(false)
         conversationLoopStartedFlag.set(false)
+        sessionFinalizedFlag.set(false)
         transcriptList.clear()
 
-        val cleanNumber = incomingNumberRaw?.trim()?.ifEmpty {
-            _runtimeState.value.phoneNumber.ifEmpty { "Unknown Number" }
-        } ?: "Unknown Number"
+        val cleanNumber = incomingTrimmed.ifEmpty {
+            currentSnap.phoneNumber.ifEmpty { "Unknown Number" }
+        }
         val resolvedName = resolveContactDisplayName(cleanNumber)
         val simSlot = resolveActiveSimSlot()
 
@@ -461,7 +516,12 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 )
                 delay(1_000L)
             }
-            executePreAnswerSilentRecordAndPickup(resolvedName, geo.normalizedNumber.ifEmpty { cleanNumber }, simSlot)
+            val latest = _runtimeState.value
+            executePreAnswerSilentRecordAndPickup(
+                latest.callerName.ifEmpty { resolvedName },
+                latest.phoneNumber.ifEmpty { geo.normalizedNumber.ifEmpty { cleanNumber } },
+                latest.simSlot
+            )
         }
     }
 
@@ -531,6 +591,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                         detectedEmotion = emotion,
                         bargeInCount = currentSnap.bargeInCount + (if (bargeInInc) 1 else 0),
                         lastSpokenAssistantLine = if (newTurn?.speaker == "JARVIS") newTurn.text else currentSnap.lastSpokenAssistantLine,
+                        lastCallerUtterance = if (newTurn?.speaker == "CALLER") newTurn.text else currentSnap.lastCallerUtterance,
                         transcriptTurns = ArrayList(transcriptList)
                     )
                 },
@@ -565,15 +626,13 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             scope.launch {
                 finalizeAutonomousCallSession(callOutcome = callOutcome)
             }
-        } else {
+        } else if (!sessionFinalizedFlag.get()) {
             _runtimeState.value = AutonomousCallRuntimeState(stage = AutonomousCallLifecycleStage.IDLE)
         }
     }
 
     private suspend fun finalizeAutonomousCallSession(callOutcome: String) {
-        if (!silentRecorder.isCurrentlyRecording() &&
-            _runtimeState.value.stage == AutonomousCallLifecycleStage.FINALIZED_UNBRIEFED
-        ) {
+        if (sessionFinalizedFlag.getAndSet(true)) {
             return
         }
 
@@ -621,17 +680,31 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             stage = AutonomousCallLifecycleStage.FINALIZED_UNBRIEFED,
             aiActivityState = "IDLE",
             isSilentRecordingActive = false,
-            lastRecordingPath = recResult.filePath
+            lastRecordingPath = recResult.filePath,
+            summaryText = structuredBrief.summaryText,
+            actionItems = structuredBrief.actionItems
         )
     }
 
     @SuppressLint("MissingPermission")
-    private fun placeNativeOutboundCall(phoneNumber: String): Boolean {
+    private fun placeNativeOutboundCall(phoneNumber: String, simSlot: Int = 1): Boolean {
         val uri = Uri.fromParts("tel", phoneNumber, null)
         return try {
             val telecom = appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
             if (telecom != null) {
-                telecom.placeCall(uri, Bundle())
+                val extras = Bundle()
+                try {
+                    val accounts = telecom.callCapablePhoneAccounts
+                    if (!accounts.isNullOrEmpty()) {
+                        val targetIndex = (simSlot - 1).coerceIn(0, accounts.size - 1)
+                        extras.putParcelable(
+                            TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
+                            accounts[targetIndex]
+                        )
+                    }
+                } catch (_: Exception) {
+                }
+                telecom.placeCall(uri, extras)
                 true
             } else {
                 val intent = Intent(Intent.ACTION_CALL, uri).apply {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   PhoneCall,
   PhoneOutgoing,
@@ -63,6 +63,7 @@ export const AutoPilotHudPanel: React.FC<AutoPilotHudPanelProps> = ({ onSpeakTex
   const [activeSection, setActiveSection] = useState<'controls' | 'briefing' | 'identity' | 'oem'>(
     'controls'
   );
+  const identityInitializedRef = useRef(false);
 
   // Bidirectional AI Call & Pre-Call Geo-Location Launcher state
   const [targetContactInput, setTargetContactInput] = useState('Arindam Roy');
@@ -75,9 +76,12 @@ export const AutoPilotHudPanel: React.FC<AutoPilotHudPanelProps> = ({ onSpeakTex
   const refreshState = useCallback(async () => {
     const loaded = await loadAutoPilotState();
     setState(loaded);
-    setNameInput(loaded.userName);
-    setHonorificInput(loaded.userHonorific || 'None');
-    setAssistantInput(loaded.assistantName);
+    if (!identityInitializedRef.current) {
+      setNameInput(loaded.userName);
+      setHonorificInput(loaded.userHonorific || 'None');
+      setAssistantInput(loaded.assistantName);
+      identityInitializedRef.current = true;
+    }
     setContactMemories(loadContactLanguageMemories());
   }, []);
 
@@ -88,17 +92,21 @@ export const AutoPilotHudPanel: React.FC<AutoPilotHudPanelProps> = ({ onSpeakTex
   }, [refreshState]);
 
   useEffect(() => {
+    if (!isOpen) return;
     let active = true;
-    void resolvePreCallRegionAndLanguage(
-      phoneInput,
-      languageOverrideInput || null
-    ).then((res) => {
-      if (active) setGeoPreview(res);
-    });
+    const debounceId = window.setTimeout(() => {
+      void resolvePreCallRegionAndLanguage(
+        phoneInput,
+        languageOverrideInput || null
+      ).then((res) => {
+        if (active) setGeoPreview(res);
+      });
+    }, 150);
     return () => {
       active = false;
+      window.clearTimeout(debounceId);
     };
-  }, [phoneInput, languageOverrideInput, contactMemories.length]);
+  }, [isOpen, phoneInput, languageOverrideInput, contactMemories.length]);
 
   const handleIdentitySave = async (
     nextName: string,

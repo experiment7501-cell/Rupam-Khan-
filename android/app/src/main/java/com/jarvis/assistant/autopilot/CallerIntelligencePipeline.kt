@@ -313,7 +313,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         val text = utterance.trim()
         val lower = text.lowercase(Locale.ROOT)
 
+        val isMarathiScriptOrWords = lower.contains("आहे") || lower.contains("तुम्ही") ||
+            lower.contains("काय") || lower.contains("मला") || lower.contains("बोला") ||
+            lower.contains("सांगा") || lower.contains("उद्या") || lower.contains("भेटू") ||
+            lower.contains("lavkar") || lower.contains("kasa ahes") || lower.contains("kay challay")
+
+        val isAssameseScriptOrWords = text.contains('ৰ') || text.contains('ৱ') ||
+            lower.contains("মই") || lower.contains("আপুনি") || lower.contains("কওক") ||
+            lower.contains("নমস্কাৰ") || lower.contains("এতিয়া")
+
         val detectedLang = when {
+            isAssameseScriptOrWords -> "as-IN"
             text.any { it in '\u0980'..'\u09FF' } ||
                 lower.contains("kemon") || lower.contains("kotha") || lower.contains("bolun") || lower.contains("dada") -> "bn-IN"
             text.any { it in '\u0B80'..'\u0BFF' } ||
@@ -329,14 +339,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             text.any { it in '\u0D00'..'\u0D7F' } ||
                 lower.contains("sukhamano") || lower.contains("parayu") -> "ml-IN"
             text.any { it in '\u0B00'..'\u0B7F' } -> "or-IN"
-            lower.contains("lavkar") || lower.contains("kasa ahes") || lower.contains("kay challay") -> "mr-IN"
+            isMarathiScriptOrWords -> "mr-IN"
             text.any { it in '\u0900'..'\u097F' } ||
                 lower.contains("kahan") || lower.contains("kab") || lower.contains("baat") ||
                 lower.contains("jaldi") || lower.contains("zaruri") || lower.contains("bhai") ||
                 lower.contains("batao") || lower.contains("thik hai") -> "hi-IN"
             lower.contains("please tell") || lower.contains("calling from") ||
                 lower.contains("urgent") || lower.contains("meeting") || lower.contains("call me back") ||
-                lower.contains("okay") || lower.contains("thank you") -> "en-IN"
+                lower.contains("okay") || lower.contains("thank you") || lower.contains("speak in english") -> "en-IN"
             else -> currentLanguageCode
         }
 
@@ -394,7 +404,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             put("turnIndex", turnIndex)
         }
 
-        val cloudResponse = postJsonWithRetry("/api/autopilot/call-turn", cloudPayload)
+        val cloudResponse = postJsonWithRetry("/api/autopilot/call-turn", cloudPayload, appContext)
         if (cloudResponse != null && cloudResponse.optBoolean("ok", false)) {
             val reply = cloudResponse.optString("replyText", "").trim()
             val lang = cloudResponse.optString("detectedLanguage", localLang).ifEmpty { localLang }
@@ -455,11 +465,13 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             put("phoneNumber", phoneNumber)
             put("telecomCircle", telecomCircle)
             put("languageUsed", languageUsed)
+            put("finalLanguage", languageUsed)
             put("conversationGoal", conversationGoal)
             put("transcriptTurns", turnsArr)
+            put("transcript", turnsArr)
         }
 
-        val cloud = postJsonWithRetry("/api/autopilot/post-call-brief", payload)
+        val cloud = postJsonWithRetry("/api/autopilot/post-call-brief", payload, appContext)
         if (cloud != null && cloud.optBoolean("ok", false)) {
             val summary = cloud.optString("summaryText", "").trim()
             val itemsJson = cloud.optJSONArray("actionItems")
@@ -515,8 +527,22 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     }
                 }
 
+                override fun onStop(id: String?, interrupted: Boolean) {
+                    if (id == utteranceId) {
+                        currentlySpeaking.set(false)
+                        latch.countDown()
+                    }
+                }
+
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String?) {
+                    if (id == utteranceId) {
+                        currentlySpeaking.set(false)
+                        latch.countDown()
+                    }
+                }
+
+                override fun onError(id: String?, errorCode: Int) {
                     if (id == utteranceId) {
                         currentlySpeaking.set(false)
                         latch.countDown()
@@ -525,7 +551,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             })
 
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            latch.await(9, TimeUnit.SECONDS)
+            val dynamicTimeoutSec = (9L + (text.length / 22L)).coerceIn(10L, 22L)
+            latch.await(dynamicTimeoutSec, TimeUnit.SECONDS)
             currentlySpeaking.set(false)
             activeLatchRef.set(null)
             !bargeInTriggered.get()
@@ -594,7 +621,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     }
 
     companion object {
-        private const val LOCAL_SERVER_BASE_URL = "http://127.0.0.1:3000"
+        private const val DEFAULT_LOCAL_SERVER_BASE_URL = "http://127.0.0.1:3000"
         private val pendingCallerUtteranceOverride = AtomicReference("")
 
         @Volatile
@@ -617,6 +644,22 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
 
         @JvmStatic
+        fun resolveConfiguredServerBaseUrl(context: Context? = null): String {
+            val ctx = context ?: INSTANCE?.appContext
+            if (ctx != null) {
+                try {
+                    val prefs = ctx.getSharedPreferences("CapWebViewSettings", Context.MODE_PRIVATE)
+                    val customUrl = prefs.getString("server_base_url", null)?.trim()?.trimEnd('/')
+                    if (!customUrl.isNullOrEmpty() && (customUrl.startsWith("http://") || customUrl.startsWith("https://"))) {
+                        return customUrl
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return DEFAULT_LOCAL_SERVER_BASE_URL
+        }
+
+        @JvmStatic
         suspend fun generateStyleMatchedChatReply(
             config: UserPersonalizationConfig,
             appPackage: String,
@@ -631,7 +674,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("senderName", senderName)
                 put("incomingMessage", incomingMessage)
             }
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload)
+            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, INSTANCE?.appContext)
             if (cloud != null && cloud.optBoolean("ok", false)) {
                 val reply = cloud.optString("replyText", "").trim()
                 if (reply.isNotEmpty()) {
@@ -651,13 +694,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
-        private suspend fun postJsonWithRetry(path: String, body: JSONObject): JSONObject? {
+        private suspend fun postJsonWithRetry(
+            path: String,
+            body: JSONObject,
+            context: Context? = null
+        ): JSONObject? {
+            val baseUrl = resolveConfiguredServerBaseUrl(context)
             val backoffDelaysMs = longArrayOf(0L, 250L, 600L)
             for (delayMs in backoffDelaysMs) {
                 if (delayMs > 0L) {
                     delay(delayMs)
                 }
-                val res = executeHttpPost(path, body)
+                val res = executeHttpPost(baseUrl, path, body)
                 if (res != null) {
                     return res
                 }
@@ -665,10 +713,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return null
         }
 
-        private fun executeHttpPost(path: String, body: JSONObject): JSONObject? {
+        private fun executeHttpPost(baseUrl: String, path: String, body: JSONObject): JSONObject? {
             var conn: HttpURLConnection? = null
             return try {
-                val url = URL("$LOCAL_SERVER_BASE_URL$path")
+                val url = URL("$baseUrl$path")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 2800
@@ -707,19 +755,22 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val isBengali = languageCode.startsWith("bn")
             return when (emotion) {
                 CallerEmotionCategory.URGENT_PANICKED -> when {
-                    isBengali -> "চিন্তা করবেন না, আমি বুঝতে পারছি বিষয়টি অত্যন্ত জরুরি। আমি এখুনি ${config.formattedUserTitle}-কে हाई-प्रायोरिटी অ্যালার্ট পাঠাচ্ছি।"
+                    isBengali -> "চিন্তা করবেন না, আমি বুঝতে পারছি বিষয়টি অত্যন্ত জরুরি। আমি এখুনি ${config.formattedUserTitle}-কে জরুরি অ্যালার্ট পাঠাচ্ছি।"
                     isEnglish -> "Please don't worry, I understand this is urgent. I am flagging your message as top priority for ${config.formattedUserTitle} right now."
                     else -> "आप बिल्कुल चिंता न करें, मैं समझ सकता हूँ कि बात बहुत जरूरी है। मैं अभी तुरंत ${config.formattedHindiUserTitle} को हाई-प्रायोरिटी अलर्ट भेज रहा हूँ।"
                 }
                 CallerEmotionCategory.ANGRY_FRUSTRATED -> when {
+                    isBengali -> "অসুবিধার জন্য আমি আন্তরিকভাবে দুঃখিত। আমি আপনার কলটি সবচেয়ে জরুরি হিসেবে নোট করে রাখছি যাতে ${config.formattedUserTitle} ফিরেই সবার আগে আপনাকে কল করেন।"
                     isEnglish -> "I sincerely apologize for the inconvenience. I have marked your call as urgent so ${config.formattedUserTitle} contacts you first thing upon returning."
                     else -> "असुविधा के लिए मैं दिल से क्षमा चाहता हूँ। मैंने आपकी बात को सबसे ऊपर नोट कर लिया है ताकि ${config.formattedHindiUserTitle} आते ही सबसे पहले आपसे बात करें।"
                 }
                 CallerEmotionCategory.SPAM_TELEMARKETING -> when {
+                    isBengali -> "তথ্যের জন্য ধন্যবাদ, এই মুহূর্তে ${config.formattedUserTitle}-এর কোনো নতুন প্রমোশনাল অফারের প্রয়োজন নেই।"
                     isEnglish -> "Thank you for the information. ${config.formattedUserTitle} is not looking for new promotional offers right now. Have a good day."
                     else -> "जानकारी के लिए धन्यवाद, अभी ${config.formattedHindiUserTitle} को किसी नए प्रमोशनल ऑफर की आवश्यकता नहीं है।"
                 }
                 CallerEmotionCategory.FORMAL_BUSINESS -> when {
+                    isBengali -> "ধন্যবাদ, আমি আপনার বার্তা এবং ব্যবসার সম্পূর্ণ বিবরণ ${config.formattedUserTitle}-এর জন্য স্পষ্টভাবে নোট করে নিয়েছি।"
                     isEnglish -> "Thank you, I have recorded your message and business details accurately for ${config.formattedUserTitle}."
                     else -> "धन्यवाद, मैंने आपका संदेश और पूरी जानकारी ${config.formattedHindiUserTitle} के लिए स्पष्ट रूप से रिकॉर्ड कर ली है।"
                 }

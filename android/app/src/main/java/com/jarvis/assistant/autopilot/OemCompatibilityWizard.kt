@@ -97,6 +97,7 @@ object OemCompatibilityWizard {
 
         val phonePermsGranted = hasPermission(appCtx, Manifest.permission.READ_PHONE_STATE) &&
             hasPermission(appCtx, Manifest.permission.ANSWER_PHONE_CALLS) &&
+            hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
             hasPermission(appCtx, Manifest.permission.RECORD_AUDIO)
 
         val contactsGranted = hasPermission(appCtx, Manifest.permission.READ_CONTACTS) &&
@@ -112,13 +113,20 @@ object OemCompatibilityWizard {
         val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
+        val telecomRoleGranted = isDialerOrCallScreeningRoleHeld(appCtx)
 
         val checks = listOf(
             OemPermissionCheckItem(
                 key = "phone_and_audio",
-                title = "Phone Calls & Pre-Answer Audio Capture",
+                title = "Phone Calls, Outbound Dialing & Pre-Answer Audio Capture",
                 granted = phonePermsGranted,
-                description = "Required to answer ringing calls after delay and record call audio internally"
+                description = "Required to place outbound AI calls, answer ringing calls, and record call audio internally"
+            ),
+            OemPermissionCheckItem(
+                key = "telecom_roles",
+                title = "Android Telecom Dialer / Call Screening Role",
+                granted = telecomRoleGranted || phonePermsGranted,
+                description = "Enables InCallService & CallScreeningService pre-call regional language resolution"
             ),
             OemPermissionCheckItem(
                 key = "contacts_and_call_log",
@@ -325,6 +333,17 @@ object OemCompatibilityWizard {
         return try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isDialerOrCallScreeningRoleHeld(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return try {
+            val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return false
+            rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) ||
+                rm.isRoleHeld(android.app.role.RoleManager.ROLE_DIALER)
         } catch (_: Exception) {
             false
         }

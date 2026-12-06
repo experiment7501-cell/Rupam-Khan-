@@ -2594,23 +2594,31 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     customKey?: string
   ): Promise<Record<string, unknown>> => {
     const ai = createGeminiClient(customKey);
-    const backoffMs = [0, 250, 600];
+    const candidateModels = [
+      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: null },
+    ];
     let lastError: unknown = null;
 
-    for (const waitMs of backoffMs) {
-      if (waitMs > 0) {
-        await new Promise((r) => setTimeout(r, waitMs));
+    for (let i = 0; i < candidateModels.length; i++) {
+      const candidate = candidateModels[i];
+      if (i > 0) {
+        await new Promise((r) => setTimeout(r, i * 250));
       }
       try {
+        const config: Record<string, unknown> = {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema,
+        };
+        if (candidate.thinkingLevel) {
+          config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
+        }
         const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model: candidate.model,
           contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema,
-          },
+          config,
         });
         const rawText = (response.text || '{}')
           .trim()
@@ -2619,6 +2627,10 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         return JSON.parse(rawText) as Record<string, unknown>;
       } catch (err) {
         lastError = err;
+        const msg = err instanceof Error ? err.message : String(err || '');
+        if (/401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
+          break;
+        }
       }
     }
     throw lastError || new Error('Autonomous AI pipeline failed after retries');
@@ -2643,20 +2655,22 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         turnIndex = 1,
       } = (req.body || {}) as Record<string, unknown>;
 
-      const cleanName = String(userName || 'Rupam').trim();
-      const cleanHon = String(userHonorific ?? 'Sir').trim();
+      const cleanName = String(userName || 'Rupam').trim().slice(0, 80);
+      const cleanHon = String(userHonorific ?? 'Sir').trim().slice(0, 40);
       const userTitle =
         !cleanHon || cleanHon.toLowerCase() === 'none'
           ? cleanName
           : `${cleanName} ${cleanHon}`;
       const isOutbound = String(direction || 'INBOUND').toUpperCase() === 'OUTBOUND';
+      const safeUtterance = String(callerUtterance || '').slice(0, 2000);
+      const safeGoal = String(conversationGoal || '').slice(0, 1000);
 
       const systemInstruction = [
         isOutbound
-          ? `You are ${String(assistantName || 'JARVIS')}, conducting a live autonomous OUTBOUND phone call on behalf of ${userTitle} to ${String(callerName || 'the contact')}. Your specific conversation goal is: "${String(conversationGoal || 'Convey a message and confirm details')}".`
-          : `You are ${String(assistantName || 'JARVIS')}, the live autonomous phone-call assistant answering an INBOUND call on behalf of ${userTitle}, who is currently busy/away from the phone.`,
+          ? `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, conducting a live autonomous OUTBOUND phone call on behalf of ${userTitle} to ${String(callerName || 'the contact').slice(0, 120)}. Your specific conversation goal is: "${safeGoal || 'Convey a message and confirm details'}".`
+          : `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, the live autonomous phone-call assistant answering an INBOUND call on behalf of ${userTitle}, who is currently busy/away from the phone.`,
         `CRITICAL RULES:`,
-        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India')}" with opening language "${String(preResolvedLanguage || detectedLanguage)}". However, ALWAYS detect the remote speaker's actual spoken language from their latest utterance ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN"). If they replied in a different language than the pre-resolved language, seamlessly switch 100% to their actual spoken language!`,
+        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India').slice(0, 120)}" with opening language "${String(preResolvedLanguage || detectedLanguage).slice(0, 20)}". However, ALWAYS detect the remote speaker's actual spoken language from their latest utterance ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN"). If they replied in a different language than the pre-resolved language, seamlessly switch 100% to their actual spoken language!`,
         `2. Classify the remote speaker's emotional register into one of: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, SPAM_TELEMARKETING.`,
         `3. Adapt your tone immediately: calm & reassuring for URGENT_PANICKED, deeply empathetic & de-escalating for ANGRY_FRUSTRATED, warm & conversational for CASUAL_FRIENDLY, crisp & structured for FORMAL_BUSINESS, and brief & privacy-protective for SPAM_TELEMARKETING.`,
         `4. Keep your spoken response concise (1-2 natural spoken sentences) in JARVIS's original AI voice persona, suitable for live phone TTS.`,
@@ -2665,14 +2679,14 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       const prompt = JSON.stringify({
         direction: isOutbound ? 'OUTBOUND' : 'INBOUND',
         userTitle,
-        callerName: String(callerName || 'Unknown Caller'),
-        phoneNumber: String(phoneNumber || ''),
-        telecomCircle: String(telecomCircle || ''),
-        preResolvedLanguage: String(preResolvedLanguage || detectedLanguage || 'hi-IN'),
-        conversationGoal: String(conversationGoal || ''),
-        callerUtterance: String(callerUtterance || ''),
-        initialLanguageHint: String(detectedLanguage || 'hi-IN'),
-        initialEmotionHint: String(detectedEmotion || 'CASUAL_FRIENDLY'),
+        callerName: String(callerName || 'Unknown Caller').slice(0, 120),
+        phoneNumber: String(phoneNumber || '').slice(0, 40),
+        telecomCircle: String(telecomCircle || '').slice(0, 120),
+        preResolvedLanguage: String(preResolvedLanguage || detectedLanguage || 'hi-IN').slice(0, 20),
+        conversationGoal: safeGoal,
+        callerUtterance: safeUtterance,
+        initialLanguageHint: String(detectedLanguage || 'hi-IN').slice(0, 20),
+        initialEmotionHint: String(detectedEmotion || 'CASUAL_FRIENDLY').slice(0, 40),
         turnIndex: Number(turnIndex || 1),
       });
 
@@ -2723,33 +2737,47 @@ ${compactElements || '(none exposed by OEM skin)'}`;
   app.post('/api/autopilot/post-call-brief', async (req, res) => {
     try {
       const customKey = req.header('X-Gemini-Api-Key');
-      const {
-        direction = 'INBOUND',
-        callerName = 'Caller',
-        phoneNumber = '',
-        telecomCircle = '',
-        preResolvedLanguage = 'hi-IN',
-        finalLanguage = 'hi-IN',
-        conversationGoal = '',
-        transcript = [],
-      } = (req.body || {}) as Record<string, unknown>;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const direction = String(body.direction || 'INBOUND').slice(0, 20);
+      const callerName = String(body.callerName || 'Caller').slice(0, 120);
+      const phoneNumber = String(body.phoneNumber || '').slice(0, 40);
+      const telecomCircle = String(body.telecomCircle || '').slice(0, 120);
+      const preResolvedLanguage = String(body.preResolvedLanguage || 'hi-IN').slice(0, 20);
+      const finalLanguage = String(body.finalLanguage || body.languageUsed || preResolvedLanguage || 'hi-IN').slice(0, 20);
+      const conversationGoal = String(body.conversationGoal || '').slice(0, 1000);
+      const rawTranscript = Array.isArray(body.transcript)
+        ? body.transcript
+        : Array.isArray(body.transcriptTurns)
+        ? body.transcriptTurns
+        : [];
+      const boundedTranscript = rawTranscript.slice(-40).map((turn) => {
+        if (turn && typeof turn === 'object') {
+          const t = turn as Record<string, unknown>;
+          return {
+            speaker: String(t.speaker || '').slice(0, 20),
+            text: String(t.text || '').slice(0, 1000),
+            languageCode: String(t.languageCode || '').slice(0, 20),
+          };
+        }
+        return String(turn || '').slice(0, 1000);
+      });
 
       const systemInstruction = [
-        `You are JARVIS generating a structured Post-Call Intelligence Briefing after finishing an autonomous ${String(direction || 'INBOUND')} AI phone call.`,
+        `You are JARVIS generating a structured Post-Call Intelligence Briefing after finishing an autonomous ${direction} AI phone call.`,
         `Analyze the call transcript and produce:`,
         `1. summaryText: A concise 1-2 sentence executive summary of what was discussed and agreed upon.`,
         `2. actionItems: An array of 1 to 4 concrete, actionable follow-up items or key takeaways from the call.`,
       ].join('\n');
 
       const prompt = JSON.stringify({
-        direction: String(direction || 'INBOUND'),
-        callerName: String(callerName || 'Caller'),
-        phoneNumber: String(phoneNumber || ''),
-        telecomCircle: String(telecomCircle || ''),
-        preResolvedLanguage: String(preResolvedLanguage || 'hi-IN'),
-        finalLanguage: String(finalLanguage || 'hi-IN'),
-        conversationGoal: String(conversationGoal || ''),
-        transcript: Array.isArray(transcript) ? transcript : [],
+        direction,
+        callerName,
+        phoneNumber,
+        telecomCircle,
+        preResolvedLanguage,
+        finalLanguage,
+        conversationGoal,
+        transcript: boundedTranscript,
       });
 
       const parsed = await invokeHydrogenJsonWithRetry(
@@ -2804,26 +2832,28 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         conversationHistory = [],
       } = (req.body || {}) as Record<string, unknown>;
 
-      const cleanName = String(userName || 'Rupam').trim();
-      const cleanHon = String(userHonorific ?? 'Sir').trim();
+      const cleanName = String(userName || 'Rupam').trim().slice(0, 80);
+      const cleanHon = String(userHonorific ?? 'Sir').trim().slice(0, 40);
       const userTitle =
         !cleanHon || cleanHon.toLowerCase() === 'none'
           ? cleanName
           : `${cleanName} ${cleanHon}`;
 
       const systemInstruction = [
-        `You are ${String(assistantName || 'JARVIS')}, replying to an incoming chat message in Auto-Pilot mode on behalf of ${userTitle}.`,
-        `Match the language (Hindi, Hinglish, English, Bengali, etc.) and conversational register (casual with friends/family, polite/formal with work contacts) of the sender's message and recent history.`,
+        `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, replying to an incoming chat message in Auto-Pilot mode on behalf of ${userTitle}.`,
+        `Match the language (Hindi, Hinglish, English, Bengali, Marathi, Tamil, etc.) and conversational register (casual with friends/family, polite/formal with work contacts) of the sender's message and recent history.`,
         `Keep the reply concise (1-2 sentences), helpful, and natural.`,
       ].join('\n');
 
       const prompt = JSON.stringify({
         userTitle,
-        assistantName: String(assistantName || 'JARVIS'),
-        appPackage: String(appPackage || ''),
-        senderName: String(senderName || ''),
-        incomingMessage: String(incomingMessage || ''),
-        conversationHistory: Array.isArray(conversationHistory) ? conversationHistory.slice(-10) : [],
+        assistantName: String(assistantName || 'JARVIS').slice(0, 60),
+        appPackage: String(appPackage || '').slice(0, 120),
+        senderName: String(senderName || '').slice(0, 120),
+        incomingMessage: String(incomingMessage || '').slice(0, 2000),
+        conversationHistory: Array.isArray(conversationHistory)
+          ? conversationHistory.slice(-10).map((item) => String(item || '').slice(0, 1000))
+          : [],
       });
 
       const parsed = await invokeHydrogenJsonWithRetry(

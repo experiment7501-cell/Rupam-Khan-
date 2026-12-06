@@ -8238,12 +8238,13 @@ export function buildPersonalizedCallGreeting(
   const hiTitle = formatHindiUserTitle(userName, userHonorific);
   const cleanAssistant = (assistantName || 'JARVIS').trim() || 'JARVIS';
   const hiAssistant = cleanAssistant.toLowerCase() === 'jarvis' ? 'जार्विस' : cleanAssistant;
+  const bnAssistant = cleanAssistant.toLowerCase() === 'jarvis' ? 'জার্ভিস' : cleanAssistant;
 
   if (lang.startsWith('en')) {
     return `Hello, ${enTitle} is away from the phone right now. In their absence, I am their assistant ${cleanAssistant} speaking. How may I help you?`;
   }
   if (lang.startsWith('bn')) {
-    return `নমস্কার, ${enTitle} এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট ${cleanAssistant} बात बोलছি। বলুন কী ব্যাপার?`;
+    return `নমস্কার, ${enTitle} এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট ${bnAssistant} কথা বলছি। বলুন কীভাবে সাহায্য করতে পারি?`;
   }
   return `नमस्ते, ${hiTitle} अभी फोन के पास नहीं हैं। उनके ना होने पर मैं उनका असिस्टेंट ${hiAssistant} बात कर रहा हूँ। बताइए क्या बात है?`;
 }
@@ -8261,7 +8262,7 @@ export function buildPersonalizedCallClosing(
     return `Certainly, as soon as ${enTitle} returns I will inform them immediately, and they will call you back. Thank you!`;
   }
   if (lang.startsWith('bn')) {
-    return `জি নিশ্চয়ই, ${enTitle} ফিরলেই আমি ওনাকে तुरंत জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে बात করে নেবেন। ধন্যবাদ!`;
+    return `জি নিশ্চয়ই, ${enTitle} ফিরলেই আমি ওনাকে সঙ্গে সঙ্গে জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে কথা বলে নেবেন। ধন্যবাদ!`;
   }
   return `जी बिल्कुल, ${hiTitle} के आते ही मैं उन्हें तुरंत बता दूँगा, वे आपको वापस कॉल करके बात कर लेंगे। धन्यवाद!`;
 }
@@ -8334,7 +8335,9 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
       'hi-IN'
     ),
     sampleClosingMessage: buildPersonalizedCallClosing(userName, userHonorific, 'hi-IN'),
-    callRuntime: raw.callRuntime as AutonomousCallRuntimeSnapshot | undefined,
+    callRuntime: raw.callRuntime
+      ? hydrateNativeCallRuntime(raw.callRuntime as Record<string, unknown>)
+      : undefined,
     briefing: raw.briefing as CallBriefingQueueState | undefined,
     oem: raw.oem as OemCompatibilityStatus | undefined,
   };
@@ -8961,20 +8964,40 @@ export async function resolvePreCallRegionAndLanguage(
 ): Promise<PreCallGeoLanguageResolution> {
   if (isNativeApp()) {
     try {
-      const nativeRes = await AndroidAutomation.resolvePreCallLanguage({
+      const nativeRes = (await AndroidAutomation.resolvePreCallLanguage({
         phoneNumber,
         ...(explicitLanguageOverride ? { explicitLanguage: explicitLanguageOverride } : {}),
-      });
-      if (nativeRes && nativeRes.success !== false && nativeRes.resolvedLanguageCode) {
+      })) as Record<string, unknown>;
+      const resolvedLang = String(
+        nativeRes?.resolvedLanguageCode || nativeRes?.languageCode || ''
+      ).trim();
+      if (nativeRes && nativeRes.success !== false && resolvedLang) {
+        const circleStr = String(nativeRes.telecomCircle || 'India');
+        const lowerCircle = circleStr.toLowerCase();
+        const bilingual =
+          typeof nativeRes.isBilingualCircle === 'boolean'
+            ? nativeRes.isBilingualCircle
+            : lowerCircle.includes('maharashtra') ||
+              lowerCircle.includes('mumbai') ||
+              lowerCircle.includes('pune') ||
+              lowerCircle.includes('assam') ||
+              lowerCircle.includes('north east');
         return {
           normalizedNumber: String(nativeRes.normalizedNumber || phoneNumber),
           countryIso: String(nativeRes.countryIso || 'IN'),
-          telecomCircle: String(nativeRes.telecomCircle || 'India'),
-          resolvedLanguageCode: String(nativeRes.resolvedLanguageCode || 'hi-IN'),
-          languageLabel: String(nativeRes.languageLabel || 'Hindi (हिन्दी)'),
-          resolutionSource: (nativeRes.resolutionSource as PreCallGeoLanguageResolution['resolutionSource']) || 'TELECOM_CIRCLE_GEO',
-          isBilingualCircle: Boolean(nativeRes.isBilingualCircle),
-          preWarmedVoiceProfile: String(nativeRes.preWarmedVoiceProfile || 'jarvis-original-neural-hi-in'),
+          telecomCircle: circleStr,
+          resolvedLanguageCode: resolvedLang,
+          languageLabel: String(
+            nativeRes.languageLabel || getRegionalLanguageLabel(resolvedLang)
+          ),
+          resolutionSource:
+            (nativeRes.resolutionSource as PreCallGeoLanguageResolution['resolutionSource']) ||
+            'TELECOM_CIRCLE_GEO',
+          isBilingualCircle: bilingual,
+          preWarmedVoiceProfile: String(
+            nativeRes.preWarmedVoiceProfile ||
+              `jarvis-original-neural-${resolvedLang.toLowerCase()}`
+          ),
         };
       }
     } catch {
@@ -8984,6 +9007,7 @@ export async function resolvePreCallRegionAndLanguage(
 
   const trimmed = (phoneNumber || '').trim();
   const digits = trimmed.replace(/[^0-9]/g, '');
+  const hasExplicitLeadingZero = trimmed.startsWith('0') && !trimmed.startsWith('00');
   const isInternational =
     (trimmed.startsWith('+') && !trimmed.startsWith('+91')) ||
     (digits.length > 10 && !digits.startsWith('91') && !digits.startsWith('0'));
@@ -9006,12 +9030,25 @@ export async function resolvePreCallRegionAndLanguage(
       national10 = digits.slice(2);
     }
 
-    const prefix4 = national10.slice(0, 4);
-    const mobileMatch = INDIAN_MOBILE_PREFIX_TO_CIRCLE[prefix4];
-    if (mobileMatch) {
-      circle = mobileMatch.circle;
-      geoLang = mobileMatch.lang;
-      bilingual = mobileMatch.bilingual;
+    const isTenDigitIndianMobile =
+      !hasExplicitLeadingZero &&
+      national10.length === 10 &&
+      national10[0] >= '6' &&
+      national10[0] <= '9';
+
+    if (isTenDigitIndianMobile) {
+      const prefix4 = national10.slice(0, 4);
+      const mobileMatch = INDIAN_MOBILE_PREFIX_TO_CIRCLE[prefix4];
+      if (mobileMatch) {
+        circle = mobileMatch.circle;
+        geoLang = mobileMatch.lang;
+        bilingual = mobileMatch.bilingual;
+      } else {
+        // Strictly do NOT fall through to landline STD codes for 10-digit Indian mobile numbers!
+        circle = 'North / Central India (Hindi Belt)';
+        geoLang = 'hi-IN';
+        bilingual = false;
+      }
     } else {
       const stdMatch = INDIAN_STD_PREFIX_TO_CIRCLE.find((item) => national10.startsWith(item.std));
       if (stdMatch) {
@@ -9083,16 +9120,24 @@ export function buildLocalizedInstantOpeningGreeting(options: {
   const userName = (options.userName || 'Rupam').trim() || 'Rupam';
   const honorific = (options.userHonorific ?? 'Sir').trim();
   const assistant = (options.assistantName || 'JARVIS').trim() || 'JARVIS';
-  const enTitle =
-    !honorific || honorific.toLowerCase() === 'none' ? userName : `${userName} ${honorific}`;
+  const enTitle = formatEnglishUserTitle(userName, honorific);
+  const hiTitle = formatHindiUserTitle(userName, honorific);
+  const hiAssistant = assistant.toLowerCase() === 'jarvis' ? 'जार्विस' : assistant;
+  const bnAssistant = assistant.toLowerCase() === 'jarvis' ? 'জার্ভিস' : assistant;
+  const bnTitle =
+    enTitle.toLowerCase() === 'rupam sir'
+      ? 'রূপম স্যার'
+      : enTitle.toLowerCase() === 'rupam'
+        ? 'রূপম'
+        : enTitle;
   const isOutbound = options.direction === 'OUTBOUND';
   const goal = (options.conversationGoal || '').trim();
   const code = (options.languageCode || 'hi-IN').toLowerCase();
 
   if (code.startsWith('bn')) {
     return isOutbound
-      ? `নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || 'উনি একটি জরুরি বার্তা পাঠিয়েছেন'}।`
-      : 'নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?';
+      ? `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || 'উনি একটি জরুরি বার্তা পাঠিয়েছেন'}।`
+      : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?`;
   }
   if (code.startsWith('mr')) {
     return isOutbound
@@ -9146,8 +9191,8 @@ export function buildLocalizedInstantOpeningGreeting(options: {
   }
   // Default Hindi (hi-IN)
   return isOutbound
-    ? `नमस्ते, मैं रूपम सर की तरफ से जार्विस बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || 'उन्होंने एक ज़रूरी संदेश भेजा है'}।`
-    : 'नमस्ते, मैं रूपम सर की तरफ से जार्विस बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?';
+    ? `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || 'उन्होंने एक ज़रूरी संदेश भेजा है'}।`
+    : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?`;
 }
 
 export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCallCommand {
@@ -9174,6 +9219,7 @@ export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCa
     { re: /\b(?:in\s+kannada|kannada\s+mein|कन्नड़\s+में)\b/i, code: 'kn-IN' },
     { re: /\b(?:in\s+malayalam|malayalam\s+mein|मलयालम\s+में)\b/i, code: 'ml-IN' },
     { re: /\b(?:in\s+odia|in\s+oriya|उड़िया\s+में)\b/i, code: 'or-IN' },
+    { re: /\b(?:in\s+assamese|असमिया\s+में|অসমীয়াত)\b/i, code: 'as-IN' },
   ];
   for (const item of langPatterns) {
     if (item.re.test(text)) {
@@ -9212,7 +9258,7 @@ export function parseOutboundCallCommand(rawUtterance: string): ParsedOutboundCa
 
   const targetContact = (match[1] || '').trim();
   const rawGoal = (match[2] || '')
-    .replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia))\b/gi, '')
+    .replace(/\b(?:in\s+(?:bengali|bangla|hindi|english|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese))\b/gi, '')
     .trim();
   const digits = targetContact.replace(/[^0-9+]/g, '');
   const phoneNumber = digits.length >= 10 ? digits : '';
@@ -9232,6 +9278,37 @@ export function detectCallerUtteranceLanguage(
 ): string {
   const text = (utterance || '').trim();
   if (!text) return fallbackLanguage;
+  const lower = text.toLowerCase();
+
+  // Check Assamese-specific letters & vocabulary before generic Bengali Unicode range
+  if (
+    text.includes('ৰ') ||
+    text.includes('ৱ') ||
+    lower.includes('মই') ||
+    lower.includes('আপুনি') ||
+    lower.includes('কওক') ||
+    lower.includes('নমস্কাৰ') ||
+    lower.includes('এতিয়া')
+  ) {
+    return 'as-IN';
+  }
+
+  // Check Marathi-specific vocabulary before generic Devanagari range
+  if (
+    lower.includes('आहे') ||
+    lower.includes('तुम्ही') ||
+    lower.includes('काय') ||
+    lower.includes('मला') ||
+    lower.includes('बोला') ||
+    lower.includes('सांगा') ||
+    lower.includes('उद्या') ||
+    lower.includes('भेटू') ||
+    lower.includes('lavkar') ||
+    lower.includes('kasa ahes') ||
+    lower.includes('kay challay')
+  ) {
+    return 'mr-IN';
+  }
 
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -9246,7 +9323,6 @@ export function detectCallerUtteranceLanguage(
     if (code >= 0x0b00 && code <= 0x0b7f) return 'or-IN';
   }
 
-  const lower = text.toLowerCase();
   const bengaliRomanMarkers = ['nomoshkar', 'kemon', 'bolchi', 'kotha', 'ache', 'kintu', 'ami', 'ekhon'];
   const hindiRomanMarkers = [
     'namaste',
@@ -9273,6 +9349,8 @@ export function detectCallerUtteranceLanguage(
     'call back',
     'urgent',
     'project',
+    'english',
+    'confirm',
   ];
 
   if (bengaliRomanMarkers.some((m) => lower.includes(m))) return 'bn-IN';
@@ -9312,7 +9390,88 @@ function getDefaultIdleCallRuntime(): AutonomousCallRuntimeSnapshot {
   };
 }
 
+export function hydrateNativeCallRuntime(raw: Record<string, unknown>): AutonomousCallRuntimeSnapshot {
+  const rawStage = String(raw.stage || 'IDLE');
+  const stage = (rawStage === 'TAKEN_OVER_BY_USER'
+    ? 'USER_TAKEN_OVER'
+    : rawStage) as AutonomousCallRuntimeSnapshot['stage'];
+
+  const preLang = String(raw.preResolvedLanguage || raw.preSetLanguage || raw.detectedLanguage || 'hi-IN');
+  const detLang = String(raw.detectedLanguage || preLang || 'hi-IN');
+  const switched = Boolean(raw.languageSwitchedMidCall);
+  const label = String(
+    raw.languageLabel ||
+      (switched ? raw.detectedLanguageLabel : raw.preSetLanguageLabel) ||
+      getRegionalLanguageLabel(switched ? detLang : preLang)
+  );
+  const rawTurns = Array.isArray(raw.transcript)
+    ? raw.transcript
+    : Array.isArray(raw.transcriptTurns)
+      ? raw.transcriptTurns
+      : [];
+  const transcript: CallTranscriptTurnItem[] = rawTurns.map((t) => {
+    const turn = (t || {}) as Record<string, unknown>;
+    return {
+      speaker: String(turn.speaker || 'JARVIS').toUpperCase() === 'CALLER' ? 'CALLER' : 'JARVIS',
+      text: String(turn.text || ''),
+      languageCode: String(turn.languageCode || detLang),
+      timestampMs: Number(turn.timestampMs || Date.now()),
+    };
+  });
+
+  const rawActions = Array.isArray(raw.actionItems) ? raw.actionItems : [];
+
+  return {
+    stage,
+    direction: String(raw.direction || 'INBOUND').toUpperCase() === 'OUTBOUND' ? 'OUTBOUND' : 'INBOUND',
+    callerName: String(raw.callerName || ''),
+    phoneNumber: String(raw.phoneNumber || ''),
+    telecomCircle: String(raw.telecomCircle || 'India'),
+    preResolvedLanguage: preLang,
+    languageLabel: label,
+    resolutionSource: String(raw.resolutionSource || 'TELECOM_CIRCLE_GEO'),
+    languageSwitchedMidCall: switched,
+    conversationGoal: String(raw.conversationGoal || ''),
+    aiVoiceState: String(
+      raw.aiVoiceState || raw.aiActivityState || raw.voiceState || 'IDLE'
+    ) as AutonomousCallRuntimeSnapshot['aiVoiceState'],
+    isUserTakenOver: Boolean(
+      raw.isUserTakenOver ??
+        raw.isTakenOverByUser ??
+        raw.userTookOverLive ??
+        stage === 'USER_TAKEN_OVER'
+    ),
+    bargeInCount: Number(raw.bargeInCount || 0),
+    callStartedAtMs: Number(raw.callStartedAtMs || 0),
+    countdownRemainingSec: Number(raw.countdownRemainingSec || 0),
+    detectedLanguage: detLang,
+    detectedEmotion: String(raw.detectedEmotion || 'CASUAL_FRIENDLY'),
+    simSlot: Number(raw.simSlot || 1),
+    isSilentRecordingActive: Boolean(raw.isSilentRecordingActive),
+    lastSpokenAssistantLine: String(raw.lastSpokenAssistantLine || ''),
+    lastCallerUtterance: String(raw.lastCallerUtterance || ''),
+    lastRecordingPath: String(raw.lastRecordingPath || ''),
+    summaryText: String(raw.summaryText || ''),
+    actionItems: rawActions.map((x) => String(x)),
+    transcript,
+  };
+}
+
+export function hydrateContactLanguageMemoryItem(raw: Record<string, unknown>): ContactLanguageMemoryItem {
+  return {
+    normalizedNumber: normalizeCanonicalPhone(String(raw.normalizedNumber || '')),
+    contactName: String(raw.contactName || ''),
+    preferredLanguage: String(raw.preferredLanguage || raw.confirmedLanguageCode || 'hi-IN'),
+    telecomCircle: String(raw.telecomCircle || 'India'),
+    lastUsedSimSlot: Number(raw.lastUsedSimSlot || 1),
+    updatedAtMs: Number(raw.updatedAtMs || Date.now()),
+  };
+}
+
 let inMemoryCallRuntime: AutonomousCallRuntimeSnapshot = getDefaultIdleCallRuntime();
+let inboundCountdownIntervalHandle: ReturnType<typeof setInterval> | null = null;
+let lastOutboundLaunchSignature = '';
+let lastOutboundLaunchTimestampMs = 0;
 
 function persistAndBroadcastCallRuntime(next: AutonomousCallRuntimeSnapshot): AutonomousCallRuntimeSnapshot {
   inMemoryCallRuntime = next;
@@ -9339,11 +9498,13 @@ export async function getLiveCallHudState(): Promise<{
 }> {
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.getLiveCallHudState();
+      const res = (await AndroidAutomation.getLiveCallHudState()) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        const runtime = res as unknown as AutonomousCallRuntimeSnapshot;
+        const runtime = hydrateNativeCallRuntime(res);
         const memories = Array.isArray(res.contactLanguageMemories)
-          ? (res.contactLanguageMemories as ContactLanguageMemoryItem[])
+          ? res.contactLanguageMemories.map((m) =>
+              hydrateContactLanguageMemoryItem((m || {}) as Record<string, unknown>)
+            )
           : loadContactLanguageMemories();
         return { runtime, contactLanguageMemories: memories };
       }
@@ -9374,12 +9535,20 @@ function clearOutboundRingTimeout(): void {
   }
 }
 
+function clearInboundCountdownInterval(): void {
+  if (inboundCountdownIntervalHandle) {
+    clearInterval(inboundCountdownIntervalHandle);
+    inboundCountdownIntervalHandle = null;
+  }
+}
+
 /**
  * Starts an Autonomous Outbound AI Call:
- *   1. Executes Pre-Call Geo-Location & Telecom Circle Language Resolver BEFORE dialing.
- *   2. Resolves Dual-SIM preference (last-used SIM for contact or default voice SIM 1).
- *   3. Transitions through PRE_RESOLVE_REGION -> DIALING -> RINGING (strictly silent during DIALING/RINGING).
- *   4. Arms a 35-second ring timeout watchdog that auto-dismisses and logs a missed outbound call if unanswered.
+ *   1. Deduplicates identical outbound call triggers within an 8-second window (prevents double-dialing when both App.tsx and Gemini tool fire).
+ *   2. Executes Pre-Call Geo-Location & Telecom Circle Language Resolver BEFORE dialing.
+ *   3. Resolves Dual-SIM preference (last-used SIM for contact or default voice SIM 1).
+ *   4. Transitions through PRE_RESOLVE_REGION -> DIALING -> RINGING (strictly silent during DIALING/RINGING).
+ *   5. Arms a 35-second ring timeout watchdog that auto-dismisses and logs a missed outbound call if unanswered.
  */
 export async function startOutboundAutonomousAiCall(options: {
   command?: string;
@@ -9390,34 +9559,51 @@ export async function startOutboundAutonomousAiCall(options: {
   autoConnectForSimulation?: boolean;
   ringTimeoutMs?: number;
 }): Promise<AutonomousCallRuntimeSnapshot> {
-  clearOutboundRingTimeout();
-
-  if (isNativeApp()) {
-    try {
-      const nativeRes = await AndroidAutomation.startOutboundAiCall({
-        command: options.command,
-        targetContact: options.targetContact,
-        phoneNumber: options.phoneNumber,
-        conversationGoal: options.conversationGoal,
-        explicitLanguageOverride: options.explicitLanguageOverride,
-      });
-      if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
-        return persistAndBroadcastCallRuntime(nativeRes as unknown as AutonomousCallRuntimeSnapshot);
-      }
-    } catch {
-      // fall through to cross-platform engine
-    }
-  }
-
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
   const contactName =
     (options.targetContact || parsed?.targetContact || options.phoneNumber || 'Contact').trim();
   const phone =
     (options.phoneNumber || parsed?.phoneNumber || '+91 98300 12345').trim();
   const goal =
-    (options.conversationGoal || parsed?.conversationGoal || 'Convey an important update from Rupam Sir').trim();
+    (options.conversationGoal || parsed?.conversationGoal || 'Convey an important update').trim();
   const explicitOverride =
     options.explicitLanguageOverride || parsed?.explicitLanguageOverride || undefined;
+
+  // Idempotent Deduplication Guard: If an outbound call to the same contact/number is already ringing or active within 8s, reuse it!
+  const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
+  const nowMs = Date.now();
+  if (
+    !options.autoConnectForSimulation &&
+    inMemoryCallRuntime.direction === 'OUTBOUND' &&
+    inMemoryCallRuntime.stage !== 'IDLE' &&
+    inMemoryCallRuntime.stage !== 'FINALIZED_UNBRIEFED' &&
+    launchSig === lastOutboundLaunchSignature &&
+    nowMs - lastOutboundLaunchTimestampMs < 8000
+  ) {
+    return inMemoryCallRuntime;
+  }
+  lastOutboundLaunchSignature = launchSig;
+  lastOutboundLaunchTimestampMs = nowMs;
+
+  clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
+
+  if (isNativeApp()) {
+    try {
+      const nativeRes = (await AndroidAutomation.startOutboundAiCall({
+        command: options.command || '',
+        targetContact: options.targetContact,
+        phoneNumber: options.phoneNumber,
+        conversationGoal: options.conversationGoal,
+        explicitLanguageOverride: options.explicitLanguageOverride,
+      })) as Record<string, unknown>;
+      if (nativeRes && nativeRes.success !== false && nativeRes.stage) {
+        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(nativeRes));
+      }
+    } catch {
+      // fall through to cross-platform engine
+    }
+  }
 
   // Step 1: Strictly pre-resolve telecom circle & language BEFORE dialing
   const geo = await resolvePreCallRegionAndLanguage(phone, explicitOverride);
@@ -9506,7 +9692,8 @@ export async function startOutboundAutonomousAiCall(options: {
 
 /**
  * Simulates or handles an incoming call (INCOMING_RINGING -> PRE_RESOLVE_REGION -> RINGING_COUNTDOWN).
- * Pre-resolves the caller's Indian Telecom Circle & opening language immediately upon RINGING.
+ * Pre-resolves the caller's Indian Telecom Circle & opening language immediately upon RINGING,
+ * and ticks down the auto-pickup countdown when Autonomous Call Assistant is active.
  */
 export async function simulateIncomingAiCall(options: {
   callerName?: string;
@@ -9515,6 +9702,7 @@ export async function simulateIncomingAiCall(options: {
   autoAnswerImmediate?: boolean;
 }): Promise<AutonomousCallRuntimeSnapshot> {
   clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
   const cfg = await loadAutoPilotState();
   const geo = await resolvePreCallRegionAndLanguage(options.phoneNumber, null);
   const caller = (options.callerName || 'Incoming Caller').trim();
@@ -9551,6 +9739,30 @@ export async function simulateIncomingAiCall(options: {
   if (options.autoAnswerImmediate) {
     return connectActiveAiCallSession();
   }
+
+  if (cfg.effectiveCallAssistantActive) {
+    inboundCountdownIntervalHandle = setInterval(() => {
+      if (
+        inMemoryCallRuntime.direction !== 'INBOUND' ||
+        (inMemoryCallRuntime.stage !== 'RINGING_COUNTDOWN' &&
+          inMemoryCallRuntime.stage !== 'INCOMING_RINGING')
+      ) {
+        clearInboundCountdownInterval();
+        return;
+      }
+      const nextRem = Math.max(0, (inMemoryCallRuntime.countdownRemainingSec || 1) - 1);
+      if (nextRem <= 0) {
+        clearInboundCountdownInterval();
+        void connectActiveAiCallSession();
+      } else {
+        persistAndBroadcastCallRuntime({
+          ...inMemoryCallRuntime,
+          countdownRemainingSec: nextRem,
+        });
+      }
+    }, 1000);
+  }
+
   return inMemoryCallRuntime;
 }
 
@@ -9560,6 +9772,7 @@ export async function simulateIncomingAiCall(options: {
  */
 export async function connectActiveAiCallSession(): Promise<AutonomousCallRuntimeSnapshot> {
   clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
   const cfg = await loadAutoPilotState();
   const cur = inMemoryCallRuntime;
   const direction = cur.direction || 'INBOUND';
@@ -9599,11 +9812,12 @@ export async function connectActiveAiCallSession(): Promise<AutonomousCallRuntim
  * One-tap "🤖 Let JARVIS Handle" action for live incoming calls.
  */
 export async function letJarvisHandleIncomingCall(): Promise<AutonomousCallRuntimeSnapshot> {
+  clearInboundCountdownInterval();
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.letJarvisHandleCall();
+      const res = (await AndroidAutomation.letJarvisHandleCall()) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
       }
     } catch {
       // fall through
@@ -9618,11 +9832,12 @@ export async function letJarvisHandleIncomingCall(): Promise<AutonomousCallRunti
  */
 export async function takeOverActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> {
   clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.takeOverActiveCall();
+      const res = (await AndroidAutomation.takeOverActiveCall()) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
       }
     } catch {
       // fall through
@@ -9651,9 +9866,11 @@ export async function injectCallerTurnWithBargeIn(
 
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.triggerCallBargeIn({ utterance: cleanUtterance });
+      const res = (await AndroidAutomation.triggerCallBargeIn({
+        utterance: cleanUtterance,
+      })) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
       }
     } catch {
       // fall through
@@ -9690,6 +9907,8 @@ export async function injectCallerTurnWithBargeIn(
   let replyText = '';
   let detectedEmotion = cur.detectedEmotion || 'CASUAL_FRIENDLY';
   const cfg = await loadAutoPilotState();
+  const hiTitle = formatHindiUserTitle(cfg.userName, cfg.userHonorific);
+  const enTitle = cfg.formattedUserTitle || formatEnglishUserTitle(cfg.userName, cfg.userHonorific);
 
   try {
     const resp = await fetch(resolveApiUrl('/api/autopilot/call-turn'), {
@@ -9728,18 +9947,28 @@ export async function injectCallerTurnWithBargeIn(
     if (detectedLang.startsWith('bn')) {
       replyText =
         cur.direction === 'OUTBOUND'
-          ? `ধন্যবাদ, আমি আপনার কথাটি নোট করে নিয়েছি এবং রূপম স্যারকে জানিয়ে দেব।`
-          : `জি নিশ্চয়ই, আমি আপনার বার্তাটি নোট করে নিয়েছি। রূপম স্যার ফিরলেই আপনাকে কল ব্যাক করবেন।`;
+          ? `ধন্যবাদ, আমি আপনার কথাটি নোট করে নিয়েছি এবং ${enTitle}-কে জানিয়ে দেব।`
+          : `জি নিশ্চয়ই, আমি আপনার বার্তাটি নোট করে নিয়েছি। ${enTitle} ফিরলেই আপনাকে কল ব্যাক করবেন।`;
+    } else if (detectedLang.startsWith('mr')) {
+      replyText =
+        cur.direction === 'OUTBOUND'
+          ? `धन्यवाद, मी तुमचे म्हणणे नोंदवून घेतले आहे आणि ${enTitle} यांना लगेच कळवेन.`
+          : `हो नक्कीच, मी तुमचा निरोप नोंदवला आहे. ${enTitle} येताच तुम्हाला कॉल करतील.`;
+    } else if (detectedLang.startsWith('as')) {
+      replyText =
+        cur.direction === 'OUTBOUND'
+          ? `ধন্যবাদ, মই আপোনাৰ কথাটো টুকি লৈছোঁ আৰু ${enTitle}-ক জনাই দিম।`
+          : `নিশ্চয়, মই আপোনাৰ বাৰ্তাটো টুকি লৈছোঁ। ${enTitle} উভতি আহিলেই আপোনাক কল কৰিব।`;
     } else if (detectedLang.startsWith('en')) {
       replyText =
         cur.direction === 'OUTBOUND'
-          ? `Thank you for confirming, I have noted your response for ${cfg.formattedUserTitle}.`
-          : `Understood, I have noted your message and will inform ${cfg.formattedUserTitle} right away.`;
+          ? `Thank you for confirming, I have noted your response for ${enTitle}.`
+          : `Understood, I have noted your message and will inform ${enTitle} right away.`;
     } else {
       replyText =
         cur.direction === 'OUTBOUND'
-          ? `जी धन्यवाद, मैंने आपकी बात नोट कर ली है और रूपम सर को तुरंत बता दूँगा।`
-          : `जी बिल्कुल, मैंने आपका संदेश नोट कर लिया है। रूपम सर आते ही आपसे बात कर लेंगे।`;
+          ? `जी धन्यवाद, मैंने आपकी बात नोट कर ली है और ${hiTitle} को तुरंत बता दूँगा।`
+          : `जी बिल्कुल, मैंने आपका संदेश नोट कर लिया है। ${hiTitle} आते ही आपसे बात कर लेंगे।`;
     }
   }
 
@@ -9767,15 +9996,27 @@ export async function injectCallerTurnWithBargeIn(
 
 /**
  * Ends the active autonomous call, saves the pre-answer silent WAV recording path +
- * structured Post-Call Briefing (Summary & Action Items), and updates Contact Language Memory.
+ * structured Post-Call Briefing (Summary & Action Items via Cloud AI with offline fallback),
+ * and updates Contact Language Memory.
  */
 export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> {
   clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
+
+  // Prevent duplicate recording insertions if endActiveAiCall is invoked when already IDLE or FINALIZED_UNBRIEFED
+  if (
+    !isNativeApp() &&
+    (inMemoryCallRuntime.stage === 'IDLE' ||
+      inMemoryCallRuntime.stage === 'FINALIZED_UNBRIEFED')
+  ) {
+    return inMemoryCallRuntime;
+  }
+
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.endActiveCall();
+      const res = (await AndroidAutomation.endActiveCall()) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        return persistAndBroadcastCallRuntime(res as unknown as AutonomousCallRuntimeSnapshot);
+        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
       }
     } catch {
       // fall through
@@ -9797,12 +10038,12 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
     ? Math.max(8, Math.round((Date.now() - cur.callStartedAtMs) / 1000))
     : 24;
 
-  const summaryText =
+  let summaryText =
     cur.direction === 'OUTBOUND'
       ? `Outbound AI call to ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) completed in ${cur.languageLabel}. Goal discussed: "${cur.conversationGoal}".`
       : `Inbound AI call from ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) handled in ${cur.languageLabel}.`;
 
-  const actionItems: string[] = [];
+  let actionItems: string[] = [];
   if (cur.conversationGoal) {
     actionItems.push(`Goal covered: ${cur.conversationGoal}`);
   }
@@ -9812,6 +10053,37 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
   actionItems.push(
     `Follow up with ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle} • ${cur.languageLabel})`
   );
+
+  // Try Cloud AI `/api/autopilot/post-call-brief` when transcript turns exist
+  if (Array.isArray(cur.transcript) && cur.transcript.length > 0) {
+    try {
+      const resp = await fetch(resolveApiUrl('/api/autopilot/post-call-brief'), {
+        method: 'POST',
+        headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          direction: cur.direction || 'INBOUND',
+          callerName: cur.callerName || 'Caller',
+          phoneNumber: cur.phoneNumber || '',
+          telecomCircle: cur.telecomCircle || 'India',
+          preResolvedLanguage: cur.preResolvedLanguage || 'hi-IN',
+          finalLanguage: cur.detectedLanguage || 'hi-IN',
+          conversationGoal: cur.conversationGoal || '',
+          transcript: cur.transcript,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as Record<string, unknown>;
+        if (data.ok && typeof data.summaryText === 'string' && data.summaryText.trim()) {
+          summaryText = data.summaryText.trim();
+        }
+        if (data.ok && Array.isArray(data.actionItems) && data.actionItems.length > 0) {
+          actionItems = data.actionItems.map((x) => String(x)).filter(Boolean);
+        }
+      }
+    } catch {
+      // keep deterministic offline summary & action items
+    }
+  }
 
   const recordingPath =
     cur.lastRecordingPath ||

@@ -31,7 +31,8 @@ object ServiceHealthMonitor {
     private const val WATCHDOG_WORK_NAME = "jarvis_autonomous_service_watchdog"
 
     @JvmStatic
-    fun schedulePeriodicWatchdog(context: Context) {
+    @JvmOverloads
+    fun schedulePeriodicWatchdog(context: Context, allowImmediateFgsStart: Boolean = true) {
         try {
             val appCtx = context.applicationContext
             val request = PeriodicWorkRequestBuilder<ServiceHealthWorker>(
@@ -43,7 +44,9 @@ object ServiceHealthMonitor {
                 ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
-            healServicesIfNeeded(appCtx)
+            if (allowImmediateFgsStart) {
+                healServicesIfNeeded(appCtx)
+            }
         } catch (_: Exception) {
         }
     }

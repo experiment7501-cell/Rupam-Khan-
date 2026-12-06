@@ -68,8 +68,9 @@ object ChatScrollReader {
         var abortedForCall = false
         var lastSnapshotHash = 0
 
-        val screenWidth = 1080
-        val screenHeight = 2400
+        val dm = service.resources?.displayMetrics
+        val screenWidth = (dm?.widthPixels ?: 1080).coerceAtLeast(480)
+        val screenHeight = (dm?.heightPixels ?: 2400).coerceAtLeast(800)
 
         // Step 1: Scroll backward up to safePasses times to gather earlier context
         for (pass in 0..safePasses) {
@@ -79,6 +80,7 @@ object ChatScrollReader {
             }
 
             val root = service.rootInActiveWindow ?: break
+            var scrollable: AccessibilityNodeInfo? = null
             try {
                 if (detectedPkg.isEmpty()) {
                     detectedPkg = root.packageName?.toString() ?: ""
@@ -104,7 +106,7 @@ object ChatScrollReader {
                 }
                 lastSnapshotHash = batchSignature
 
-                val scrollable = findChatScrollableList(root, screenHeight)
+                scrollable = findChatScrollableList(root, screenHeight)
                 if (scrollable != null) {
                     val scrolled = scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                     if (!scrolled) break
@@ -114,6 +116,12 @@ object ChatScrollReader {
                     break
                 }
             } finally {
+                if (scrollable != null && scrollable !== root) {
+                    try {
+                        scrollable.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
                 try {
                     root.recycle()
                 } catch (_: Exception) {
@@ -128,8 +136,9 @@ object ChatScrollReader {
                 break
             }
             val root = service.rootInActiveWindow ?: break
+            var scrollable: AccessibilityNodeInfo? = null
             try {
-                val scrollable = findChatScrollableList(root, screenHeight)
+                scrollable = findChatScrollableList(root, screenHeight)
                 if (scrollable != null) {
                     scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     Thread.sleep(240L)
@@ -137,6 +146,12 @@ object ChatScrollReader {
                     break
                 }
             } finally {
+                if (scrollable != null && scrollable !== root) {
+                    try {
+                        scrollable.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
                 try {
                     root.recycle()
                 } catch (_: Exception) {
@@ -235,7 +250,17 @@ object ChatScrollReader {
             val child = node.getChild(i) ?: continue
             val hit = findChatScrollableList(child, sh)
             if (hit != null) {
+                if (hit !== child) {
+                    try {
+                        child.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
                 return hit
+            }
+            try {
+                child.recycle()
+            } catch (_: Exception) {
             }
         }
         return null

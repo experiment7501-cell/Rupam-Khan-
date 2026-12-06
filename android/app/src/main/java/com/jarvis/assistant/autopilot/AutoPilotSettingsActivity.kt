@@ -83,9 +83,9 @@ fun AutoPilotSettingsScreen(
     val config by repository.configFlow.collectAsState()
     val context = LocalContext.current
 
-    var nameInput by remember(config.userName) { mutableStateOf(config.userName) }
-    var honorificInput by remember(config.userHonorific) { mutableStateOf(config.userHonorific) }
-    var assistantInput by remember(config.assistantName) { mutableStateOf(config.assistantName) }
+    var nameInput by remember { mutableStateOf(config.userName) }
+    var honorificInput by remember { mutableStateOf(config.userHonorific) }
+    var assistantInput by remember { mutableStateOf(config.assistantName) }
 
     val honorificPresets = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
     val supportedApps = listOf(
@@ -197,7 +197,9 @@ fun AutoPilotSettingsScreen(
                         value = nameInput,
                         onValueChange = {
                             nameInput = it
-                            repository.updateIdentity(it, honorificInput, assistantInput)
+                            if (it.trim().isNotEmpty()) {
+                                repository.updateIdentity(it.trim(), honorificInput, assistantInput.trim())
+                            }
                         },
                         label = { Text("Your Name ({{USER_NAME}})") },
                         singleLine = true,
@@ -236,7 +238,9 @@ fun AutoPilotSettingsScreen(
                         value = assistantInput,
                         onValueChange = {
                             assistantInput = it
-                            repository.updateIdentity(nameInput, honorificInput, it)
+                            if (it.trim().isNotEmpty()) {
+                                repository.updateIdentity(nameInput.trim(), honorificInput, it.trim())
+                            }
                         },
                         label = { Text("Assistant Name ({{ASSISTANT_NAME}})") },
                         singleLine = true,

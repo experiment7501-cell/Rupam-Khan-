@@ -14,7 +14,9 @@ data class PreCallRegionResolution(
     val languageCode: String,
     val languageLabel: String,
     val resolutionSource: String, // "EXPLICIT_OVERRIDE" | "LEARNED_CONTACT_DB" | "TELECOM_CIRCLE_GEO"
-    val preferredSimSlot: Int = 0
+    val preferredSimSlot: Int = 0,
+    val isBilingualCircle: Boolean = false,
+    val preWarmedVoiceProfile: String = "jarvis-original-neural-${languageCode.lowercase(Locale.ROOT)}"
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -23,9 +25,12 @@ data class PreCallRegionResolution(
             put("countryIso", countryIso)
             put("telecomCircle", telecomCircle)
             put("languageCode", languageCode)
+            put("resolvedLanguageCode", languageCode)
             put("languageLabel", languageLabel)
             put("resolutionSource", resolutionSource)
             put("preferredSimSlot", preferredSimSlot)
+            put("isBilingualCircle", isBilingualCircle)
+            put("preWarmedVoiceProfile", preWarmedVoiceProfile)
         }
     }
 }
@@ -69,6 +74,7 @@ object PreCallGeoLanguageResolver {
         val (countryIso, circleName) = detectCountryAndTelecomCircle(phoneNumberRaw, normalized)
         val effectiveCircle = contactMemory?.telecomCircle?.ifEmpty { circleName } ?: circleName
         val rememberedSim = contactMemory?.lastUsedSimSlot ?: 0
+        val bilingual = isBilingualTelecomCircle(effectiveCircle)
 
         // Priority 1: Explicit User Override
         val explicitCode = normalizeLanguageInput(explicitLanguageOverride)
@@ -81,7 +87,8 @@ object PreCallGeoLanguageResolver {
                 languageCode = explicitCode,
                 languageLabel = languageLabelForCode(explicitCode),
                 resolutionSource = "EXPLICIT_OVERRIDE",
-                preferredSimSlot = rememberedSim
+                preferredSimSlot = rememberedSim,
+                isBilingualCircle = bilingual
             )
         }
 
@@ -96,7 +103,8 @@ object PreCallGeoLanguageResolver {
                 languageCode = learnedCode,
                 languageLabel = languageLabelForCode(learnedCode),
                 resolutionSource = "LEARNED_CONTACT_DB",
-                preferredSimSlot = rememberedSim
+                preferredSimSlot = rememberedSim,
+                isBilingualCircle = bilingual
             )
         }
 
@@ -110,7 +118,8 @@ object PreCallGeoLanguageResolver {
             languageCode = circleLangCode,
             languageLabel = languageLabelForCode(circleLangCode),
             resolutionSource = "TELECOM_CIRCLE_GEO",
-            preferredSimSlot = rememberedSim
+            preferredSimSlot = rememberedSim,
+            isBilingualCircle = bilingual
         )
     }
 
@@ -196,25 +205,45 @@ object PreCallGeoLanguageResolver {
         }
     }
 
+    private fun isBilingualTelecomCircle(telecomCircle: String): Boolean {
+        val lower = telecomCircle.lowercase(Locale.ROOT)
+        return lower.contains("maharashtra") ||
+            lower.contains("mumbai") ||
+            lower.contains("pune") ||
+            lower.contains("assam") ||
+            lower.contains("north east") ||
+            lower.contains("guwahati")
+    }
+
     private fun detectCountryAndTelecomCircle(raw: String, normalized: String): Pair<String, String> {
         val clean = normalized.ifEmpty { raw }
         if (clean.isEmpty()) return "IN" to "India (Default)"
+
+        val rawTrimmed = raw.trim()
+        val pureDigits = rawTrimmed.replace(Regex("[^0-9]"), "")
+        val hasExplicitLeadingZero = rawTrimmed.startsWith("0") && !rawTrimmed.startsWith("00")
 
         // 1. Check Indian numbers (+91 or 10-digit Indian format) against Embedded Telecom Circle Table first
         val nationalTenDigits = when {
             clean.startsWith("+91") && clean.length == 13 -> clean.substring(3)
             clean.length == 10 && clean[0] in '6'..'9' -> clean
+            hasExplicitLeadingZero && pureDigits.length == 11 -> pureDigits.substring(1)
             else -> ""
         }
 
         if (nationalTenDigits.length == 10) {
-            val circleFromMobilePrefix = lookupIndianMobileSeriesCircle(nationalTenDigits)
-            if (circleFromMobilePrefix != null) {
-                return "IN" to circleFromMobilePrefix
-            }
-            val circleFromStd = lookupIndianStdCodeCircle(nationalTenDigits)
-            if (circleFromStd != null) {
-                return "IN" to circleFromStd
+            val isMobileFormat = !hasExplicitLeadingZero && nationalTenDigits[0] in '6'..'9'
+            if (isMobileFormat) {
+                val circleFromMobilePrefix = lookupIndianMobileSeriesCircle(nationalTenDigits)
+                if (circleFromMobilePrefix != null) {
+                    return "IN" to circleFromMobilePrefix
+                }
+            } else {
+                // Landline number (e.g. 033-xxxx-xxxx, 080-xxxx-xxxx, or non-6..9 first digit)
+                val circleFromStd = lookupIndianStdCodeCircle(nationalTenDigits)
+                if (circleFromStd != null) {
+                    return "IN" to circleFromStd
+                }
             }
         }
 

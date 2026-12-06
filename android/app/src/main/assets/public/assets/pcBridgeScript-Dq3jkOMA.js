@@ -1,4 +1,4 @@
-const JARVIS_OS_BRIDGE_PYTHON_SCRIPT = `#!/usr/bin/env python3
+const e=`#!/usr/bin/env python3
 """
 JARVIS Local OS Companion Bridge & PC Home MCP Server (jarvis_os_bridge.py v4.2)
 --------------------------------------------------------------------------------
@@ -3751,7 +3751,4 @@ if __name__ == "__main__":
         print(f"Universal Address (PC Website + Android APK): http://{lan_ips[0]}:{PORT}")
     print(f"Platform: {STATIC_OS_LABEL} | MCP Endpoint: http://127.0.0.1:{PORT}/mcp")
     FastJarvisHTTPServer((HOST, PORT), JarvisBridgeHandler).serve_forever()
-`;
-export {
-  JARVIS_OS_BRIDGE_PYTHON_SCRIPT
-};
+`;export{e as JARVIS_OS_BRIDGE_PYTHON_SCRIPT};

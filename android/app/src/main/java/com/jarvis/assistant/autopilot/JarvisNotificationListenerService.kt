@@ -65,6 +65,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
     }
 
+    override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notificationSbn = sbn ?: return
         val pkg = notificationSbn.packageName ?: return
@@ -85,12 +93,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (title.isEmpty() || text.isEmpty()) return
         if (isIgnoredSystemOrOngoingBanner(title, text)) return
 
-        // Dedup identical notification bursts within 4 seconds
+        // Dedup identical notification bursts within 4 seconds and evict stale entries
         val signature = "$pkg|$title|$text"
         val now = System.currentTimeMillis()
         val prevTime = recentSignatures[signature] ?: 0L
         if (now - prevTime < 4_000L) return
         recentSignatures[signature] = now
+        if (recentSignatures.size > 200) {
+            val cutoff = now - 60_000L
+            recentSignatures.entries.removeIf { it.value < cutoff }
+        }
 
         val replyAction = findRemoteInputAction(notification)
         if (replyAction != null) {
@@ -103,6 +115,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     packageName = pkg,
                     capturedAtMs = now
                 )
+                if (cachedReplyActions.size > 64) {
+                    val actionCutoff = now - 30 * 60_000L
+                    cachedReplyActions.entries.removeIf { it.value.capturedAtMs < actionCutoff }
+                }
             }
         }
 
@@ -114,9 +130,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             timestampMs = now,
             hasDirectRemoteReply = replyAction != null
         )
-        recentMessages.add(0, event)
-        while (recentMessages.size > 30) {
-            recentMessages.removeAt(recentMessages.lastIndex)
+        synchronized(recentMessages) {
+            recentMessages.add(0, event)
+            while (recentMessages.size > 30) {
+                recentMessages.removeAt(recentMessages.lastIndex)
+            }
         }
 
         scope.launch {
@@ -181,7 +199,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         fun isConnected(): Boolean = instance != null
 
         @JvmStatic
-        fun getRecentNotifications(): List<IncomingChatNotification> = ArrayList(recentMessages)
+        fun getRecentNotifications(): List<IncomingChatNotification> =
+            synchronized(recentMessages) { ArrayList(recentMessages) }
 
         @JvmStatic
         fun sendDirectRemoteReply(notificationKey: String, replyText: String): Boolean {

@@ -129,9 +129,10 @@ data class UserPersonalizationConfig(
         val lang = languageCode.lowercase()
         val assistantLabel = assistantName.trim().ifEmpty { "JARVIS" }
         val hindiAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "जार्विस" else assistantLabel
+        val bengaliAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "জার্ভিস" else assistantLabel
         return when {
             lang.startsWith("bn") ->
-                "নমস্কার, $formattedUserTitle এখন ফোনের पासে নেই। ওনার অনুপস্থিতিতে আমি ओनार অ্যাসিস্ট্যান্ট $assistantLabel बात बोलছি। বলুন কী ব্যাপার?"
+                "নমস্কার, $formattedUserTitle এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট $bengaliAssistant কথা বলছি। বলুন কীভাবে সাহায্য করতে পারি?"
             lang.startsWith("en") ->
                 "Hello, $formattedUserTitle is away from the phone right now. In their absence, I am their assistant $assistantLabel speaking. How may I help you?"
             else ->
@@ -146,7 +147,7 @@ data class UserPersonalizationConfig(
         val lang = languageCode.lowercase()
         return when {
             lang.startsWith("bn") ->
-                "জি নিশ্চয়ই, $formattedUserTitle ফিরলেই আমি ওনাকে तुरंत জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে बात করে নেবেন। ধন্যবাদ!"
+                "জি নিশ্চয়ই, $formattedUserTitle ফিরলেই আমি ওনাকে সঙ্গে সঙ্গে জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে কথা বলে নেবেন। ধন্যবাদ!"
             lang.startsWith("mr") ->
                 "हो नक्कीच, $formattedUserTitle येताच मी त्यांना लगेच कळवेन, ते तुम्हाला परत कॉल करून बोलतील. धन्यवाद!"
             lang.startsWith("ta") ->

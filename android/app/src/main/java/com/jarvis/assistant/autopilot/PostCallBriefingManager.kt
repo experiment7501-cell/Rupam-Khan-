@@ -166,6 +166,13 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
                 if (idToDelete > 0L) {
                     if (_stateFlow.value.activeRecordingId == idToDelete) {
                         releasePlayer()
+                        _stateFlow.value = _stateFlow.value.copy(
+                            activeRecordingId = 0L,
+                            isPlaying = false,
+                            isPaused = false,
+                            currentPositionSec = 0,
+                            totalDurationSec = 0
+                        )
                     }
                     database.deleteRecordingById(idToDelete)
                     refreshUnbriefedQueue()
@@ -187,7 +194,15 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
         try {
             val mp = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
-                prepare()
+                setOnErrorListener { _, _, _ ->
+                    releasePlayer()
+                    _stateFlow.value = _stateFlow.value.copy(
+                        isPlaying = false,
+                        isPaused = false,
+                        currentPositionSec = 0
+                    )
+                    true
+                }
                 setOnCompletionListener {
                     database.markCallBriefed(recording.id)
                     _stateFlow.value = _stateFlow.value.copy(
@@ -197,6 +212,7 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
                     )
                     refreshUnbriefedQueue()
                 }
+                prepare()
                 start()
             }
             mediaPlayer = mp
@@ -209,6 +225,7 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
             )
         } catch (_: Exception) {
             // Even if audio hardware is unavailable in headless/CI environment, update state & mark briefed on completion
+            releasePlayer()
             database.markCallBriefed(recording.id)
             _stateFlow.value = _stateFlow.value.copy(
                 activeRecordingId = recording.id,

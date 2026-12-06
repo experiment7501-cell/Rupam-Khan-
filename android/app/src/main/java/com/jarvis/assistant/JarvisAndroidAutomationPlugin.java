@@ -6319,8 +6319,8 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
 
         bgExecutor.execute(() -> {
             try {
-                com.jarvis.assistant.autopilot.PreCallLanguageResolution res =
-                    com.jarvis.assistant.autopilot.PreCallGeoLanguageResolver.INSTANCE
+                com.jarvis.assistant.autopilot.PreCallRegionResolution res =
+                    com.jarvis.assistant.autopilot.PreCallGeoLanguageResolver
                         .resolvePreCallRegionAndLanguage(ctx, phoneNumber, explicitLanguage);
                 JSObject ret = jsonObjectToJSObject(res.toJsonObject());
                 ret.put("success", true);
@@ -6334,7 +6334,8 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     @PluginMethod
     public void startOutboundAiCall(PluginCall call) {
         final Context ctx = getContext();
-        final String command = call.getString("command", null);
+        final String rawCmd = call.getString("command", "");
+        final String command = rawCmd != null ? rawCmd.trim() : "";
         final String targetContact = call.getString("targetContact", null);
         final String phoneNumber = call.getString("phoneNumber", null);
         final String conversationGoal = call.getString("conversationGoal", null);
@@ -6365,11 +6366,11 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         final Context ctx = getContext();
         bgExecutor.execute(() -> {
             try {
-                boolean ok = com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
-                    .letJarvisHandleActiveIncomingCall();
                 com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
                     com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
-                        .getRuntimeState().getValue();
+                        .letJarvisHandleActiveIncomingCall();
+                boolean ok = state != null &&
+                    state.getStage() != com.jarvis.assistant.autopilot.AutonomousCallLifecycleStage.IDLE;
                 JSObject ret = jsonObjectToJSObject(state.toJsonObject());
                 ret.put("success", ok);
                 ret.put("message", ok ? "JARVIS took over the incoming call." : "No active incoming call found.");
@@ -6419,17 +6420,17 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     @PluginMethod
     public void triggerCallBargeIn(PluginCall call) {
         final Context ctx = getContext();
-        final String utterance = call.getString("utterance", "").trim();
+        final String rawUtterance = call.getString("utterance", "");
+        final String utterance = rawUtterance != null ? rawUtterance.trim() : "";
         bgExecutor.execute(() -> {
             try {
-                com.jarvis.assistant.autopilot.CallerIntelligencePipeline pipeline =
-                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx).getActivePipeline();
-                if (pipeline != null) {
-                    if (!utterance.isEmpty()) {
-                        pipeline.injectCallerUtteranceForTurn(utterance);
-                    } else {
-                        pipeline.triggerBargeInInterrupt();
-                    }
+                if (!utterance.isEmpty()) {
+                    com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+                        .injectCallerUtteranceForTurn(utterance);
+                } else {
+                    com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+                        .getInstance(ctx)
+                        .triggerBargeInInterrupt();
                 }
                 com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
                     com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
@@ -6451,11 +6452,11 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 com.jarvis.assistant.autopilot.AutonomousCallRuntimeState state =
                     com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(ctx)
                         .getRuntimeState().getValue();
-                java.util.List<com.jarvis.assistant.autopilot.ContactLanguagePreference> memories =
+                java.util.List<com.jarvis.assistant.autopilot.ContactLanguageMemoryEntity> memories =
                     com.jarvis.assistant.autopilot.JarvisAutonomousDatabase.getInstance(ctx)
                         .getAllContactLanguagePreferences();
                 JSArray memArr = new JSArray();
-                for (com.jarvis.assistant.autopilot.ContactLanguagePreference pref : memories) {
+                for (com.jarvis.assistant.autopilot.ContactLanguageMemoryEntity pref : memories) {
                     memArr.put(jsonObjectToJSObject(pref.toJsonObject()));
                 }
                 JSObject ret = jsonObjectToJSObject(state.toJsonObject());

@@ -66,7 +66,7 @@ class SilentCallRecorder(private val appContext: Context) {
 
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
     private var previousSpeakerphoneOn: Boolean = false
-    private varpreviousCallVolume: Int = -1
+    private var previousCallVolume: Int = -1
     private var speakerphoneModifiedByRecorder: Boolean = false
 
     fun isCurrentlyRecording(): Boolean = isRecording.get()
@@ -250,7 +250,7 @@ class SilentCallRecorder(private val appContext: Context) {
             previousAudioMode = audioManager.mode
             @Suppress("DEPRECATION")
             previousSpeakerphoneOn = audioManager.isSpeakerphoneOn
-            varpreviousCallVolume = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            previousCallVolume = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
 
             if (!isExternalHeadsetConnected(audioManager)) {
                 @Suppress("DEPRECATION")
@@ -273,8 +273,8 @@ class SilentCallRecorder(private val appContext: Context) {
             if (speakerphoneModifiedByRecorder) {
                 @Suppress("DEPRECATION")
                 audioManager.isSpeakerphoneOn = previousSpeakerphoneOn
-                if (varpreviousCallVolume >= 0) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, varpreviousCallVolume, 0)
+                if (previousCallVolume >= 0) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, previousCallVolume, 0)
                 }
             }
             speakerphoneModifiedByRecorder = false

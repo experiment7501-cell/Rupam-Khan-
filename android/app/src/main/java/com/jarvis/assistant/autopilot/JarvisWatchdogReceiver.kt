@@ -15,7 +15,12 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         val appCtx = context?.applicationContext ?: return
         val action = intent?.action ?: ""
 
-        ServiceHealthMonitor.schedulePeriodicWatchdog(appCtx)
+        val isBootOrReplace = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ServiceHealthMonitor.schedulePeriodicWatchdog(
+            context = appCtx,
+            allowImmediateFgsStart = !isBootOrReplace
+        )
 
         if (action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
             val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
