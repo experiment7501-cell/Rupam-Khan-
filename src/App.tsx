@@ -154,7 +154,27 @@ import {
   IconRamModule,
   IconPanelDrawer,
   IconSidebarDock,
+  IconReminderBell,
 } from './components/DesktopIcons';
+import { RemindersPage } from './components/RemindersPage';
+import {
+  ReminderAlertOverlay,
+  ReminderNotificationBell,
+} from './components/ReminderAlertOverlay';
+import {
+  formatReminderCountdown,
+  formatReminderLocalTime,
+  loadReminders,
+  subscribeReminders,
+  type ReminderItem,
+  type ReminderListFilter,
+} from './lib/reminderStore';
+import { configureReminderAlertHooks } from './lib/reminderAlertManager';
+import {
+  registerOpenRemindersHandler,
+  startReminderScheduler,
+  stopReminderScheduler,
+} from './lib/reminderScheduler';
 import type { LiveVoiceBackgroundSnapshot } from './components/LiveVoiceMode';
 import {
   ASSISTANT_LANGUAGE_META,
@@ -410,6 +430,11 @@ function JarvisShell() {
   const [navigationGuides, setNavigationGuides] = useState<NavigationGuide[]>(loadNavigationGuides);
   const [memoryToast, setMemoryToast] = useState<string | null>(null);
   const [activeTimers, setActiveTimers] = useState<ActiveTimerItem[]>([]);
+  const [reminders, setReminders] = useState<ReminderItem[]>(() => loadReminders());
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [remindersFilter, setRemindersFilter] = useState<ReminderListFilter>('upcoming');
+  const [remindersHighlightId, setRemindersHighlightId] = useState<string | null>(null);
+  const [reminderNowMs, setReminderNowMs] = useState<number>(() => Date.now());
   const [activePane, setActivePane] = useState<ActivePane>('hub');
   const [overlay, setOverlay] = useState<ActiveOverlay>('none');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1876,8 +1901,19 @@ function JarvisShell() {
     },
     [sendMessage]
   );
+  const handleOpenReminders = useCallback(
+    (filter: ReminderListFilter = 'upcoming', highlightId?: string | null) => {
+      closeOverlay();
+      setRemindersFilter(filter);
+      setRemindersHighlightId(highlightId ?? null);
+      setRemindersOpen(true);
+    },
+    [closeOverlay]
+  );
+
   const handleSelectDockTab = useCallback(
     (tab: DockTabId) => {
+      setRemindersOpen(false);
       if (tab === 'hub' || tab === 'chat') {
         closeOverlay();
         setActivePane(tab);
@@ -1889,14 +1925,18 @@ function JarvisShell() {
   );
   const handleSelectDesktopStage = useCallback(
     (stage: DesktopStageId) => {
-      if (stage === 'hub' || stage === 'chat') {
+      if (stage === 'reminders') {
+        handleOpenReminders('upcoming');
+      } else if (stage === 'hub' || stage === 'chat') {
+        setRemindersOpen(false);
         closeOverlay();
         setActivePane(stage);
       } else if (stage === 'voice' || stage === 'camera') {
+        setRemindersOpen(false);
         openOverlay(stage);
       }
     },
-    [closeOverlay, openOverlay]
+    [closeOverlay, openOverlay, handleOpenReminders]
   );
   const handleSwitchVoiceToCamera = useCallback(() => {
     setVoiceAutoStartedFromUrl(false);
@@ -2352,12 +2392,75 @@ function JarvisShell() {
     [savedUserName, speakAndTrack]
   );
 
+  const overlayRef = useRef(overlay);
+  const dictationListeningRef = useRef(dictation.isListening);
+  overlayRef.current = overlay;
+  dictationListeningRef.current = dictation.isListening;
+
+  // Durable Multi-Layer Reminder Engine Lifecycle + Active-Call Coexistence Hooks
+  useEffect(() => {
+    const unsub = subscribeReminders(setReminders);
+    const clock = setInterval(() => setReminderNowMs(Date.now()), 10_000);
+    startReminderScheduler();
+    return () => {
+      unsub();
+      clearInterval(clock);
+      stopReminderScheduler();
+    };
+  }, []);
+
+  useEffect(() => {
+    registerOpenRemindersHandler((highlightId) => {
+      handleOpenReminders('upcoming', highlightId ?? null);
+    });
+  }, [handleOpenReminders]);
+
+  useEffect(() => {
+    configureReminderAlertHooks({
+      isMediaSessionActive: () =>
+        overlayRef.current === 'voice' ||
+        overlayRef.current === 'camera' ||
+        dictationListeningRef.current,
+      speakReminder: (text) => {
+        void speakAndTrack(text);
+      },
+      getAssistantLanguage: () => getLockedAssistantLanguage(),
+    });
+  }, [speakAndTrack]);
+
+  const upcomingReminders = useMemo(
+    () =>
+      reminders.filter(
+        (r) => r.status === 'scheduled' || r.status === 'snoozed' || r.status === 'ringing'
+      ),
+    [reminders]
+  );
+  const missedRemindersCount = useMemo(
+    () => reminders.filter((r) => r.status === 'missed').length,
+    [reminders]
+  );
+  const imminentReminder = useMemo(() => {
+    for (const r of upcomingReminders) {
+      if (r.status === 'ringing') return r;
+      const diff = Date.parse(r.triggerAtUtc) - reminderNowMs;
+      if (diff >= 0 && diff <= 15 * 60_000) return r;
+    }
+    return null;
+  }, [upcomingReminders, reminderNowMs]);
+  const nextReminderLabel = useMemo(() => {
+    const first = upcomingReminders[0];
+    if (!first) return null;
+    return `${first.title} · ${formatReminderLocalTime(first.triggerAtUtc, first.timezone)}`;
+  }, [upcomingReminders]);
+
   const activeDesktopStage: DesktopStageId =
     overlay === 'voice'
       ? 'voice'
       : overlay === 'camera'
         ? 'camera'
-        : activePane;
+        : remindersOpen
+          ? 'reminders'
+          : activePane;
 
   // Desktop Keyboard Shortcuts (Ctrl/Cmd + K, /, Ctrl/Cmd + B, Ctrl/Cmd + ., Escape)
   useEffect(() => {
@@ -2454,9 +2557,11 @@ function JarvisShell() {
       ? 'Command Center'
       : activeDesktopStage === 'chat'
         ? 'Conversation'
-        : activeDesktopStage === 'voice'
-          ? 'Voice Call'
-          : 'Live Camera';
+        : activeDesktopStage === 'reminders'
+          ? 'Reminders'
+          : activeDesktopStage === 'voice'
+            ? 'Voice Call'
+            : 'Live Camera';
 
   const effectiveSidebarCollapsed = viewport.isTablet ? !sidebarCollapsed : sidebarCollapsed;
 
@@ -2485,6 +2590,10 @@ function JarvisShell() {
 
             <div className="flex items-center gap-1.5">
               <PWAInstallButton variant="compact" />
+              <ReminderNotificationBell
+                variant="mobile"
+                onOpenReminders={handleOpenReminders}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -2611,6 +2720,8 @@ function JarvisShell() {
             onOpenHistory={handleOpenHistory}
             onOpenSettings={handleOpenSettings}
             messageCount={messages.filter((m) => m.role !== 'system').length}
+            reminderCount={upcomingReminders.length}
+            missedReminderCount={missedRemindersCount}
           />
         )}
 
@@ -2771,7 +2882,32 @@ function JarvisShell() {
                       </span>
                     )}
                   </button>
+
+                  {/* Imminent Reminder Segment (<15m only — keeps Telemetry Strip clean) */}
+                  {imminentReminder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.light();
+                        handleOpenReminders('upcoming', imminentReminder.id);
+                      }}
+                      title={`Upcoming reminder: ${imminentReminder.title}`}
+                      className="px-2.5 h-full flex items-center gap-1.5 text-[#C94B30] dark:text-[#FF7E52] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-white/[0.06] transition-colors"
+                    >
+                      <IconReminderBell size={12} />
+                      <span className="font-mono text-[10px] font-semibold tabular-nums">
+                        {imminentReminder.status === 'ringing'
+                          ? 'Now'
+                          : formatReminderCountdown(imminentReminder.triggerAtUtc, reminderNowMs)}
+                      </span>
+                    </button>
+                  )}
                 </div>
+
+                <ReminderNotificationBell
+                  variant="desktop"
+                  onOpenReminders={handleOpenReminders}
+                />
 
                 <PWAInstallButton variant="compact" />
 
@@ -2863,11 +2999,31 @@ function JarvisShell() {
                 onStopSpeaking={handleStopSpeaking}
                 onOpenLiveVoice={handleOpenLiveVoice}
                 onOpenLiveVision={handleOpenLiveVision}
+                onOpenReminders={() => handleOpenReminders('upcoming')}
+                upcomingRemindersCount={upcomingReminders.length}
+                missedRemindersCount={missedRemindersCount}
+                nextReminderLabel={nextReminderLabel}
                 onOpenChat={handleOpenChatPane}
                 onOpenSettings={handleOpenSettings}
                 onSelectSuggestion={handleSelectSuggestion}
               />
             </section>
+
+            {/* Stage 1.5: Dedicated Reminders Workspace (Desktop) */}
+            {viewport.isCommandCenterShell && (
+              <section
+                aria-label="Reminders Workspace"
+                className={`h-full w-full min-h-0 ${
+                  activeDesktopStage === 'reminders' ? 'block' : 'hidden'
+                }`}
+              >
+                <RemindersPage
+                  mode="desktop"
+                  initialFilter={remindersFilter}
+                  highlightId={remindersHighlightId}
+                />
+              </section>
+            )}
 
             {/* Stage 2: Conversation Workspace (with optional collapsible inline History Drawer on Desktop) */}
             <section
@@ -3029,6 +3185,7 @@ function JarvisShell() {
             isCheckingBridge={isCheckingBridge}
             onRefreshBridge={() => void refreshBridgeHealth()}
             onOpenPcAutomationStage={handleOpenSettings}
+            onOpenReminders={() => handleOpenReminders('upcoming')}
             wakeWordEnabled={settings.wakeWord}
             backgroundVoice={backgroundVoiceState}
             onToggleWakeWord={handleToggleWakeWord}
@@ -3185,6 +3342,19 @@ function JarvisShell() {
           </div>
         )}
       </MobileBottomSheet>
+
+      {/* Dedicated Full-Screen Reminders Page on Mobile */}
+      {!viewport.isCommandCenterShell && remindersOpen && (
+        <RemindersPage
+          mode="mobile"
+          initialFilter={remindersFilter}
+          highlightId={remindersHighlightId}
+          onBack={() => setRemindersOpen(false)}
+        />
+      )}
+
+      {/* Global Audio-Safe Active Reminder Alert Toast & Consolidated Missed Summary */}
+      <ReminderAlertOverlay onOpenReminders={handleOpenReminders} />
 
       {/* In-Place Launch Choreography Director & Acoustic Signature (Zero Overlay Cut) */}
       {introPhase !== 'done' && (

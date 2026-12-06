@@ -19,6 +19,7 @@ import {
   Upload,
   Unlink,
 } from 'lucide-react';
+import { ClayEmptyState } from './ClayEmptyState';
 import {
   ContactsTopFrameError,
   deleteLocalContact,
@@ -547,14 +548,14 @@ export const GoogleContactsSheet: React.FC<GoogleContactsSheetProps> = ({
                 placeholder="First name (required)"
                 value={form.givenName}
                 onChange={(e) => setForm((f) => ({ ...f, givenName: e.target.value }))}
-                className="min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className="clay-input min-h-[42px] rounded-xl px-3 text-xs"
               />
               <input
                 type="text"
                 placeholder="Last name (optional)"
                 value={form.familyName || ''}
                 onChange={(e) => setForm((f) => ({ ...f, familyName: e.target.value }))}
-                className="min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className="clay-input min-h-[42px] rounded-xl px-3 text-xs"
               />
             </div>
             <div>
@@ -563,7 +564,7 @@ export const GoogleContactsSheet: React.FC<GoogleContactsSheetProps> = ({
                 placeholder="Nickname you call them (e.g. Bhai, Chotu, Maa, Babu)"
                 value={form.nickname || ''}
                 onChange={(e) => setForm((f) => ({ ...f, nickname: e.target.value }))}
-                className="w-full min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className="clay-input w-full min-h-[42px] rounded-xl px-3 text-xs"
               />
               <p className="text-[10px] text-[#7A7066] dark:text-[#9A8E80] mt-1 px-1">
                 JARVIS will recognize this nickname when you ask to call or message them (separate multiple nicknames with commas).
@@ -575,14 +576,14 @@ export const GoogleContactsSheet: React.FC<GoogleContactsSheetProps> = ({
                 placeholder="Phone with country code (+91...)"
                 value={form.phone || ''}
                 onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                className="min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className="clay-input min-h-[42px] rounded-xl px-3 text-xs"
               />
               <input
                 type="email"
                 placeholder="Email address (optional)"
                 value={form.email || ''}
                 onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                className="min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className="clay-input min-h-[42px] rounded-xl px-3 text-xs"
               />
             </div>
             <input
@@ -590,7 +591,7 @@ export const GoogleContactsSheet: React.FC<GoogleContactsSheetProps> = ({
               placeholder="Organization or relation (optional)"
               value={form.organization || ''}
               onChange={(e) => setForm((f) => ({ ...f, organization: e.target.value }))}
-              className="w-full min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+              className="clay-input w-full min-h-[42px] rounded-xl px-3 text-xs"
             />
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -623,21 +624,24 @@ export const GoogleContactsSheet: React.FC<GoogleContactsSheetProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by name, nickname, phone, or email"
-                className="w-full min-h-[44px] rounded-2xl clay-inset pl-10 pr-4 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                className="clay-input w-full min-h-[44px] rounded-2xl pl-10 pr-4 text-xs"
               />
             </div>
 
             {filteredContacts.length === 0 ? (
-              <div className="py-8 text-center rounded-3xl clay-inset px-4">
-                <p className="text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
-                  {searchQuery.trim() ? 'No matching contacts found' : 'No contacts synced yet'}
-                </p>
-                <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] mt-1">
-                  {searchQuery.trim()
-                    ? 'Try another name, nickname, or tap Resync Contacts above.'
-                    : 'Tap Resync Contacts or Add above.'}
-                </p>
-              </div>
+              <ClayEmptyState
+                compact
+                accent="teal"
+                icon={<Users size={16} />}
+                title={searchQuery.trim() ? 'No matching contacts' : 'No contacts synced yet'}
+                description={
+                  searchQuery.trim()
+                    ? 'Try another name, nickname, or resync contacts.'
+                    : 'Resync phone contacts or add one manually.'
+                }
+                actionLabel={searchQuery.trim() ? 'Clear Search' : 'Add Contact'}
+                onAction={searchQuery.trim() ? () => setSearchQuery('') : openCreateForm}
+              />
             ) : (
               <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-0.5 custom-scrollbar">
                 {filteredContacts.slice(0, 120).map((contact) => {

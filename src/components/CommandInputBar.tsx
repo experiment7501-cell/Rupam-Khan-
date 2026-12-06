@@ -75,7 +75,7 @@ export const CommandInputBar: React.FC<CommandInputBarProps> = React.memo(
 
     return (
       <div className="w-full max-w-3xl mx-auto">
-        <div className="rounded-2xl clay-card border border-[#1F1B18]/[0.08] dark:border-white/[0.09] px-3.5 py-2.5 shadow-lg transition-shadow focus-within:ring-2 focus-within:ring-[#E85D2A]/45">
+        <div className="rounded-2xl clay-card px-3.5 py-2.5 shadow-lg transition-shadow focus-within:ring-2 focus-within:ring-[#DC5537]/35 dark:focus-within:ring-[#F07A5B]/40">
           {/* Attachment Previews */}
           {attachments.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pb-2.5 mb-2 border-b border-[#1F1B18]/[0.06] dark:border-white/[0.08]">
@@ -172,9 +172,9 @@ export const CommandInputBar: React.FC<CommandInputBarProps> = React.memo(
                 }
                 aria-label="Command or message JARVIS"
                 enterKeyHint="send"
-                className="w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#7D7369] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
+                className="w-full py-2 px-1 bg-transparent text-sm sm:text-[15px] text-[#1F1B18] dark:text-[#F4EEE6] caret-[#2C6769] dark:caret-[#63BEB9] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none max-h-[130px] leading-relaxed custom-scrollbar"
               />
-              <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1F1B18]/[0.05] dark:bg-white/[0.06] border border-[#1F1B18]/[0.07] dark:border-white/[0.08] text-[10px] font-mono text-[#7A7066] dark:text-[#9A8E80] shrink-0 select-none">
+              <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-lg clay-inset text-[10px] font-mono text-[#7A7066] dark:text-[#9A8E80] shrink-0 select-none">
                 Ctrl K
               </span>
             </div>

@@ -9,6 +9,8 @@ export interface ClaySelectOption<T extends string | number> {
   value: T;
   label: string;
   badge?: string;
+  description?: string;
+  icon?: React.ReactNode;
 }
 
 interface ClaySelectProps<T extends string | number> {
@@ -17,6 +19,7 @@ interface ClaySelectProps<T extends string | number> {
   onChange: (value: NoInfer<T>) => void;
   ariaLabel: string;
   compact?: boolean;
+  variant?: 'surface' | 'inset';
   className?: string;
 }
 
@@ -33,25 +36,38 @@ export function ClaySelect<T extends string | number>({
   onChange,
   ariaLabel,
   compact = false,
+  variant = 'surface',
   className = '',
 }: ClaySelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<MenuCoords | null>(null);
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(() => {
+    const idx = options.findIndex((opt) => opt.value === value);
+    return idx >= 0 ? idx : 0;
+  });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const listboxRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
 
-  const selectedOption = options.find((opt) => opt.value === value) ?? options[0];
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((opt) => opt.value === value)
+  );
+  const selectedOption = options[selectedIndex] ?? options[0];
+
+  const hasDescriptions = options.some((opt) => Boolean(opt.description));
 
   const computePosition = useCallback(() => {
     const el = triggerRef.current;
     if (!el || typeof window === 'undefined') return;
     const rect = el.getBoundingClientRect();
-    const estimatedHeight = Math.min(280, options.length * 44 + 16);
+    const rowHeight = hasDescriptions ? 54 : 44;
+    const estimatedHeight = Math.min(310, options.length * rowHeight + 16);
     const spaceBelow = window.innerHeight - rect.bottom - 16;
     const spaceAbove = rect.top - 16;
     const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
 
-    const menuWidth = Math.min(window.innerWidth - 24, Math.max(rect.width, 196));
+    const menuWidth = Math.min(window.innerWidth - 24, Math.max(rect.width, hasDescriptions ? 248 : 204));
     const maxLeft = window.innerWidth - menuWidth - 12;
     const clampedLeft = Math.max(12, Math.min(rect.left, maxLeft));
 
@@ -65,12 +81,23 @@ export function ClaySelect<T extends string | number>({
       width: menuWidth,
       openUpward,
     });
-  }, [options.length]);
+  }, [hasDescriptions, options.length]);
 
   useLayoutEffect(() => {
     if (!open) return;
     computePosition();
-  }, [open, computePosition]);
+    setHighlightedIndex(selectedIndex);
+  }, [open, computePosition, selectedIndex]);
+
+  const handleSelect = useCallback(
+    (nextValue: T) => {
+      haptics.light();
+      onChange(nextValue);
+      setOpen(false);
+      triggerRef.current?.focus();
+    },
+    [onChange]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -80,6 +107,34 @@ export function ClaySelect<T extends string | number>({
         e.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev + 1) % Math.max(1, options.length));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev - 1 + options.length) % Math.max(1, options.length));
+        return;
+      }
+      if (e.key === 'Home') {
+        e.preventDefault();
+        setHighlightedIndex(0);
+        return;
+      }
+      if (e.key === 'End') {
+        e.preventDefault();
+        setHighlightedIndex(Math.max(0, options.length - 1));
+        return;
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        const target = options[highlightedIndex];
+        if (target) {
+          handleSelect(target.value);
+        }
       }
     };
     window.addEventListener('resize', onResizeOrScroll);
@@ -90,19 +145,25 @@ export function ClaySelect<T extends string | number>({
       window.removeEventListener('scroll', onResizeOrScroll, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, computePosition]);
+  }, [open, computePosition, options, highlightedIndex, handleSelect]);
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      haptics.light();
+      setOpen(true);
+    }
+  };
 
   const handleToggle = () => {
     haptics.light();
     setOpen((prev) => !prev);
   };
 
-  const handleSelect = (nextValue: T) => {
-    haptics.light();
-    onChange(nextValue);
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
+  const triggerBaseClass =
+    variant === 'inset'
+      ? 'clay-input'
+      : 'clay-surface-soft';
 
   const menuPortal =
     typeof document !== 'undefined'
@@ -117,11 +178,12 @@ export function ClaySelect<T extends string | number>({
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.14 }}
                   onClick={() => setOpen(false)}
-                  className="fixed inset-0 bg-[#1F1B18]/18 dark:bg-black/40"
+                  className="fixed inset-0 bg-[#1F1B18]/18 dark:bg-black/45"
                 />
 
-                {/* Theme-synced Claymorphic Popover Menu */}
+                {/* Theme-synced Sculpted Clay Popover Menu */}
                 <motion.div
+                  ref={listboxRef}
                   id={listboxId}
                   role="listbox"
                   aria-label={ariaLabel}
@@ -143,37 +205,63 @@ export function ClaySelect<T extends string | number>({
                     left: coords.left,
                     width: coords.width,
                   }}
-                  className="rounded-2xl bg-[#FBF8F3] dark:bg-[#231E1A] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 p-1.5 shadow-[0_14px_34px_rgba(31,27,24,0.16),0_2px_8px_rgba(31,27,24,0.08)] dark:shadow-[0_16px_38px_rgba(0,0,0,0.55),0_2px_10px_rgba(0,0,0,0.35)] transform-gpu will-change-transform"
+                  className="clay-card rounded-2xl p-1.5 shadow-[0_18px_40px_rgba(31,27,24,0.18),0_2px_8px_rgba(31,27,24,0.08)] dark:shadow-[0_20px_44px_rgba(0,0,0,0.64),0_2px_10px_rgba(0,0,0,0.4)] transform-gpu will-change-transform"
                 >
-                  <div className="space-y-0.5 max-h-[260px] overflow-y-auto custom-scrollbar">
-                    {options.map((opt) => {
+                  <div className="space-y-0.5 max-h-[280px] overflow-y-auto custom-scrollbar pr-0.5">
+                    {options.map((opt, idx) => {
                       const isSelected = opt.value === value;
+                      const isHighlighted = idx === highlightedIndex;
                       return (
                         <button
                           key={String(opt.value)}
                           type="button"
                           role="option"
                           aria-selected={isSelected}
+                          onMouseEnter={() => setHighlightedIndex(idx)}
                           onClick={() => handleSelect(opt.value)}
-                          className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors ${
+                          className={`w-full ${
+                            opt.description ? 'min-h-[48px] py-2' : 'min-h-[41px] py-2'
+                          } px-3 rounded-xl text-left flex items-center justify-between gap-2.5 transition-all ${
                             isSelected
-                              ? 'bg-[#DC5537]/12 dark:bg-[#F07A5B]/16 text-[#B63E23] dark:text-[#F5A087] font-semibold'
-                              : 'text-[#1F1B18] dark:text-[#F4EEE6] hover:bg-[#1F1B18]/[0.045] dark:hover:bg-[#F4EEE6]/[0.06] font-medium'
+                              ? 'bg-[#DC5537]/12 dark:bg-[#F07A5B]/16 text-[#B63E23] dark:text-[#F5A087] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-none'
+                              : isHighlighted
+                                ? 'bg-[#1F1B18]/[0.06] dark:bg-[#F4EEE6]/[0.08] text-[#1F1B18] dark:text-[#F4EEE6] font-medium'
+                                : 'text-[#1F1B18] dark:text-[#F4EEE6] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-[#F4EEE6]/[0.07] font-medium'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-xs truncate">{opt.label}</span>
-                            {opt.badge && (
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {opt.icon && (
                               <span
-                                className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ${
+                                className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-lg ${
                                   isSelected
-                                    ? 'bg-[#DC5537]/15 dark:bg-[#F07A5B]/20 text-[#B63E23] dark:text-[#F5A087]'
-                                    : 'bg-[#EDE7DC] dark:bg-[#2F2722] text-[#6B6259] dark:text-[#A89C8E]'
+                                    ? 'bg-[#DC5537]/15 dark:bg-[#F07A5B]/20 text-[#C94B30] dark:text-[#F5A087]'
+                                    : 'bg-[#1F1B18]/[0.05] dark:bg-[#F4EEE6]/[0.06] text-[#7A7066] dark:text-[#A89C8E]'
                                 }`}
                               >
-                                {opt.badge}
+                                {opt.icon}
                               </span>
                             )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs truncate">{opt.label}</span>
+                                {opt.badge && (
+                                  <span
+                                    className={`text-[10px] font-medium shrink-0 ${
+                                      isSelected
+                                        ? 'text-[#B63E23]/80 dark:text-[#F5A087]/80'
+                                        : 'text-[#8A8075] dark:text-[#9A8E80]'
+                                    }`}
+                                  >
+                                    · {opt.badge}
+                                  </span>
+                                )}
+                              </div>
+                              {opt.description && (
+                                <p className="text-[10.5px] leading-snug text-[#7A7066] dark:text-[#9A8E80] truncate mt-0.5 font-normal">
+                                  {opt.description}
+                                </p>
+                              )}
+                            </div>
                           </div>
                           {isSelected && (
                             <Check
@@ -204,17 +292,25 @@ export function ClaySelect<T extends string | number>({
         aria-haspopup="listbox"
         aria-controls={open ? listboxId : undefined}
         onClick={handleToggle}
+        onKeyDown={handleTriggerKeyDown}
         className={`w-full ${
-          compact ? 'min-h-[38px]' : 'min-h-[40px]'
-        } rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border transition-colors px-2.5 flex items-center justify-between gap-1.5 text-left outline-none ${
+          compact ? 'min-h-[38px]' : 'min-h-[42px]'
+        } rounded-xl ${triggerBaseClass} transition-all px-3 flex items-center justify-between gap-2 text-left outline-none ${
           open
-            ? 'border-[#C94B30]/55 dark:border-[#F07A5B]/60'
-            : 'border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 hover:border-[#1F1B18]/20 dark:hover:border-[#F4EEE6]/24'
+            ? '!border-[#2C6769]/55 dark:!border-[#63BEB9]/55 ring-2 ring-[#2C6769]/15 dark:ring-[#63BEB9]/18'
+            : ''
         } ${className}`}
       >
-        <span className="text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate">
-          {selectedOption?.label}
-          {selectedOption?.badge ? ` · ${selectedOption.badge}` : ''}
+        <span className="flex items-center gap-2 min-w-0">
+          {selectedOption?.icon && (
+            <span className="text-[#2C6769] dark:text-[#63BEB9] shrink-0 flex items-center">
+              {selectedOption.icon}
+            </span>
+          )}
+          <span className="text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+            {selectedOption?.label}
+            {selectedOption?.badge ? ` · ${selectedOption.badge}` : ''}
+          </span>
         </span>
         <motion.span
           animate={{ rotate: open ? 180 : 0 }}

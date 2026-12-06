@@ -17,6 +17,7 @@ import {
 } from '../lib/assistantPersonality';
 import { setNativeReplyAudioDucking } from '../lib/automationBridge';
 import { recordDiagnosticEvent } from '../lib/diagnosticCollector';
+import { buildRichLocalTimeContext } from '../lib/reminderStore';
 
 export class ChatApiError extends Error {
   status?: number;
@@ -127,7 +128,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
           enableHardwareTools: options.enableHardwareTools,
           memoryContext: options.memoryContext || '',
           language: effectiveLanguage,
-          localTime: new Date().toLocaleString(),
+          localTime: buildRichLocalTimeContext(),
         }),
       });
 
@@ -1715,7 +1716,7 @@ export async function executeWebSearch(query: string): Promise<WebSearchExecutio
   }
 
   const customKey = getCustomApiKey();
-  const localTime = new Date().toLocaleString();
+  const localTime = buildRichLocalTimeContext();
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 18000);
 

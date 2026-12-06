@@ -23,6 +23,7 @@ import {
   getLockedAssistantLanguage,
   setLockedAssistantLanguage,
 } from '../lib/assistantPersonality';
+import { buildRichLocalTimeContext } from '../lib/reminderStore';
 import { EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
 import { recordDiagnosticEvent } from '../lib/diagnosticCollector';
 
@@ -267,7 +268,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
       memoryContext: memoryContextRef.current || '',
       webSearchEnabled: webSearchEnabledRef.current,
       language: getLockedAssistantLanguage(),
-      localTime: new Date().toLocaleString(),
+      localTime: buildRichLocalTimeContext(),
     };
     if (directSessionRef.current) {
       directSessionRef.current.updateContext(payload);
@@ -771,6 +772,10 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
             showCameraNotice('Saving to memory...');
           } else if (name === 'recall_memory') {
             showCameraNotice('Checking memory...');
+          } else if (name === 'create_reminder') {
+            showCameraNotice('Scheduling reminder...');
+          } else if (name === 'update_reminder' || name === 'complete_or_delete_reminder') {
+            showCameraNotice('Updating reminder...');
           }
 
           const result = await executeAutomationAction(name, callArgs, {
@@ -792,6 +797,8 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
             });
           } else if (name === 'save_memory' && result.ok) {
             showCameraNotice('Memory saved', 2200);
+          } else if (name === 'create_reminder' && result.ok) {
+            showCameraNotice('Reminder scheduled', 2400);
           }
 
           responses.push({
@@ -819,7 +826,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
           memoryContext: latestMemoryContext,
           language: lockedLanguage,
           webSearchEnabled: webSearchEnabledRef.current,
-          localTime: new Date().toLocaleString(),
+          localTime: buildRichLocalTimeContext(),
           callbacks: {
             onConnected: () => {
               if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -941,7 +948,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
         : '';
       const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
       const searchParam = `&search=${webSearchEnabledRef.current ? '1' : '0'}`;
-      const timeParam = `&localTime=${encodeURIComponent(new Date().toLocaleString())}`;
+      const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
       const ws = new WebSocket(
         resolveWsUrl(`/api/live?mode=camera${langParam}${searchParam}${timeParam}${memParam}`)
       );

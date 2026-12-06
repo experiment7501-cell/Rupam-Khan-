@@ -1,6 +1,6 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, b as stopNativeScreenShare, h as haptics, c as startNativeScreenShare, d as isAffirmativeConfirmationUtterance, e as isMandatoryAppCloseToolCall, f as isNegativeCancelUtterance, j as isSensitiveVoiceToolCall, k as isLikelyBackgroundMusicHallucination, l as isCoherentVoiceCommand, m as executeAutomationAction, n as isSafeNativeLaunchUri, o as formatVerifiedDiagnosticReportMarkdown, p as stopSpokenReply, q as setNativeAudioFocusAndCommMode, r as setNativeHandsFreeBackgroundService, t as shouldAcceptBackgroundUtterance, u as detectLanguageSwitchCommand, v as setLockedAssistantLanguage, w as formatAcousticVerifyTag, L as LiveAudioEngine, x as getSpeechRecognitionLocale, y as createStreamingSpeechSession, z as speakReply, A as selectBestSpeechTranscript, B as transliterateIndicTranscriptToRoman, C as recordDiagnosticEvent, D as getCustomApiKey, E as connectDirectLiveSession, F as resolveWsUrl, G as playWakeAcknowledgementTone, H as subscribeNativeAudioStream, I as subscribeNativeBackgroundCommands, J as subscribeNativeScreenFrames, K as subscribeNativeScreenShareState, M as getAutoScreenVisionEnabled, N as checkNativeAccessibilityEnabled, O as EASE_OUT_EXPO, P as JarvisMark, S as SPRING_SNAPPY, Q as formatActionDisplayLabel, R as streamChat } from "./index-Cb0dRoap.js";
-import { _ as Captions, $ as ChevronDown, o as RotateCcw, Z as Zap, u as Settings, U as Users, E as ExternalLink, M as MicOff, f as Mic, a0 as Monitor, a1 as MonitorOff, a2 as PhoneOff, e as Camera } from "./vendor-icons-DLIY_j40.js";
+import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, c as stopNativeScreenShare, h as haptics, d as startNativeScreenShare, e as isAffirmativeConfirmationUtterance, f as isMandatoryAppCloseToolCall, j as isNegativeCancelUtterance, k as isSensitiveVoiceToolCall, l as isLikelyBackgroundMusicHallucination, m as isCoherentVoiceCommand, n as executeAutomationAction, o as isSafeNativeLaunchUri, p as formatVerifiedDiagnosticReportMarkdown, q as stopSpokenReply, r as setNativeAudioFocusAndCommMode, t as setNativeHandsFreeBackgroundService, u as shouldAcceptBackgroundUtterance, v as detectLanguageSwitchCommand, w as setLockedAssistantLanguage, x as formatAcousticVerifyTag, L as LiveAudioEngine, y as getSpeechRecognitionLocale, z as createStreamingSpeechSession, A as speakReply, B as selectBestSpeechTranscript, C as transliterateIndicTranscriptToRoman, D as recordDiagnosticEvent, E as getCustomApiKey, F as connectDirectLiveSession, G as resolveWsUrl, H as playWakeAcknowledgementTone, I as subscribeNativeAudioStream, J as subscribeNativeBackgroundCommands, K as subscribeNativeScreenFrames, M as subscribeNativeScreenShareState, N as getAutoScreenVisionEnabled, O as checkNativeAccessibilityEnabled, P as EASE_OUT_EXPO, Q as JarvisMark, S as SPRING_SNAPPY, R as formatActionDisplayLabel, T as streamChat } from "./index-lYLSSa8p.js";
+import { a4 as Captions, _ as ChevronDown, o as RotateCcw, Z as Zap, u as Settings, U as Users, E as ExternalLink, M as MicOff, f as Mic, a5 as Monitor, a6 as MonitorOff, a7 as PhoneOff, e as Camera } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 function getSpeechRecognitionCtor() {
@@ -126,7 +126,7 @@ const LiveVoiceMode = ({
       memoryContext: memoryContextRef.current || "",
       webSearchEnabled: webSearchEnabledRef.current,
       language: getLockedAssistantLanguage(),
-      localTime: (/* @__PURE__ */ new Date()).toLocaleString()
+      localTime: buildRichLocalTimeContext()
     };
     if (directSessionRef.current) {
       directSessionRef.current.updateContext(payload);
@@ -1301,7 +1301,7 @@ const LiveVoiceMode = ({
         memoryContext: latestMemoryContext,
         language: lockedLanguage,
         webSearchEnabled: webSearchEnabledRef.current,
-        localTime: (/* @__PURE__ */ new Date()).toLocaleString(),
+        localTime: buildRichLocalTimeContext(),
         callbacks: {
           onConnected: () => {
             if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -1424,7 +1424,7 @@ const LiveVoiceMode = ({
     const memParam = (latestMemoryContext == null ? void 0 : latestMemoryContext.trim()) ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 1800))}` : "";
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
     const searchParam = `&search=${webSearchEnabledRef.current ? "1" : "0"}`;
-    const timeParam = `&localTime=${encodeURIComponent((/* @__PURE__ */ new Date()).toLocaleString())}`;
+    const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
     let ws;
     try {
       ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}`));

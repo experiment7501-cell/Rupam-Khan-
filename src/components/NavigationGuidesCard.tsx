@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Trash2, Check, Pencil, X } from 'lucide-react';
+import { Compass, Plus, Trash2, Check, Pencil, X } from 'lucide-react';
 import type { NavigationGuide } from '../types';
 import { haptics } from '../lib/haptics';
 import { EASE_FLUID, EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
+import { ClayEmptyState } from './ClayEmptyState';
 
 export interface NavigationGuidesPanelProps {
   guides: NavigationGuide[];
@@ -152,14 +153,14 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                   value={newAppName}
                   onChange={(e) => setNewAppName(e.target.value)}
                   placeholder="App name (e.g. WhatsApp, Instagram)"
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                  className="clay-input w-full min-h-[38px] px-3 rounded-xl text-xs"
                 />
                 <input
                   type="text"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
                   placeholder="Task (e.g. Open Saved Reels)"
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                  className="clay-input w-full min-h-[38px] px-3 rounded-xl text-xs"
                 />
               </div>
 
@@ -177,7 +178,7 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                   }
                 }}
                 placeholder={'Navigation steps (one per line)\nExample:\nOpen Updates tab at bottom\nTap first friend status card (skip My status)'}
-                className="w-full px-3 py-2 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+                className="clay-input w-full px-3 py-2 rounded-xl text-xs resize-none leading-relaxed"
               />
 
               <input
@@ -185,7 +186,7 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
                 placeholder="Optional note (e.g. avoid tapping Channels)"
-                className="w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                className="clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
               />
 
               <button
@@ -247,14 +248,17 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
           initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: EASE_FLUID }}
-          className="rounded-2xl clay-inset px-3.5 py-4 text-center space-y-1"
         >
-          <p className="text-xs font-medium text-[#4A4139] dark:text-[#EAE2D7]">
-            No learned navigation guides yet
-          </p>
-          <p className="text-[11px] text-[#73685E] dark:text-[#A89C8E] leading-relaxed">
-            Guide JARVIS once inside any app — or say &ldquo;ye yaad rakhna&rdquo; — and the exact steps stay saved across restarts.
-          </p>
+          <ClayEmptyState
+            compact
+            accent="teal"
+            icon={<Compass size={15} />}
+            title="No navigation guides yet"
+            description='Guide JARVIS inside any app — or say "ye yaad rakhna" — to keep steps saved.'
+            actionLabel={!isAdding ? 'Add Guide' : undefined}
+            actionIcon={<Plus size={12} />}
+            onAction={!isAdding ? () => onSetIsAdding(true) : undefined}
+          />
         </motion.div>
       ) : (
         <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5 custom-scrollbar">
@@ -278,14 +282,14 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                           value={editAppName}
                           onChange={(e) => setEditAppName(e.target.value)}
                           placeholder="App name"
-                          className="w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                          className="clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
                         />
                         <input
                           type="text"
                           value={editTaskTitle}
                           onChange={(e) => setEditTaskTitle(e.target.value)}
                           placeholder="Task title"
-                          className="w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                          className="clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
                         />
                       </div>
                       <textarea
@@ -303,14 +307,14 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                         }}
                         placeholder="Navigation steps (one per line)"
                         autoFocus
-                        className="w-full px-3 py-2 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none resize-none leading-relaxed"
+                        className="clay-input w-full px-3 py-2 rounded-xl text-xs resize-none leading-relaxed"
                       />
                       <input
                         type="text"
                         value={editNotes}
                         onChange={(e) => setEditNotes(e.target.value)}
                         placeholder="Optional note"
-                        className="w-full min-h-[34px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                        className="clay-input w-full min-h-[34px] px-3 rounded-xl text-xs"
                       />
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -340,8 +344,11 @@ export const NavigationGuidesPanel: React.FC<NavigationGuidesPanelProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-semibold uppercase tracking-wide bg-[#2C6769]/12 dark:bg-[#63BEB9]/18 text-[#2C6769] dark:text-[#63BEB9]">
+                            <span className="text-[11px] font-mono font-semibold text-[#2C6769] dark:text-[#63BEB9]">
                               {guide.appName}
+                            </span>
+                            <span className="text-[#8A8075] dark:text-[#8E8275]" aria-hidden="true">
+                              ·
                             </span>
                             <span className="text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] leading-snug break-words">
                               {guide.taskTitle}

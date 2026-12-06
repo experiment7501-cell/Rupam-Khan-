@@ -23,6 +23,7 @@ import type {
   VoiceEngineType,
 } from '../types';
 import { LiveAudioEngine } from '../lib/liveAudioEngine';
+import { buildRichLocalTimeContext } from '../lib/reminderStore';
 import { haptics } from '../lib/haptics';
 import { getCustomApiKey, isNativeApp, resolveWsUrl } from '../lib/apiConfig';
 import { connectDirectLiveSession, type DirectLiveController } from '../lib/directGemini';
@@ -271,7 +272,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
       memoryContext: memoryContextRef.current || '',
       webSearchEnabled: webSearchEnabledRef.current,
       language: getLockedAssistantLanguage(),
-      localTime: new Date().toLocaleString(),
+      localTime: buildRichLocalTimeContext(),
     };
     if (directSessionRef.current) {
       directSessionRef.current.updateContext(payload);
@@ -1705,7 +1706,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
         memoryContext: latestMemoryContext,
         language: lockedLanguage,
         webSearchEnabled: webSearchEnabledRef.current,
-        localTime: new Date().toLocaleString(),
+        localTime: buildRichLocalTimeContext(),
         callbacks: {
           onConnected: () => {
             if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -1835,7 +1836,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
       : '';
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
     const searchParam = `&search=${webSearchEnabledRef.current ? '1' : '0'}`;
-    const timeParam = `&localTime=${encodeURIComponent(new Date().toLocaleString())}`;
+    const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
 
     let ws: WebSocket;
     try {

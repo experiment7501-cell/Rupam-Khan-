@@ -1,6 +1,6 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence, R as React } from "./vendor-motion-DP5w9-55.js";
-import { T as getPiperEngineSnapshot, U as subscribePiperEngine, V as checkPiperModelCached, W as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, O as EASE_OUT_EXPO, X as removeCachedPiperVoiceModel, Y as reactDomExports, Z as EASE_FLUID, _ as MEMORY_CATEGORY_LABELS, D as getCustomApiKey, $ as setCustomApiKey, a0 as clearCustomApiKey, i as isNativeApp, M as getAutoScreenVisionEnabled, a1 as getNativePermissionsStatus, K as subscribeNativeScreenShareState, a2 as openNativeAccessibilitySettings, a3 as openNativeOverlaySettings, a4 as openNativeWriteSettingsPermission, a5 as requestNativeUnrestrictedBattery, a6 as openNativeOemAutoStartSettings, c as startNativeScreenShare, b as stopNativeScreenShare, a7 as setAutoScreenVisionEnabled, a8 as isAndroidDevice, a9 as getBridgeUrl, aa as getBridgeToken, ab as testLocalBridgeHealth, ac as DEFAULT_LOCAL_BRIDGE_URL, ad as __vitePreload, ae as setBridgeUrl, af as setBridgeToken, ag as normalizeBridgeUrl, ah as getHapticsIntensity, ai as PWAInstallButton, aj as ASSISTANT_LANGUAGE_META, ak as ALLOWED_ASSISTANT_LANGUAGES, al as getHapticsIntensityLabel, am as DataBackupRestoreCard, an as setHapticsIntensity } from "./index-Cb0dRoap.js";
-import { N as RefreshCw, V as Volume2, a7 as Cpu, a8 as Cloud, C as Check, D as Download, T as Trash2, $ as ChevronDown, X, q as Pencil, Y as Brain, a9 as Plus, aa as Compass, ab as KeyRound, a3 as EyeOff, ac as Eye, S as ShieldCheck, a0 as Monitor, a1 as MonitorOff, ad as Hand, ae as Layers, af as SlidersHorizontal, ag as BatteryCharging, ah as Terminal, ai as ChevronUp, aj as Wifi, ak as Laptop, a as Copy, L as LoaderCircle, r as CircleCheck, c as CircleAlert, al as FileCode2, U as Users, i as ChevronRight, B as Languages, am as Sparkles } from "./vendor-icons-DLIY_j40.js";
+import { U as getPiperEngineSnapshot, V as subscribePiperEngine, W as checkPiperModelCached, X as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, P as EASE_OUT_EXPO, Y as removeCachedPiperVoiceModel, Z as EASE_FLUID, _ as ClayEmptyState, $ as ClaySelect, a0 as MEMORY_CATEGORY_LABELS, E as getCustomApiKey, a1 as setCustomApiKey, a2 as clearCustomApiKey, i as isNativeApp, N as getAutoScreenVisionEnabled, a3 as getNativePermissionsStatus, M as subscribeNativeScreenShareState, a4 as openNativeAccessibilitySettings, a5 as openNativeOverlaySettings, a6 as openNativeWriteSettingsPermission, a7 as requestNativeUnrestrictedBattery, a8 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, a9 as setAutoScreenVisionEnabled, aa as isAndroidDevice, ab as getBridgeUrl, ac as getBridgeToken, ad as testLocalBridgeHealth, ae as DEFAULT_LOCAL_BRIDGE_URL, af as __vitePreload, ag as setBridgeUrl, ah as setBridgeToken, ai as normalizeBridgeUrl, aj as getHapticsIntensity, ak as PWAInstallButton, al as ASSISTANT_LANGUAGE_META, am as ALLOWED_ASSISTANT_LANGUAGES, an as getHapticsIntensityLabel, ao as DataBackupRestoreCard, ap as IconJarvisCore, aq as setHapticsIntensity } from "./index-lYLSSa8p.js";
+import { N as RefreshCw, V as Volume2, ac as Cpu, ad as Cloud, C as Check, D as Download, T as Trash2, Q as Plus, ae as Compass, X, q as Pencil, a3 as Brain, af as KeyRound, a8 as EyeOff, ag as Eye, S as ShieldCheck, a5 as Monitor, a6 as MonitorOff, ah as Hand, ai as Layers, aj as SlidersHorizontal, ak as BatteryCharging, al as Terminal, am as ChevronUp, _ as ChevronDown, an as Wifi, ao as Laptop, a as Copy, L as LoaderCircle, r as CircleCheck, c as CircleAlert, ap as FileCode2, U as Users, i as ChevronRight, B as Languages } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const ENGINE_OPTIONS = [
@@ -205,182 +205,6 @@ const VoiceEngineCard = ({
     ] })
   ] });
 };
-function ClaySelect({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-  compact = false,
-  className = ""
-}) {
-  const [open, setOpen] = reactExports.useState(false);
-  const [coords, setCoords] = reactExports.useState(null);
-  const triggerRef = reactExports.useRef(null);
-  const listboxId = reactExports.useId();
-  const selectedOption = options.find((opt) => opt.value === value) ?? options[0];
-  const computePosition = reactExports.useCallback(() => {
-    const el = triggerRef.current;
-    if (!el || typeof window === "undefined") return;
-    const rect = el.getBoundingClientRect();
-    const estimatedHeight = Math.min(280, options.length * 44 + 16);
-    const spaceBelow = window.innerHeight - rect.bottom - 16;
-    const spaceAbove = rect.top - 16;
-    const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-    const menuWidth = Math.min(window.innerWidth - 24, Math.max(rect.width, 196));
-    const maxLeft = window.innerWidth - menuWidth - 12;
-    const clampedLeft = Math.max(12, Math.min(rect.left, maxLeft));
-    const top = openUpward ? Math.max(12, rect.top - estimatedHeight - 6) : Math.min(window.innerHeight - estimatedHeight - 12, rect.bottom + 6);
-    setCoords({
-      top,
-      left: clampedLeft,
-      width: menuWidth,
-      openUpward
-    });
-  }, [options.length]);
-  reactExports.useLayoutEffect(() => {
-    if (!open) return;
-    computePosition();
-  }, [open, computePosition]);
-  reactExports.useEffect(() => {
-    if (!open) return;
-    const onResizeOrScroll = () => computePosition();
-    const onKeyDown = (e) => {
-      var _a;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-        (_a = triggerRef.current) == null ? void 0 : _a.focus();
-      }
-    };
-    window.addEventListener("resize", onResizeOrScroll);
-    window.addEventListener("scroll", onResizeOrScroll, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("resize", onResizeOrScroll);
-      window.removeEventListener("scroll", onResizeOrScroll, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, computePosition]);
-  const handleToggle = () => {
-    haptics.light();
-    setOpen((prev) => !prev);
-  };
-  const handleSelect = (nextValue) => {
-    var _a;
-    haptics.light();
-    onChange(nextValue);
-    setOpen(false);
-    (_a = triggerRef.current) == null ? void 0 : _a.focus();
-  };
-  const menuPortal = typeof document !== "undefined" ? reactDomExports.createPortal(
-    /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: open && coords && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "fixed inset-0 z-[220]", "aria-hidden": false, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          initial: { opacity: 0 },
-          animate: { opacity: 1 },
-          exit: { opacity: 0 },
-          transition: { duration: 0.14 },
-          onClick: () => setOpen(false),
-          className: "fixed inset-0 bg-[#1F1B18]/18 dark:bg-black/40"
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          id: listboxId,
-          role: "listbox",
-          "aria-label": ariaLabel,
-          initial: {
-            opacity: 0,
-            scale: 0.96,
-            y: coords.openUpward ? 6 : -6
-          },
-          animate: { opacity: 1, scale: 1, y: 0 },
-          exit: {
-            opacity: 0,
-            scale: 0.96,
-            y: coords.openUpward ? 4 : -4
-          },
-          transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-          style: {
-            position: "fixed",
-            top: coords.top,
-            left: coords.left,
-            width: coords.width
-          },
-          className: "rounded-2xl bg-[#FBF8F3] dark:bg-[#231E1A] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 p-1.5 shadow-[0_14px_34px_rgba(31,27,24,0.16),0_2px_8px_rgba(31,27,24,0.08)] dark:shadow-[0_16px_38px_rgba(0,0,0,0.55),0_2px_10px_rgba(0,0,0,0.35)] transform-gpu will-change-transform",
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-0.5 max-h-[260px] overflow-y-auto custom-scrollbar", children: options.map((opt) => {
-            const isSelected = opt.value === value;
-            return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                role: "option",
-                "aria-selected": isSelected,
-                onClick: () => handleSelect(opt.value),
-                className: `w-full min-h-[40px] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors ${isSelected ? "bg-[#DC5537]/12 dark:bg-[#F07A5B]/16 text-[#B63E23] dark:text-[#F5A087] font-semibold" : "text-[#1F1B18] dark:text-[#F4EEE6] hover:bg-[#1F1B18]/[0.045] dark:hover:bg-[#F4EEE6]/[0.06] font-medium"}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs truncate", children: opt.label }),
-                    opt.badge && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "span",
-                      {
-                        className: `text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ${isSelected ? "bg-[#DC5537]/15 dark:bg-[#F07A5B]/20 text-[#B63E23] dark:text-[#F5A087]" : "bg-[#EDE7DC] dark:bg-[#2F2722] text-[#6B6259] dark:text-[#A89C8E]"}`,
-                        children: opt.badge
-                      }
-                    )
-                  ] }),
-                  isSelected && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    Check,
-                    {
-                      size: 14,
-                      className: "shrink-0 text-[#C94B30] dark:text-[#F07A5B]"
-                    }
-                  )
-                ]
-              },
-              String(opt.value)
-            );
-          }) })
-        }
-      )
-    ] }) }),
-    document.body
-  ) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "button",
-      {
-        ref: triggerRef,
-        type: "button",
-        role: "combobox",
-        "aria-label": ariaLabel,
-        "aria-expanded": open,
-        "aria-haspopup": "listbox",
-        "aria-controls": open ? listboxId : void 0,
-        onClick: handleToggle,
-        className: `w-full ${compact ? "min-h-[38px]" : "min-h-[40px]"} rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border transition-colors px-2.5 flex items-center justify-between gap-1.5 text-left outline-none ${open ? "border-[#C94B30]/55 dark:border-[#F07A5B]/60" : "border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 hover:border-[#1F1B18]/20 dark:hover:border-[#F4EEE6]/24"} ${className}`,
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: [
-            selectedOption == null ? void 0 : selectedOption.label,
-            (selectedOption == null ? void 0 : selectedOption.badge) ? ` · ${selectedOption.badge}` : ""
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            motion.span,
-            {
-              animate: { rotate: open ? 180 : 0 },
-              transition: SPRING_SNAPPY,
-              className: "text-[#7A7066] dark:text-[#9A8E80] shrink-0 flex items-center",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 14 })
-            }
-          )
-        ]
-      }
-    ),
-    menuPortal
-  ] });
-}
 function parseMultilineSteps(raw) {
   return raw.split(/\r?\n/).map((line) => line.replace(/^\s*(?:\d+[.)\-:]|[-*•])\s*/, "").trim()).filter(Boolean);
 }
@@ -485,7 +309,7 @@ const NavigationGuidesPanel = ({
                 value: newAppName,
                 onChange: (e) => setNewAppName(e.target.value),
                 placeholder: "App name (e.g. WhatsApp, Instagram)",
-                className: "w-full min-h-[38px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                className: "clay-input w-full min-h-[38px] px-3 rounded-xl text-xs"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -495,7 +319,7 @@ const NavigationGuidesPanel = ({
                 value: newTaskTitle,
                 onChange: (e) => setNewTaskTitle(e.target.value),
                 placeholder: "Task (e.g. Open Saved Reels)",
-                className: "w-full min-h-[38px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                className: "clay-input w-full min-h-[38px] px-3 rounded-xl text-xs"
               }
             )
           ] }),
@@ -515,7 +339,7 @@ const NavigationGuidesPanel = ({
                 }
               },
               placeholder: "Navigation steps (one per line)\nExample:\nOpen Updates tab at bottom\nTap first friend status card (skip My status)",
-              className: "w-full px-3 py-2 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+              className: "clay-input w-full px-3 py-2 rounded-xl text-xs resize-none leading-relaxed"
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -525,7 +349,7 @@ const NavigationGuidesPanel = ({
               value: newNotes,
               onChange: (e) => setNewNotes(e.target.value),
               placeholder: "Optional note (e.g. avoid tapping Channels)",
-              className: "w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+              className: "clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -571,17 +395,25 @@ const NavigationGuidesPanel = ({
         app
       );
     }) }),
-    visibleGuides.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    visibleGuides.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
       motion.div,
       {
         initial: { opacity: 0, y: 4 },
         animate: { opacity: 1, y: 0 },
         transition: { duration: 0.22, ease: EASE_FLUID },
-        className: "rounded-2xl clay-inset px-3.5 py-4 text-center space-y-1",
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-medium text-[#4A4139] dark:text-[#EAE2D7]", children: "No learned navigation guides yet" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#73685E] dark:text-[#A89C8E] leading-relaxed", children: "Guide JARVIS once inside any app — or say “ye yaad rakhna” — and the exact steps stay saved across restarts." })
-        ]
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+          ClayEmptyState,
+          {
+            compact: true,
+            accent: "teal",
+            icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Compass, { size: 15 }),
+            title: "No navigation guides yet",
+            description: 'Guide JARVIS inside any app — or say "ye yaad rakhna" — to keep steps saved.',
+            actionLabel: !isAdding ? "Add Guide" : void 0,
+            actionIcon: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus, { size: 12 }),
+            onAction: !isAdding ? () => onSetIsAdding(true) : void 0
+          }
+        )
       }
     ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "max-h-64 overflow-y-auto space-y-2 pr-0.5 custom-scrollbar", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: visibleGuides.map((guide) => {
       const isEditing = editingId === guide.id;
@@ -602,7 +434,7 @@ const NavigationGuidesPanel = ({
                   value: editAppName,
                   onChange: (e) => setEditAppName(e.target.value),
                   placeholder: "App name",
-                  className: "w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                  className: "clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
                 }
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -612,7 +444,7 @@ const NavigationGuidesPanel = ({
                   value: editTaskTitle,
                   onChange: (e) => setEditTaskTitle(e.target.value),
                   placeholder: "Task title",
-                  className: "w-full min-h-[36px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                  className: "clay-input w-full min-h-[36px] px-3 rounded-xl text-xs"
                 }
               )
             ] }),
@@ -633,7 +465,7 @@ const NavigationGuidesPanel = ({
                 },
                 placeholder: "Navigation steps (one per line)",
                 autoFocus: true,
-                className: "w-full px-3 py-2 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none resize-none leading-relaxed"
+                className: "clay-input w-full px-3 py-2 rounded-xl text-xs resize-none leading-relaxed"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -643,7 +475,7 @@ const NavigationGuidesPanel = ({
                 value: editNotes,
                 onChange: (e) => setEditNotes(e.target.value),
                 placeholder: "Optional note",
-                className: "w-full min-h-[34px] px-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 text-xs text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
+                className: "clay-input w-full min-h-[34px] px-3 rounded-xl text-xs"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-1.5", children: [
@@ -675,7 +507,8 @@ const NavigationGuidesPanel = ({
           ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-2", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-w-0 flex-1 space-y-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 flex-wrap", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-semibold uppercase tracking-wide bg-[#2C6769]/12 dark:bg-[#63BEB9]/18 text-[#2C6769] dark:text-[#63BEB9]", children: guide.appName }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-mono font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: guide.appName }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#8A8075] dark:text-[#8E8275]", "aria-hidden": "true", children: "·" }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] leading-snug break-words", children: guide.taskTitle })
               ] }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-0.5 shrink-0", children: [
@@ -996,6 +829,7 @@ const MemoryBankCard = ({
                   value: newCategory,
                   options: CATEGORY_SELECT_OPTIONS,
                   onChange: setNewCategory,
+                  variant: "inset",
                   ariaLabel: "Memory category"
                 }
               ),
@@ -1005,6 +839,7 @@ const MemoryBankCard = ({
                   value: newImportance,
                   options: PRIORITY_SELECT_OPTIONS,
                   onChange: setNewImportance,
+                  variant: "inset",
                   ariaLabel: "Memory importance"
                 }
               )
@@ -1026,7 +861,7 @@ const MemoryBankCard = ({
                 rows: 2,
                 placeholder: MEMORY_PLACEHOLDERS[newCategory],
                 maxLength: 220,
-                className: "w-full rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 px-3 py-2 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+                className: "clay-input w-full rounded-xl px-3 py-2 text-xs resize-none leading-relaxed"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -1072,17 +907,28 @@ const MemoryBankCard = ({
           cat.id
         );
       }) }),
-      visibleMemories.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      visibleMemories.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
         motion.div,
         {
           initial: { opacity: 0, y: 4 },
           animate: { opacity: 1, y: 0 },
           transition: { duration: 0.22, ease: EASE_FLUID },
-          className: "rounded-2xl clay-inset px-3.5 py-4 text-center space-y-1",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-medium text-[#4A4139] dark:text-[#EAE2D7]", children: memories.length === 0 ? "No memories yet" : "Nothing in this category" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#73685E] dark:text-[#A89C8E]", children: memories.length === 0 ? "Details learned from chat or added manually appear here." : "Tap Add to save one here." })
-          ]
+          children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            ClayEmptyState,
+            {
+              compact: true,
+              accent: "coral",
+              icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Brain, { size: 15 }),
+              title: memories.length === 0 ? "No memories yet" : "Nothing in this category",
+              description: memories.length === 0 ? "Details learned in chat or added manually appear here." : "Add a memory or view all categories.",
+              actionLabel: !isAdding ? "Add" : void 0,
+              actionIcon: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus, { size: 12 }),
+              onAction: !isAdding ? () => {
+                setEditingId(null);
+                setIsAdding(true);
+              } : void 0
+            }
+          )
         }
       ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "max-h-60 overflow-y-auto space-y-2 pr-0.5 custom-scrollbar", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: visibleMemories.map((item) => {
         const isEditingThis = editingId === item.id;
@@ -1107,6 +953,7 @@ const MemoryBankCard = ({
                         value: editCategory,
                         options: CATEGORY_SELECT_OPTIONS,
                         onChange: setEditCategory,
+                        variant: "inset",
                         ariaLabel: "Edit memory category",
                         compact: true
                       }
@@ -1117,6 +964,7 @@ const MemoryBankCard = ({
                         value: editImportance,
                         options: PRIORITY_SELECT_OPTIONS,
                         onChange: setEditImportance,
+                        variant: "inset",
                         ariaLabel: "Edit memory priority",
                         compact: true
                       }
@@ -1141,7 +989,7 @@ const MemoryBankCard = ({
                       maxLength: 220,
                       "aria-label": "Edit memory text",
                       autoFocus: true,
-                      className: "w-full rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 px-3 py-2 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+                      className: "clay-input w-full rounded-xl px-3 py-2 text-xs resize-none leading-relaxed"
                     }
                   ),
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-1.5", children: [
@@ -1321,7 +1169,7 @@ const GeminiApiKeyCard = () => {
             autoComplete: "off",
             spellCheck: false,
             "aria-label": "Gemini API key",
-            className: "w-full min-h-[44px] pl-3.5 pr-11 rounded-2xl clay-inset text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8E8479] dark:placeholder:text-[#8E8275] focus:outline-none font-mono"
+            className: "clay-input w-full min-h-[44px] pl-3.5 pr-11 rounded-2xl text-xs font-mono"
           }
         ),
         /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -2285,7 +2133,7 @@ const LocalBridgeCard = () => {
     haptics.medium();
     try {
       const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT } = await __vitePreload(async () => {
-        const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-DUUTQbbw.js");
+        const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Cxj1so0f.js");
         return { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 };
       }, true ? [] : void 0);
       const ps1Content = buildPowerShellInstallerContent({
@@ -2309,7 +2157,7 @@ const LocalBridgeCard = () => {
   const handleDownloadRawPythonScript = async () => {
     haptics.light();
     const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT } = await __vitePreload(async () => {
-      const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-DUUTQbbw.js");
+      const { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 } = await import("./pcBridgeScript-Cxj1so0f.js");
       return { JARVIS_OS_BRIDGE_PYTHON_SCRIPT: JARVIS_OS_BRIDGE_PYTHON_SCRIPT2 };
     }, true ? [] : void 0);
     const blob = new Blob([JARVIS_OS_BRIDGE_PYTHON_SCRIPT], { type: "text/x-python;charset=utf-8" });
@@ -2439,7 +2287,7 @@ const LocalBridgeCard = () => {
           },
           placeholder: isAndroid ? "http://192.168.1.x:8765 (Universal PC Address)" : `${DEFAULT_LOCAL_BRIDGE_URL} or http://192.168.1.x:8765`,
           "aria-label": "PC Bridge Universal Address",
-          className: "w-full min-h-[44px] rounded-2xl clay-inset px-3.5 text-xs font-mono text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+          className: "clay-input w-full min-h-[44px] rounded-2xl px-3.5 text-xs font-mono"
         }
       ),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex items-center", children: [
@@ -2451,7 +2299,7 @@ const LocalBridgeCard = () => {
             onChange: (e) => setTokenInput(e.target.value),
             placeholder: "Bridge Token (from PowerShell output, blank if Localhost Only)",
             "aria-label": "Desktop Bridge token",
-            className: "w-full min-h-[44px] rounded-2xl clay-inset pl-3.5 pr-11 text-xs font-mono text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+            className: "clay-input w-full min-h-[44px] rounded-2xl pl-3.5 pr-11 text-xs font-mono"
           }
         ),
         /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -3017,11 +2865,11 @@ const SettingsSheetContent = ({
     /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2 pb-1", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "About" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-3xl clay-card p-4", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0 mt-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Sparkles, { size: 16 }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0 mt-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconJarvisCore, { size: 17 }) }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "JARVIS AI Assistant" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "px-2.5 py-0.5 rounded-full clay-inset text-[10px] font-semibold tracking-wide text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: "Official" })
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-mono font-semibold text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: "Official" })
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E] mt-1 leading-relaxed", children: [
             "Created by",

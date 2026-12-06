@@ -1,6 +1,6 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { g as getLockedAssistantLanguage, i as isNativeApp, m as executeAutomationAction, D as getCustomApiKey, E as connectDirectLiveSession, C as recordDiagnosticEvent, h as haptics, F as resolveWsUrl, L as LiveAudioEngine, O as EASE_OUT_EXPO, S as SPRING_SNAPPY, u as detectLanguageSwitchCommand, v as setLockedAssistantLanguage } from "./index-Cb0dRoap.js";
-import { X, a3 as EyeOff, a4 as Flashlight, a5 as FlashlightOff, n as SwitchCamera, o as RotateCcw, M as MicOff, f as Mic, a2 as PhoneOff, a6 as Aperture } from "./vendor-icons-DLIY_j40.js";
+import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, i as isNativeApp, n as executeAutomationAction, E as getCustomApiKey, F as connectDirectLiveSession, D as recordDiagnosticEvent, h as haptics, G as resolveWsUrl, L as LiveAudioEngine, P as EASE_OUT_EXPO, S as SPRING_SNAPPY, v as detectLanguageSwitchCommand, w as setLockedAssistantLanguage } from "./index-lYLSSa8p.js";
+import { X, a8 as EyeOff, a9 as Flashlight, aa as FlashlightOff, n as SwitchCamera, o as RotateCcw, M as MicOff, f as Mic, a7 as PhoneOff, ab as Aperture } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const MAX_RECONNECT_ATTEMPTS = 3;
@@ -154,7 +154,7 @@ const LiveVisionMode = ({
       memoryContext: memoryContextRef.current || "",
       webSearchEnabled: webSearchEnabledRef.current,
       language: getLockedAssistantLanguage(),
-      localTime: (/* @__PURE__ */ new Date()).toLocaleString()
+      localTime: buildRichLocalTimeContext()
     };
     if (directSessionRef.current) {
       directSessionRef.current.updateContext(payload);
@@ -586,6 +586,10 @@ const LiveVisionMode = ({
             showCameraNotice("Saving to memory...");
           } else if (name === "recall_memory") {
             showCameraNotice("Checking memory...");
+          } else if (name === "create_reminder") {
+            showCameraNotice("Scheduling reminder...");
+          } else if (name === "update_reminder" || name === "complete_or_delete_reminder") {
+            showCameraNotice("Updating reminder...");
           }
           const result = await executeAutomationAction(name, callArgs, {
             webSearchEnabled: webSearchEnabledRef.current,
@@ -604,6 +608,8 @@ const LiveVisionMode = ({
             });
           } else if (name === "save_memory" && result.ok) {
             showCameraNotice("Memory saved", 2200);
+          } else if (name === "create_reminder" && result.ok) {
+            showCameraNotice("Reminder scheduled", 2400);
           }
           responses.push({
             ...call.id ? { id: call.id } : {},
@@ -627,7 +633,7 @@ const LiveVisionMode = ({
           memoryContext: latestMemoryContext,
           language: lockedLanguage,
           webSearchEnabled: webSearchEnabledRef.current,
-          localTime: (/* @__PURE__ */ new Date()).toLocaleString(),
+          localTime: buildRichLocalTimeContext(),
           callbacks: {
             onConnected: () => {
               if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -745,7 +751,7 @@ const LiveVisionMode = ({
       const memParam = (latestMemoryContext == null ? void 0 : latestMemoryContext.trim()) ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 1800))}` : "";
       const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
       const searchParam = `&search=${webSearchEnabledRef.current ? "1" : "0"}`;
-      const timeParam = `&localTime=${encodeURIComponent((/* @__PURE__ */ new Date()).toLocaleString())}`;
+      const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
       const ws = new WebSocket(
         resolveWsUrl(`/api/live?mode=camera${langParam}${searchParam}${timeParam}${memParam}`)
       );

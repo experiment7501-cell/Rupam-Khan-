@@ -14,6 +14,7 @@ import {
   buildButlerLiveSystemInstruction,
   getLockedAssistantLanguage,
 } from './assistantPersonality';
+import { buildRichLocalTimeContext } from './reminderStore';
 
 const CHAT_MODEL_CHAIN = [
   'gemini-3.5-flash-lite',
@@ -358,6 +359,92 @@ const automationToolDeclarations: FunctionDeclaration[] = [
         label: { type: Type.STRING, description: 'Short label for the timer or alarm.' },
       },
       required: ['mode'],
+    },
+  },
+  {
+    name: 'create_reminder',
+    description:
+      'Creates and schedules a durable JARVIS reminder, alarm, or recurring alert across Foreground, Android Native Notifications, and Windows PC Bridge. Compute an exact future ISO 8601 timestamp (`trigger_time_iso`) or relative `delay_minutes` strictly from Current local time. For ambiguous spoken times like "7 baje" without AM/PM, automatically pick the next upcoming AM or PM occurrence.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Short, clear reminder title (e.g. "Nahana hai", "Gym", "Take medicine").' },
+        trigger_time_iso: {
+          type: Type.STRING,
+          description: 'Exact future ISO 8601 timestamp with local offset or UTC Z (e.g. "2026-12-06T07:00:00+05:30").',
+        },
+        delay_minutes: {
+          type: Type.NUMBER,
+          description: 'Positive delay in minutes from now (e.g. 20 for "20 min baad"). Use either trigger_time_iso or delay_minutes.',
+        },
+        recurrence: {
+          type: Type.STRING,
+          description: 'One of "none", "daily", "weekdays", "weekends", "weekly", "monthly", or "interval".',
+        },
+        interval_minutes: {
+          type: Type.INTEGER,
+          description: 'Interval in minutes when recurrence is "interval".',
+        },
+        days_of_week: {
+          type: Type.ARRAY,
+          items: { type: Type.INTEGER },
+          description: 'Optional weekday numbers (0=Sun..6=Sat) when recurrence is "weekly".',
+        },
+        kind: { type: Type.STRING, description: 'One of "reminder", "alarm", or "timer". Default "reminder".' },
+        priority: { type: Type.STRING, description: 'Either "normal" or "urgent".' },
+        notes: { type: Type.STRING, description: 'Optional short extra note.' },
+        speak_aloud: { type: Type.BOOLEAN, description: 'Whether JARVIS speaks the alert aloud when idle (default true).' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'list_reminders',
+    description:
+      'Lists saved JARVIS reminders with formatted local times, recurrence, and countdowns.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        filter: {
+          type: Type.STRING,
+          description: 'One of "upcoming", "today", "missed", "completed", or "all". Default "upcoming".',
+        },
+      },
+    },
+  },
+  {
+    name: 'update_reminder',
+    description:
+      'Reschedules, renames, updates recurrence, or snoozes an existing JARVIS reminder by exact ID or fuzzy title query. Returns ambiguous_match if multiple reminders match.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id_or_query: { type: Type.STRING, description: 'Exact reminder ID or title keywords to match.' },
+        new_trigger_time_iso: { type: Type.STRING, description: 'New exact future ISO 8601 timestamp.' },
+        new_title: { type: Type.STRING, description: 'Optional new title.' },
+        new_recurrence: {
+          type: Type.STRING,
+          description: 'Optional new recurrence: "none", "daily", "weekdays", "weekends", "weekly", "monthly", or "interval".',
+        },
+        snooze_minutes: {
+          type: Type.NUMBER,
+          description: 'Optional positive snooze duration in minutes (does not shift future recurring schedule).',
+        },
+      },
+      required: ['id_or_query'],
+    },
+  },
+  {
+    name: 'complete_or_delete_reminder',
+    description:
+      'Marks a JARVIS reminder complete (automatically advancing recurring reminders to their next occurrence) or permanently deletes it.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id_or_query: { type: Type.STRING, description: 'Exact reminder ID or title keywords to match.' },
+        action: { type: Type.STRING, description: 'Either "complete" or "delete".' },
+      },
+      required: ['id_or_query', 'action'],
     },
   },
   {
@@ -892,6 +979,10 @@ const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclar
     t.name === 'set_assistant_language' ||
     t.name === 'save_memory' ||
     t.name === 'recall_memory' ||
+    t.name === 'create_reminder' ||
+    t.name === 'list_reminders' ||
+    t.name === 'update_reminder' ||
+    t.name === 'complete_or_delete_reminder' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );
@@ -902,6 +993,10 @@ const liveVisionToolDeclarations: FunctionDeclaration[] = automationToolDeclarat
     t.name === 'web_search' ||
     t.name === 'save_memory' ||
     t.name === 'recall_memory' ||
+    t.name === 'create_reminder' ||
+    t.name === 'list_reminders' ||
+    t.name === 'update_reminder' ||
+    t.name === 'complete_or_delete_reminder' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );
@@ -913,7 +1008,7 @@ function buildChatSystemInstruction(
 ): string {
   return buildButlerChatSystemInstruction({
     language: language ?? getLockedAssistantLanguage(),
-    localTime: new Date().toLocaleString(),
+    localTime: buildRichLocalTimeContext(),
     memoryContext,
     webSearchEnabled,
   });

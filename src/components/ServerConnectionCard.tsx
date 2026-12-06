@@ -87,7 +87,7 @@ export const GeminiApiKeyCard: React.FC = () => {
             autoComplete="off"
             spellCheck={false}
             aria-label="Gemini API key"
-            className="w-full min-h-[44px] pl-3.5 pr-11 rounded-2xl clay-inset text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8E8479] dark:placeholder:text-[#8E8275] focus:outline-none font-mono"
+            className="clay-input w-full min-h-[44px] pl-3.5 pr-11 rounded-2xl text-xs font-mono"
           />
           <button
             type="button"

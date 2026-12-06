@@ -10,6 +10,7 @@ import { JarvisMark } from './JarvisMark';
 import {
   IconCommandCenter,
   IconConversation,
+  IconReminderBell,
   IconVoiceWave,
   IconVisionFrame,
   IconAcousticPulse,
@@ -22,7 +23,7 @@ import {
 } from './DesktopIcons';
 import type { LiveVoiceBackgroundSnapshot } from './LiveVoiceMode';
 
-export type DesktopStageId = 'hub' | 'chat' | 'voice' | 'camera';
+export type DesktopStageId = 'hub' | 'chat' | 'reminders' | 'voice' | 'camera';
 
 export interface DesktopSidebarProps {
   activeStage: DesktopStageId;
@@ -32,6 +33,8 @@ export interface DesktopSidebarProps {
   language: AssistantLanguage;
   isDark: boolean;
   messageCount: number;
+  reminderCount?: number;
+  missedReminderCount?: number;
   onSelectStage: (stage: DesktopStageId) => void;
   onToggleCollapse: () => void;
   onToggleWakeWord: () => void;
@@ -61,6 +64,12 @@ const NAV_ITEMS: Array<{
     icon: IconConversation,
   },
   {
+    id: 'reminders',
+    label: 'Reminders',
+    subtitle: 'Scheduled alerts & alarms',
+    icon: IconReminderBell,
+  },
+  {
     id: 'voice',
     label: 'Voice Call',
     subtitle: 'Live audio & screen vision',
@@ -83,6 +92,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = React.memo(
     language,
     isDark,
     messageCount,
+    reminderCount = 0,
+    missedReminderCount = 0,
     onSelectStage,
     onToggleCollapse,
     onToggleWakeWord,
@@ -225,6 +236,19 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = React.memo(
                           }`}
                         >
                           {messageCount}
+                        </span>
+                      )}
+                      {item.id === 'reminders' && (reminderCount > 0 || missedReminderCount > 0) && (
+                        <span
+                          className={`px-1.5 py-0.2 rounded font-mono text-[10px] tabular-nums ${
+                            missedReminderCount > 0
+                              ? 'bg-[#C94B30]/18 dark:bg-[#E85D2A]/25 text-[#C94B30] dark:text-[#FF7E52]'
+                              : isActive
+                                ? 'bg-[#C94B30]/15 dark:bg-[#E85D2A]/20 text-[#C94B30] dark:text-[#FF7E52]'
+                                : 'bg-[#1F1B18]/[0.06] dark:bg-white/[0.07] text-[#6B6259] dark:text-[#A89C8E]'
+                          }`}
+                        >
+                          {missedReminderCount > 0 ? `${missedReminderCount}!` : reminderCount}
                         </span>
                       )}
                     </div>

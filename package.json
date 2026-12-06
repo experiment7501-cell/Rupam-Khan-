@@ -33,6 +33,7 @@
     "@capacitor/app": "7",
     "@capacitor/cli": "7",
     "@capacitor/core": "7",
+    "@capacitor/local-notifications": "7",
     "@capacitor/splash-screen": "7",
     "@capacitor/status-bar": "7",
     "@google/genai": "^3.6.1",

@@ -18,6 +18,7 @@ import {
   IconVoiceWave,
   IconVisionFrame,
   IconPromptArrow,
+  IconReminderBell,
 } from './DesktopIcons';
 import type { LiveVoiceBackgroundSnapshot } from './LiveVoiceMode';
 
@@ -49,6 +50,10 @@ interface VoiceHubProps {
   onStopSpeaking?: () => void;
   onOpenLiveVoice: () => void;
   onOpenLiveVision: () => void;
+  onOpenReminders?: () => void;
+  upcomingRemindersCount?: number;
+  missedRemindersCount?: number;
+  nextReminderLabel?: string | null;
   onOpenChat: () => void;
   onOpenSettings?: () => void;
   onSelectSuggestion: (prompt: string) => void;
@@ -84,6 +89,10 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
   onStopSpeaking,
   onOpenLiveVoice,
   onOpenLiveVision,
+  onOpenReminders,
+  upcomingRemindersCount = 0,
+  missedRemindersCount = 0,
+  nextReminderLabel = null,
   onOpenChat,
   onOpenSettings,
   onSelectSuggestion,
@@ -730,13 +739,12 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
                   haptics.medium();
                   onOpenLiveVoice();
                 }}
-                className="group min-h-[60px] px-4 py-3 rounded-xl border border-[#1F1B18]/[0.08] dark:border-white/[0.08] bg-[#F4EFE6]/70 dark:bg-white/[0.03] hover:bg-[#1F1B18]/[0.04] dark:hover:bg-white/[0.06] hover:border-[#C94B30]/35 dark:hover:border-[#E85D2A]/40 flex items-center justify-between gap-3 text-left transition-colors"
+                className="clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#2C6769]/35 dark:hover:ring-[#63BEB9]/40"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <IconVoiceWave
-                    size={18}
-                    className="text-[#5A5148] dark:text-[#B8ADA0] group-hover:text-[#C94B30] dark:group-hover:text-[#FF7E52] shrink-0 transition-colors"
-                  />
+                  <span className="clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#2C6769] dark:text-[#63BEB9] group-hover:scale-105 transition-transform">
+                    <IconVoiceWave size={17} />
+                  </span>
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
                       Voice Call
@@ -761,13 +769,12 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
                   haptics.medium();
                   onOpenLiveVision();
                 }}
-                className="group min-h-[60px] px-4 py-3 rounded-xl border border-[#1F1B18]/[0.08] dark:border-white/[0.08] bg-[#F4EFE6]/70 dark:bg-white/[0.03] hover:bg-[#1F1B18]/[0.04] dark:hover:bg-white/[0.06] hover:border-[#C94B30]/35 dark:hover:border-[#E85D2A]/40 flex items-center justify-between gap-3 text-left transition-colors"
+                className="clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <IconVisionFrame
-                    size={18}
-                    className="text-[#5A5148] dark:text-[#B8ADA0] group-hover:text-[#C94B30] dark:group-hover:text-[#FF7E52] shrink-0 transition-colors"
-                  />
+                  <span className="clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087] group-hover:scale-105 transition-transform">
+                    <IconVisionFrame size={17} />
+                  </span>
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
                       Live Camera
@@ -784,7 +791,50 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
               </motion.button>
             </div>
 
-            {/* Widescreen Smart Suggestions Grid (Clean architectural prompt cards, zero Sparkles icons) */}
+            {/* Dedicated Reminders Button directly below Voice Call & Live Camera */}
+            {onOpenReminders && (
+              <motion.button
+                type="button"
+                whileHover={{ y: -1.5 }}
+                whileTap={{ scale: 0.99 }}
+                transition={SPRING_SNAPPY}
+                onClick={() => {
+                  haptics.medium();
+                  onOpenReminders();
+                }}
+                className="clay-surface-soft group w-full min-h-[56px] px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="clay-inset w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087]">
+                    <IconReminderBell size={16} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
+                        Reminders
+                      </p>
+                      {(upcomingRemindersCount > 0 || missedRemindersCount > 0) && (
+                        <span className="font-mono text-[10px] tabular-nums text-[#6B6259] dark:text-[#9A8E80]">
+                          ·{' '}
+                          {missedRemindersCount > 0
+                            ? `${missedRemindersCount} missed`
+                            : `${upcomingRemindersCount} active`}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate">
+                      {nextReminderLabel || 'Scheduled alerts, alarms & recurring tasks'}
+                    </p>
+                  </div>
+                </div>
+                <IconPromptArrow
+                  size={15}
+                  className="text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                />
+              </motion.button>
+            )}
+
+            {/* Widescreen Smart Suggestions Grid (Sculpted warm prompt tiles, zero Sparkles icons) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               {suggestions.map((item, idx) => (
                 <motion.button
@@ -797,14 +847,14 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
                     haptics.light();
                     onSelectSuggestion(item.prompt);
                   }}
-                  className="group rounded-xl border border-[#1F1B18]/[0.07] dark:border-white/[0.07] bg-[#F4EFE6]/50 dark:bg-white/[0.02] hover:bg-[#1F1B18]/[0.04] dark:hover:bg-white/[0.05] px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-colors"
+                  className="clay-inset group rounded-xl px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-all hover:border-[#C94B30]/35 dark:hover:border-[#F07A5B]/35"
                 >
                   <span className="text-xs font-medium text-[#2A2420] dark:text-[#EAE2D7] line-clamp-1">
                     {item.label}
                   </span>
                   <IconPromptArrow
                     size={13}
-                    className="text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#C94B30] dark:group-hover:text-[#FF7E52] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                    className="text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#C94B30] dark:group-hover:text-[#F5A087] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
                   />
                 </motion.button>
               ))}
@@ -870,6 +920,46 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
                 </div>
               </motion.button>
             </div>
+
+            {/* Dedicated Reminders Button directly below Voice Call & Live Camera */}
+            {onOpenReminders && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.975 }}
+                transition={SPRING_SNAPPY}
+                onClick={() => {
+                  haptics.medium();
+                  onOpenReminders();
+                }}
+                className="w-full min-h-[58px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#E07855]">
+                    <IconReminderBell size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
+                        Reminders
+                      </p>
+                      {missedRemindersCount > 0 ? (
+                        <span className="font-mono text-[10px] tabular-nums font-semibold text-[#C94B30] dark:text-[#FF7E52]">
+                          {missedRemindersCount} missed
+                        </span>
+                      ) : upcomingRemindersCount > 0 ? (
+                        <span className="font-mono text-[10px] tabular-nums text-[#2C6769] dark:text-[#63BEB9]">
+                          {upcomingRemindersCount} active
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate">
+                      {nextReminderLabel || 'Scheduled alerts & alarms'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
+              </motion.button>
+            )}
 
             {/* Sculpted Starter Prompts List */}
             <div className="rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden">

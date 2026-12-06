@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Users, ChevronRight, ChevronDown, ChevronUp, Monitor, Languages, Sparkles } from 'lucide-react';
+import { Users, ChevronRight, ChevronDown, ChevronUp, Monitor, Languages } from 'lucide-react';
 import type {
   AppSettings,
   AssistantLanguage,
@@ -21,6 +21,7 @@ import {
 } from '../lib/haptics';
 import { EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
 import { getBridgeUrl, DEFAULT_LOCAL_BRIDGE_URL, isAndroidDevice } from '../lib/automationBridge';
+import { IconJarvisCore } from './DesktopIcons';
 import { PWAInstallButton } from './PWAInstallButton';
 import { VoiceEngineCard } from './VoiceEngineCard';
 import { MemoryBankCard } from './MemoryBankCard';
@@ -535,14 +536,14 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
         <div className="rounded-3xl clay-card p-4">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0 mt-0.5">
-              <Sparkles size={16} />
+              <IconJarvisCore size={17} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
                   JARVIS AI Assistant
                 </p>
-                <span className="px-2.5 py-0.5 rounded-full clay-inset text-[10px] font-semibold tracking-wide text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+                <span className="text-[11px] font-mono font-semibold text-[#2C6769] dark:text-[#63BEB9] shrink-0">
                   Official
                 </span>
               </div>

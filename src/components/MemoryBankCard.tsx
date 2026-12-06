@@ -5,6 +5,7 @@ import type { MemoryCategory, MemoryItem, NavigationGuide } from '../types';
 import { MEMORY_CATEGORY_LABELS } from '../lib/memoryBank';
 import { haptics } from '../lib/haptics';
 import { EASE_FLUID, EASE_OUT_EXPO, SPRING_SNAPPY } from '../lib/motion';
+import { ClayEmptyState } from './ClayEmptyState';
 import { ClaySelect, type ClaySelectOption } from './ClaySelect';
 import { NavigationGuidesPanel } from './NavigationGuidesCard';
 
@@ -274,6 +275,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                   value={newCategory}
                   options={CATEGORY_SELECT_OPTIONS}
                   onChange={setNewCategory}
+                  variant="inset"
                   ariaLabel="Memory category"
                 />
 
@@ -281,6 +283,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                   value={newImportance}
                   options={PRIORITY_SELECT_OPTIONS}
                   onChange={setNewImportance}
+                  variant="inset"
                   ariaLabel="Memory importance"
                 />
               </div>
@@ -300,7 +303,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                 rows={2}
                 placeholder={MEMORY_PLACEHOLDERS[newCategory]}
                 maxLength={220}
-                className="w-full rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/10 dark:border-[#F4EEE6]/14 px-3 py-2 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+                className="clay-input w-full rounded-xl px-3 py-2 text-xs resize-none leading-relaxed"
               />
 
               <button
@@ -354,16 +357,28 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
           initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: EASE_FLUID }}
-          className="rounded-2xl clay-inset px-3.5 py-4 text-center space-y-1"
         >
-          <p className="text-xs font-medium text-[#4A4139] dark:text-[#EAE2D7]">
-            {memories.length === 0 ? 'No memories yet' : 'Nothing in this category'}
-          </p>
-          <p className="text-[11px] text-[#73685E] dark:text-[#A89C8E]">
-            {memories.length === 0
-              ? 'Details learned from chat or added manually appear here.'
-              : 'Tap Add to save one here.'}
-          </p>
+          <ClayEmptyState
+            compact
+            accent="coral"
+            icon={<Brain size={15} />}
+            title={memories.length === 0 ? 'No memories yet' : 'Nothing in this category'}
+            description={
+              memories.length === 0
+                ? 'Details learned in chat or added manually appear here.'
+                : 'Add a memory or view all categories.'
+            }
+            actionLabel={!isAdding ? 'Add' : undefined}
+            actionIcon={<Plus size={12} />}
+            onAction={
+              !isAdding
+                ? () => {
+                    setEditingId(null);
+                    setIsAdding(true);
+                  }
+                : undefined
+            }
+          />
         </motion.div>
       ) : (
         <div className="max-h-60 overflow-y-auto space-y-2 pr-0.5 custom-scrollbar">
@@ -389,6 +404,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                           value={editCategory}
                           options={CATEGORY_SELECT_OPTIONS}
                           onChange={setEditCategory}
+                          variant="inset"
                           ariaLabel="Edit memory category"
                           compact
                         />
@@ -397,6 +413,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                           value={editImportance}
                           options={PRIORITY_SELECT_OPTIONS}
                           onChange={setEditImportance}
+                          variant="inset"
                           ariaLabel="Edit memory priority"
                           compact
                         />
@@ -419,7 +436,7 @@ export const MemoryBankCard: React.FC<MemoryBankCardProps> = ({
                         maxLength={220}
                         aria-label="Edit memory text"
                         autoFocus
-                        className="w-full rounded-xl bg-[#FCFBF8] dark:bg-[#1B1714] border border-[#1F1B18]/12 dark:border-[#F4EEE6]/14 px-3 py-2 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none resize-none leading-relaxed"
+                        className="clay-input w-full rounded-xl px-3 py-2 text-xs resize-none leading-relaxed"
                       />
 
                       <div className="flex items-center justify-end gap-1.5">

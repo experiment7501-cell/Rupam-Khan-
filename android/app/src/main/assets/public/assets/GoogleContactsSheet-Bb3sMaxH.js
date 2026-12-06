@@ -1,10 +1,10 @@
 import { r as reactExports, j as jsxRuntimeExports } from "./vendor-motion-DP5w9-55.js";
-import { getLocalContacts, isContactsSynced, getPhoneContactImportMode, isEmbeddedIframe, importContactsFromFile, importFromPhoneContactPicker, ContactsTopFrameError, unsyncPhoneContacts, saveLocalContact, deleteLocalContact } from "./googleContacts-CnkoaqL4.js";
-import { ao as getStoredContactAliases, a8 as isAndroidDevice, ap as rankContactsForQuery, aq as MobileBottomSheet, h as haptics, ar as getAliasesForContact, as as removeContactAlias } from "./index-Cb0dRoap.js";
-import { U as Users, c as CircleAlert, an as Upload, E as ExternalLink, L as LoaderCircle, x as Smartphone, ao as UserPlus, N as RefreshCw, ap as Unlink, s as ShieldAlert, X, aq as Search, ar as Mail, as as Building2, j as Phone, at as MessageCircle, q as Pencil, T as Trash2 } from "./vendor-icons-DLIY_j40.js";
-import "./vendor-firebase-tmRaF8-O.js";
+import { ar as getStoredContactAliases, aa as isAndroidDevice, as as rankContactsForQuery, at as MobileBottomSheet, h as haptics, _ as ClayEmptyState, au as getAliasesForContact, av as removeContactAlias } from "./index-lYLSSa8p.js";
+import { getLocalContacts, isContactsSynced, getPhoneContactImportMode, isEmbeddedIframe, importContactsFromFile, importFromPhoneContactPicker, ContactsTopFrameError, unsyncPhoneContacts, saveLocalContact, deleteLocalContact } from "./googleContacts-DptoSX3G.js";
+import { U as Users, c as CircleAlert, aq as Upload, E as ExternalLink, L as LoaderCircle, x as Smartphone, ar as UserPlus, N as RefreshCw, as as Unlink, s as ShieldAlert, X, at as Search, au as Mail, av as Building2, j as Phone, aw as MessageCircle, q as Pencil, T as Trash2 } from "./vendor-icons-D755iyGz.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
+import "./vendor-firebase-tmRaF8-O.js";
 const EMPTY_FORM = {
   givenName: "",
   familyName: "",
@@ -448,7 +448,7 @@ const GoogleContactsSheet = ({
                   placeholder: "First name (required)",
                   value: form.givenName,
                   onChange: (e) => setForm((f) => ({ ...f, givenName: e.target.value })),
-                  className: "min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                  className: "clay-input min-h-[42px] rounded-xl px-3 text-xs"
                 }
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -458,7 +458,7 @@ const GoogleContactsSheet = ({
                   placeholder: "Last name (optional)",
                   value: form.familyName || "",
                   onChange: (e) => setForm((f) => ({ ...f, familyName: e.target.value })),
-                  className: "min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                  className: "clay-input min-h-[42px] rounded-xl px-3 text-xs"
                 }
               )
             ] }),
@@ -470,7 +470,7 @@ const GoogleContactsSheet = ({
                   placeholder: "Nickname you call them (e.g. Bhai, Chotu, Maa, Babu)",
                   value: form.nickname || "",
                   onChange: (e) => setForm((f) => ({ ...f, nickname: e.target.value })),
-                  className: "w-full min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                  className: "clay-input w-full min-h-[42px] rounded-xl px-3 text-xs"
                 }
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] text-[#7A7066] dark:text-[#9A8E80] mt-1 px-1", children: "JARVIS will recognize this nickname when you ask to call or message them (separate multiple nicknames with commas)." })
@@ -483,7 +483,7 @@ const GoogleContactsSheet = ({
                   placeholder: "Phone with country code (+91...)",
                   value: form.phone || "",
                   onChange: (e) => setForm((f) => ({ ...f, phone: e.target.value })),
-                  className: "min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                  className: "clay-input min-h-[42px] rounded-xl px-3 text-xs"
                 }
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -493,7 +493,7 @@ const GoogleContactsSheet = ({
                   placeholder: "Email address (optional)",
                   value: form.email || "",
                   onChange: (e) => setForm((f) => ({ ...f, email: e.target.value })),
-                  className: "min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                  className: "clay-input min-h-[42px] rounded-xl px-3 text-xs"
                 }
               )
             ] }),
@@ -504,7 +504,7 @@ const GoogleContactsSheet = ({
                 placeholder: "Organization or relation (optional)",
                 value: form.organization || "",
                 onChange: (e) => setForm((f) => ({ ...f, organization: e.target.value })),
-                className: "w-full min-h-[42px] rounded-xl clay-inset px-3 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] dark:placeholder:text-[#8E8275] outline-none"
+                className: "clay-input w-full min-h-[42px] rounded-xl px-3 text-xs"
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-2 pt-1", children: [
@@ -543,14 +543,22 @@ const GoogleContactsSheet = ({
                   value: searchQuery,
                   onChange: (e) => setSearchQuery(e.target.value),
                   placeholder: "Search by name, nickname, phone, or email",
-                  className: "w-full min-h-[44px] rounded-2xl clay-inset pl-10 pr-4 text-xs text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+                  className: "clay-input w-full min-h-[44px] rounded-2xl pl-10 pr-4 text-xs"
                 }
               )
             ] }),
-            filteredContacts.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "py-8 text-center rounded-3xl clay-inset px-4", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: searchQuery.trim() ? "No matching contacts found" : "No contacts synced yet" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] mt-1", children: searchQuery.trim() ? "Try another name, nickname, or tap Resync Contacts above." : "Tap Resync Contacts or Add above." })
-            ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2 max-h-[50vh] overflow-y-auto pr-0.5 custom-scrollbar", children: filteredContacts.slice(0, 120).map((contact) => {
+            filteredContacts.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+              ClayEmptyState,
+              {
+                compact: true,
+                accent: "teal",
+                icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { size: 16 }),
+                title: searchQuery.trim() ? "No matching contacts" : "No contacts synced yet",
+                description: searchQuery.trim() ? "Try another name, nickname, or resync contacts." : "Resync phone contacts or add one manually.",
+                actionLabel: searchQuery.trim() ? "Clear Search" : "Add Contact",
+                onAction: searchQuery.trim() ? () => setSearchQuery("") : openCreateForm
+              }
+            ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2 max-h-[50vh] overflow-y-auto pr-0.5 custom-scrollbar", children: filteredContacts.slice(0, 120).map((contact) => {
               var _a, _b;
               const primaryPhone = ((_a = contact.phones[0]) == null ? void 0 : _a.value) || "";
               const cleanDigits = primaryPhone.replace(/[^\d]/g, "");

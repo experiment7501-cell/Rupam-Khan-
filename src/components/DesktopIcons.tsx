@@ -518,3 +518,150 @@ export const IconMicMutedMono: React.FC<DesktopIconProps> = ({
     <line x1="12" y1="17.5" x2="12" y2="20.5" />
   </svg>
 );
+
+/**
+ * 18. Reminder Bell — Crisp geometric bell with acoustic clapper
+ */
+export const IconReminderBell: React.FC<DesktopIconProps> = ({
+  size = 18,
+  strokeWidth = 1.5,
+  className = '',
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4.2 1.4 5.7 2.2 6.5H4.3c.8-.8 2.2-2.3 2.2-6.5Z" />
+    <path d="M9.8 19.2a2.4 2.4 0 0 0 4.4 0" />
+    <line x1="12" y1="3" x2="12" y2="4.5" opacity="0.6" />
+  </svg>
+);
+
+/**
+ * 19. Alarm Chronometer — Precision twin-bell alarm clock
+ */
+export const IconAlarmClock: React.FC<DesktopIconProps> = ({
+  size = 16,
+  strokeWidth = 1.5,
+  className = '',
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <circle cx="12" cy="13" r="7.5" />
+    <path d="M12 9v4l2.6 1.6" />
+    <path d="M5 4.2 3.2 6" opacity="0.7" />
+    <path d="M19 4.2 20.8 6" opacity="0.7" />
+  </svg>
+);
+
+/**
+ * 20. Recurrence Cycle — Minimal looping schedule vector
+ */
+export const IconRepeatCycle: React.FC<DesktopIconProps> = ({
+  size = 14,
+  strokeWidth = 1.5,
+  className = '',
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <path d="M17 4.5 20 7.5 17 10.5" />
+    <path d="M4.5 12V9.5a2 2 0 0 1 2-2H20" />
+    <path d="M7 19.5 4 16.5 7 13.5" />
+    <path d="M19.5 12v2.5a2 2 0 0 1-2 2H4" />
+  </svg>
+);
+
+/**
+ * 21. JARVIS Core Monogram Emblem — Geometric orbital arcs + precision core
+ */
+export const IconJarvisCore: React.FC<DesktopIconProps> = ({
+  size = 16,
+  strokeWidth = 1.5,
+  className = '',
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <circle cx="12" cy="12" r="8.5" opacity="0.38" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
+    <path d="M12 20.5A8.5 8.5 0 0 1 3.5 12" />
+    <circle cx="12" cy="12" r="3.2" />
+    <circle cx="12" cy="12" r="0.9" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/**
+ * 22. Precision Calendar Grid — Clean date picker vector
+ */
+export const IconCalendarGrid: React.FC<DesktopIconProps> = ({
+  size = 16,
+  strokeWidth = 1.5,
+  className = '',
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <rect x="3.5" y="5" width="17" height="15.5" rx="3.2" />
+    <line x1="8" y1="3" x2="8" y2="6.5" />
+    <line x1="16" y1="3" x2="16" y2="6.5" />
+    <line x1="3.5" y1="9.5" x2="20.5" y2="9.5" opacity="0.6" />
+    <circle cx="8.5" cy="13.5" r="1" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="13.5" r="1" fill="currentColor" stroke="none" opacity="0.7" />
+    <circle cx="15.5" cy="13.5" r="1" fill="currentColor" stroke="none" opacity="0.5" />
+    <circle cx="8.5" cy="17" r="1" fill="currentColor" stroke="none" opacity="0.5" />
+    <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none" opacity="0.7" />
+  </svg>
+);
+
+

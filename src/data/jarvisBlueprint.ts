@@ -336,6 +336,38 @@ export const JARVIS_TOOL_REGISTRY: readonly BlueprintToolEntry[] = [
     prerequisites: ['works_offline'],
     purpose: 'Schedules an in-app countdown timer with audible alert.',
   },
+  {
+    name: 'create_reminder',
+    category: 'assistant_core',
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose: 'Creates and schedules a durable reminder, alarm, or recurring alert across Foreground, Android Native Notifications, and Windows PC Bridge.',
+  },
+  {
+    name: 'list_reminders',
+    category: 'assistant_core',
+    readOnly: true,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose: 'Lists upcoming, today, missed, completed, or all durable reminders with local times and countdowns.',
+  },
+  {
+    name: 'update_reminder',
+    category: 'assistant_core',
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose: 'Reschedules, renames, updates recurrence, or snoozes a reminder by exact ID or fuzzy title query.',
+  },
+  {
+    name: 'complete_or_delete_reminder',
+    category: 'assistant_core',
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose: 'Marks a reminder complete (advancing recurring schedules without drift) or permanently deletes it.',
+  },
 
   // Android Native Automation & Communication
   {

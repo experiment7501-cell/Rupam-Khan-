@@ -20,6 +20,7 @@ export const JARVIS_BACKUP_STORAGE_KEYS = [
   'jarvis_memory_bank_v1',
   'jarvis_memory_bank_v2',
   'jarvis_conversation_ledger_v1',
+  'jarvis_reminders_v1',
   'jarvis_navigation_guides_v1',
   'jarvis_chat_history_v1',
   'jarvis_settings_v5',
@@ -404,8 +405,8 @@ export const DataBackupRestoreCard: React.FC = () => {
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold clay-inset text-[#2C6769] dark:text-[#63BEB9] shrink-0">
-          <ShieldCheck size={11} />
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+          <ShieldCheck size={12} />
           APK Safe
         </span>
       </div>
@@ -476,7 +477,7 @@ export const DataBackupRestoreCard: React.FC = () => {
             onChange={(e) => setPasteText(e.target.value)}
             placeholder='Paste your JARVIS backup JSON here (starts with {"app": "JARVIS_AI_ASSISTANT"...})'
             rows={4}
-            className="w-full rounded-2xl clay-inset px-3 py-2.5 text-xs font-mono text-[#1F1B18] dark:text-[#F4EEE6] placeholder:text-[#8A8075] focus:outline-none"
+            className="clay-input w-full rounded-2xl px-3 py-2.5 text-xs font-mono"
           />
           <div className="flex items-center justify-end gap-2">
             <button

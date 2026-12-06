@@ -323,7 +323,7 @@ export const LocalBridgeCard: React.FC = () => {
               : `${DEFAULT_LOCAL_BRIDGE_URL} or http://192.168.1.x:8765`
           }
           aria-label="PC Bridge Universal Address"
-          className="w-full min-h-[44px] rounded-2xl clay-inset px-3.5 text-xs font-mono text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+          className="clay-input w-full min-h-[44px] rounded-2xl px-3.5 text-xs font-mono"
         />
 
         <div className="relative flex items-center">
@@ -333,7 +333,7 @@ export const LocalBridgeCard: React.FC = () => {
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="Bridge Token (from PowerShell output, blank if Localhost Only)"
             aria-label="Desktop Bridge token"
-            className="w-full min-h-[44px] rounded-2xl clay-inset pl-3.5 pr-11 text-xs font-mono text-[#1F1B18] dark:text-[#F4EEE6] placeholder-[#8A8075] dark:placeholder-[#8E8275] outline-none"
+            className="clay-input w-full min-h-[44px] rounded-2xl pl-3.5 pr-11 text-xs font-mono"
           />
           <button
             type="button"

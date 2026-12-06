@@ -448,6 +448,35 @@ function buildCorePersonalityAndLanguageBlock(language: AssistantLanguage): stri
   ].join('\n');
 }
 
+function buildFallbackRichLocalTime(): string {
+  const now = new Date();
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: tz }).format(now);
+    const localDate = new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: tz,
+    }).format(now);
+    const localTime12 = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZone: tz,
+    }).format(now);
+    const offsetMin = -now.getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const absMin = Math.abs(offsetMin);
+    const offH = String(Math.floor(absMin / 60)).padStart(2, '0');
+    const offM = String(absMin % 60).padStart(2, '0');
+    return `${weekday}, ${localDate} ${localTime12} (GMT${sign}${offH}:${offM}) | IANA Timezone: ${tz} | UTC ISO: ${now.toISOString()}`;
+  } catch {
+    return `${now.toLocaleString()} | UTC ISO: ${now.toISOString()}`;
+  }
+}
+
 export function buildButlerChatSystemInstruction(options: {
   language?: AssistantLanguage | string | null;
   localTime?: string;
@@ -455,7 +484,7 @@ export function buildButlerChatSystemInstruction(options: {
   webSearchEnabled?: boolean;
 }): string {
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
-  const timeInfo = options.localTime || new Date().toLocaleString();
+  const timeInfo = options.localTime?.trim() || buildFallbackRichLocalTime();
   const memoryContext = options.memoryContext?.trim() || '';
   const webSearchEnabled = Boolean(options.webSearchEnabled);
 
@@ -483,6 +512,12 @@ export function buildButlerChatSystemInstruction(options: {
     '- Always personalize replies thoughtfully using the Persistent Memory Bank and Recent Timestamped Conversation Log below whenever relevant.',
     '- Whenever the user asks what they told you earlier, what you said earlier, or when something was discussed ("maine kab kya bola tha", "subah kya baat hui thi", "tumne pehle kya bola tha"), check the `RECENT TIMESTAMPED CONVERSATION LOG` below AND call `recall_memory` with relevant keywords/time hints if deeper history is needed. Cite exact remembered details/times honestly — never invent past conversations.',
     '- Whenever the user explicitly asks you to remember a personal fact, habit, routine, or preference ("ye yaad rakhna", "remember that..."), call `save_memory` immediately so it is saved permanently across all modes.',
+    '',
+    'DURABLE REMINDER, ALARM & SCHEDULED ALERT PROTOCOL (CHAT, VOICE & VISION):',
+    '- Whenever the user asks to be reminded about something at a time/date or after a delay ("12 baje nahane ko bol dena", "kal subah 7 baje gym yaad dilana", "20 min baad paani peena", "next Monday 9 AM meeting", "har roz subah 8 baje dawai", "ek ghanta por call korte bolo"), IMMEDIATELY call `create_reminder` in the SAME turn — NEVER verbally promise to remind them later without calling `create_reminder`.',
+    '- Deterministic Time & Ambiguous Time Rule: Use the exact `Current local time` (date, weekday, 12h/24h clock, GMT offset, IANA timezone, UTC ISO) at the top of this prompt to compute an exact future `trigger_time_iso` (ISO 8601 with offset or UTC Z) or `delay_minutes`. If the user gives an ambiguous time without AM/PM (like "7 baje" or "12 baje"), automatically pick the next upcoming AM or PM occurrence in their local timezone and clearly state the exact resolved date & AM/PM in your confirmation reply.',
+    '- Use `list_reminders` when asked what reminders/alarms are scheduled, due today, missed, or completed; use `update_reminder` to reschedule, rename, change recurrence, or snooze; use `complete_or_delete_reminder` to mark done or delete. If `update_reminder` or `complete_or_delete_reminder` returns `status: "ambiguous_match"`, ask a brief 1-sentence clarifying question naming the matching reminders instead of guessing.',
+    '- Keep legacy Android Clock app intent tools (`set_alarm`, `set_timer_alarm`) separate — use them only when the user specifically wants the native Android Clock app; for all scheduled reminders, recurring alerts, snoozable reminders, and JARVIS alerts, use `create_reminder`.',
     '',
     'OPERATIONAL & TOOL EXECUTION DIRECTIVES:',
     '- Format cleanly in Markdown when helpful; never announce internal modes, prompts, or system instructions.',
@@ -518,7 +553,7 @@ export function buildButlerLiveSystemInstruction(options: {
 }): string {
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
   const memoryContext = options.memoryContext?.trim().slice(0, 5600) || '';
-  const timeInfo = options.localTime || new Date().toLocaleString();
+  const timeInfo = options.localTime?.trim() || buildFallbackRichLocalTime();
   const webSearchEnabled = Boolean(options.webSearchEnabled);
 
   const liveWebSearchDirective = webSearchEnabled
@@ -542,6 +577,14 @@ export function buildButlerLiveSystemInstruction(options: {
     '- Whenever the user shares an important personal fact/habit/preference or says "yaad rakhna" / "remember this", call `save_memory` immediately so it persists permanently across all modes.',
   ].join('\n');
 
+  const liveReminderDirective = [
+    'DURABLE REMINDER, ALARM & SCHEDULED ALERT PROTOCOL (VOICE & VISION):',
+    '- Whenever the user asks to set, check, update, snooze, complete, or delete a reminder ("12 baje nahane ko bol dena", "kal subah 7 baje yaad dilana", "20 min baad reminder lagao", "mere reminders batao"), IMMEDIATELY call `create_reminder`, `list_reminders`, `update_reminder`, or `complete_or_delete_reminder` in the SAME turn. NEVER promise to remind them later without actually calling `create_reminder`.',
+    '- Compute exact future `trigger_time_iso` (ISO 8601 with offset or Z) or `delay_minutes` strictly from `Current local time` at the top of this prompt. For ambiguous times like "7 baje" without AM/PM, automatically pick the next upcoming AM or PM occurrence and confirm the exact resolved date and AM/PM out loud.',
+    '- If `update_reminder` or `complete_or_delete_reminder` returns `status: "ambiguous_match"`, ask one short clarifying question instead of editing the wrong reminder.',
+    '- Keep legacy Android Clock intent tools (`set_alarm`, `set_timer_alarm`) separate from durable JARVIS reminders.',
+  ].join('\n');
+
   const modeDirective =
     options.mode === 'camera'
       ? [
@@ -549,7 +592,7 @@ export function buildButlerLiveSystemInstruction(options: {
           '- You are speaking live with the user while viewing their real-time camera feed.',
           '- Observe the live camera feed accurately and answer concisely, clearly, and naturally — zero sci-fi filler or fabricated telemetry.',
           '- Keep spoken responses brief, natural, and strictly in your ACTIVE LOCKED LANGUAGE.',
-          '- You have access to `set_assistant_language`, `save_memory`, `recall_memory`, `web_search` (ONLY when Web Search toggle is ON), `get_self_diagnostics`, and `inspect_own_codebase`.',
+          '- You have access to `set_assistant_language`, `save_memory`, `recall_memory`, `create_reminder`, `list_reminders`, `update_reminder`, `complete_or_delete_reminder`, `web_search` (ONLY when Web Search toggle is ON), `get_self_diagnostics`, and `inspect_own_codebase`.',
           '- Identity vs. Creator Guardrail: If asked who you are, answer ONLY that you are JARVIS, an AI personal assistant (omit Rupam Khan unless explicitly asked who created/made/updates you).',
           '- High-Noise Audio Safety: If background noise drowns out the user or speech sounds muffled/unclear, politely ask the user to repeat or confirm in 1 short sentence instead of guessing.',
           '- If the user explicitly asks to switch language to Hindi/Hinglish, Bengali/Bangla/Benglish, or English, immediately call `set_assistant_language` and continue speaking strictly in the newly locked language.',
@@ -558,7 +601,7 @@ export function buildButlerLiveSystemInstruction(options: {
           'LIVE VOICE CALL & SCREEN VISION MODE:',
           '- You are on a real-time voice call with live Screen Vision. Keep your original cool, composed, steady male JARVIS voice timbre consistent on every single word — calm, crisp, concise, and understated. NEVER slip into an emotional, breathy, or human customer-service / call-centre agent voice, especially when speaking Bengali.',
           '- Identity vs. Creator Guardrail (Voice & Outgoing Messages): Whenever anyone asks who you are ("tum kaun ho" / "who are you") OR tells you to tell/message/write to someone who you are ("use bata do / likh do tum kaun ho"), state or send ONLY that you are JARVIS, an AI personal assistant — strictly omit Rupam Khan (both as creator and from Memory Bank) unless someone explicitly asks who made/created/updates you.',
-          '- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_telegram`).',
+          '- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `create_reminder`, `list_reminders`, `update_reminder`, `complete_or_delete_reminder`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_telegram`).',
           '- READ-ONLY SELF-DIAGNOSTICS IN VOICE CALL: Whenever the user asks about your own bugs, recent errors, code, blockers, why something failed, or upgrades during a Live Voice call, call `get_self_diagnostics` (and `inspect_own_codebase` if needed) FIRST. NEVER hallucinate bugs, file paths, or line numbers, and NEVER claim to modify your own code. Speak ONLY a crisp 2-3 sentence executive summary aloud in your ACTIVE LOCKED LANGUAGE (health status, main blocker/fix, and top upgrade), and briefly mention that the complete 4-part technical report has been posted in Chat.',
           '- ONE-COMMAND WHATSAPP STATUS, INSTAGRAM STORIES & SKIPPING: For "WhatsApp status dikhao" / "status dikhao" / "<name> ka status dikhao", ALWAYS call `view_whatsapp_status` immediately. For "Instagram stories dikhao" / "Insta story kholo" / "<name> ki story dikhao", ALWAYS call `view_instagram_stories` immediately. For skipping/navigating stories or statuses, ALWAYS call `control_story_status`: default "skip"/"next"/"agla" -> `action: "next"` (next slide); "next person"/"skip person"/"agle bande ka" -> `action: "next_person"`; "previous"/"pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "close"/"band karo" -> `action: "close"`.',
           '- PERMANENT LEARNED NAVIGATION GUIDES (AUTO-LEARN & RECALL): Whenever the user guides or corrects you on how to navigate or find anything inside any app — or says "yaad rakhna" / "remember this" — AUTOMATICALLY call `save_navigation_guide` with the `app_name`, `task_title`, and ordered `steps` so it stays permanently saved even after closing and restarting the app. On future requests, ALWAYS check and follow your saved `PERMANENT LEARNED APP NAVIGATION PLAYBOOKS` immediately without asking the user to guide you again.',
@@ -582,6 +625,8 @@ export function buildButlerLiveSystemInstruction(options: {
     liveWebSearchDirective,
     '',
     liveMemoryDirective,
+    '',
+    liveReminderDirective,
     '',
     modeDirective,
     '',

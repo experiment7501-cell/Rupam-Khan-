@@ -35,6 +35,28 @@ import {
   runInspectOwnCodebaseTool,
   runSelfDiagnosticsTool,
 } from './selfInspector';
+import {
+  buildRichLocalTimeContext,
+  filterReminders,
+  findRemindersByIdOrQuery,
+  formatRecurrenceLabel,
+  formatReminderCountdown,
+  formatReminderLocalTime,
+  getLocalTimezone,
+  loadReminders,
+  type ReminderKind,
+  type ReminderListFilter,
+  type ReminderPriority,
+  type ReminderRecurrence,
+} from './reminderStore';
+import {
+  createAndScheduleReminder,
+  handleCompleteReminder,
+  handleDeleteReminder,
+  handleSnoozeReminder,
+  registerReminderBridgeTransport,
+  updateAndScheduleReminder,
+} from './reminderScheduler';
 
 export {
   clearLastRetryableAction,
@@ -1306,6 +1328,10 @@ const TIER_MAP: Record<string, AutomationTier> = {
   web_search: 'web',
   save_memory: 'web',
   recall_memory: 'web',
+  create_reminder: 'web',
+  list_reminders: 'web',
+  update_reminder: 'web',
+  complete_or_delete_reminder: 'web',
 };
 
 const ACTION_DISPLAY_LABELS: Record<string, string> = {
@@ -1358,6 +1384,10 @@ const ACTION_DISPLAY_LABELS: Record<string, string> = {
   web_search: 'Searching the web',
   save_memory: 'Saving to persistent memory',
   recall_memory: 'Recalling past memory & logs',
+  create_reminder: 'Scheduling durable reminder',
+  list_reminders: 'Checking scheduled reminders',
+  update_reminder: 'Updating reminder',
+  complete_or_delete_reminder: 'Updating reminder status',
 };
 
 export function getAutomationTier(actionName: string): AutomationTier {
@@ -5722,6 +5752,449 @@ async function executeAutomationActionInternal(
       };
     }
 
+    case 'create_reminder': {
+      const title = String(args.title || args.label || '').trim();
+      if (!title) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Reminder title is required.',
+          response: {
+            status: 'error',
+            message: 'Missing reminder title.',
+            replyHonestyDirective: 'Ask the user briefly what they want to be reminded about.',
+          },
+        };
+      }
+
+      const rawIso = String(args.trigger_time_iso || args.triggerAtUtc || '').trim();
+      const rawDelay = args.delay_minutes ?? args.delayMinutes;
+      const delayMins = rawDelay !== undefined && rawDelay !== null ? Number(rawDelay) : NaN;
+      const nowMs = Date.now();
+      let triggerMs = NaN;
+
+      // Prefer exact ISO 8601 timestamp when valid & in the future (LLMs sometimes emit an approximate delay_minutes alongside exact trigger_time_iso)
+      if (rawIso) {
+        const parsedIso = Date.parse(rawIso);
+        if (Number.isFinite(parsedIso) && parsedIso > nowMs - 5_000) {
+          triggerMs = parsedIso;
+        }
+      }
+      if (!Number.isFinite(triggerMs) && Number.isFinite(delayMins) && delayMins > 0) {
+        triggerMs = nowMs + Math.round(delayMins * 60_000);
+      } else if (!Number.isFinite(triggerMs) && rawIso) {
+        triggerMs = Date.parse(rawIso);
+      }
+
+      if (!Number.isFinite(triggerMs)) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Could not determine a valid future time for the reminder.',
+          response: {
+            status: 'error',
+            message: 'Provide either a valid ISO 8601 trigger_time_iso or a positive delay_minutes.',
+            currentLocalTime: buildRichLocalTimeContext(),
+            replyHonestyDirective:
+              'Politely ask the user to clarify the exact time or duration for the reminder.',
+          },
+        };
+      }
+
+      if (triggerMs < nowMs - 10_000) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Rejected past reminder time.',
+          response: {
+            status: 'past_time_rejected',
+            message: `Requested time (${new Date(triggerMs).toISOString()}) is in the past. Current local time is ${buildRichLocalTimeContext()}.`,
+            currentLocalTime: buildRichLocalTimeContext(),
+            replyHonestyDirective:
+              'Do NOT say the reminder was set. Either immediately call create_reminder again with the next valid upcoming future time, or tell the user that time has already passed and ask for a future time.',
+          },
+        };
+      }
+
+      const kindRaw = String(args.kind || 'reminder').toLowerCase();
+      const kind: ReminderKind =
+        kindRaw === 'alarm' || kindRaw === 'timer' ? kindRaw : 'reminder';
+      const priorityRaw = String(args.priority || '').toLowerCase();
+      const priority: ReminderPriority | undefined =
+        priorityRaw === 'urgent' || priorityRaw === 'normal' ? priorityRaw : undefined;
+      const recurrenceRaw = String(args.recurrence || 'none').toLowerCase();
+      const recurrence: ReminderRecurrence =
+        recurrenceRaw === 'daily' ||
+        recurrenceRaw === 'weekdays' ||
+        recurrenceRaw === 'weekends' ||
+        recurrenceRaw === 'weekly' ||
+        recurrenceRaw === 'monthly' ||
+        recurrenceRaw === 'interval'
+          ? recurrenceRaw
+          : 'none';
+      const intervalMinutes =
+        args.interval_minutes !== undefined ? Number(args.interval_minutes) : undefined;
+      const daysOfWeek = Array.isArray(args.days_of_week)
+        ? args.days_of_week.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+        : undefined;
+      const notes = typeof args.notes === 'string' && args.notes.trim() ? args.notes.trim() : undefined;
+      const speakAloud = typeof args.speak_aloud === 'boolean' ? args.speak_aloud : true;
+
+      try {
+        const { item, deduplicated } = await createAndScheduleReminder({
+          title,
+          notes,
+          kind,
+          priority,
+          recurrence,
+          intervalMinutes,
+          daysOfWeek,
+          speakAloud,
+          triggerAtUtc: new Date(triggerMs).toISOString(),
+          timezone: getLocalTimezone(),
+        });
+
+        const formattedLocal = formatReminderLocalTime(item.triggerAtUtc, item.timezone);
+        const countdown = formatReminderCountdown(item.triggerAtUtc);
+        const recurrenceLabel = formatRecurrenceLabel(item.recurrence, item.intervalMinutes);
+
+        return {
+          ok: true,
+          tier: 'web',
+          summary: `${deduplicated ? 'Reminder already scheduled' : 'Scheduled reminder'}: "${item.title}" for ${formattedLocal} (${countdown})`,
+          response: {
+            status: 'success',
+            deduplicated,
+            id: item.id,
+            title: item.title,
+            kind: item.kind,
+            priority: item.priority,
+            triggerAtUtc: item.triggerAtUtc,
+            localTime: formattedLocal,
+            countdown,
+            timezone: item.timezone,
+            recurrence: item.recurrence,
+            recurrenceLabel,
+            replyHonestyDirective: `Confirm concisely in your ACTIVE LOCKED LANGUAGE that the ${item.kind} "${item.title}" is scheduled for ${formattedLocal} (${countdown}${item.recurrence !== 'none' ? `, repeating ${recurrenceLabel}` : ''}).`,
+          },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to schedule reminder.';
+        return {
+          ok: false,
+          tier: 'web',
+          summary: msg,
+          response: {
+            status: 'error',
+            message: msg,
+            replyHonestyDirective:
+              'Honestly inform the user that the reminder could not be scheduled and explain why.',
+          },
+        };
+      }
+    }
+
+    case 'list_reminders': {
+      const rawFilter = String(args.filter || 'upcoming').toLowerCase();
+      const filter: ReminderListFilter =
+        rawFilter === 'today' ||
+        rawFilter === 'missed' ||
+        rawFilter === 'completed' ||
+        rawFilter === 'all'
+          ? rawFilter
+          : 'upcoming';
+
+      const items = filterReminders(loadReminders(), filter);
+      const compact = items.slice(0, 25).map((r) => ({
+        id: r.id,
+        title: r.title,
+        notes: r.notes,
+        kind: r.kind,
+        priority: r.priority,
+        status: r.status,
+        localTime: formatReminderLocalTime(r.triggerAtUtc, r.timezone),
+        countdown:
+          r.status === 'scheduled' || r.status === 'snoozed' || r.status === 'ringing'
+            ? formatReminderCountdown(r.triggerAtUtc)
+            : r.status,
+        recurrence: formatRecurrenceLabel(r.recurrence, r.intervalMinutes),
+        triggerAtUtc: r.triggerAtUtc,
+      }));
+
+      return {
+        ok: true,
+        tier: 'web',
+        summary: `Found ${compact.length} ${filter} reminder(s).`,
+        response: {
+          status: 'success',
+          filter,
+          count: compact.length,
+          reminders: compact,
+          replyHonestyDirective:
+            compact.length > 0
+              ? 'Read or summarize the returned reminders cleanly with their exact local times and countdowns in your ACTIVE LOCKED LANGUAGE.'
+              : `Honestly tell the user there are no ${filter} reminders right now.`,
+        },
+      };
+    }
+
+    case 'update_reminder': {
+      const idOrQuery = String(args.id_or_query || args.id || args.query || '').trim();
+      if (!idOrQuery) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Missing reminder ID or title to update.',
+          response: {
+            status: 'error',
+            message: 'Specify id_or_query to identify which reminder to update.',
+            replyHonestyDirective: 'Ask the user which reminder they want to change.',
+          },
+        };
+      }
+
+      const { exactMatch, matches } = findRemindersByIdOrQuery(idOrQuery, false);
+      if (matches.length === 0) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: `No active reminder matched "${idOrQuery}".`,
+          response: {
+            status: 'not_found',
+            query: idOrQuery,
+            replyHonestyDirective: `Honestly tell the user you could not find any active reminder matching "${idOrQuery}".`,
+          },
+        };
+      }
+
+      if (!exactMatch && matches.length > 1) {
+        const candidates = matches.map((m) => ({
+          id: m.id,
+          title: m.title,
+          localTime: formatReminderLocalTime(m.triggerAtUtc, m.timezone),
+        }));
+        return {
+          ok: false,
+          tier: 'web',
+          summary: `Multiple reminders matched "${idOrQuery}".`,
+          response: {
+            status: 'ambiguous_match',
+            query: idOrQuery,
+            candidates,
+            replyHonestyDirective:
+              'Multiple reminders matched ambiguously. Ask ONE brief clarifying question listing the candidate titles and times so the user can specify which one to update — do NOT guess.',
+          },
+        };
+      }
+
+      const target = exactMatch || matches[0];
+      const snoozeMins =
+        args.snooze_minutes !== undefined && args.snooze_minutes !== null
+          ? Number(args.snooze_minutes)
+          : NaN;
+
+      if (Number.isFinite(snoozeMins) && snoozeMins > 0) {
+        const snoozed = await handleSnoozeReminder(target.id, snoozeMins);
+        if (!snoozed) {
+          return {
+            ok: false,
+            tier: 'web',
+            summary: 'Failed to snooze reminder.',
+            response: { status: 'error', message: 'Reminder could not be snoozed.' },
+          };
+        }
+        const formattedLocal = formatReminderLocalTime(snoozed.triggerAtUtc, snoozed.timezone);
+        return {
+          ok: true,
+          tier: 'web',
+          summary: `Snoozed "${snoozed.title}" until ${formattedLocal}.`,
+          response: {
+            status: 'success',
+            action: 'snoozed',
+            id: snoozed.id,
+            title: snoozed.title,
+            localTime: formattedLocal,
+            countdown: formatReminderCountdown(snoozed.triggerAtUtc),
+            replyHonestyDirective: `Confirm concisely that "${snoozed.title}" is snoozed to ${formattedLocal}.`,
+          },
+        };
+      }
+
+      const rawNewIso = String(args.new_trigger_time_iso || '').trim();
+      let validatedTriggerUtc: string | undefined;
+      if (rawNewIso) {
+        const parsedMs = Date.parse(rawNewIso);
+        if (!Number.isFinite(parsedMs)) {
+          return {
+            ok: false,
+            tier: 'web',
+            summary: 'Invalid new_trigger_time_iso.',
+            response: {
+              status: 'error',
+              message: 'Invalid ISO timestamp provided for new_trigger_time_iso.',
+            },
+          };
+        }
+        if (parsedMs < Date.now() - 10_000) {
+          return {
+            ok: false,
+            tier: 'web',
+            summary: 'Rejected past reschedule time.',
+            response: {
+              status: 'past_time_rejected',
+              message: `Requested new time is in the past. Current local time: ${buildRichLocalTimeContext()}.`,
+              replyHonestyDirective:
+                'Tell the user that time has already passed and ask for a future time (or resolve to the next upcoming future time).',
+            },
+          };
+        }
+        validatedTriggerUtc = new Date(parsedMs).toISOString();
+      }
+
+      const rawNewRec = typeof args.new_recurrence === 'string' ? args.new_recurrence.toLowerCase() : undefined;
+      const newRecurrence: ReminderRecurrence | undefined =
+        rawNewRec === 'none' ||
+        rawNewRec === 'daily' ||
+        rawNewRec === 'weekdays' ||
+        rawNewRec === 'weekends' ||
+        rawNewRec === 'weekly' ||
+        rawNewRec === 'monthly' ||
+        rawNewRec === 'interval'
+          ? rawNewRec
+          : undefined;
+
+      const updated = await updateAndScheduleReminder(target.id, {
+        ...(typeof args.new_title === 'string' && args.new_title.trim()
+          ? { title: args.new_title.trim() }
+          : {}),
+        ...(validatedTriggerUtc ? { triggerAtUtc: validatedTriggerUtc } : {}),
+        ...(newRecurrence ? { recurrence: newRecurrence } : {}),
+      });
+
+      if (!updated) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Failed to update reminder.',
+          response: { status: 'error', message: 'Reminder update failed.' },
+        };
+      }
+
+      const formattedLocal = formatReminderLocalTime(updated.triggerAtUtc, updated.timezone);
+      return {
+        ok: true,
+        tier: 'web',
+        summary: `Updated reminder "${updated.title}" -> ${formattedLocal}.`,
+        response: {
+          status: 'success',
+          id: updated.id,
+          title: updated.title,
+          localTime: formattedLocal,
+          countdown: formatReminderCountdown(updated.triggerAtUtc),
+          recurrence: formatRecurrenceLabel(updated.recurrence, updated.intervalMinutes),
+          replyHonestyDirective: `Confirm concisely that "${updated.title}" has been updated to ${formattedLocal}.`,
+        },
+      };
+    }
+
+    case 'complete_or_delete_reminder': {
+      const idOrQuery = String(args.id_or_query || args.id || args.query || '').trim();
+      const actionRaw = String(args.action || 'complete').toLowerCase();
+      const action: 'complete' | 'delete' = actionRaw === 'delete' || actionRaw === 'remove' || actionRaw === 'cancel' ? 'delete' : 'complete';
+
+      if (!idOrQuery) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Missing reminder ID or title.',
+          response: {
+            status: 'error',
+            message: 'Specify id_or_query to identify which reminder to complete or delete.',
+          },
+        };
+      }
+
+      const { exactMatch, matches } = findRemindersByIdOrQuery(idOrQuery, action === 'delete');
+      if (matches.length === 0) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: `No reminder matched "${idOrQuery}".`,
+          response: {
+            status: 'not_found',
+            query: idOrQuery,
+            replyHonestyDirective: `Honestly tell the user no reminder matched "${idOrQuery}".`,
+          },
+        };
+      }
+
+      if (!exactMatch && matches.length > 1) {
+        const candidates = matches.map((m) => ({
+          id: m.id,
+          title: m.title,
+          localTime: formatReminderLocalTime(m.triggerAtUtc, m.timezone),
+        }));
+        return {
+          ok: false,
+          tier: 'web',
+          summary: `Multiple reminders matched "${idOrQuery}".`,
+          response: {
+            status: 'ambiguous_match',
+            query: idOrQuery,
+            candidates,
+            replyHonestyDirective:
+              'Multiple reminders matched ambiguously. Ask ONE brief clarifying question naming the matching reminders before completing or deleting.',
+          },
+        };
+      }
+
+      const target = exactMatch || matches[0];
+      if (action === 'delete') {
+        const deleted = await handleDeleteReminder(target.id);
+        return {
+          ok: Boolean(deleted),
+          tier: 'web',
+          summary: deleted ? `Deleted reminder "${deleted.title}".` : 'Reminder not found.',
+          response: {
+            status: deleted ? 'success' : 'error',
+            action: 'delete',
+            id: target.id,
+            title: target.title,
+            replyHonestyDirective: `Confirm concisely that the reminder "${target.title}" has been deleted.`,
+          },
+        };
+      }
+
+      const { reminder, advancedToNext } = await handleCompleteReminder(target.id);
+      if (!reminder) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Reminder not found.',
+          response: { status: 'error', message: 'Reminder could not be completed.' },
+        };
+      }
+      const nextLocal = formatReminderLocalTime(reminder.triggerAtUtc, reminder.timezone);
+      return {
+        ok: true,
+        tier: 'web',
+        summary: advancedToNext
+          ? `Completed "${reminder.title}" — next occurrence scheduled for ${nextLocal}.`
+          : `Completed reminder "${reminder.title}".`,
+        response: {
+          status: 'success',
+          action: 'complete',
+          id: reminder.id,
+          title: reminder.title,
+          advancedToNext,
+          nextLocalTime: advancedToNext ? nextLocal : undefined,
+          replyHonestyDirective: advancedToNext
+            ? `Confirm concisely that "${reminder.title}" is marked done and the next recurring alert is set for ${nextLocal}.`
+            : `Confirm concisely that "${reminder.title}" has been marked complete.`,
+        },
+      };
+    }
+
     default:
       return {
         ok: false,
@@ -5731,4 +6204,27 @@ async function executeAutomationActionInternal(
       };
   }
 }
+
+// Register silent, non-blocking PC Bridge transport for Layer C Reminder Sync
+registerReminderBridgeTransport(async (action, params) => {
+  try {
+    const normalized = normalizeBridgeUrl(getBridgeUrl());
+    const baseUrl = normalized.ok ? normalized.value : DEFAULT_LOCAL_BRIDGE_URL;
+    const token = getBridgeToken();
+    const health = await testLocalBridgeHealth(baseUrl, token, { forceFresh: false });
+    if (!health.online) return false;
+    const targetOrigin = verifiedSamePcLoopbackMap.get(baseUrl) || baseUrl;
+    const res = await rawBridgeHttpCall({
+      url: `${targetOrigin}/execute`,
+      method: 'POST',
+      token,
+      body: JSON.stringify({ action, params }),
+      timeoutMs: 2500,
+    });
+    return res.status >= 200 && res.status < 300;
+  } catch {
+    return false;
+  }
+});
+
 

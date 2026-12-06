@@ -36,15 +36,17 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 OS_NAME = platform.system().lower()
 IS_WINDOWS = OS_NAME.startswith("win")
 IS_MAC = OS_NAME == "darwin"
-BRIDGE_VERSION = "4.3"
+BRIDGE_VERSION = "4.4"
 
 
 def _get_bridge_data_dir() -> Path:
@@ -2276,8 +2278,311 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
             None,
         )
 
+    elif action == "sync_reminders":
+        result = handle_sync_reminders(params)
+        return (
+            f"Synced {result.get('count', 0)} active reminder(s) with PC Bridge.",
+            result,
+            None,
+        )
+
+    elif action == "cancel_reminder":
+        rem_id = str(params.get("id") or "").strip()
+        result = handle_cancel_reminder(rem_id)
+        return (
+            f"Cancelled reminder {rem_id} on PC Bridge.",
+            result,
+            None,
+        )
+
+    elif action == "claim_reminder_instance":
+        inst_id = str(params.get("instanceId") or params.get("instance_id") or "").strip()
+        result = handle_claim_reminder_instance(inst_id, params)
+        return (
+            f"Claimed reminder instance {inst_id}.",
+            result,
+            None,
+        )
+
     else:
         raise ValueError(f"Unknown bridge action: {action}")
+
+
+# ============================================================================
+# Durable Background Reminder Store & Native Desktop Toast Scheduler
+# ============================================================================
+
+_REMINDER_LOCK = threading.Lock()
+_REMINDER_STATE_CACHE: dict | None = None
+_REMINDER_UI_FOCUSED = False
+_REMINDER_UI_HEARTBEAT_TS = 0.0
+_REMINDER_DAEMON_STARTED = False
+_REMINDER_CATCHUP_WINDOW_SEC = 120.0
+_REMINDER_UI_FOCUS_GRACE_SEC = 15.0
+
+
+def _get_reminders_file() -> Path:
+    data_dir = _get_bridge_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / "reminders.json"
+
+
+def _load_bridge_reminders_unlocked(force_disk: bool = False) -> dict:
+    global _REMINDER_STATE_CACHE
+    if _REMINDER_STATE_CACHE is not None and not force_disk:
+        return _REMINDER_STATE_CACHE
+    fpath = _get_reminders_file()
+    if fpath.exists() and fpath.is_file():
+        try:
+            raw = json.loads(fpath.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                _REMINDER_STATE_CACHE = {
+                    "reminders": raw.get("reminders") if isinstance(raw.get("reminders"), list) else [],
+                    "claimedInstanceIds": raw.get("claimedInstanceIds") if isinstance(raw.get("claimedInstanceIds"), list) else [],
+                }
+                return _REMINDER_STATE_CACHE
+        except Exception:
+            pass
+    _REMINDER_STATE_CACHE = {"reminders": [], "claimedInstanceIds": []}
+    return _REMINDER_STATE_CACHE
+
+
+def _save_bridge_reminders_unlocked(state: dict) -> None:
+    global _REMINDER_STATE_CACHE
+    try:
+        fpath = _get_reminders_file()
+        tmp = fpath.with_suffix(".tmp")
+        claimed = state.get("claimedInstanceIds") or []
+        if len(claimed) > 400:
+            claimed = claimed[-400:]
+        reminders_clean = (state.get("reminders") or [])[:250]
+        _REMINDER_STATE_CACHE = {
+            "reminders": reminders_clean,
+            "claimedInstanceIds": claimed,
+        }
+        payload = {
+            "reminders": reminders_clean,
+            "claimedInstanceIds": claimed,
+            "updatedAt": time.time(),
+        }
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, fpath)
+    except Exception:
+        pass
+
+
+def handle_sync_reminders(params: dict) -> dict:
+    global _REMINDER_UI_FOCUSED, _REMINDER_UI_HEARTBEAT_TS
+    incoming = params.get("reminders")
+    claimed_in = params.get("claimedInstanceIds")
+    ui_focused = bool(params.get("uiFocused", False))
+
+    with _REMINDER_LOCK:
+        _REMINDER_UI_FOCUSED = ui_focused
+        _REMINDER_UI_HEARTBEAT_TS = time.time()
+        state = _load_bridge_reminders_unlocked()
+        claimed_set = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+        if isinstance(claimed_in, list):
+            for cid in claimed_in:
+                if cid:
+                    claimed_set.add(str(cid))
+
+        cleaned_reminders = []
+        if isinstance(incoming, list):
+            for item in incoming[:250]:
+                if not isinstance(item, dict):
+                    continue
+                rid = str(item.get("id") or "").strip()
+                title = str(item.get("title") or "").strip()[:180]
+                try:
+                    epoch_ms = int(item.get("triggerEpochMs") or 0)
+                except Exception:
+                    epoch_ms = 0
+                if not rid or not title or epoch_ms <= 0:
+                    continue
+                inst_id = str(item.get("instanceId") or f"{rid}_{epoch_ms}")
+                cleaned_reminders.append({
+                    "id": rid,
+                    "title": title,
+                    "notes": str(item.get("notes") or "")[:300],
+                    "kind": str(item.get("kind") or "reminder"),
+                    "priority": str(item.get("priority") or "normal"),
+                    "triggerEpochMs": epoch_ms,
+                    "instanceId": inst_id,
+                })
+        else:
+            cleaned_reminders = state.get("reminders", [])
+
+        state["reminders"] = cleaned_reminders
+        state["claimedInstanceIds"] = list(claimed_set)[-400:]
+        _save_bridge_reminders_unlocked(state)
+        return {"count": len(cleaned_reminders), "uiFocused": ui_focused}
+
+
+def handle_cancel_reminder(reminder_id: str) -> dict:
+    with _REMINDER_LOCK:
+        state = _load_bridge_reminders_unlocked()
+        before = len(state.get("reminders", []))
+        state["reminders"] = [r for r in state.get("reminders", []) if str(r.get("id")) != reminder_id]
+        _save_bridge_reminders_unlocked(state)
+        return {"id": reminder_id, "removed": before - len(state["reminders"])}
+
+
+def handle_claim_reminder_instance(instance_id: str, params: dict) -> dict:
+    global _REMINDER_UI_FOCUSED, _REMINDER_UI_HEARTBEAT_TS
+    with _REMINDER_LOCK:
+        if "uiFocused" in params:
+            _REMINDER_UI_FOCUSED = bool(params.get("uiFocused"))
+            _REMINDER_UI_HEARTBEAT_TS = time.time()
+        state = _load_bridge_reminders_unlocked()
+        claimed = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+        if instance_id:
+            claimed.add(instance_id)
+        state["claimedInstanceIds"] = list(claimed)[-400:]
+        _save_bridge_reminders_unlocked(state)
+        return {"instanceId": instance_id, "claimed": True}
+
+
+def _fire_desktop_reminder_notification(reminder: dict) -> None:
+    kind = str(reminder.get("kind") or "reminder").lower()
+    priority = str(reminder.get("priority") or "normal").lower()
+    is_urgent = kind == "alarm" or priority == "urgent"
+    heading = "JARVIS Alarm" if kind == "alarm" else ("JARVIS Timer" if kind == "timer" else "JARVIS Reminder")
+    title = str(reminder.get("title") or "Scheduled Reminder").strip()
+    notes = str(reminder.get("notes") or "").strip()
+    body = f"{title} — {notes}" if notes else title
+
+    try:
+        if IS_WINDOWS:
+            safe_heading = _xml_escape(heading)
+            safe_body = _xml_escape(body)
+            audio_event = "ms-winsoundevent:Notification.Looping.Alarm" if is_urgent else "ms-winsoundevent:Notification.Reminder"
+            ps_toast = f"""
+try {{
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+  $template = @"
+<toast duration="long">
+  <visual>
+    <binding template="ToastGeneric">
+      <text>{safe_heading}</text>
+      <text>{safe_body}</text>
+    </binding>
+  </visual>
+  <audio src="{audio_event}" />
+</toast>
+"@
+  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $xml.LoadXml($template)
+  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+  $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Microsoft.Windows.Explorer')
+  $notifier.Show($toast)
+}} catch {{
+  Add-Type -AssemblyName System.Windows.Forms
+  $n = New-Object System.Windows.Forms.NotifyIcon
+  $n.Icon = [System.Drawing.SystemIcons]::Information
+  $n.BalloonTipTitle = '{heading.replace("'", "''")}'
+  $n.BalloonTipText = '{body.replace("'", "''")}'
+  $n.Visible = $true
+  $n.ShowBalloonTip(8000)
+  Start-Sleep -Milliseconds 1500
+  $n.Dispose()
+}}
+"""
+            try:
+                run_powershell(ps_toast, timeout=10)
+            except Exception:
+                try:
+                    import winsound
+                    winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+                except Exception:
+                    pass
+        elif IS_MAC:
+            esc_title = body.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", " ")
+            esc_head = heading.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", " ")
+            sound_name = "Ping" if is_urgent else "Glass"
+            subprocess.Popen([
+                "osascript",
+                "-e",
+                f'display notification "{esc_title}" with title "{esc_head}" sound name "{sound_name}"',
+            ])
+        else:
+            if shutil.which("notify-send"):
+                urgency = "critical" if is_urgent else "normal"
+                subprocess.Popen(["notify-send", "-u", urgency, heading, body])
+    except Exception:
+        pass
+
+
+def _reminder_daemon_loop() -> None:
+    while True:
+        time.sleep(2.0)
+        now_sec = time.time()
+        now_ms = int(now_sec * 1000)
+        to_fire: list[dict] = []
+
+        with _REMINDER_LOCK:
+            ui_actively_focused = _REMINDER_UI_FOCUSED and ((now_sec - _REMINDER_UI_HEARTBEAT_TS) < _REMINDER_UI_FOCUS_GRACE_SEC)
+            state = _load_bridge_reminders_unlocked()
+            reminders = state.get("reminders", [])
+            if not reminders:
+                continue
+            claimed_set = set(str(x) for x in state.get("claimedInstanceIds", []) if x)
+            changed = False
+            remaining = []
+
+            for rem in reminders:
+                inst_id = str(rem.get("instanceId") or "")
+                epoch_ms = int(rem.get("triggerEpochMs") or 0)
+                if not inst_id or epoch_ms <= 0:
+                    changed = True
+                    continue
+                if inst_id in claimed_set:
+                    changed = True
+                    continue
+
+                overdue_sec = (now_ms - epoch_ms) / 1000.0
+                if overdue_sec < 0:
+                    remaining.append(rem)
+                    continue
+
+                if overdue_sec >= _REMINDER_CATCHUP_WINDOW_SEC:
+                    # Missed by > 2 minutes while PC was sleeping/off: claim silently without toast spam
+                    claimed_set.add(inst_id)
+                    changed = True
+                    continue
+
+                if ui_actively_focused:
+                    # Desktop UI is actively focused: defer to UI foreground alert so no duplicate toast fires
+                    remaining.append(rem)
+                    continue
+
+                # Claim lock and fire native OS toast notification
+                claimed_set.add(inst_id)
+                changed = True
+                to_fire.append(rem)
+
+            if changed:
+                state["reminders"] = remaining
+                state["claimedInstanceIds"] = list(claimed_set)[-400:]
+                _save_bridge_reminders_unlocked(state)
+
+        for rem in to_fire:
+            threading.Thread(
+                target=_fire_desktop_reminder_notification,
+                args=(rem,),
+                name="jarvis-reminder-toast",
+                daemon=True,
+            ).start()
+
+
+def _start_reminder_daemon() -> None:
+    global _REMINDER_DAEMON_STARTED
+    if _REMINDER_DAEMON_STARTED:
+        return
+    _REMINDER_DAEMON_STARTED = True
+    t = threading.Thread(target=_reminder_daemon_loop, name="jarvis-reminder-daemon", daemon=True)
+    t.start()
 
 
 # ============================================================================
@@ -2858,6 +3163,7 @@ def get_bridge_capabilities() -> dict:
         "systemStats": bool(psutil is not None),
         "telegramMessaging": True,
         "selfCodeInspection": bool(_resolve_jarvis_project_root()),
+        "remindersSync": True,
         "mcp": True,
     }
 
@@ -3043,6 +3349,7 @@ def _write_pid_file() -> None:
 
 if __name__ == "__main__":
     _write_pid_file()
+    _start_reminder_daemon()
     lan_ips = get_local_lan_ips()
     print(f"JARVIS Local OS Bridge & PC Home MCP v{BRIDGE_VERSION} listening on http://{HOST}:{PORT}")
     if HOST in ("0.0.0.0", "::", "") and lan_ips:

@@ -1,8 +1,8 @@
 import "./vendor-firebase-tmRaF8-O.js";
-import { i as isNativeApp, at as requestNativeContactsPermission, au as listNativePhonebookContacts, av as learnContactAlias, aw as findLearnedContactAlias, ax as searchNativePhonebookContacts, ap as rankContactsForQuery, ay as evaluateContactResolution } from "./index-Cb0dRoap.js";
+import { i as isNativeApp, aw as requestNativeContactsPermission, ax as listNativePhonebookContacts, ay as learnContactAlias, az as findLearnedContactAlias, aA as searchNativePhonebookContacts, as as rankContactsForQuery, aB as evaluateContactResolution } from "./index-lYLSSa8p.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
-import "./vendor-icons-DLIY_j40.js";
+import "./vendor-icons-D755iyGz.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 let inMemoryAccessToken = null;
 let tokenExpiresAt = 0;

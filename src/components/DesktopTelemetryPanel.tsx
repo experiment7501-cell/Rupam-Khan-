@@ -1,8 +1,19 @@
-import React from 'react';
-import { RefreshCw, ExternalLink, Volume2, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { RefreshCw, ExternalLink, Volume2, Trash2, Check } from 'lucide-react';
 import type { ActiveTimerItem } from '../types';
 import type { BridgeHealthResult } from '../lib/automationBridge';
 import { haptics } from '../lib/haptics';
+import {
+  formatReminderCountdown,
+  formatReminderLocalTime,
+  loadReminders,
+  subscribeReminders,
+  type ReminderItem,
+} from '../lib/reminderStore';
+import {
+  handleCompleteReminder,
+  handleSnoozeReminder,
+} from '../lib/reminderScheduler';
 import {
   IconDesktopBridge,
   IconTerminalPrompt,
@@ -11,7 +22,9 @@ import {
   IconMicMutedMono,
   IconPanelDrawer,
   IconHistoryClock,
+  IconReminderBell,
 } from './DesktopIcons';
+import { ClayEmptyState } from './ClayEmptyState';
 import type { LiveVoiceBackgroundSnapshot } from './LiveVoiceMode';
 
 export interface DesktopTelemetryPanelProps {
@@ -26,6 +39,7 @@ export interface DesktopTelemetryPanelProps {
   onClosePanel: () => void;
   onRefreshBridge: () => void;
   onOpenPcAutomationStage: () => void;
+  onOpenReminders?: () => void;
   onToggleWakeWord: () => void;
   onToggleBackgroundMute: () => void;
   onUnlockBackgroundAudio: () => void;
@@ -45,12 +59,35 @@ export const DesktopTelemetryPanel: React.FC<DesktopTelemetryPanelProps> = React
     onClosePanel,
     onRefreshBridge,
     onOpenPcAutomationStage,
+    onOpenReminders,
     onToggleWakeWord,
     onToggleBackgroundMute,
     onUnlockBackgroundAudio,
     onDismissTimer,
   }) => {
+    const [reminders, setReminders] = useState<ReminderItem[]>(() => loadReminders());
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+    useEffect(() => {
+      const unsub = subscribeReminders(setReminders);
+      const timer = setInterval(() => setNowMs(Date.now()), 5000);
+      return () => {
+        unsub();
+        clearInterval(timer);
+      };
+    }, []);
+
     if (!isOpen) return null;
+
+    const activeReminders = reminders
+      .filter(
+        (r) =>
+          r.status === 'ringing' ||
+          r.status === 'missed' ||
+          r.status === 'scheduled' ||
+          r.status === 'snoozed'
+      )
+      .slice(0, 4);
 
     const bridgeOnline = Boolean(bridgeHealth?.online);
     const bgConnected = Boolean(wakeWordEnabled && backgroundVoice?.status === 'connected');
@@ -279,9 +316,13 @@ export const DesktopTelemetryPanel: React.FC<DesktopTelemetryPanelProps> = React
             </div>
 
             {activeTimers.length === 0 ? (
-              <p className="text-[11px] text-[#7A7066] dark:text-[#8E8275] py-1">
-                No active countdown timers.
-              </p>
+              <ClayEmptyState
+                compact
+                accent="neutral"
+                icon={<IconHistoryClock size={14} />}
+                title="No active timers"
+                description="Ask JARVIS to start one."
+              />
             ) : (
               <div className="space-y-1.5">
                 {activeTimers.map((t) => {
@@ -314,6 +355,97 @@ export const DesktopTelemetryPanel: React.FC<DesktopTelemetryPanelProps> = React
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </section>
+
+          {/* 4. Upcoming Reminders Snapshot */}
+          <section className="rounded-2xl clay-card p-3.5 space-y-2 border border-[#1F1B18]/[0.06] dark:border-white/[0.07]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <IconReminderBell size={14} className="text-[#C94B30] dark:text-[#E07855]" />
+                <p className="text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
+                  Reminders
+                </p>
+              </div>
+              {onOpenReminders && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.light();
+                    onOpenReminders();
+                  }}
+                  className="text-[11px] font-medium text-[#C94B30] dark:text-[#FF7E52] hover:underline"
+                >
+                  Open
+                </button>
+              )}
+            </div>
+
+            {activeReminders.length === 0 ? (
+              <ClayEmptyState
+                compact
+                accent="coral"
+                icon={<IconReminderBell size={14} />}
+                title="No upcoming alerts"
+                actionLabel={onOpenReminders ? 'Add' : undefined}
+                onAction={onOpenReminders}
+              />
+            ) : (
+              <div className="space-y-1.5">
+                {activeReminders.map((r) => (
+                  <div
+                    key={r.id}
+                    className="rounded-xl clay-inset px-2.5 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                        {r.title}
+                      </p>
+                      <p className="text-[10px] font-mono tabular-nums text-[#6B6259] dark:text-[#9A8E80] truncate mt-0.5">
+                        {formatReminderLocalTime(r.triggerAtUtc, r.timezone)} ·{' '}
+                        <span
+                          className={
+                            r.status === 'missed' || r.status === 'ringing'
+                              ? 'text-[#C94B30] dark:text-[#FF7E52] font-semibold'
+                              : 'text-[#2C6769] dark:text-[#63BEB9]'
+                          }
+                        >
+                          {r.status === 'missed'
+                            ? 'Missed'
+                            : r.status === 'ringing'
+                              ? 'Now'
+                              : formatReminderCountdown(r.triggerAtUtc, nowMs)}
+                        </span>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.light();
+                          void handleSnoozeReminder(r.id, 10);
+                        }}
+                        title="Snooze 10m"
+                        className="h-6 px-1.5 rounded-md border border-[#1F1B18]/[0.09] dark:border-white/[0.09] text-[10px] font-mono tabular-nums text-[#5A5148] dark:text-[#CFC5B8]"
+                      >
+                        +10m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.success();
+                          void handleCompleteReminder(r.id);
+                        }}
+                        aria-label={`Complete ${r.title}`}
+                        title="Mark Done"
+                        className="w-6 h-6 rounded-md bg-[#2C6769]/12 dark:bg-[#34A88B]/18 text-[#2C6769] dark:text-[#63BEB9] flex items-center justify-center"
+                      >
+                        <Check size={11} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </section>
