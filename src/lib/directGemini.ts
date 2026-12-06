@@ -812,6 +812,75 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       required: ['operation'],
     },
   },
+  {
+    name: 'web_search',
+    description:
+      'Runs a real-time Google Web Search to fetch live facts, news, weather, sports scores, prices, or current online information. ONLY call when WEB SEARCH TOGGLE is ON. NEVER promise to search without calling this tool immediately.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Clear, specific search query (e.g. "today weather in Kolkata", "latest IPL score", "gold rate today India").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'save_memory',
+    description:
+      'Saves a durable personal fact, habit, routine, preference, name, or correction into JARVIS Persistent Memory Bank across Chat, Live Voice, Background Voice, and Live Vision.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: 'One of: user_profile, preferences, habits_routines, facts, corrections.',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Concise factual memory to save permanently (max 220 characters).',
+        },
+        importance: {
+          type: Type.NUMBER,
+          description: 'Importance score 1-5 (default 4; use 5 for user name or critical rules).',
+        },
+        replaces_topic: {
+          type: Type.STRING,
+          description: 'Optional topic keyword when updating an older memory (e.g. "user name").',
+        },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'recall_memory',
+    description:
+      'Searches BOTH the Persistent Memory Bank AND the Timestamped Cross-Mode Conversation Log (Chat, Live Voice, Background Voice, Live Vision) to recall what the user or JARVIS said earlier and at what exact time.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword or topic to search (e.g. "nahane", "12 baje", "web search").',
+        },
+        time_hint: {
+          type: Type.STRING,
+          description: 'Optional time hint (e.g. "today", "yesterday", "last hour", "morning").',
+        },
+        mode: {
+          type: Type.STRING,
+          description: 'Optional mode filter: all, chat, live_voice, background_voice, live_vision.',
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: 'Max entries to return (1-15, default 8).',
+        },
+      },
+    },
+  },
 ];
 
 export const REGISTERED_DIRECT_TOOL_NAMES: readonly string[] = automationToolDeclarations
@@ -821,18 +890,32 @@ export const REGISTERED_DIRECT_TOOL_NAMES: readonly string[] = automationToolDec
 const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
   (t) =>
     t.name === 'set_assistant_language' ||
+    t.name === 'save_memory' ||
+    t.name === 'recall_memory' ||
+    t.name === 'get_self_diagnostics' ||
+    t.name === 'inspect_own_codebase'
+);
+
+const liveVisionToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
+  (t) =>
+    t.name === 'set_assistant_language' ||
+    t.name === 'web_search' ||
+    t.name === 'save_memory' ||
+    t.name === 'recall_memory' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );
 
 function buildChatSystemInstruction(
   memoryContext?: string,
-  language?: AssistantLanguage
+  language?: AssistantLanguage,
+  webSearchEnabled = false
 ): string {
   return buildButlerChatSystemInstruction({
     language: language ?? getLockedAssistantLanguage(),
     localTime: new Date().toLocaleString(),
     memoryContext,
+    webSearchEnabled,
   });
 }
 
@@ -933,15 +1016,27 @@ export async function streamChatDirect(
     const isHydrogen = model === 'gemini-4-hydrogen';
     const isFlashLite = model === 'gemini-3.1-flash-lite';
     const tools: Array<Record<string, unknown>> = [];
-    if (attemptSearch) tools.push({ googleSearch: {} });
-    if (options.enableHardwareTools) {
-      tools.push({ functionDeclarations: automationToolDeclarations });
-    } else {
-      tools.push({ functionDeclarations: languageOnlyToolDeclarations });
-    }
+    if (options.enableSearch && attemptSearch) tools.push({ googleSearch: {} });
+
+    const baseDeclarations = options.enableHardwareTools
+      ? automationToolDeclarations
+      : languageOnlyToolDeclarations;
+    const activeDeclarations = options.enableSearch
+      ? baseDeclarations.some((t) => t.name === 'web_search')
+        ? baseDeclarations
+        : [
+            ...baseDeclarations,
+            ...automationToolDeclarations.filter((t) => t.name === 'web_search'),
+          ]
+      : baseDeclarations.filter((t) => t.name !== 'web_search');
+    tools.push({ functionDeclarations: activeDeclarations });
 
     const cfg: Record<string, unknown> = {
-      systemInstruction: buildChatSystemInstruction(options.memoryContext, options.language),
+      systemInstruction: buildChatSystemInstruction(
+        options.memoryContext,
+        options.language,
+        options.enableSearch
+      ),
       abortSignal: attemptAbort.signal,
     };
     if (isFlashLite) {
@@ -950,7 +1045,7 @@ export async function streamChatDirect(
       cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     }
     if (tools.length > 0) cfg.tools = tools;
-    if (attemptSearch) {
+    if (options.enableSearch && attemptSearch) {
       cfg.toolConfig = { includeServerSideToolInvocations: true };
     }
 
@@ -1063,13 +1158,20 @@ export async function streamChatDirect(
 
   let lastErr: unknown;
   let lastViableModel: string | null = null;
-  const orderedModels = getOrderedDirectModels();
+  const baseOrdered = getOrderedDirectModels();
+  const orderedModels = options.enableSearch
+    ? [
+        ...baseOrdered.filter((m) => m === 'gemini-4-hydrogen'),
+        ...baseOrdered.filter((m) => m !== 'gemini-4-hydrogen'),
+      ]
+    : baseOrdered;
 
-  for (const model of orderedModels) {
-    const searchAttempts: boolean[] =
-      options.enableSearch && options.enableHardwareTools ? [true, false] : [options.enableSearch];
+  // Phase 1: Try built-in Google Search + tools across all models when search is enabled.
+  // Phase 2 (fallback if combined tools fail with 400): Keep web_search tool active without built-in collision.
+  const searchPhases: boolean[] = options.enableSearch ? [true, false] : [false];
 
-    for (const attemptSearch of searchAttempts) {
+  for (const attemptSearch of searchPhases) {
+    for (const model of orderedModels) {
       if (options.signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
@@ -1091,8 +1193,7 @@ export async function streamChatDirect(
           lastViableModel = lastViableModel ?? model;
         }
         const isInvalidArg = raw.includes('400') || raw.includes('INVALID_ARGUMENT');
-        if (isInvalidArg && attemptSearch && options.enableHardwareTools) {
-          // Retry same model without combined Google Search + custom functionDeclarations
+        if (isInvalidArg && attemptSearch) {
           continue;
         }
         if (
@@ -1105,7 +1206,7 @@ export async function streamChatDirect(
           raw.includes('UNAVAILABLE')
         ) {
           markDirectModelFailure(model, raw);
-          break;
+          continue;
         }
         throw createDirectError(err);
       }
@@ -1262,6 +1363,12 @@ export interface DirectLiveController {
   sendAudio: (base64Pcm16k: string) => void;
   sendVideo: (base64Jpeg: string) => void;
   sendText: (text: string) => void;
+  updateContext: (params: {
+    memoryContext?: string;
+    webSearchEnabled?: boolean;
+    language?: AssistantLanguage;
+    localTime?: string;
+  }) => void;
   sendToolResponse: (
     functionResponses: Array<{
       id?: string;
@@ -1270,6 +1377,115 @@ export interface DirectLiveController {
     }>
   ) => void;
   close: () => void;
+}
+
+export interface DirectWebSearchResult {
+  ok: boolean;
+  query: string;
+  answer: string;
+  sources: GroundingSource[];
+  grounded: boolean;
+  error?: string;
+  model?: string;
+}
+
+/**
+ * Isolated client-side grounded Google Web Search using ONLY { googleSearch: {} }
+ * (zero custom functionDeclarations collision). Used when a custom Gemini API key is saved.
+ */
+export async function runDirectWebSearch(
+  apiKey: string,
+  query: string,
+  localTime?: string
+): Promise<DirectWebSearchResult> {
+  const cleanQuery = query.trim().slice(0, 400);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      answer: '',
+      sources: [],
+      grounded: false,
+      error: 'Missing search query.',
+    };
+  }
+
+  const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
+  const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'] as const;
+  const nowStr = localTime || new Date().toLocaleString();
+  let lastError = 'Web search failed across available models.';
+
+  for (const model of searchModels) {
+    const abortCtrl = new AbortController();
+    const timer = window.setTimeout(() => abortCtrl.abort(), 14000);
+    try {
+      const cfg: Record<string, unknown> = {
+        tools: [{ googleSearch: {} }],
+        abortSignal: abortCtrl.signal,
+        systemInstruction: [
+          `Current local time: ${nowStr}.`,
+          'You are a factual real-time Google Web Search engine helper for JARVIS.',
+          'ALWAYS use Google Search to verify live information for the query.',
+          'Return a crisp, accurate, high-signal summary (max 6 short sentences or bullet points) with concrete facts, dates, figures, and live details.',
+          'NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly.',
+        ].join('\n'),
+      };
+      if (model === 'gemini-3.1-flash-lite') {
+        cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+      } else if (model === 'gemini-4-hydrogen') {
+        cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      }
+
+      const response = await ai.models.generateContent({
+        model,
+        contents: cleanQuery,
+        config: cfg,
+      });
+      window.clearTimeout(timer);
+
+      const answer = (response.text || '').trim();
+      const sources: GroundingSource[] = [];
+      const seen = new Set<string>();
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      if (Array.isArray(chunks)) {
+        for (const c of chunks) {
+          const web = (c as { web?: { uri?: string; title?: string } }).web;
+          if (web?.uri && !seen.has(web.uri)) {
+            seen.add(web.uri);
+            sources.push({ uri: web.uri, title: web.title || web.uri });
+          }
+        }
+      }
+
+      if (answer) {
+        return {
+          ok: true,
+          query: cleanQuery,
+          answer,
+          sources: sources.slice(0, 8),
+          grounded: sources.length > 0,
+          model,
+        };
+      }
+      lastError = 'Web search returned an empty response.';
+    } catch (err) {
+      window.clearTimeout(timer);
+      const raw = err instanceof Error ? err.message : String(err);
+      lastError =
+        raw.includes('AbortError') || raw.includes('aborted')
+          ? 'Web search timed out.'
+          : formatDirectError(err);
+    }
+  }
+
+  return {
+    ok: false,
+    query: cleanQuery,
+    answer: '',
+    sources: [],
+    grounded: false,
+    error: lastError,
+  };
 }
 
 export async function extractLearnedMemoriesDirect(
@@ -1380,15 +1596,24 @@ export async function connectDirectLiveSession(params: {
   mode: 'voice' | 'camera';
   memoryContext?: string;
   language?: AssistantLanguage;
+  webSearchEnabled?: boolean;
+  localTime?: string;
   callbacks: DirectLiveCallbacks;
 }): Promise<DirectLiveController> {
-  const { apiKey, mode, memoryContext, language, callbacks } = params;
+  const { apiKey, mode, callbacks } = params;
   const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
+
+  let currentMemory = params.memoryContext || '';
+  let currentLanguage = params.language ?? getLockedAssistantLanguage();
+  let currentWebSearch = Boolean(params.webSearchEnabled);
+  let currentLocalTime = params.localTime || new Date().toLocaleString();
 
   const systemInstruction = buildButlerLiveSystemInstruction({
     mode,
-    language: language ?? getLockedAssistantLanguage(),
-    memoryContext,
+    language: currentLanguage,
+    memoryContext: currentMemory,
+    webSearchEnabled: currentWebSearch,
+    localTime: currentLocalTime,
   });
 
   let closed = false;
@@ -1419,7 +1644,7 @@ export async function connectDirectLiveSession(params: {
         tools:
           mode === 'voice'
             ? [{ functionDeclarations: automationToolDeclarations }]
-            : [{ functionDeclarations: languageOnlyToolDeclarations }],
+            : [{ functionDeclarations: liveVisionToolDeclarations }],
       },
       callbacks: {
         onopen: () => {
@@ -1498,6 +1723,7 @@ export async function connectDirectLiveSession(params: {
       sendAudio: () => {},
       sendVideo: () => {},
       sendText: () => {},
+      updateContext: () => {},
       sendToolResponse: () => {},
       close: () => {},
     };
@@ -1534,6 +1760,27 @@ export async function connectDirectLiveSession(params: {
         });
       } catch {
         // ignore transient send errors during disconnect
+      }
+    },
+    updateContext: (ctx) => {
+      if (closed || !session) return;
+      if (typeof ctx.memoryContext === 'string') currentMemory = ctx.memoryContext;
+      if (typeof ctx.webSearchEnabled === 'boolean') currentWebSearch = ctx.webSearchEnabled;
+      if (ctx.language) currentLanguage = ctx.language;
+      if (typeof ctx.localTime === 'string' && ctx.localTime.trim()) {
+        currentLocalTime = ctx.localTime.trim();
+      }
+      const nextInstruction = buildButlerLiveSystemInstruction({
+        mode,
+        language: currentLanguage,
+        memoryContext: currentMemory,
+        webSearchEnabled: currentWebSearch,
+        localTime: currentLocalTime,
+      });
+      try {
+        session.sendContextUpdate({ systemInstruction: nextInstruction });
+      } catch {
+        // Keep active call alive if model rejects context update
       }
     },
     sendToolResponse: (functionResponses) => {

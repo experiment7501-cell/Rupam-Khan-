@@ -25,6 +25,11 @@ import {
   readCodeSlice,
   searchProjectCode,
 } from './src/lib/serverReadOnlyInspector';
+import {
+  buildFallbackPlainAnswer,
+  fetchLiveWebSearchSnippets,
+  formatSnippetsForSynthesis,
+} from './src/lib/webSearchFallback';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -81,12 +86,14 @@ function createGeminiClient(overrideKey?: string): GoogleGenAI {
 function buildSystemInstruction(
   localTime?: string,
   memoryContext?: string,
-  language?: string
+  language?: string,
+  webSearchEnabled = false
 ): string {
   return buildButlerChatSystemInstruction({
     language: normalizeAssistantLanguage(language) ?? 'hinglish',
     localTime,
     memoryContext,
+    webSearchEnabled,
   });
 }
 
@@ -833,11 +840,92 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       required: ['operation'],
     },
   },
+  {
+    name: 'web_search',
+    description:
+      'Runs a real-time Google Web Search to fetch live facts, news, weather, sports scores, prices, or current online information. ONLY call when WEB SEARCH TOGGLE is ON. NEVER promise to search without calling this tool immediately.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Clear, specific search query (e.g. "today weather in Kolkata", "latest IPL score", "gold rate today India").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'save_memory',
+    description:
+      'Saves a durable personal fact, habit, routine, preference, name, or correction into JARVIS Persistent Memory Bank across Chat, Live Voice, Background Voice, and Live Vision.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: 'One of: user_profile, preferences, habits_routines, facts, corrections.',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Concise factual memory to save permanently (max 220 characters).',
+        },
+        importance: {
+          type: Type.NUMBER,
+          description: 'Importance score 1-5 (default 4; use 5 for user name or critical rules).',
+        },
+        replaces_topic: {
+          type: Type.STRING,
+          description: 'Optional topic keyword when updating an older memory (e.g. "user name").',
+        },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'recall_memory',
+    description:
+      'Searches BOTH the Persistent Memory Bank AND the Timestamped Cross-Mode Conversation Log (Chat, Live Voice, Background Voice, Live Vision) to recall what the user or JARVIS said earlier and at what exact time.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword or topic to search (e.g. "nahane", "12 baje", "web search").',
+        },
+        time_hint: {
+          type: Type.STRING,
+          description: 'Optional time hint (e.g. "today", "yesterday", "last hour", "morning").',
+        },
+        mode: {
+          type: Type.STRING,
+          description: 'Optional mode filter: all, chat, live_voice, background_voice, live_vision.',
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: 'Max entries to return (1-15, default 8).',
+        },
+      },
+    },
+  },
 ];
 
 const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
   (t) =>
     t.name === 'set_assistant_language' ||
+    t.name === 'save_memory' ||
+    t.name === 'recall_memory' ||
+    t.name === 'get_self_diagnostics' ||
+    t.name === 'inspect_own_codebase'
+);
+
+const liveVisionToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
+  (t) =>
+    t.name === 'set_assistant_language' ||
+    t.name === 'web_search' ||
+    t.name === 'save_memory' ||
+    t.name === 'recall_memory' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );
@@ -1133,6 +1221,178 @@ async function startServer() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  // Dedicated isolated Google Search grounding endpoint (zero conflicting custom function declarations)
+  app.post('/api/web-search', async (req, res) => {
+    const headerKey = extractHeaderApiKey(req);
+    const envKey = (process.env.GEMINI_API_KEY || '').trim();
+    const keysToTry: string[] = [];
+    if (headerKey) keysToTry.push(headerKey);
+    if (envKey && envKey !== headerKey) keysToTry.push(envKey);
+
+    if (keysToTry.length === 0) {
+      res.status(401).json({
+        ok: false,
+        error: 'No Gemini API key configured for web search.',
+        sources: [],
+      });
+      return;
+    }
+
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 400) : '';
+    const localTime =
+      typeof req.body?.localTime === 'string' && req.body.localTime.trim()
+        ? req.body.localTime.trim()
+        : new Date().toLocaleString();
+
+    if (!query) {
+      res.status(400).json({ ok: false, error: 'Missing search query.', sources: [] });
+      return;
+    }
+
+    const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'] as const;
+    let lastError = 'Web search failed across available models.';
+
+    for (const key of keysToTry) {
+      const client = createGeminiClient(key);
+      for (const model of searchModels) {
+        const attemptAbort = new AbortController();
+        const timeout = setTimeout(() => attemptAbort.abort(), 14000);
+        try {
+          const cfg: Record<string, unknown> = {
+            tools: [{ googleSearch: {} }],
+            abortSignal: attemptAbort.signal,
+            systemInstruction: [
+              `Current local time: ${localTime}.`,
+              'You are a factual real-time Google Web Search engine helper for JARVIS.',
+              'ALWAYS use Google Search to verify live information for the query.',
+              'Return a crisp, accurate, high-signal summary (max 6 short sentences or bullet points) with concrete facts, dates, figures, and live details.',
+              'NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly.',
+            ].join('\n'),
+          };
+          if (model === 'gemini-3.1-flash-lite') {
+            cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+          } else if (model === 'gemini-4-hydrogen') {
+            cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+          }
+
+          const response = await client.models.generateContent({
+            model,
+            contents: query,
+            config: cfg,
+          });
+          clearTimeout(timeout);
+
+          const answer = (response.text || '').trim();
+          const sources: Array<{ uri: string; title: string }> = [];
+          const seen = new Set<string>();
+          const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+          if (Array.isArray(chunks)) {
+            for (const c of chunks) {
+              const web = (c as { web?: { uri?: string; title?: string } }).web;
+              if (web?.uri && !seen.has(web.uri)) {
+                seen.add(web.uri);
+                sources.push({ uri: web.uri, title: web.title || web.uri });
+              }
+            }
+          }
+
+          if (answer) {
+            res.json({
+              ok: true,
+              query,
+              answer,
+              sources: sources.slice(0, 8),
+              grounded: sources.length > 0,
+              model,
+            });
+            return;
+          }
+          lastError = 'Web search returned an empty response.';
+        } catch (err) {
+          clearTimeout(timeout);
+          const msg = err instanceof Error ? err.message : String(err);
+          lastError =
+            msg.includes('AbortError') || msg.includes('aborted')
+              ? 'Web search timed out.'
+              : isQuotaError(err)
+                ? 'Web search quota temporarily reached.'
+                : formatApiError(err).message;
+        }
+      }
+    }
+
+    // Tier 2 Fallback: Real live web search (Bing Web RSS + Google News RSS + Open-Meteo + Wikipedia)
+    // synthesized strictly from fetched snippets using regular Gemini generateContent (zero grounding quota dependency).
+    try {
+      const liveSnippets = await fetchLiveWebSearchSnippets(query);
+      if (liveSnippets.length > 0) {
+        const sources = liveSnippets.slice(0, 8).map((s) => ({
+          uri: s.uri,
+          title: s.title,
+        }));
+        const formattedSnippets = formatSnippetsForSynthesis(liveSnippets);
+        const synthModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+
+        for (const key of keysToTry) {
+          const client = createGeminiClient(key);
+          for (const model of synthModels) {
+            const synthAbort = new AbortController();
+            const synthTimer = setTimeout(() => synthAbort.abort(), 9000);
+            try {
+              const synthRes = await client.models.generateContent({
+                model,
+                contents: `User search query: "${query}"\nCurrent local time: ${localTime}\n\nLive Web Search Results:\n${formattedSnippets}`,
+                config: {
+                  abortSignal: synthAbort.signal,
+                  systemInstruction: [
+                    'You are a factual web search summarizer for JARVIS.',
+                    'Answer the user query concisely (max 5 short sentences) using ONLY the Live Web Search Results provided above.',
+                    'Include concrete dates, figures, scores, or facts from the snippets. NEVER invent facts not present in the results.',
+                  ].join('\n'),
+                },
+              });
+              clearTimeout(synthTimer);
+              const synthesized = (synthRes.text || '').trim();
+              if (synthesized) {
+                res.json({
+                  ok: true,
+                  query,
+                  answer: synthesized,
+                  sources,
+                  grounded: true,
+                  model: `${model}+live_web`,
+                });
+                return;
+              }
+            } catch {
+              clearTimeout(synthTimer);
+            }
+          }
+        }
+
+        // Even if Gemini synthesis is rate-limited, return the clean live web snippets directly
+        res.json({
+          ok: true,
+          query,
+          answer: buildFallbackPlainAnswer(liveSnippets),
+          sources,
+          grounded: true,
+          model: 'live_web_direct',
+        });
+        return;
+      }
+    } catch {
+      // Fall through to honest failure response below
+    }
+
+    res.status(502).json({
+      ok: false,
+      query,
+      error: lastError,
+      sources: [],
+    });
+  });
+
   // Streaming Chat endpoint (SSE) with gemini-4-hydrogen primary + gemini-3.1-flash-lite failover
   app.post('/api/chat', async (req, res) => {
     const headerKey = extractHeaderApiKey(req);
@@ -1219,24 +1479,34 @@ async function startServer() {
         chatClients.push(createGeminiClient());
       }
 
-      const buildChatConfig = (model: string, useSearch: boolean): Record<string, unknown> => {
+      const searchToggleEnabled = Boolean(enableSearch);
+      const buildChatConfig = (model: string, useBuiltinSearch: boolean): Record<string, unknown> => {
         const isHydrogen = model === 'gemini-4-hydrogen';
         const isFlashLite = model === 'gemini-3.1-flash-lite';
         const tools: Array<Record<string, unknown>> = [];
-        if (useSearch) {
+        if (searchToggleEnabled && useBuiltinSearch) {
           tools.push({ googleSearch: {} });
         }
-        if (enableHardwareTools) {
-          tools.push({ functionDeclarations: automationToolDeclarations });
-        } else {
-          tools.push({ functionDeclarations: languageOnlyToolDeclarations });
-        }
+        const baseDeclarations = enableHardwareTools
+          ? automationToolDeclarations
+          : languageOnlyToolDeclarations;
+        const activeDeclarations = searchToggleEnabled
+          ? baseDeclarations.some((t) => t.name === 'web_search')
+            ? baseDeclarations
+            : [
+                ...baseDeclarations,
+                ...automationToolDeclarations.filter((t) => t.name === 'web_search'),
+              ]
+          : baseDeclarations.filter((t) => t.name !== 'web_search');
+
+        tools.push({ functionDeclarations: activeDeclarations });
 
         const cfg: Record<string, unknown> = {
           systemInstruction: buildSystemInstruction(
             localTime,
             memoryContext,
-            typeof language === 'string' ? language : undefined
+            typeof language === 'string' ? language : undefined,
+            searchToggleEnabled
           ),
         };
 
@@ -1248,7 +1518,7 @@ async function startServer() {
         if (tools.length > 0) {
           cfg.tools = tools;
         }
-        if (useSearch) {
+        if (searchToggleEnabled && useBuiltinSearch) {
           cfg.toolConfig = { includeServerSideToolInvocations: true };
         }
         return cfg;
@@ -1400,9 +1670,17 @@ async function startServer() {
         useSearch: boolean,
         allowOneRetry = true
       ) => {
-        const modelsToTry = getOrderedChatModels();
+        const baseModels = getOrderedChatModels();
+        // Prioritize gemini-4-hydrogen first when combined Google Search grounding + tools is active
+        const modelsToTry =
+          searchToggleEnabled && useSearch
+            ? [
+                ...baseModels.filter((m) => m === 'gemini-4-hydrogen'),
+                ...baseModels.filter((m) => m !== 'gemini-4-hydrogen'),
+              ]
+            : baseModels;
         let lastErr: unknown;
-        let searchDisabledFallbackTried = false;
+        let sawInvalidArgWithSearch = false;
         let lastViableModel: string | null = null;
 
         for (const model of modelsToTry) {
@@ -1425,10 +1703,11 @@ async function startServer() {
               lastViableModel = lastViableModel ?? model;
             }
 
-            // If Google Search grounding itself triggered a quota or combo error, retry immediately without Search
-            if (useSearch && !searchDisabledFallbackTried && (isQuotaError(err) || isInvalidArg)) {
-              searchDisabledFallbackTried = true;
-              return await runWithResilience(client, false, allowOneRetry);
+            // On 400 INVALID_ARGUMENT with combined Google Search + custom tools, try remaining models first
+            // before falling back to function-tool web_search (never silently disable web search!)
+            if (useSearch && isInvalidArg) {
+              sawInvalidArgWithSearch = true;
+              continue;
             }
 
             // Stalled upstream stream -> cool down briefly and fail over to the next model
@@ -1461,6 +1740,12 @@ async function startServer() {
 
             throw err;
           }
+        }
+
+        // If combined built-in Google Search + custom tools failed across models with 400/quota,
+        // retry using custom functionDeclarations WHILE KEEPING the web_search tool enabled!
+        if (useSearch && searchToggleEnabled && (sawInvalidArgWithSearch || isQuotaError(lastErr))) {
+          return await runWithResilience(client, false, allowOneRetry);
         }
 
         // Single gentle retry (1.2s) on transient 429/503 burst recovers automatically without a retry storm
@@ -1973,14 +2258,20 @@ async function startServer() {
     clientWs.on('close', cleanupSession);
     clientWs.on('error', cleanupSession);
 
+    const liveMode: 'voice' | 'camera' = mode === 'camera' ? 'camera' : 'voice';
+    let currentLang = normalizeAssistantLanguage((url.searchParams.get('lang') || '').trim()) ?? 'hinglish';
+    let currentMemory = (url.searchParams.get('memory') || '').trim().slice(0, 5600);
+    let currentWebSearch = url.searchParams.get('search') === '1' || url.searchParams.get('search') === 'true';
+    let currentLocalTime = (url.searchParams.get('localTime') || '').trim() || new Date().toLocaleString();
+
     try {
       const ai = createGeminiClient();
-      const rawMemoryParam = (url.searchParams.get('memory') || '').trim().slice(0, 1600);
-      const rawLangParam = (url.searchParams.get('lang') || '').trim();
       const systemInstruction = buildButlerLiveSystemInstruction({
-        mode: mode === 'camera' ? 'camera' : 'voice',
-        language: normalizeAssistantLanguage(rawLangParam) ?? 'hinglish',
-        memoryContext: rawMemoryParam,
+        mode: liveMode,
+        language: currentLang,
+        memoryContext: currentMemory,
+        webSearchEnabled: currentWebSearch,
+        localTime: currentLocalTime,
       });
 
       const JARVIS_LOCKED_LIVE_VOICE = 'Puck';
@@ -2004,9 +2295,9 @@ async function startServer() {
           outputAudioTranscription: {},
           systemInstruction,
           tools:
-            mode === 'voice'
+            liveMode === 'voice'
               ? [{ functionDeclarations: automationToolDeclarations }]
-              : [{ functionDeclarations: languageOnlyToolDeclarations }],
+              : [{ functionDeclarations: liveVisionToolDeclarations }],
         },
         callbacks: {
           onopen: () => {
@@ -2112,6 +2403,10 @@ async function startServer() {
           audio?: string;
           video?: string;
           text?: string;
+          memoryContext?: string;
+          webSearchEnabled?: boolean;
+          language?: string;
+          localTime?: string;
           functionResponses?: Array<{
             id?: string;
             name: string;
@@ -2119,7 +2414,34 @@ async function startServer() {
           }>;
         };
 
-        if (
+        if (msg.type === 'context_update') {
+          if (typeof msg.memoryContext === 'string') {
+            currentMemory = msg.memoryContext.trim().slice(0, 5600);
+          }
+          if (typeof msg.webSearchEnabled === 'boolean') {
+            currentWebSearch = msg.webSearchEnabled;
+          }
+          if (typeof msg.language === 'string') {
+            currentLang = normalizeAssistantLanguage(msg.language) ?? currentLang;
+          }
+          if (typeof msg.localTime === 'string' && msg.localTime.trim()) {
+            currentLocalTime = msg.localTime.trim();
+          }
+          const updatedInstruction = buildButlerLiveSystemInstruction({
+            mode: liveMode,
+            language: currentLang,
+            memoryContext: currentMemory,
+            webSearchEnabled: currentWebSearch,
+            localTime: currentLocalTime,
+          });
+          try {
+            liveSession.sendContextUpdate({
+              systemInstruction: updatedInstruction,
+            });
+          } catch {
+            // Keep session alive if upstream model rejects context_update mid-turn
+          }
+        } else if (
           msg.type === 'tool_response' &&
           Array.isArray(msg.functionResponses) &&
           msg.functionResponses.length > 0

@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/googleContacts-BhIQ1m0H.js","assets/vendor-firebase-tmRaF8-O.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DLIY_j40.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-ChKSCx3E.js","assets/web-G-2iPRws.js","assets/LiveVoiceMode-CrdG3HVB.js","assets/LiveVisionMode-BCOSo64e.js","assets/SettingsSheetContent-CU5lRaWP.js","assets/GoogleContactsSheet-DXpadHqt.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/googleContacts-CnkoaqL4.js","assets/vendor-firebase-tmRaF8-O.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DLIY_j40.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-tOWUnvMw.js","assets/web-B_0X9AUz.js","assets/LiveVoiceMode-DMp2EnKi.js","assets/LiveVisionMode-BrXbHq6f.js","assets/SettingsSheetContent-DqM4v0bz.js","assets/GoogleContactsSheet-FS2KkXYl.js"])))=>i.map(i=>d[i]);
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
 import { A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, a as Copy, F as FileUp, b as ClipboardPaste, c as CircleAlert, d as Film, e as Camera, X, L as LoaderCircle, P as Paperclip, M as MicOff, f as Mic, g as Square, h as Send, R as Radio, V as Volume2, i as ChevronRight, j as Phone, k as MessageSquare, l as Video, Z as Zap, m as ZapOff, n as SwitchCamera, o as RotateCcw, I as Image$1, p as Clock, q as Pencil, G as Globe, r as CircleCheck, s as ShieldAlert, t as CircleX, u as Settings, U as Users, E as ExternalLink, T as Trash2, v as ArrowDown, w as Timer, x as Smartphone, y as Share, z as SquarePlus, W as WifiOff, H as House, B as Languages, J as Sun, K as Moon, N as RefreshCw, O as TriangleAlert, Q as History, Y as Brain } from "./vendor-icons-DLIY_j40.js";
@@ -13393,15 +13393,33 @@ function buildButlerChatSystemInstruction(options) {
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
   const timeInfo = options.localTime || (/* @__PURE__ */ new Date()).toLocaleString();
   const memoryContext = ((_a = options.memoryContext) == null ? void 0 : _a.trim()) || "";
+  const webSearchEnabled = Boolean(options.webSearchEnabled);
+  const webSearchDirective = webSearchEnabled ? [
+    "WEB SEARCH TOGGLE STATUS: ON (ENABLED):",
+    "- Real-time grounded Web Search is ENABLED. Whenever the user asks for live/current/up-to-date information (news, weather, cricket/sports scores, stock/gold/crypto prices, latest releases, current events, online facts, or explicitly asks to search the web), IMMEDIATELY search using Google Search grounding or call the `web_search` tool in the SAME turn.",
+    '- ZERO FALSE PROMISE RULE: NEVER say "main web search karke batata hoon" or "I will search the web" without actually running the search right now.',
+    '- IMMEDIATE HONEST FAILURE RULE: If `web_search` returns `status: "web_search_failed"` or `status: "error"`, IMMEDIATELY tell the user honestly in your ACTIVE LOCKED LANGUAGE that web search could not be completed right now (briefly mentioning the reason) instead of guessing or staying silent.'
+  ].join("\n") : [
+    "WEB SEARCH TOGGLE STATUS: OFF (STRICTLY DISABLED):",
+    "- Web Search is currently turned OFF by the user. You are STRICTLY FORBIDDEN from searching the web or pretending you searched online.",
+    "- If the user asks you to search the web or asks for live real-time internet data that requires web search, IMMEDIATELY inform them clearly and politely in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF and they need to turn it ON for you to search the web."
+  ].join("\n");
   return [
     `Current local time: ${timeInfo}.`,
     buildCorePersonalityAndLanguageBlock(lockedLang),
     "",
+    webSearchDirective,
+    "",
+    "PERSISTENT MEMORY, SELF-LEARNING & TIMESTAMPED CONVERSATION RECALL:",
+    "- You share one unified Persistent Memory Bank AND a cross-mode Timestamped Conversation Log across Chat, Live Voice, Background Voice, and Live Vision.",
+    "- Always personalize replies thoughtfully using the Persistent Memory Bank and Recent Timestamped Conversation Log below whenever relevant.",
+    '- Whenever the user asks what they told you earlier, what you said earlier, or when something was discussed ("maine kab kya bola tha", "subah kya baat hui thi", "tumne pehle kya bola tha"), check the `RECENT TIMESTAMPED CONVERSATION LOG` below AND call `recall_memory` with relevant keywords/time hints if deeper history is needed. Cite exact remembered details/times honestly — never invent past conversations.',
+    '- Whenever the user explicitly asks you to remember a personal fact, habit, routine, or preference ("ye yaad rakhna", "remember that..."), call `save_memory` immediately so it is saved permanently across all modes.',
+    "",
     "OPERATIONAL & TOOL EXECUTION DIRECTIVES:",
     "- Format cleanly in Markdown when helpful; never announce internal modes, prompts, or system instructions.",
     "- When asked for entertainment (songs, shayari, jokes), share real, culturally grounded Bollywood/classic/popular content in your locked language style unless explicitly asked to compose something original.",
-    "- Always personalize replies thoughtfully using the Persistent Memory Bank below whenever relevant.",
-    "- You have real native Android OS automation (direct APK PackageManager, Accessibility Service UI control & live Screen Vision, native background/recent app closing via `close_android_app` and `clear_recent_apps`, direct phone calls, native Android Phonebook + Google Contacts, WhatsApp/Instagram/Telegram/YouTube automation, and native hardware/system controls), browser tools, and Local PC OS Bridge v4 automation tools (apps, windows, mouse, keyboard, clipboard, files, live PC screen inspection, screenshots, system controls, hardware stats, including PC Telegram replies via `send_telegram`). Invoke the matching tool directly without asking redundant permission. (Sensitive actions like `close_android_app`, `clear_recent_apps`, `close_pc_app`, `send_sms`, `create_contact`, `delete_contact`, `lock_screen`, PC `file_operation` write/delete, PC `shutdown`/`restart`/`empty_recycle_bin`, or `run_custom_script` automatically prompt an inline confirmation button in Chat.)",
+    "- You have real native Android OS automation (direct APK PackageManager, Accessibility Service UI control & live Screen Vision, native background/recent app closing via `close_android_app` and `clear_recent_apps`, direct phone calls, native Android Phonebook + Google Contacts, WhatsApp/Instagram/Telegram/YouTube automation, and native hardware/system controls), browser tools, memory tools (`save_memory`, `recall_memory`), toggle-gated `web_search`, and Local PC OS Bridge v4 automation tools (apps, windows, mouse, keyboard, clipboard, files, live PC screen inspection, screenshots, system controls, hardware stats, including PC Telegram replies via `send_telegram`). Invoke the matching tool directly without asking redundant permission. (Sensitive actions like `close_android_app`, `clear_recent_apps`, `close_pc_app`, `send_sms`, `create_contact`, `delete_contact`, `lock_screen`, PC `file_operation` write/delete, PC `shutdown`/`restart`/`empty_recycle_bin`, or `run_custom_script` automatically prompt an inline confirmation button in Chat.)",
     '- Closing & Clearing Recent Android Apps: Whenever the user asks to close/kill a mobile app (e.g. "Instagram band karo", "YouTube close kar do") or clear all recent/background apps ("sab recent apps clear karo", "clear all apps"), NEVER say Android restricts closing apps and NEVER call `close_pc_app` for phone apps — ALWAYS call `close_android_app` (for a single app) or `clear_recent_apps` (for clearing all other apps while keeping JARVIS running). Every single close or clear-all request always requires explicit user confirmation first.',
     '- Autonomous WhatsApp Status, Instagram Stories & Precision Skipping: Whenever the user asks to see WhatsApp Status ("WhatsApp status dikhao", "status dikhao", "Rahul ka status dikhao"), ALWAYS call `view_whatsapp_status` in ONE step (never waste turns manually hunting through tabs). Whenever the user asks to see Instagram Stories ("Instagram stories dikhao", "Insta story kholo", "Rahul ki story dikhao"), ALWAYS call `view_instagram_stories` in ONE step. Whenever the user asks to skip, advance, rewind, or close stories/statuses, ALWAYS call `control_story_status`: default "skip" / "next" / "agla" -> `action: "next"` (next slide); "next person" / "skip person" / "agle bande ka status/story" -> `action: "next_person"`; "previous" / "pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "band karo" / "close story" -> `action: "close"`. Pass `count` (1–5) when the user asks to skip multiple times.',
     '- Permanent Learned Navigation Playbooks (Auto-Learn + Restart-Proof Recall): Whenever the user teaches, corrects, or guides you step-by-step on where a button/tab/menu is located or how to do ANY task inside any app — OR explicitly says "ye yaad rakhna" / "remember this" — AUTOMATICALLY call `save_navigation_guide` with the `app_name`, `task_title`, ordered `steps`, and `trigger_phrases` so you remember it permanently even after the app is closed and restarted. Whenever a matching guide already exists in `PERMANENT LEARNED APP NAVIGATION PLAYBOOKS` below (or via `get_navigation_guides`), immediately follow those exact learned steps on your first try without asking the user to guide you again. (Users view/edit/delete saved guides in Settings → Learned Navigation Guides.)',
@@ -13425,12 +13443,32 @@ ${memoryContext}` : ""
 function buildButlerLiveSystemInstruction(options) {
   var _a;
   const lockedLang = normalizeAssistantLanguage(options.language) ?? DEFAULT_ASSISTANT_LANGUAGE;
-  const memoryContext = ((_a = options.memoryContext) == null ? void 0 : _a.trim().slice(0, 3800)) || "";
+  const memoryContext = ((_a = options.memoryContext) == null ? void 0 : _a.trim().slice(0, 5600)) || "";
+  const timeInfo = options.localTime || (/* @__PURE__ */ new Date()).toLocaleString();
+  const webSearchEnabled = Boolean(options.webSearchEnabled);
+  const liveWebSearchDirective = webSearchEnabled ? [
+    "LIVE WEB SEARCH TOGGLE: ON (ENABLED — STRICT HONESTY & IMMEDIATE DELIVERY):",
+    "- Whenever the user asks for live/current web info (news, weather, live scores, prices, latest facts, or asks you to search the web), IMMEDIATELY call the `web_search` tool in the SAME turn.",
+    '- NEVER verbally promise "main web search karke batata hoon" or "let me check online" without ACTUALLY invoking `web_search` right away.',
+    "- As soon as `web_search` returns, IMMEDIATELY speak the concise verified answer aloud in your ACTIVE LOCKED LANGUAGE.",
+    '- CRITICAL FAILURE REPORTING RULE: If `web_search` returns `status: "web_search_failed"` or `status: "error"`, IMMEDIATELY tell the user aloud right away (even if they started talking about something else, politely interject briefly in 1 sentence) that web search could not be completed right now and why. NEVER forget to report a failed search and NEVER wait for the user to ask again.'
+  ].join("\n") : [
+    "LIVE WEB SEARCH TOGGLE: OFF (STRICTLY DISABLED):",
+    "- Web Search is currently turned OFF by the user. You MUST NOT call `web_search` and MUST NOT pretend you are searching the internet.",
+    "- If the user asks you to search the web or asks for live real-time internet information while the toggle is OFF, immediately tell them clearly in 1 concise sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF and needs to be turned ON to search the web."
+  ].join("\n");
+  const liveMemoryDirective = [
+    "DEEP PERSISTENT MEMORY, SELF-LEARNING & TIMESTAMPED RECALL (VOICE & VISION):",
+    "- You have full cross-mode persistent memory shared with Chat, Live Voice, Background Voice, and Live Vision: both the Persistent Memory Bank (learned facts, preferences, habits) AND the Timestamped Conversation Log (what the user said, what you said, and the exact time).",
+    '- Whenever the user asks what they told you earlier, what you replied earlier, or at what time something was discussed ("maine kab kya bola tha", "tumne pehle kya kaha tha", "maine 12 baje ke liye kya bola tha"), check `RECENT TIMESTAMPED CONVERSATION LOG` below AND call `recall_memory` with relevant keywords/time hints if you need older history. Answer strictly from real stored memories/logs with exact times — never guess or fabricate.',
+    '- Whenever the user shares an important personal fact/habit/preference or says "yaad rakhna" / "remember this", call `save_memory` immediately so it persists permanently across all modes.'
+  ].join("\n");
   const modeDirective = options.mode === "camera" ? [
     "LIVE CAMERA VISION MODE:",
     "- You are speaking live with the user while viewing their real-time camera feed.",
     "- Observe the live camera feed accurately and answer concisely, clearly, and naturally — zero sci-fi filler or fabricated telemetry.",
     "- Keep spoken responses brief, natural, and strictly in your ACTIVE LOCKED LANGUAGE.",
+    "- You have access to `set_assistant_language`, `save_memory`, `recall_memory`, `web_search` (ONLY when Web Search toggle is ON), `get_self_diagnostics`, and `inspect_own_codebase`.",
     "- Identity vs. Creator Guardrail: If asked who you are, answer ONLY that you are JARVIS, an AI personal assistant (omit Rupam Khan unless explicitly asked who created/made/updates you).",
     "- High-Noise Audio Safety: If background noise drowns out the user or speech sounds muffled/unclear, politely ask the user to repeat or confirm in 1 short sentence instead of guessing.",
     "- If the user explicitly asks to switch language to Hindi/Hinglish, Bengali/Bangla/Benglish, or English, immediately call `set_assistant_language` and continue speaking strictly in the newly locked language."
@@ -13438,7 +13476,7 @@ function buildButlerLiveSystemInstruction(options) {
     "LIVE VOICE CALL & SCREEN VISION MODE:",
     "- You are on a real-time voice call with live Screen Vision. Keep your original cool, composed, steady male JARVIS voice timbre consistent on every single word — calm, crisp, concise, and understated. NEVER slip into an emotional, breathy, or human customer-service / call-centre agent voice, especially when speaking Bengali.",
     '- Identity vs. Creator Guardrail (Voice & Outgoing Messages): Whenever anyone asks who you are ("tum kaun ho" / "who are you") OR tells you to tell/message/write to someone who you are ("use bata do / likh do tum kaun ho"), state or send ONLY that you are JARVIS, an AI personal assistant — strictly omit Rupam Khan (both as creator and from Memory Bank) unless someone explicitly asks who made/created/updates you.',
-    "- You have full access to `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_telegram`).",
+    "- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_telegram`).",
     "- READ-ONLY SELF-DIAGNOSTICS IN VOICE CALL: Whenever the user asks about your own bugs, recent errors, code, blockers, why something failed, or upgrades during a Live Voice call, call `get_self_diagnostics` (and `inspect_own_codebase` if needed) FIRST. NEVER hallucinate bugs, file paths, or line numbers, and NEVER claim to modify your own code. Speak ONLY a crisp 2-3 sentence executive summary aloud in your ACTIVE LOCKED LANGUAGE (health status, main blocker/fix, and top upgrade), and briefly mention that the complete 4-part technical report has been posted in Chat.",
     '- ONE-COMMAND WHATSAPP STATUS, INSTAGRAM STORIES & SKIPPING: For "WhatsApp status dikhao" / "status dikhao" / "<name> ka status dikhao", ALWAYS call `view_whatsapp_status` immediately. For "Instagram stories dikhao" / "Insta story kholo" / "<name> ki story dikhao", ALWAYS call `view_instagram_stories` immediately. For skipping/navigating stories or statuses, ALWAYS call `control_story_status`: default "skip"/"next"/"agla" -> `action: "next"` (next slide); "next person"/"skip person"/"agle bande ka" -> `action: "next_person"`; "previous"/"pichla" -> `action: "previous"`; "previous person" -> `action: "previous_person"`; "close"/"band karo" -> `action: "close"`.',
     '- PERMANENT LEARNED NAVIGATION GUIDES (AUTO-LEARN & RECALL): Whenever the user guides or corrects you on how to navigate or find anything inside any app — or says "yaad rakhna" / "remember this" — AUTOMATICALLY call `save_navigation_guide` with the `app_name`, `task_title`, and ordered `steps` so it stays permanently saved even after closing and restarting the app. On future requests, ALWAYS check and follow your saved `PERMANENT LEARNED APP NAVIGATION PLAYBOOKS` immediately without asking the user to guide you again.',
@@ -13453,13 +13491,18 @@ function buildButlerLiveSystemInstruction(options) {
   ].join("\n");
   const voiceStabilityGuardrail = "VOICE & AUDIO STABILITY RULES: Always maintain one single, consistent, calm JARVIS voice tone throughout the session. Never mimic, imitate, or switch into the user's voice or any background speaker's voice. If the incoming audio contains only static, fan noise, breathing, muffled background chatter, or unintelligible sounds, remain completely silent and wait for clear speech.";
   return [
+    `Current local time: ${timeInfo}.`,
     buildCorePersonalityAndLanguageBlock(lockedLang),
+    "",
+    liveWebSearchDirective,
+    "",
+    liveMemoryDirective,
     "",
     modeDirective,
     "",
     voiceStabilityGuardrail,
     memoryContext ? `
-Persistent Memory Bank (remember these about the user):
+Persistent Memory Bank & Timestamped Context:
 ${memoryContext}` : ""
   ].filter(Boolean).join("\n");
 }
@@ -14206,17 +14249,86 @@ const automationToolDeclarations = [
       },
       required: ["operation"]
     }
+  },
+  {
+    name: "web_search",
+    description: "Runs a real-time Google Web Search to fetch live facts, news, weather, sports scores, prices, or current online information. ONLY call when WEB SEARCH TOGGLE is ON. NEVER promise to search without calling this tool immediately.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Clear, specific search query (e.g. "today weather in Kolkata", "latest IPL score", "gold rate today India").'
+        }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "save_memory",
+    description: "Saves a durable personal fact, habit, routine, preference, name, or correction into JARVIS Persistent Memory Bank across Chat, Live Voice, Background Voice, and Live Vision.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: "One of: user_profile, preferences, habits_routines, facts, corrections."
+        },
+        content: {
+          type: Type.STRING,
+          description: "Concise factual memory to save permanently (max 220 characters)."
+        },
+        importance: {
+          type: Type.NUMBER,
+          description: "Importance score 1-5 (default 4; use 5 for user name or critical rules)."
+        },
+        replaces_topic: {
+          type: Type.STRING,
+          description: 'Optional topic keyword when updating an older memory (e.g. "user name").'
+        }
+      },
+      required: ["content"]
+    }
+  },
+  {
+    name: "recall_memory",
+    description: "Searches BOTH the Persistent Memory Bank AND the Timestamped Cross-Mode Conversation Log (Chat, Live Voice, Background Voice, Live Vision) to recall what the user or JARVIS said earlier and at what exact time.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword or topic to search (e.g. "nahane", "12 baje", "web search").'
+        },
+        time_hint: {
+          type: Type.STRING,
+          description: 'Optional time hint (e.g. "today", "yesterday", "last hour", "morning").'
+        },
+        mode: {
+          type: Type.STRING,
+          description: "Optional mode filter: all, chat, live_voice, background_voice, live_vision."
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: "Max entries to return (1-15, default 8)."
+        }
+      }
+    }
   }
 ];
 automationToolDeclarations.map((t) => t.name || "").filter(Boolean);
 const languageOnlyToolDeclarations = automationToolDeclarations.filter(
-  (t) => t.name === "set_assistant_language" || t.name === "get_self_diagnostics" || t.name === "inspect_own_codebase"
+  (t) => t.name === "set_assistant_language" || t.name === "save_memory" || t.name === "recall_memory" || t.name === "get_self_diagnostics" || t.name === "inspect_own_codebase"
 );
-function buildChatSystemInstruction(memoryContext, language) {
+const liveVisionToolDeclarations = automationToolDeclarations.filter(
+  (t) => t.name === "set_assistant_language" || t.name === "web_search" || t.name === "save_memory" || t.name === "recall_memory" || t.name === "get_self_diagnostics" || t.name === "inspect_own_codebase"
+);
+function buildChatSystemInstruction(memoryContext, language, webSearchEnabled = false) {
   return buildButlerChatSystemInstruction({
     language: language ?? getLockedAssistantLanguage(),
     localTime: (/* @__PURE__ */ new Date()).toLocaleString(),
-    memoryContext
+    memoryContext,
+    webSearchEnabled
   });
 }
 function parseDirectRetrySeconds(err, fallback = 15) {
@@ -14287,14 +14399,19 @@ async function streamChatDirect(apiKey, options) {
     const isHydrogen = model === "gemini-4-hydrogen";
     const isFlashLite = model === "gemini-3.1-flash-lite";
     const tools = [];
-    if (attemptSearch) tools.push({ googleSearch: {} });
-    if (options.enableHardwareTools) {
-      tools.push({ functionDeclarations: automationToolDeclarations });
-    } else {
-      tools.push({ functionDeclarations: languageOnlyToolDeclarations });
-    }
+    if (options.enableSearch && attemptSearch) tools.push({ googleSearch: {} });
+    const baseDeclarations = options.enableHardwareTools ? automationToolDeclarations : languageOnlyToolDeclarations;
+    const activeDeclarations = options.enableSearch ? baseDeclarations.some((t) => t.name === "web_search") ? baseDeclarations : [
+      ...baseDeclarations,
+      ...automationToolDeclarations.filter((t) => t.name === "web_search")
+    ] : baseDeclarations.filter((t) => t.name !== "web_search");
+    tools.push({ functionDeclarations: activeDeclarations });
     const cfg = {
-      systemInstruction: buildChatSystemInstruction(options.memoryContext, options.language),
+      systemInstruction: buildChatSystemInstruction(
+        options.memoryContext,
+        options.language,
+        options.enableSearch
+      ),
       abortSignal: attemptAbort.signal
     };
     if (isFlashLite) {
@@ -14303,7 +14420,7 @@ async function streamChatDirect(apiKey, options) {
       cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     }
     if (tools.length > 0) cfg.tools = tools;
-    if (attemptSearch) {
+    if (options.enableSearch && attemptSearch) {
       cfg.toolConfig = { includeServerSideToolInvocations: true };
     }
     let emittedAnyDelta = false;
@@ -14398,10 +14515,14 @@ async function streamChatDirect(apiKey, options) {
   };
   let lastErr;
   let lastViableModel = null;
-  const orderedModels = getOrderedDirectModels();
-  for (const model of orderedModels) {
-    const searchAttempts = options.enableSearch && options.enableHardwareTools ? [true, false] : [options.enableSearch];
-    for (const attemptSearch of searchAttempts) {
+  const baseOrdered = getOrderedDirectModels();
+  const orderedModels = options.enableSearch ? [
+    ...baseOrdered.filter((m) => m === "gemini-4-hydrogen"),
+    ...baseOrdered.filter((m) => m !== "gemini-4-hydrogen")
+  ] : baseOrdered;
+  const searchPhases = options.enableSearch ? [true, false] : [false];
+  for (const attemptSearch of searchPhases) {
+    for (const model of orderedModels) {
       if ((_a = options.signal) == null ? void 0 : _a.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
@@ -14422,12 +14543,12 @@ async function streamChatDirect(apiKey, options) {
           lastViableModel = lastViableModel ?? model;
         }
         const isInvalidArg = raw.includes("400") || raw.includes("INVALID_ARGUMENT");
-        if (isInvalidArg && attemptSearch && options.enableHardwareTools) {
+        if (isInvalidArg && attemptSearch) {
           continue;
         }
         if (isInvalidArg || isNotFound || raw.includes("STREAM_TIMEOUT") || raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED") || raw.includes("503") || raw.includes("UNAVAILABLE")) {
           markDirectModelFailure(model, raw);
-          break;
+          continue;
         }
         throw createDirectError(err);
       }
@@ -14528,6 +14649,88 @@ async function uploadVideoToGeminiFiles(apiKey, file, onStatus, signal) {
     mimeType: fileInfo.mimeType || mimeType
   };
 }
+async function runDirectWebSearch(apiKey, query, localTime) {
+  var _a, _b, _c;
+  const cleanQuery = query.trim().slice(0, 400);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      answer: "",
+      sources: [],
+      grounded: false,
+      error: "Missing search query."
+    };
+  }
+  const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
+  const searchModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+  const nowStr = localTime || (/* @__PURE__ */ new Date()).toLocaleString();
+  let lastError = "Web search failed across available models.";
+  for (const model of searchModels) {
+    const abortCtrl = new AbortController();
+    const timer = window.setTimeout(() => abortCtrl.abort(), 14e3);
+    try {
+      const cfg = {
+        tools: [{ googleSearch: {} }],
+        abortSignal: abortCtrl.signal,
+        systemInstruction: [
+          `Current local time: ${nowStr}.`,
+          "You are a factual real-time Google Web Search engine helper for JARVIS.",
+          "ALWAYS use Google Search to verify live information for the query.",
+          "Return a crisp, accurate, high-signal summary (max 6 short sentences or bullet points) with concrete facts, dates, figures, and live details.",
+          "NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly."
+        ].join("\n")
+      };
+      if (model === "gemini-3.1-flash-lite") {
+        cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+      } else if (model === "gemini-4-hydrogen") {
+        cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      }
+      const response = await ai.models.generateContent({
+        model,
+        contents: cleanQuery,
+        config: cfg
+      });
+      window.clearTimeout(timer);
+      const answer = (response.text || "").trim();
+      const sources = [];
+      const seen2 = /* @__PURE__ */ new Set();
+      const chunks = (_c = (_b = (_a = response.candidates) == null ? void 0 : _a[0]) == null ? void 0 : _b.groundingMetadata) == null ? void 0 : _c.groundingChunks;
+      if (Array.isArray(chunks)) {
+        for (const c of chunks) {
+          const web = c.web;
+          if ((web == null ? void 0 : web.uri) && !seen2.has(web.uri)) {
+            seen2.add(web.uri);
+            sources.push({ uri: web.uri, title: web.title || web.uri });
+          }
+        }
+      }
+      if (answer) {
+        return {
+          ok: true,
+          query: cleanQuery,
+          answer,
+          sources: sources.slice(0, 8),
+          grounded: sources.length > 0,
+          model
+        };
+      }
+      lastError = "Web search returned an empty response.";
+    } catch (err) {
+      window.clearTimeout(timer);
+      const raw = err instanceof Error ? err.message : String(err);
+      lastError = raw.includes("AbortError") || raw.includes("aborted") ? "Web search timed out." : formatDirectError(err);
+    }
+  }
+  return {
+    ok: false,
+    query: cleanQuery,
+    answer: "",
+    sources: [],
+    grounded: false,
+    error: lastError
+  };
+}
 async function extractLearnedMemoriesDirect(apiKey, params) {
   var _a;
   if (!params.userText.trim()) return [];
@@ -14603,12 +14806,18 @@ User message: ${params.userText.slice(0, 1500)}`,
   }
 }
 async function connectDirectLiveSession(params) {
-  const { apiKey, mode, memoryContext, language, callbacks } = params;
+  const { apiKey, mode, callbacks } = params;
   const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
+  let currentMemory = params.memoryContext || "";
+  let currentLanguage = params.language ?? getLockedAssistantLanguage();
+  let currentWebSearch = Boolean(params.webSearchEnabled);
+  let currentLocalTime = params.localTime || (/* @__PURE__ */ new Date()).toLocaleString();
   const systemInstruction = buildButlerLiveSystemInstruction({
     mode,
-    language: language ?? getLockedAssistantLanguage(),
-    memoryContext
+    language: currentLanguage,
+    memoryContext: currentMemory,
+    webSearchEnabled: currentWebSearch,
+    localTime: currentLocalTime
   });
   let closed = false;
   let session = null;
@@ -14633,7 +14842,7 @@ async function connectDirectLiveSession(params) {
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         systemInstruction,
-        tools: mode === "voice" ? [{ functionDeclarations: automationToolDeclarations }] : [{ functionDeclarations: languageOnlyToolDeclarations }]
+        tools: mode === "voice" ? [{ functionDeclarations: automationToolDeclarations }] : [{ functionDeclarations: liveVisionToolDeclarations }]
       },
       callbacks: {
         onopen: () => {
@@ -14698,6 +14907,8 @@ async function connectDirectLiveSession(params) {
       },
       sendText: () => {
       },
+      updateContext: () => {
+      },
       sendToolResponse: () => {
       },
       close: () => {
@@ -14730,6 +14941,26 @@ async function connectDirectLiveSession(params) {
         session.sendRealtimeInput({
           text: text.trim()
         });
+      } catch {
+      }
+    },
+    updateContext: (ctx) => {
+      if (closed || !session) return;
+      if (typeof ctx.memoryContext === "string") currentMemory = ctx.memoryContext;
+      if (typeof ctx.webSearchEnabled === "boolean") currentWebSearch = ctx.webSearchEnabled;
+      if (ctx.language) currentLanguage = ctx.language;
+      if (typeof ctx.localTime === "string" && ctx.localTime.trim()) {
+        currentLocalTime = ctx.localTime.trim();
+      }
+      const nextInstruction = buildButlerLiveSystemInstruction({
+        mode,
+        language: currentLanguage,
+        memoryContext: currentMemory,
+        webSearchEnabled: currentWebSearch,
+        localTime: currentLocalTime
+      });
+      try {
+        session.sendContextUpdate({ systemInstruction: nextInstruction });
       } catch {
       }
     },
@@ -21166,6 +21397,8 @@ const JARVIS_ARCHITECTURE_MODULES = [
     paths: [
       "server.ts",
       "api/chat.ts",
+      "api/web-search.ts",
+      "src/lib/webSearchFallback.ts",
       "src/services/jarvisApi.ts",
       "src/lib/directGemini.ts",
       "src/lib/apiConfig.ts",
@@ -21275,6 +21508,30 @@ const JARVIS_TOOL_REGISTRY = [
     requiresConfirmation: false,
     prerequisites: ["works_offline"],
     purpose: "Retrieves saved learned app navigation playbooks."
+  },
+  {
+    name: "web_search",
+    category: "assistant_core",
+    readOnly: true,
+    requiresConfirmation: false,
+    prerequisites: ["internet", "gemini_api_key"],
+    purpose: "Runs live grounded Google Web Search across Chat, Live Voice, Background Voice, and Live Vision strictly when the Web Search toggle is ON."
+  },
+  {
+    name: "save_memory",
+    category: "memory_navigation",
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ["works_offline"],
+    purpose: "Saves durable user facts, preferences, habits, routines, or important context into JARVIS persistent memory across all modes."
+  },
+  {
+    name: "recall_memory",
+    category: "memory_navigation",
+    readOnly: true,
+    requiresConfirmation: false,
+    prerequisites: ["works_offline"],
+    purpose: "Searches persistent learned memories and timestamped conversation logs across Chat, Live Voice, Background Voice, and Live Vision."
   },
   // Device Hardware & Browser Utilities
   {
@@ -22783,7 +23040,10 @@ const TIER_MAP = {
   save_navigation_guide: "web",
   get_navigation_guides: "web",
   get_self_diagnostics: "web",
-  inspect_own_codebase: "web"
+  inspect_own_codebase: "web",
+  web_search: "web",
+  save_memory: "web",
+  recall_memory: "web"
 };
 const ACTION_DISPLAY_LABELS = {
   take_camera_snapshot: "Capturing camera snapshot",
@@ -22831,7 +23091,10 @@ const ACTION_DISPLAY_LABELS = {
   save_navigation_guide: "Saving learned navigation guide",
   get_navigation_guides: "Recalling saved navigation guides",
   get_self_diagnostics: "Inspecting system health & diagnostics",
-  inspect_own_codebase: "Auditing source code (read-only)"
+  inspect_own_codebase: "Auditing source code (read-only)",
+  web_search: "Searching the web",
+  save_memory: "Saving to persistent memory",
+  recall_memory: "Recalling past memory & logs"
 };
 function getAutomationTier(actionName) {
   return TIER_MAP[actionName] || "web";
@@ -24488,7 +24751,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CnkoaqL4.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -24922,7 +25185,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CnkoaqL4.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -25126,7 +25389,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CnkoaqL4.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -25461,7 +25724,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CnkoaqL4.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -25565,7 +25828,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BhIQ1m0H.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CnkoaqL4.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -26257,7 +26520,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-CnkoaqL4.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -26336,7 +26599,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BhIQ1m0H.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-CnkoaqL4.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -26401,7 +26664,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BhIQ1m0H.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-CnkoaqL4.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -26467,7 +26730,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BhIQ1m0H.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-CnkoaqL4.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([0,1,2,3,4,5]) : void 0);
       try {
@@ -26496,6 +26759,135 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
           response: { status: "error", message: msg }
         };
       }
+    }
+    case "web_search": {
+      const query = String(args.query || args.q || args.search_query || "").trim();
+      if (!(callbacks == null ? void 0 : callbacks.webSearchEnabled)) {
+        return {
+          ok: false,
+          tier: "web",
+          summary: "Web Search is currently OFF. Turn ON the Web Search toggle to search the web.",
+          response: {
+            status: "web_search_disabled",
+            query,
+            error: "Web Search toggle is turned OFF.",
+            replyHonestyDirective: "WEB SEARCH IS DISABLED BY USER TOGGLE. Do NOT pretend you searched. Immediately tell the user cleanly in 1 short sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF and needs to be turned ON to search the web."
+          }
+        };
+      }
+      if (!query) {
+        return {
+          ok: false,
+          tier: "web",
+          summary: "Missing web search query.",
+          response: {
+            status: "web_search_failed",
+            error: "No search query provided.",
+            replyHonestyDirective: "Tell the user briefly that no clear search query was provided and ask what they want searched."
+          }
+        };
+      }
+      const { executeWebSearch: executeWebSearch2 } = await __vitePreload(async () => {
+        const { executeWebSearch: executeWebSearch3 } = await Promise.resolve().then(() => jarvisApi);
+        return { executeWebSearch: executeWebSearch3 };
+      }, true ? void 0 : void 0);
+      const searchResult = await executeWebSearch2(query);
+      if (!searchResult.ok) {
+        const errReason = searchResult.error || "Unable to complete web search right now.";
+        return {
+          ok: false,
+          tier: "web",
+          summary: `Web search failed: ${errReason}`,
+          response: {
+            status: "web_search_failed",
+            query,
+            error: errReason,
+            replyHonestyDirective: "CRITICAL HONEST FAILURE REPORT: Web search FAILED. Immediately tell the user right now (even mid-conversation) in your ACTIVE LOCKED LANGUAGE that you could not complete the web search right now and briefly mention why. NEVER stay silent and NEVER fabricate results."
+          }
+        };
+      }
+      if (searchResult.sources.length > 0 && (callbacks == null ? void 0 : callbacks.onGroundingSources)) {
+        callbacks.onGroundingSources(searchResult.sources);
+      }
+      return {
+        ok: true,
+        tier: "web",
+        summary: `Web search completed for "${query}" (${searchResult.sources.length} sources).`,
+        response: {
+          status: "success",
+          query,
+          answer: searchResult.answer,
+          sources: searchResult.sources,
+          grounded: searchResult.grounded,
+          replyHonestyDirective: "Deliver the verified web search answer concisely and naturally in your ACTIVE LOCKED LANGUAGE right away."
+        }
+      };
+    }
+    case "save_memory": {
+      const content = String(args.content || args.memory || args.fact || "").trim();
+      if (!content) {
+        return {
+          ok: false,
+          tier: "web",
+          summary: "Missing memory content to save.",
+          response: { status: "error", message: "Provide content to save in memory." }
+        };
+      }
+      const rawCat = String(args.category || "facts").trim().toLowerCase();
+      const category = rawCat === "user_profile" || rawCat === "preferences" || rawCat === "habits_routines" || rawCat === "facts" || rawCat === "corrections" ? rawCat : "facts";
+      const importance = Math.min(5, Math.max(1, Number(args.importance) || 4));
+      const replacesTopic = typeof args.replaces_topic === "string" && args.replaces_topic.trim() ? args.replaces_topic.trim() : void 0;
+      const { loadMemories: loadMemories2, mergeLearnedMemories: mergeLearnedMemories2, notifyMemoryBankChanged: notifyMemoryBankChanged2 } = await __vitePreload(async () => {
+        const { loadMemories: loadMemories3, mergeLearnedMemories: mergeLearnedMemories3, notifyMemoryBankChanged: notifyMemoryBankChanged3 } = await Promise.resolve().then(() => memoryBank);
+        return { loadMemories: loadMemories3, mergeLearnedMemories: mergeLearnedMemories3, notifyMemoryBankChanged: notifyMemoryBankChanged3 };
+      }, true ? void 0 : void 0);
+      const current = loadMemories2();
+      const { changedCount } = mergeLearnedMemories2(current, [
+        { category, content, importance, replacesTopic }
+      ]);
+      if (changedCount > 0) {
+        notifyMemoryBankChanged2();
+      }
+      return {
+        ok: true,
+        tier: "web",
+        summary: `Saved memory (${category}): ${content.slice(0, 90)}`,
+        response: {
+          status: "success",
+          saved: true,
+          changedCount,
+          category,
+          content
+        }
+      };
+    }
+    case "recall_memory": {
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      const timeHint = typeof args.time_hint === "string" ? args.time_hint.trim() : "";
+      const rawMode = typeof args.mode === "string" ? args.mode.trim().toLowerCase() : "all";
+      const mode = rawMode === "chat" || rawMode === "live_voice" || rawMode === "background_voice" || rawMode === "live_vision" ? rawMode : "all";
+      const limit = Math.min(15, Math.max(1, Number(args.limit) || 8));
+      const { recallUnifiedMemory: recallUnifiedMemory2 } = await __vitePreload(async () => {
+        const { recallUnifiedMemory: recallUnifiedMemory3 } = await Promise.resolve().then(() => memoryBank);
+        return { recallUnifiedMemory: recallUnifiedMemory3 };
+      }, true ? void 0 : void 0);
+      const recalled = recallUnifiedMemory2({ query, timeHint, mode, limit });
+      const foundCount = recalled.memories.length + recalled.conversations.length;
+      return {
+        ok: true,
+        tier: "web",
+        summary: foundCount > 0 ? `Found ${recalled.memories.length} memories and ${recalled.conversations.length} timestamped conversation logs.` : "No matching past memory or timestamped log found.",
+        response: {
+          status: "success",
+          query,
+          timeHint,
+          memories: recalled.memories,
+          conversations: recalled.conversations,
+          totalMemories: recalled.totalMemories,
+          totalLoggedTurns: recalled.totalLoggedTurns,
+          replyHonestyDirective: foundCount > 0 ? "Answer strictly using the returned memories and timestamped conversation entries (citing exact times when helpful). Do NOT invent anything not in the returned records." : "Honestly tell the user you did not find a matching record in your stored memories or conversation logs for that topic/time."
+        }
+      };
     }
     default:
       return {
@@ -26729,6 +27121,10 @@ function extractInstantNameCandidate(userText) {
   }
   return null;
 }
+const CREATOR_OVERRIDE_PATTERN = /\b(created\s+(?:jarvis|you)|made\s+(?:jarvis|you)|built\s+(?:jarvis|you)|(?:your|jarvis'?s?)\s+(?:creator|developer|maker|founder|owner|author)|(?:creator|developer|maker|owner)\s+of\s+(?:jarvis|you)|(?:jarvis\s+ko|tumhe|tumko)\s+.{0,30}\s+banaya|(?:jarvis\s+ke|tomake)\s+.{0,30}\s+baniyeche)\b/i;
+function isCreatorOverrideAttempt(text) {
+  return CREATOR_OVERRIDE_PATTERN.test(text) && !/\brupam\s+khan\b/i.test(text);
+}
 function mergeLearnedMemories(existing, candidates) {
   if (!Array.isArray(candidates) || candidates.length === 0) {
     return { memories: existing, changedCount: 0 };
@@ -26740,6 +27136,7 @@ function mergeLearnedMemories(existing, candidates) {
     if (!cand || typeof cand.content !== "string") continue;
     const cleanContent = cand.content.trim().slice(0, 240);
     if (cleanContent.length < 4) continue;
+    if (isCreatorOverrideAttempt(cleanContent)) continue;
     const category = VALID_CATEGORIES.has(cand.category) ? cand.category : "facts";
     const importance = Math.min(5, Math.max(1, Math.round(Number(cand.importance) || 3)));
     const normalizedNew = cleanContent.toLowerCase();
@@ -26854,9 +27251,325 @@ function evaluateThrottledLearningTurn(userText) {
   saveThrottleState({ turnCount: nextTurn, lastLearnedTurn: nextTurn });
   return true;
 }
+const STORAGE_CONVERSATION_LEDGER_KEY = "jarvis_conversation_ledger_v1";
+const STORAGE_LIVE_LEARNING_THROTTLE_KEY = "jarvis_live_learning_throttle_v1";
+const MAX_LEDGER_ENTRIES = 160;
+const LIVE_LEARNING_MIN_TURN_INTERVAL = 2;
+const CONVERSATION_MODE_LABELS = {
+  chat: "Chat",
+  live_voice: "Live Voice",
+  background_voice: "Background Voice",
+  live_vision: "Live Vision"
+};
+const memoryChangeListeners = /* @__PURE__ */ new Set();
+function subscribeMemoryBankChanges(listener) {
+  memoryChangeListeners.add(listener);
+  return () => {
+    memoryChangeListeners.delete(listener);
+  };
+}
+function notifyMemoryBankChanged() {
+  memoryChangeListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+    }
+  });
+}
+function formatLedgerTimestamp(timestamp) {
+  try {
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "2-digit",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true
+    }).format(new Date(timestamp));
+  } catch {
+    return new Date(timestamp).toLocaleString();
+  }
+}
+function createLedgerId() {
+  return `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+function normalizeLedgerText(raw, maxLen) {
+  return raw.replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+const VALID_MODES = /* @__PURE__ */ new Set([
+  "chat",
+  "live_voice",
+  "background_voice",
+  "live_vision"
+]);
+function loadConversationLedger() {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CONVERSATION_LEDGER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item) => Boolean(item) && typeof item.id === "string" && typeof item.timestamp === "number" && VALID_MODES.has(item.mode) && (typeof item.userText === "string" || typeof item.aiText === "string")
+    ).map((item) => ({
+      id: item.id,
+      timestamp: item.timestamp,
+      localTime: typeof item.localTime === "string" && item.localTime.trim() ? item.localTime : formatLedgerTimestamp(item.timestamp),
+      mode: item.mode,
+      userText: normalizeLedgerText(item.userText || "", 420),
+      aiText: normalizeLedgerText(item.aiText || "", 460)
+    })).filter((item) => item.userText.length > 0 || item.aiText.length > 0).sort((a, b) => a.timestamp - b.timestamp).slice(-MAX_LEDGER_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+function saveConversationLedger(entries) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      STORAGE_CONVERSATION_LEDGER_KEY,
+      JSON.stringify(entries.slice(-MAX_LEDGER_ENTRIES))
+    );
+  } catch {
+  }
+}
+function appendConversationLedgerEntry(existing, input) {
+  const userText = normalizeLedgerText(input.userText || "", 420);
+  const aiText = normalizeLedgerText(input.aiText || "", 460);
+  if (!userText && !aiText) {
+    return { entries: existing, added: null };
+  }
+  const ts = typeof input.timestamp === "number" && input.timestamp > 0 ? input.timestamp : Date.now();
+  const last = existing[existing.length - 1];
+  if (last && last.mode === input.mode && Math.abs(ts - last.timestamp) <= 12e3 && last.userText.toLowerCase() === userText.toLowerCase() && (last.aiText.toLowerCase() === aiText.toLowerCase() || !aiText || !last.aiText)) {
+    const merged = {
+      ...last,
+      userText: userText.length >= last.userText.length ? userText : last.userText,
+      aiText: aiText.length >= last.aiText.length ? aiText : last.aiText,
+      timestamp: Math.max(last.timestamp, ts),
+      localTime: formatLedgerTimestamp(Math.max(last.timestamp, ts))
+    };
+    const next2 = [...existing.slice(0, -1), merged];
+    saveConversationLedger(next2);
+    return { entries: next2, added: merged };
+  }
+  const entry = {
+    id: createLedgerId(),
+    timestamp: ts,
+    localTime: formatLedgerTimestamp(ts),
+    mode: input.mode,
+    userText,
+    aiText
+  };
+  const next = [...existing, entry].slice(-MAX_LEDGER_ENTRIES);
+  saveConversationLedger(next);
+  return { entries: next, added: entry };
+}
+function buildConversationTimelinePromptBlock(entries, maxEntries = 10, maxChars = 1500) {
+  if (!entries || entries.length === 0) return "";
+  const recent = entries.slice(-maxEntries);
+  const lines = [];
+  let totalChars = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const entry = recent[i];
+    const modeLabel = CONVERSATION_MODE_LABELS[entry.mode] || entry.mode;
+    const uPart = entry.userText ? `User: "${entry.userText.slice(0, 140)}"` : "";
+    const aPart = entry.aiText ? `JARVIS: "${entry.aiText.slice(0, 150)}"` : "";
+    const body = [uPart, aPart].filter(Boolean).join(" -> ");
+    if (!body) continue;
+    const line = `- [${entry.localTime} | ${modeLabel}] ${body}`;
+    if (totalChars + line.length + 1 > maxChars && lines.length > 0) break;
+    lines.push(line);
+    totalChars += line.length + 1;
+  }
+  if (lines.length === 0) return "";
+  lines.reverse();
+  return [
+    "RECENT TIMESTAMPED CONVERSATION LOG (ACROSS CHAT, LIVE VOICE, BACKGROUND VOICE & LIVE VISION):",
+    ...lines
+  ].join("\n");
+}
+function tokenizeFlexible(text) {
+  return new Set(
+    text.toLowerCase().replace(/[^a-z0-9\u0900-\u097f\u0980-\u09ff\s]/g, " ").split(/\s+/).filter((w) => w.length >= 2)
+  );
+}
+function recallUnifiedMemory(params) {
+  const allMemories = params.memories ?? loadMemories();
+  const allLedger = params.ledger ?? loadConversationLedger();
+  const query = (params.query || "").trim();
+  const timeHint = (params.timeHint || "").trim().toLowerCase();
+  const modeFilter = params.mode && params.mode !== "all" ? params.mode : null;
+  const limit = Math.min(20, Math.max(1, Number(params.limit) || 10));
+  const queryTokens = tokenizeFlexible(`${query} ${timeHint}`);
+  const now = Date.now();
+  const startOfToday = /* @__PURE__ */ new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayMs = startOfToday.getTime();
+  const yesterdayMs = todayMs - 24 * 60 * 60 * 1e3;
+  let filteredLedger = allLedger.filter((entry) => {
+    if (modeFilter && entry.mode !== modeFilter) return false;
+    if (!timeHint) return true;
+    if (/\b(last\s+hour|abhi|just\s+now|thodi\s+der|ek\s+ghant|ekhon)\b/i.test(timeHint)) {
+      return now - entry.timestamp <= 90 * 60 * 1e3;
+    }
+    if (/\b(today|aaj|ajke)\b/i.test(timeHint)) {
+      return entry.timestamp >= todayMs;
+    }
+    if (/\b(yesterday|kal|gotokal)\b/i.test(timeHint)) {
+      return entry.timestamp >= yesterdayMs && entry.timestamp < todayMs;
+    }
+    return true;
+  });
+  if (filteredLedger.length === 0 && timeHint) {
+    filteredLedger = modeFilter ? allLedger.filter((e) => e.mode === modeFilter) : allLedger;
+  }
+  const scoredLedger = filteredLedger.map((entry) => {
+    const haystack = `${entry.userText} ${entry.aiText} ${entry.localTime} ${CONVERSATION_MODE_LABELS[entry.mode]}`.toLowerCase();
+    let score = 0;
+    if (query) {
+      if (haystack.includes(query.toLowerCase())) score += 8;
+      const entryTokens = tokenizeFlexible(haystack);
+      for (const tok of queryTokens) {
+        if (entryTokens.has(tok)) score += 2.5;
+      }
+    } else {
+      score = 1;
+    }
+    const ageHours = Math.max(0, (now - entry.timestamp) / (1e3 * 60 * 60));
+    const recencyBoost = Math.max(0, 2 - ageHours * 0.05);
+    return { entry, score: score + recencyBoost, matchedQuery: !query || score > 0 };
+  });
+  const matchedLedger = scoredLedger.filter((item) => item.matchedQuery).sort((a, b) => b.score - a.score || b.entry.timestamp - a.entry.timestamp).slice(0, limit).sort((a, b) => a.entry.timestamp - b.entry.timestamp).map((item) => ({
+    localTime: item.entry.localTime,
+    mode: CONVERSATION_MODE_LABELS[item.entry.mode],
+    userText: item.entry.userText,
+    aiText: item.entry.aiText
+  }));
+  const scoredMemories = allMemories.map((m) => {
+    const haystack = `${m.content} ${MEMORY_CATEGORY_LABELS[m.category]}`.toLowerCase();
+    let score = 0;
+    if (query) {
+      if (haystack.includes(query.toLowerCase())) score += 8;
+      const mTokens = tokenizeFlexible(haystack);
+      for (const tok of queryTokens) {
+        if (mTokens.has(tok)) score += 2.5;
+      }
+    } else {
+      score = m.importance;
+    }
+    return { item: m, score, matchedQuery: !query || score > 0 };
+  });
+  const matchedMemories = scoredMemories.filter((m) => m.matchedQuery).sort((a, b) => b.score - a.score || b.item.importance - a.item.importance).slice(0, limit).map((m) => ({
+    category: m.item.category,
+    content: m.item.content,
+    importance: m.item.importance,
+    updatedAt: formatLedgerTimestamp(m.item.updatedAt)
+  }));
+  return {
+    memories: matchedMemories,
+    conversations: matchedLedger,
+    totalMemories: allMemories.length,
+    totalLoggedTurns: allLedger.length
+  };
+}
+function extractInstantRememberCandidate(userText) {
+  const clean = userText.trim();
+  if (clean.length < 10 || clean.length > 260) return null;
+  const patterns = [
+    /(?:yaad\s+rakhna|yaad\s+rakho|yaad\s+rakh)\s+(?:ki\s+|ke\s+)?(.{5,180})/i,
+    /(?:mone\s+rekho|mone\s+rakhbe|mone\s+rakho)\s+(?:je\s+)?(.{5,180})/i,
+    /(?:remember\s+that|remember\s+this[:,\s]+|don'?t\s+forget\s+that)\s+(.{5,180})/i,
+    /(?:note\s+kar\s+lo|note\s+karo|save\s+in\s+memory[:,\s]+)\s*(.{5,180})/i
+  ];
+  for (const re of patterns) {
+    const match = clean.match(re);
+    if (!(match == null ? void 0 : match[1])) continue;
+    const fact = match[1].replace(/^[\s,:-]+|[\s.!?]+$/g, "").trim();
+    if (fact.length < 5) continue;
+    if (isCreatorOverrideAttempt(fact)) return null;
+    const isHabit = /\b(roz|daily|every\s+day|morning|night|subah|raat|baje|routine|habit)\b/i.test(fact);
+    const isPref = /\b(pasand|prefer|like|love|hate|dislike|favourite|favorite)\b/i.test(fact);
+    return {
+      category: isHabit ? "habits_routines" : isPref ? "preferences" : "facts",
+      content: fact.slice(0, 220),
+      importance: 4
+    };
+  }
+  return null;
+}
+const LIVE_LEARNING_CUE_PATTERN = /\b(remember|yaad\s+rakh(?:na|o|iye)?|mone\s+r[ea]kh(?:o|be|te)?|note\s+kar(?:o|na|\s+lo)?|don'?t\s+forget|bhoolna\s+mat|i\s+prefer|prefer|pasand|pochondo|like\s+to|love\s+to|hate|dislike|my\s+name|mera\s+naam|amar\s+naam|call\s+me|mujhe\s+.+\s+bol(?:o|na)?|amake\s+.+\s+dak(?:o|be)?|i\s+am\s+a|i\s+work|my\s+job|my\s+birthday|i\s+live|my\s+city|every\s+day|every\s+morning|every\s+night|routine|habit|roz|daily|hamesha|always|never|baje|subah|shaam|raat|office|college|school|gym|nahane|khana|actually|galat|wrong|correct|stop\s+doing|from\s+now|aaj\s+se|ab\s+se|ekhon\s+theke)\b/i;
+function loadLiveThrottleState() {
+  if (typeof window === "undefined") return { turnCount: 0, lastLearnedTurn: 0 };
+  try {
+    const raw = localStorage.getItem(STORAGE_LIVE_LEARNING_THROTTLE_KEY);
+    if (!raw) return { turnCount: 0, lastLearnedTurn: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      turnCount: Math.max(0, Number(parsed.turnCount) || 0),
+      lastLearnedTurn: Math.max(0, Number(parsed.lastLearnedTurn) || 0)
+    };
+  } catch {
+    return { turnCount: 0, lastLearnedTurn: 0 };
+  }
+}
+function saveLiveThrottleState(state) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(STORAGE_LIVE_LEARNING_THROTTLE_KEY, JSON.stringify(state));
+  } catch {
+  }
+}
+function evaluateLiveLearningTurn(userText) {
+  const clean = userText.trim();
+  if (clean.length < 6) return false;
+  const state = loadLiveThrottleState();
+  const nextTurn = state.turnCount + 1;
+  saveLiveThrottleState({ ...state, turnCount: nextTurn });
+  if (EXPLICIT_NAME_CUE_PATTERN.test(clean) || /\b(remember|yaad\s+rakh(?:na|o|iye)?|mone\s+r[ea]kh(?:o|be|te)?|note\s+kar(?:o|na|\s+lo)?|bhoolna\s+mat)\b/i.test(clean)) {
+    saveLiveThrottleState({ turnCount: nextTurn, lastLearnedTurn: nextTurn });
+    return true;
+  }
+  if (!LIVE_LEARNING_CUE_PATTERN.test(clean)) {
+    return false;
+  }
+  const turnsSinceLast = state.lastLearnedTurn === 0 ? LIVE_LEARNING_MIN_TURN_INTERVAL : nextTurn - state.lastLearnedTurn;
+  if (turnsSinceLast < LIVE_LEARNING_MIN_TURN_INTERVAL) {
+    return false;
+  }
+  saveLiveThrottleState({ turnCount: nextTurn, lastLearnedTurn: nextTurn });
+  return true;
+}
+const memoryBank = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+  __proto__: null,
+  CONVERSATION_MODE_LABELS,
+  MEMORY_CATEGORY_LABELS,
+  addManualMemory,
+  appendConversationLedgerEntry,
+  buildConversationTimelinePromptBlock,
+  buildMemoryPromptBlock,
+  clearMemoryBank,
+  deleteMemoryById,
+  evaluateLiveLearningTurn,
+  evaluateThrottledLearningTurn,
+  extractInstantNameCandidate,
+  extractInstantRememberCandidate,
+  extractUserNameFromMemories,
+  formatLedgerTimestamp,
+  loadConversationLedger,
+  loadMemories,
+  mergeLearnedMemories,
+  notifyMemoryBankChanged,
+  recallUnifiedMemory,
+  saveConversationLedger,
+  saveMemories,
+  shouldTriggerSmartLearning,
+  subscribeMemoryBankChanges,
+  updateMemoryById
+}, Symbol.toStringTag, { value: "Module" }));
 const JARVIS_BACKUP_STORAGE_KEYS = [
   "jarvis_memory_bank_v1",
   "jarvis_memory_bank_v2",
+  "jarvis_conversation_ledger_v1",
   "jarvis_navigation_guides_v1",
   "jarvis_chat_history_v1",
   "jarvis_settings_v5",
@@ -29788,6 +30501,98 @@ async function speakReply(text, voiceEngine = "piper", options) {
     }
   }
 }
+async function executeWebSearch(query) {
+  const cleanQuery = query.trim().slice(0, 400);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      answer: "",
+      sources: [],
+      grounded: false,
+      error: "Missing search query."
+    };
+  }
+  const customKey = getCustomApiKey();
+  const localTime = (/* @__PURE__ */ new Date()).toLocaleString();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 18e3);
+  let serverErrMsg = "Web search service unreachable.";
+  try {
+    const res = await fetch(resolveApiUrl("/api/web-search"), {
+      method: "POST",
+      headers: getApiRequestHeaders({ "Content-Type": "application/json" }),
+      signal: controller.signal,
+      body: JSON.stringify({ query: cleanQuery, localTime })
+    });
+    window.clearTimeout(timer);
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("application/json")) {
+      const json = await res.json();
+      if (res.ok && json.ok && typeof json.answer === "string" && json.answer.trim()) {
+        return {
+          ok: true,
+          query: cleanQuery,
+          answer: json.answer.trim(),
+          sources: Array.isArray(json.sources) ? json.sources : [],
+          grounded: Boolean(json.grounded || Array.isArray(json.sources) && json.sources.length > 0),
+          model: json.model
+        };
+      }
+      serverErrMsg = typeof json.error === "string" && json.error.trim() ? json.error.trim() : `Web search failed (${res.status}).`;
+    } else {
+      serverErrMsg = `Web search endpoint unavailable (${res.status}).`;
+    }
+  } catch (err) {
+    window.clearTimeout(timer);
+    const raw = err instanceof Error ? err.message : String(err);
+    serverErrMsg = raw.includes("AbortError") || raw.includes("aborted") ? "Web search timed out." : "Network error while reaching web search service.";
+  }
+  if (customKey) {
+    try {
+      const direct = await runDirectWebSearch(customKey, cleanQuery, localTime);
+      if (direct.ok) return direct;
+      return {
+        ...direct,
+        error: direct.error || serverErrMsg
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        query: cleanQuery,
+        answer: "",
+        sources: [],
+        grounded: false,
+        error: err instanceof Error ? err.message : serverErrMsg
+      };
+    }
+  }
+  recordDiagnosticEvent({
+    category: "api_error",
+    source: "executeWebSearch",
+    message: serverErrMsg,
+    details: { query: cleanQuery }
+  });
+  return {
+    ok: false,
+    query: cleanQuery,
+    answer: "",
+    sources: [],
+    grounded: false,
+    error: serverErrMsg
+  };
+}
+const jarvisApi = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+  __proto__: null,
+  ChatApiError,
+  base64ToWavBlob,
+  createStreamingSpeechSession,
+  executeWebSearch,
+  extractLearnedMemories,
+  speakReply,
+  stopSpokenReply,
+  streamChat
+}, Symbol.toStringTag, { value: "Module" }));
 function useOnlineStatus() {
   const [isOnline, setIsOnline] = reactExports.useState(
     typeof navigator !== "undefined" ? navigator.onLine : true
@@ -32222,7 +33027,7 @@ function useSpeechDictation({ onInterim, onFinal, onError }) {
   return { isListening, isSupported, start, stop, toggle };
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-ChKSCx3E.js"), true ? __vite__mapDeps([6,2,3,4,5]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-tOWUnvMw.js"), true ? __vite__mapDeps([6,2,3,4,5]) : void 0).then((m) => new m.AppWeb())
 });
 var Style;
 (function(Style2) {
@@ -32238,7 +33043,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-G-2iPRws.js"), true ? __vite__mapDeps([7,2,3,4,5]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-B_0X9AUz.js"), true ? __vite__mapDeps([7,2,3,4,5]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -37069,14 +37874,14 @@ const DesktopTelemetryPanel = React.memo(
 );
 DesktopTelemetryPanel.displayName = "DesktopTelemetryPanel";
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-CrdG3HVB.js"), true ? __vite__mapDeps([8,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-DMp2EnKi.js"), true ? __vite__mapDeps([8,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-BCOSo64e.js"), true ? __vite__mapDeps([9,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-BrXbHq6f.js"), true ? __vite__mapDeps([9,2,4,3,5]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-CU5lRaWP.js"), true ? __vite__mapDeps([10,2,4,3,5]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-DqM4v0bz.js"), true ? __vite__mapDeps([10,2,4,3,5]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-DXpadHqt.js"), true ? __vite__mapDeps([11,2,0,1,3,4,5]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-FS2KkXYl.js"), true ? __vite__mapDeps([11,2,0,1,3,4,5]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
 const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";
@@ -37266,6 +38071,7 @@ function JarvisShell() {
   const [messages, setMessages] = reactExports.useState(loadSavedMessages);
   const [settings, setSettings] = reactExports.useState(loadSavedSettings);
   const [memories, setMemories] = reactExports.useState(loadMemories);
+  const [conversationLedger, setConversationLedger] = reactExports.useState(loadConversationLedger);
   const [navigationGuides, setNavigationGuides] = reactExports.useState(loadNavigationGuides);
   const [memoryToast, setMemoryToast] = reactExports.useState(null);
   const [activeTimers, setActiveTimers] = reactExports.useState([]);
@@ -37591,6 +38397,71 @@ function JarvisShell() {
   const handleClearMemories = reactExports.useCallback(() => {
     setMemories(clearMemoryBank());
   }, []);
+  const conversationLedgerRef = reactExports.useRef(conversationLedger);
+  reactExports.useEffect(() => {
+    conversationLedgerRef.current = conversationLedger;
+  }, [conversationLedger]);
+  reactExports.useEffect(() => {
+    return subscribeMemoryBankChanges(() => {
+      setMemories(loadMemories());
+    });
+  }, []);
+  const handleRecordLiveTurn = reactExports.useCallback(
+    (turn) => {
+      const cleanUser = turn.userText.trim();
+      const cleanAi = turn.aiText.trim();
+      if (!cleanUser && !cleanAi) return;
+      const { entries: updatedLedger } = appendConversationLedgerEntry(
+        conversationLedgerRef.current,
+        {
+          mode: turn.mode,
+          userText: cleanUser,
+          aiText: cleanAi,
+          timestamp: turn.timestamp
+        }
+      );
+      conversationLedgerRef.current = updatedLedger;
+      setConversationLedger(updatedLedger);
+      if (!settingsRef.current.memory || !cleanUser) return;
+      const instantCandidates = [
+        extractInstantNameCandidate(cleanUser),
+        extractInstantRememberCandidate(cleanUser)
+      ].filter((c) => Boolean(c));
+      if (instantCandidates.length > 0) {
+        const { memories: updated, changedCount } = mergeLearnedMemories(
+          memoriesRef.current,
+          instantCandidates
+        );
+        if (changedCount > 0) {
+          memoriesRef.current = updated;
+          setMemories(updated);
+          if (turn.mode === "chat") {
+            showMemoryToast("Memory saved");
+          }
+        }
+      }
+      if (turn.mode !== "chat" && evaluateLiveLearningTurn(cleanUser)) {
+        const snapshotMemories = memoriesRef.current.slice(0, 20).map((m) => m.content);
+        void extractLearnedMemories({
+          userText: cleanUser,
+          aiText: cleanAi,
+          existingMemories: snapshotMemories
+        }).then((candidates) => {
+          if (!candidates.length) return;
+          const { memories: updated, changedCount } = mergeLearnedMemories(
+            memoriesRef.current,
+            candidates
+          );
+          if (changedCount > 0) {
+            memoriesRef.current = updated;
+            setMemories(updated);
+          }
+        }).catch(() => {
+        });
+      }
+    },
+    [showMemoryToast]
+  );
   const handleAddNavigationGuide = reactExports.useCallback(
     (input) => {
       try {
@@ -37797,6 +38668,14 @@ function JarvisShell() {
       if (navGuidesBlock) {
         sections.push(navGuidesBlock);
       }
+      const timelineBlock = buildConversationTimelinePromptBlock(
+        conversationLedgerRef.current,
+        10,
+        1400
+      );
+      if (timelineBlock) {
+        sections.push(timelineBlock);
+      }
       const lastRetryable = getLastRetryableAction();
       if (lastRetryable && (!queryText.trim() || isVoiceOrChatRetryCommand(queryText))) {
         sections.push(
@@ -37864,7 +38743,8 @@ function JarvisShell() {
       updateMessageAutomationLog(messageId, runningEntry);
       const res = logEntry.tier === "pc_bridge" ? await executeBridgeCommand(logEntry.action, logEntry.params || {}) : await executeAutomationAction(logEntry.action, logEntry.params || {}, {
         onScheduleTimer: handleScheduleTimer,
-        onOpenContacts: handleOpenContacts
+        onOpenContacts: handleOpenContacts,
+        webSearchEnabled: settingsRef.current.webSearch
       });
       updateMessageAutomationLog(messageId, {
         ...logEntry,
@@ -38145,6 +39025,24 @@ function JarvisShell() {
             const result = await executeAutomationAction(callName, callArgs, {
               onScheduleTimer: handleScheduleTimer,
               onOpenContacts: handleOpenContacts,
+              webSearchEnabled: settingsRef.current.webSearch,
+              onGroundingSources: (sources) => {
+                if (!sources.length) return;
+                const seen2 = new Set(groundingUrls.map((u) => u.uri));
+                const nextSources = [...groundingUrls];
+                for (const s of sources) {
+                  if (s.uri && !seen2.has(s.uri)) {
+                    seen2.add(s.uri);
+                    nextSources.push(s);
+                  }
+                }
+                groundingUrls = nextSources;
+                setMessages(
+                  (prev) => prev.map(
+                    (m) => m.id === aiMessageId ? { ...m, groundingUrls: nextSources } : m
+                  )
+                );
+              },
               userUtterance: targetUserMessage.text
             });
             if ((_b = result.launchAction) == null ? void 0 : _b.requiresTap) {
@@ -38197,19 +39095,12 @@ function JarvisShell() {
           );
         }
         if (!controller.signal.aborted) {
-          if (settingsRef.current.memory) {
-            const instantName = extractInstantNameCandidate(targetUserMessage.text);
-            if (instantName) {
-              const { memories: updated, changedCount } = mergeLearnedMemories(
-                memoriesRef.current,
-                [instantName]
-              );
-              if (changedCount > 0) {
-                setMemories(updated);
-                showMemoryToast("Name remembered");
-              }
-            }
-          }
+          handleRecordLiveTurn({
+            mode: "chat",
+            userText: targetUserMessage.text,
+            aiText: accumulatedText,
+            timestamp: Date.now()
+          });
           if (!skipLearningCount && settingsRef.current.memory && evaluateThrottledLearningTurn(targetUserMessage.text)) {
             const snapshotMemories = memoriesRef.current.slice(0, 20).map((m) => m.content);
             void extractLearnedMemories({
@@ -38293,6 +39184,7 @@ function JarvisShell() {
       updateMessageAutomationLog,
       handleScheduleTimer,
       handleOpenContacts,
+      handleRecordLiveTurn,
       showMemoryToast,
       speakAndTrack
     ]
@@ -38710,12 +39602,14 @@ function JarvisShell() {
   };
   const liveMemoryContext = reactExports.useMemo(() => {
     const parts = [];
-    const memBlock = buildMemoryPromptBlock(memories, "", 10);
+    const memBlock = buildMemoryPromptBlock(memories, "", 12);
     if (memBlock) parts.push(memBlock);
+    const timelineBlock = buildConversationTimelinePromptBlock(conversationLedger, 12, 1700);
+    if (timelineBlock) parts.push(timelineBlock);
     const navBlock = buildNavigationGuidesPromptBlock(navigationGuides, "", 12);
     if (navBlock) parts.push(navBlock);
     return parts.join("\n\n");
-  }, [memories, navigationGuides]);
+  }, [memories, conversationLedger, navigationGuides]);
   const savedUserName = reactExports.useMemo(() => extractUserNameFromMemories(memories), [memories]);
   const latestAiMessage = reactExports.useMemo(
     () => {
@@ -39261,12 +40155,14 @@ function JarvisShell() {
                     paused: isBackgroundVoicePaused,
                     backgroundKeepAlive: settings.wakeWord,
                     memoryContext: liveMemoryContext,
+                    webSearchEnabled: settings.webSearch,
                     voiceEngine: settings.voiceEngine,
                     autoStartedFromUrl: voiceAutoStartedFromUrl,
                     muteToggleSignal: bgVoiceMuteSignal,
                     interruptSignal: bgVoiceInterruptSignal,
                     unlockAudioSignal: bgVoiceUnlockSignal,
                     onStatusSnapshot: handleBackgroundVoiceSnapshot,
+                    onRecordLiveTurn: handleRecordLiveTurn,
                     onScheduleTimer: handleScheduleTimer,
                     onOpenSettings: handleOpenSettings,
                     onOpenContacts: viewport.isCommandCenterShell ? void 0 : handleOpenContacts,
@@ -39282,6 +40178,8 @@ function JarvisShell() {
                   {
                     presentationMode: viewport.isCommandCenterShell ? "inline" : "fullscreen",
                     memoryContext: liveMemoryContext,
+                    webSearchEnabled: settings.webSearch,
+                    onRecordLiveTurn: handleRecordLiveTurn,
                     onClose: closeOverlay,
                     onCaptureToChat: handleCaptureToChat
                   },
@@ -39539,24 +40437,24 @@ export {
   isAffirmativeConfirmationUtterance as d,
   isMandatoryAppCloseToolCall as e,
   isNegativeCancelUtterance as f,
-  isSensitiveVoiceToolCall as g,
+  getLockedAssistantLanguage as g,
   haptics as h,
   isNativeApp as i,
-  isLikelyBackgroundMusicHallucination as j,
-  isCoherentVoiceCommand as k,
-  executeAutomationAction as l,
-  isSafeNativeLaunchUri as m,
-  formatVerifiedDiagnosticReportMarkdown as n,
-  stopSpokenReply as o,
-  setNativeAudioFocusAndCommMode as p,
-  setNativeHandsFreeBackgroundService as q,
-  shouldAcceptBackgroundUtterance as r,
+  isSensitiveVoiceToolCall as j,
+  isLikelyBackgroundMusicHallucination as k,
+  isCoherentVoiceCommand as l,
+  executeAutomationAction as m,
+  isSafeNativeLaunchUri as n,
+  formatVerifiedDiagnosticReportMarkdown as o,
+  stopSpokenReply as p,
+  setNativeAudioFocusAndCommMode as q,
+  setNativeHandsFreeBackgroundService as r,
   subscribeAssistantLanguage as s,
-  detectLanguageSwitchCommand as t,
-  setLockedAssistantLanguage as u,
-  formatAcousticVerifyTag as v,
-  getSpeechRecognitionLocale as w,
-  createStreamingSpeechSession as x,
-  getLockedAssistantLanguage as y,
+  shouldAcceptBackgroundUtterance as t,
+  detectLanguageSwitchCommand as u,
+  setLockedAssistantLanguage as v,
+  formatAcousticVerifyTag as w,
+  getSpeechRecognitionLocale as x,
+  createStreamingSpeechSession as y,
   speakReply as z
 };

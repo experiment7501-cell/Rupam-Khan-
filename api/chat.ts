@@ -782,11 +782,82 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       required: ['operation'],
     },
   },
+  {
+    name: 'web_search',
+    description:
+      'Runs a real-time Google Web Search to fetch live facts, news, weather, sports scores, prices, or current online information. ONLY call when WEB SEARCH TOGGLE is ON. NEVER promise to search without calling this tool immediately.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Clear, specific search query (e.g. "today weather in Kolkata", "latest IPL score", "gold rate today India").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'save_memory',
+    description:
+      'Saves a durable personal fact, habit, routine, preference, name, or correction into JARVIS Persistent Memory Bank across Chat, Live Voice, Background Voice, and Live Vision.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: 'One of: user_profile, preferences, habits_routines, facts, corrections.',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Concise factual memory to save permanently (max 220 characters).',
+        },
+        importance: {
+          type: Type.NUMBER,
+          description: 'Importance score 1-5 (default 4; use 5 for user name or critical rules).',
+        },
+        replaces_topic: {
+          type: Type.STRING,
+          description: 'Optional topic keyword when updating an older memory (e.g. "user name").',
+        },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'recall_memory',
+    description:
+      'Searches BOTH the Persistent Memory Bank AND the Timestamped Cross-Mode Conversation Log (Chat, Live Voice, Background Voice, Live Vision) to recall what the user or JARVIS said earlier and at what exact time.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword or topic to search (e.g. "nahane", "12 baje", "web search").',
+        },
+        time_hint: {
+          type: Type.STRING,
+          description: 'Optional time hint (e.g. "today", "yesterday", "last hour", "morning").',
+        },
+        mode: {
+          type: Type.STRING,
+          description: 'Optional mode filter: all, chat, live_voice, background_voice, live_vision.',
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: 'Max entries to return (1-15, default 8).',
+        },
+      },
+    },
+  },
 ];
 
 const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
   (t) =>
     t.name === 'set_assistant_language' ||
+    t.name === 'save_memory' ||
+    t.name === 'recall_memory' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );
@@ -834,12 +905,14 @@ function buildCorsHeaders(request: Request): Record<string, string> {
 function buildSystemInstruction(
   localTime?: string,
   memoryContext?: string,
-  language?: string
+  language?: string,
+  webSearchEnabled = false
 ): string {
   return buildButlerChatSystemInstruction({
     language: normalizeAssistantLanguage(language) ?? 'hinglish',
     localTime,
     memoryContext,
+    webSearchEnabled,
   });
 }
 
@@ -1068,21 +1141,29 @@ export async function POST(request: Request): Promise<Response> {
       })
   );
 
-  const buildChatConfig = (model: string, useSearch: boolean): Record<string, unknown> => {
+  const buildChatConfig = (model: string, useBuiltinSearch: boolean): Record<string, unknown> => {
     const isHydrogen = model === 'gemini-4-hydrogen';
     const isFlashLite = model === 'gemini-3.1-flash-lite';
     const tools: Array<Record<string, unknown>> = [];
-    if (useSearch) {
+    if (enableSearch && useBuiltinSearch) {
       tools.push({ googleSearch: {} });
     }
-    if (enableHardwareTools) {
-      tools.push({ functionDeclarations: automationToolDeclarations });
-    } else {
-      tools.push({ functionDeclarations: languageOnlyToolDeclarations });
-    }
+    const baseDeclarations = enableHardwareTools
+      ? automationToolDeclarations
+      : languageOnlyToolDeclarations;
+    const activeDeclarations = enableSearch
+      ? baseDeclarations.some((t) => t.name === 'web_search')
+        ? baseDeclarations
+        : [
+            ...baseDeclarations,
+            ...automationToolDeclarations.filter((t) => t.name === 'web_search'),
+          ]
+      : baseDeclarations.filter((t) => t.name !== 'web_search');
+
+    tools.push({ functionDeclarations: activeDeclarations });
 
     const cfg: Record<string, unknown> = {
-      systemInstruction: buildSystemInstruction(localTime, memoryContext, language),
+      systemInstruction: buildSystemInstruction(localTime, memoryContext, language, enableSearch),
     };
 
     if (isFlashLite) {
@@ -1093,7 +1174,7 @@ export async function POST(request: Request): Promise<Response> {
     if (tools.length > 0) {
       cfg.tools = tools;
     }
-    if (useSearch) {
+    if (enableSearch && useBuiltinSearch) {
       cfg.toolConfig = { includeServerSideToolInvocations: true };
     }
     return cfg;
@@ -1264,9 +1345,16 @@ export async function POST(request: Request): Promise<Response> {
         useSearch: boolean,
         allowOneRetry = true
       ) => {
-        const modelsToTry = getOrderedChatModels();
+        const baseModels = getOrderedChatModels();
+        const modelsToTry =
+          enableSearch && useSearch
+            ? [
+                ...baseModels.filter((m) => m === 'gemini-4-hydrogen'),
+                ...baseModels.filter((m) => m !== 'gemini-4-hydrogen'),
+              ]
+            : baseModels;
         let lastErr: unknown;
-        let searchDisabledFallbackTried = false;
+        let sawInvalidArgWithSearch = false;
         let lastViableModel: string | null = null;
 
         for (const model of modelsToTry) {
@@ -1288,9 +1376,9 @@ export async function POST(request: Request): Promise<Response> {
               lastViableModel = lastViableModel ?? model;
             }
 
-            if (useSearch && !searchDisabledFallbackTried && (isQuotaError(err) || isInvalidArg)) {
-              searchDisabledFallbackTried = true;
-              return await runWithResilience(client, false, allowOneRetry);
+            if (useSearch && isInvalidArg) {
+              sawInvalidArgWithSearch = true;
+              continue;
             }
 
             if (isModelNotFoundError(err)) {
@@ -1315,6 +1403,10 @@ export async function POST(request: Request): Promise<Response> {
 
             throw err;
           }
+        }
+
+        if (useSearch && enableSearch && (sawInvalidArgWithSearch || isQuotaError(lastErr))) {
+          return await runWithResilience(client, false, allowOneRetry);
         }
 
         if (

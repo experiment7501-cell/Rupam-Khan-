@@ -4,7 +4,12 @@ import {
   getCustomApiKey,
   resolveApiUrl,
 } from '../lib/apiConfig';
-import { extractLearnedMemoriesDirect, streamChatDirect } from '../lib/directGemini';
+import {
+  extractLearnedMemoriesDirect,
+  runDirectWebSearch,
+  streamChatDirect,
+  type DirectWebSearchResult,
+} from '../lib/directGemini';
 import type { LearnedMemoryCandidate } from '../lib/memoryBank';
 import {
   buildJarvisTtsStylePrompt,
@@ -1688,5 +1693,108 @@ export async function speakReply(
     }
   }
 }
+
+export type WebSearchExecutionResult = DirectWebSearchResult;
+
+/**
+ * Executes a real-time grounded Google Web Search via server /api/web-search
+ * (with automatic direct Gemini API fallback when a custom key is saved).
+ * Always returns explicit `{ ok: false, error }` on failure — never fabricates results.
+ */
+export async function executeWebSearch(query: string): Promise<WebSearchExecutionResult> {
+  const cleanQuery = query.trim().slice(0, 400);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      answer: '',
+      sources: [],
+      grounded: false,
+      error: 'Missing search query.',
+    };
+  }
+
+  const customKey = getCustomApiKey();
+  const localTime = new Date().toLocaleString();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 18000);
+
+  let serverErrMsg = 'Web search service unreachable.';
+
+  try {
+    const res = await fetch(resolveApiUrl('/api/web-search'), {
+      method: 'POST',
+      headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
+      signal: controller.signal,
+      body: JSON.stringify({ query: cleanQuery, localTime }),
+    });
+    window.clearTimeout(timer);
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const json = (await res.json()) as Partial<WebSearchExecutionResult>;
+      if (res.ok && json.ok && typeof json.answer === 'string' && json.answer.trim()) {
+        return {
+          ok: true,
+          query: cleanQuery,
+          answer: json.answer.trim(),
+          sources: Array.isArray(json.sources) ? json.sources : [],
+          grounded: Boolean(json.grounded || (Array.isArray(json.sources) && json.sources.length > 0)),
+          model: json.model,
+        };
+      }
+      serverErrMsg =
+        typeof json.error === 'string' && json.error.trim()
+          ? json.error.trim()
+          : `Web search failed (${res.status}).`;
+    } else {
+      serverErrMsg = `Web search endpoint unavailable (${res.status}).`;
+    }
+  } catch (err) {
+    window.clearTimeout(timer);
+    const raw = err instanceof Error ? err.message : String(err);
+    serverErrMsg =
+      raw.includes('AbortError') || raw.includes('aborted')
+        ? 'Web search timed out.'
+        : 'Network error while reaching web search service.';
+  }
+
+  if (customKey) {
+    try {
+      const direct = await runDirectWebSearch(customKey, cleanQuery, localTime);
+      if (direct.ok) return direct;
+      return {
+        ...direct,
+        error: direct.error || serverErrMsg,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        query: cleanQuery,
+        answer: '',
+        sources: [],
+        grounded: false,
+        error: err instanceof Error ? err.message : serverErrMsg,
+      };
+    }
+  }
+
+  recordDiagnosticEvent({
+    category: 'api_error',
+    source: 'executeWebSearch',
+    message: serverErrMsg,
+    details: { query: cleanQuery },
+  });
+
+  return {
+    ok: false,
+    query: cleanQuery,
+    answer: '',
+    sources: [],
+    grounded: false,
+    error: serverErrMsg,
+  };
+}
+
 
 

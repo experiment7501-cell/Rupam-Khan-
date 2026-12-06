@@ -19,6 +19,7 @@ import {
 export const JARVIS_BACKUP_STORAGE_KEYS = [
   'jarvis_memory_bank_v1',
   'jarvis_memory_bank_v2',
+  'jarvis_conversation_ledger_v1',
   'jarvis_navigation_guides_v1',
   'jarvis_chat_history_v1',
   'jarvis_settings_v5',

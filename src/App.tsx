@@ -74,15 +74,23 @@ import {
 import { isNativeApp } from './lib/apiConfig';
 import {
   addManualMemory,
+  appendConversationLedgerEntry,
+  buildConversationTimelinePromptBlock,
   buildMemoryPromptBlock,
   clearMemoryBank,
   deleteMemoryById,
+  evaluateLiveLearningTurn,
   evaluateThrottledLearningTurn,
   extractInstantNameCandidate,
+  extractInstantRememberCandidate,
   extractUserNameFromMemories,
+  loadConversationLedger,
   loadMemories,
   mergeLearnedMemories,
+  subscribeMemoryBankChanges,
   updateMemoryById,
+  type ConversationLedgerEntry,
+  type ConversationMode,
 } from './lib/memoryBank';
 import {
   STORAGE_NAVIGATION_GUIDES_KEY,
@@ -397,6 +405,8 @@ function JarvisShell() {
   const [messages, setMessages] = useState<Message[]>(loadSavedMessages);
   const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
   const [memories, setMemories] = useState<MemoryItem[]>(loadMemories);
+  const [conversationLedger, setConversationLedger] =
+    useState<ConversationLedgerEntry[]>(loadConversationLedger);
   const [navigationGuides, setNavigationGuides] = useState<NavigationGuide[]>(loadNavigationGuides);
   const [memoryToast, setMemoryToast] = useState<string | null>(null);
   const [activeTimers, setActiveTimers] = useState<ActiveTimerItem[]>([]);
@@ -782,6 +792,95 @@ function JarvisShell() {
     setMemories(clearMemoryBank());
   }, []);
 
+  const conversationLedgerRef = useRef(conversationLedger);
+  useEffect(() => {
+    conversationLedgerRef.current = conversationLedger;
+  }, [conversationLedger]);
+
+  // Keep React memories synchronized when tools (save_memory) update memoryBank directly
+  useEffect(() => {
+    return subscribeMemoryBankChanges(() => {
+      setMemories(loadMemories());
+    });
+  }, []);
+
+  /**
+   * Unified cross-mode turn logger + self-learning pipeline for Live Voice,
+   * Background Voice, Live Vision, and Chat. Persists timestamped exchanges and
+   * automatically extracts durable facts, names, habits, and preferences.
+   */
+  const handleRecordLiveTurn = useCallback(
+    (turn: {
+      mode: ConversationMode;
+      userText: string;
+      aiText: string;
+      timestamp: number;
+    }) => {
+      const cleanUser = turn.userText.trim();
+      const cleanAi = turn.aiText.trim();
+      if (!cleanUser && !cleanAi) return;
+
+      const { entries: updatedLedger } = appendConversationLedgerEntry(
+        conversationLedgerRef.current,
+        {
+          mode: turn.mode,
+          userText: cleanUser,
+          aiText: cleanAi,
+          timestamp: turn.timestamp,
+        }
+      );
+      conversationLedgerRef.current = updatedLedger;
+      setConversationLedger(updatedLedger);
+
+      if (!settingsRef.current.memory || !cleanUser) return;
+
+      // 1. Instant local extraction (zero latency, works offline/rate-limited)
+      const instantCandidates = [
+        extractInstantNameCandidate(cleanUser),
+        extractInstantRememberCandidate(cleanUser),
+      ].filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+      if (instantCandidates.length > 0) {
+        const { memories: updated, changedCount } = mergeLearnedMemories(
+          memoriesRef.current,
+          instantCandidates
+        );
+        if (changedCount > 0) {
+          memoriesRef.current = updated;
+          setMemories(updated);
+          if (turn.mode === 'chat') {
+            showMemoryToast('Memory saved');
+          }
+        }
+      }
+
+      // 2. Responsive background AI self-learning for Live Voice, Background Voice & Live Vision
+      if (turn.mode !== 'chat' && evaluateLiveLearningTurn(cleanUser)) {
+        const snapshotMemories = memoriesRef.current.slice(0, 20).map((m) => m.content);
+        void extractLearnedMemories({
+          userText: cleanUser,
+          aiText: cleanAi,
+          existingMemories: snapshotMemories,
+        })
+          .then((candidates) => {
+            if (!candidates.length) return;
+            const { memories: updated, changedCount } = mergeLearnedMemories(
+              memoriesRef.current,
+              candidates
+            );
+            if (changedCount > 0) {
+              memoriesRef.current = updated;
+              setMemories(updated);
+            }
+          })
+          .catch(() => {
+            // Never disrupt active voice/vision sessions if background learning fails
+          });
+      }
+    },
+    [showMemoryToast]
+  );
+
   const handleAddNavigationGuide = useCallback(
     (input: { appName: string; taskTitle: string; steps: string[]; notes?: string }) => {
       try {
@@ -1015,6 +1114,16 @@ function JarvisShell() {
         sections.push(navGuidesBlock);
       }
 
+      // 1b-2. Always inject recent cross-mode timestamped conversation ledger (Chat, Live Voice, Background Voice, Live Vision)
+      const timelineBlock = buildConversationTimelinePromptBlock(
+        conversationLedgerRef.current,
+        10,
+        1400
+      );
+      if (timelineBlock) {
+        sections.push(timelineBlock);
+      }
+
       // 1c. Voice/Chat Retry Context: if a previous action failed and the user says "retry" / "try again" / "dobara try karo",
       // surface the exact last failed tool & arguments so JARVIS re-runs it immediately without guessing.
       const lastRetryable = getLastRetryableAction();
@@ -1111,6 +1220,7 @@ function JarvisShell() {
           : await executeAutomationAction(logEntry.action, logEntry.params || {}, {
               onScheduleTimer: handleScheduleTimer,
               onOpenContacts: handleOpenContacts,
+              webSearchEnabled: settingsRef.current.webSearch,
             });
       updateMessageAutomationLog(messageId, {
         ...logEntry,
@@ -1478,6 +1588,24 @@ function JarvisShell() {
             const result = await executeAutomationAction(callName, callArgs, {
               onScheduleTimer: handleScheduleTimer,
               onOpenContacts: handleOpenContacts,
+              webSearchEnabled: settingsRef.current.webSearch,
+              onGroundingSources: (sources) => {
+                if (!sources.length) return;
+                const seen = new Set(groundingUrls.map((u) => u.uri));
+                const nextSources = [...groundingUrls];
+                for (const s of sources) {
+                  if (s.uri && !seen.has(s.uri)) {
+                    seen.add(s.uri);
+                    nextSources.push(s);
+                  }
+                }
+                groundingUrls = nextSources;
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === aiMessageId ? { ...m, groundingUrls: nextSources } : m
+                  )
+                );
+              },
               userUtterance: targetUserMessage.text,
             });
 
@@ -1539,20 +1667,13 @@ function JarvisShell() {
         }
 
         if (!controller.signal.aborted) {
-          // 1. Instant local user-name capture so JARVIS remembers the user's name immediately
-          if (settingsRef.current.memory) {
-            const instantName = extractInstantNameCandidate(targetUserMessage.text);
-            if (instantName) {
-              const { memories: updated, changedCount } = mergeLearnedMemories(
-                memoriesRef.current,
-                [instantName]
-              );
-              if (changedCount > 0) {
-                setMemories(updated);
-                showMemoryToast('Name remembered');
-              }
-            }
-          }
+          // 1. Persist completed Chat turn into unified cross-mode timestamped ledger & instant memory capture
+          handleRecordLiveTurn({
+            mode: 'chat',
+            userText: targetUserMessage.text,
+            aiText: accumulatedText,
+            timestamp: Date.now(),
+          });
 
           // 2. Throttled autonomous self-learning loop: personal fact/correction cue AND max 1x per 5 turns
           if (
@@ -1652,6 +1773,7 @@ function JarvisShell() {
       updateMessageAutomationLog,
       handleScheduleTimer,
       handleOpenContacts,
+      handleRecordLiveTurn,
       showMemoryToast,
       speakAndTrack,
     ]
@@ -2148,12 +2270,14 @@ function JarvisShell() {
 
   const liveMemoryContext = useMemo(() => {
     const parts: string[] = [];
-    const memBlock = buildMemoryPromptBlock(memories, '', 10);
+    const memBlock = buildMemoryPromptBlock(memories, '', 12);
     if (memBlock) parts.push(memBlock);
+    const timelineBlock = buildConversationTimelinePromptBlock(conversationLedger, 12, 1700);
+    if (timelineBlock) parts.push(timelineBlock);
     const navBlock = buildNavigationGuidesPromptBlock(navigationGuides, '', 12);
     if (navBlock) parts.push(navBlock);
     return parts.join('\n\n');
-  }, [memories, navigationGuides]);
+  }, [memories, conversationLedger, navigationGuides]);
   const savedUserName = useMemo(() => extractUserNameFromMemories(memories), [memories]);
 
   const latestAiMessage = useMemo(
@@ -2859,12 +2983,14 @@ function JarvisShell() {
                   paused={isBackgroundVoicePaused}
                   backgroundKeepAlive={settings.wakeWord}
                   memoryContext={liveMemoryContext}
+                  webSearchEnabled={settings.webSearch}
                   voiceEngine={settings.voiceEngine}
                   autoStartedFromUrl={voiceAutoStartedFromUrl}
                   muteToggleSignal={bgVoiceMuteSignal}
                   interruptSignal={bgVoiceInterruptSignal}
                   unlockAudioSignal={bgVoiceUnlockSignal}
                   onStatusSnapshot={handleBackgroundVoiceSnapshot}
+                  onRecordLiveTurn={handleRecordLiveTurn}
                   onScheduleTimer={handleScheduleTimer}
                   onOpenSettings={handleOpenSettings}
                   onOpenContacts={viewport.isCommandCenterShell ? undefined : handleOpenContacts}
@@ -2881,6 +3007,8 @@ function JarvisShell() {
                     key="live-camera-overlay"
                     presentationMode={viewport.isCommandCenterShell ? 'inline' : 'fullscreen'}
                     memoryContext={liveMemoryContext}
+                    webSearchEnabled={settings.webSearch}
+                    onRecordLiveTurn={handleRecordLiveTurn}
                     onClose={closeOverlay}
                     onCaptureToChat={handleCaptureToChat}
                   />

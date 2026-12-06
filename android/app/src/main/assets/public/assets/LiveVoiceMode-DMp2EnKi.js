@@ -1,5 +1,5 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, b as stopNativeScreenShare, h as haptics, c as startNativeScreenShare, d as isAffirmativeConfirmationUtterance, e as isMandatoryAppCloseToolCall, f as isNegativeCancelUtterance, g as isSensitiveVoiceToolCall, j as isLikelyBackgroundMusicHallucination, k as isCoherentVoiceCommand, l as executeAutomationAction, m as isSafeNativeLaunchUri, n as formatVerifiedDiagnosticReportMarkdown, o as stopSpokenReply, p as setNativeAudioFocusAndCommMode, q as setNativeHandsFreeBackgroundService, r as shouldAcceptBackgroundUtterance, t as detectLanguageSwitchCommand, u as setLockedAssistantLanguage, v as formatAcousticVerifyTag, L as LiveAudioEngine, w as getSpeechRecognitionLocale, x as createStreamingSpeechSession, y as getLockedAssistantLanguage, z as speakReply, A as selectBestSpeechTranscript, B as transliterateIndicTranscriptToRoman, C as recordDiagnosticEvent, D as getCustomApiKey, E as connectDirectLiveSession, F as resolveWsUrl, G as playWakeAcknowledgementTone, H as subscribeNativeAudioStream, I as subscribeNativeBackgroundCommands, J as subscribeNativeScreenFrames, K as subscribeNativeScreenShareState, M as getAutoScreenVisionEnabled, N as checkNativeAccessibilityEnabled, O as EASE_OUT_EXPO, P as JarvisMark, S as SPRING_SNAPPY, Q as formatActionDisplayLabel, R as streamChat } from "./index-DliEDwm-.js";
+import { g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, b as stopNativeScreenShare, h as haptics, c as startNativeScreenShare, d as isAffirmativeConfirmationUtterance, e as isMandatoryAppCloseToolCall, f as isNegativeCancelUtterance, j as isSensitiveVoiceToolCall, k as isLikelyBackgroundMusicHallucination, l as isCoherentVoiceCommand, m as executeAutomationAction, n as isSafeNativeLaunchUri, o as formatVerifiedDiagnosticReportMarkdown, p as stopSpokenReply, q as setNativeAudioFocusAndCommMode, r as setNativeHandsFreeBackgroundService, t as shouldAcceptBackgroundUtterance, u as detectLanguageSwitchCommand, v as setLockedAssistantLanguage, w as formatAcousticVerifyTag, L as LiveAudioEngine, x as getSpeechRecognitionLocale, y as createStreamingSpeechSession, z as speakReply, A as selectBestSpeechTranscript, B as transliterateIndicTranscriptToRoman, C as recordDiagnosticEvent, D as getCustomApiKey, E as connectDirectLiveSession, F as resolveWsUrl, G as playWakeAcknowledgementTone, H as subscribeNativeAudioStream, I as subscribeNativeBackgroundCommands, J as subscribeNativeScreenFrames, K as subscribeNativeScreenShareState, M as getAutoScreenVisionEnabled, N as checkNativeAccessibilityEnabled, O as EASE_OUT_EXPO, P as JarvisMark, S as SPRING_SNAPPY, Q as formatActionDisplayLabel, R as streamChat } from "./index-Cb0dRoap.js";
 import { _ as Captions, $ as ChevronDown, o as RotateCcw, Z as Zap, u as Settings, U as Users, E as ExternalLink, M as MicOff, f as Mic, a0 as Monitor, a1 as MonitorOff, a2 as PhoneOff, e as Camera } from "./vendor-icons-DLIY_j40.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
@@ -10,6 +10,7 @@ function getSpeechRecognitionCtor() {
 }
 const LiveVoiceMode = ({
   memoryContext,
+  webSearchEnabled = false,
   voiceEngine = "piper",
   autoStartedFromUrl = false,
   presentationMode = "fullscreen",
@@ -19,6 +20,7 @@ const LiveVoiceMode = ({
   interruptSignal = 0,
   unlockAudioSignal = 0,
   onStatusSnapshot,
+  onRecordLiveTurn,
   onScheduleTimer,
   onOpenSettings,
   onOpenContacts,
@@ -61,14 +63,20 @@ const LiveVoiceMode = ({
   const lastMeterUpdateRef = reactExports.useRef(0);
   const lastInputMeterUpdateRef = reactExports.useRef(0);
   const memoryContextRef = reactExports.useRef(memoryContext);
+  const webSearchEnabledRef = reactExports.useRef(webSearchEnabled);
   const voiceEngineRef = reactExports.useRef(voiceEngine);
   const onScheduleTimerRef = reactExports.useRef(onScheduleTimer);
   const onOpenSettingsRef = reactExports.useRef(onOpenSettings);
   const onOpenContactsRef = reactExports.useRef(onOpenContacts);
   const onPostDiagnosticToChatRef = reactExports.useRef(onPostDiagnosticToChat);
   const onStatusSnapshotRef = reactExports.useRef(onStatusSnapshot);
+  const onRecordLiveTurnRef = reactExports.useRef(onRecordLiveTurn);
   const latestUserUtteranceRef = reactExports.useRef("");
   const latestUserUtteranceAtRef = reactExports.useRef(0);
+  const fullTurnUserTranscriptRef = reactExports.useRef("");
+  const fullTurnAiTranscriptRef = reactExports.useRef("");
+  const webSearchWatchdogTimerRef = reactExports.useRef(null);
+  const pendingWebSearchNoticeRef = reactExports.useRef(null);
   const pausedRef = reactExports.useRef(paused);
   const presentationModeRef = reactExports.useRef(presentationMode);
   const resumeTimerRef = reactExports.useRef(null);
@@ -112,15 +120,38 @@ const LiveVoiceMode = ({
       latestScreenFrameRef.current = null;
     }
   }, [isScreenSharing]);
+  const pushLiveContextUpdate = reactExports.useCallback(() => {
+    if (!sessionReadyRef.current || speechLoopActiveRef.current) return;
+    const payload = {
+      memoryContext: memoryContextRef.current || "",
+      webSearchEnabled: webSearchEnabledRef.current,
+      language: getLockedAssistantLanguage(),
+      localTime: (/* @__PURE__ */ new Date()).toLocaleString()
+    };
+    if (directSessionRef.current) {
+      directSessionRef.current.updateContext(payload);
+      return;
+    }
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "context_update", ...payload }));
+      } catch {
+      }
+    }
+  }, []);
   reactExports.useEffect(() => {
     memoryContextRef.current = memoryContext;
-  }, [memoryContext]);
+    webSearchEnabledRef.current = webSearchEnabled;
+    pushLiveContextUpdate();
+  }, [memoryContext, webSearchEnabled, pushLiveContextUpdate]);
   reactExports.useEffect(() => {
     voiceEngineRef.current = voiceEngine;
   }, [voiceEngine]);
   reactExports.useEffect(() => {
     onStatusSnapshotRef.current = onStatusSnapshot;
-  }, [onStatusSnapshot]);
+    onRecordLiveTurnRef.current = onRecordLiveTurn;
+  }, [onStatusSnapshot, onRecordLiveTurn]);
   reactExports.useEffect(() => {
     presentationModeRef.current = presentationMode;
   }, [presentationMode]);
@@ -130,6 +161,52 @@ const LiveVoiceMode = ({
     onOpenContactsRef.current = onOpenContacts;
     onPostDiagnosticToChatRef.current = onPostDiagnosticToChat;
   }, [onScheduleTimer, onOpenSettings, onOpenContacts, onPostDiagnosticToChat]);
+  const clearWebSearchWatchdog = reactExports.useCallback(() => {
+    if (webSearchWatchdogTimerRef.current !== null) {
+      window.clearTimeout(webSearchWatchdogTimerRef.current);
+      webSearchWatchdogTimerRef.current = null;
+    }
+    pendingWebSearchNoticeRef.current = null;
+  }, []);
+  const flushCompletedLiveTurn = reactExports.useCallback(() => {
+    var _a;
+    const userText = fullTurnUserTranscriptRef.current.trim();
+    const aiText = fullTurnAiTranscriptRef.current.trim();
+    fullTurnUserTranscriptRef.current = "";
+    fullTurnAiTranscriptRef.current = "";
+    if (!userText && !aiText) return;
+    const mode = presentationModeRef.current === "background" ? "background_voice" : "live_voice";
+    (_a = onRecordLiveTurnRef.current) == null ? void 0 : _a.call(onRecordLiveTurnRef, {
+      mode,
+      userText,
+      aiText,
+      timestamp: Date.now()
+    });
+  }, []);
+  const armWebSearchDeliveryWatchdog = reactExports.useCallback(
+    (report) => {
+      clearWebSearchWatchdog();
+      pendingWebSearchNoticeRef.current = report;
+      webSearchWatchdogTimerRef.current = window.setTimeout(() => {
+        webSearchWatchdogTimerRef.current = null;
+        const pending = pendingWebSearchNoticeRef.current;
+        pendingWebSearchNoticeRef.current = null;
+        if (!pending || !mountedRef.current || intentionalCloseRef.current || !sessionReadyRef.current) {
+          return;
+        }
+        const noticeText = pending.status === "web_search_disabled" ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW]: Tell the user immediately in 1 short sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF, so you could not search for "${pending.query}". Ask them to turn Web Search ON if they want you to search.` : !pending.ok ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW EVEN MID-CONVERSATION]: Your web search for "${pending.query}" FAILED (${pending.error || "search unavailable"}). Politely interject right now in 1 concise sentence in your ACTIVE LOCKED LANGUAGE and tell the user honestly that you could not complete the web search right now.` : `[URGENT VOICE NOTICE — DELIVER SEARCH RESULT NOW]: Your web search for "${pending.query}" finished with this verified answer: "${(pending.answer || "").slice(0, 380)}". Briefly share this result aloud right now in your ACTIVE LOCKED LANGUAGE so the user is not left waiting.`;
+        if (directSessionRef.current) {
+          directSessionRef.current.sendText(noticeText);
+        } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ text: noticeText }));
+          } catch {
+          }
+        }
+      }, 3200);
+    },
+    [clearWebSearchWatchdog]
+  );
   reactExports.useEffect(() => {
     return subscribeAssistantLanguage(() => {
       var _a;
@@ -431,8 +508,18 @@ const LiveVoiceMode = ({
             var _a2;
             (_a2 = onOpenContactsRef.current) == null ? void 0 : _a2.call(onOpenContactsRef, query);
           },
+          webSearchEnabled: webSearchEnabledRef.current,
           userUtterance: latestUserUtteranceRef.current
         });
+        if (callName === "web_search" && !speechLoopActiveRef.current) {
+          armWebSearchDeliveryWatchdog({
+            query: String(callArgs.query || callArgs.q || "").trim() || "your query",
+            ok: execResult.ok,
+            status: String(execResult.response.status || (execResult.ok ? "success" : "web_search_failed")),
+            error: typeof execResult.response.error === "string" ? execResult.response.error : void 0,
+            answer: typeof execResult.response.answer === "string" ? execResult.response.answer : void 0
+          });
+        }
         if (execResult.inlineImageBase64) {
           pushVideoFrameToLiveSession(execResult.inlineImageBase64);
         }
@@ -487,7 +574,7 @@ const LiveVoiceMode = ({
       }
       return responses;
     },
-    [showTransientToolBanner, pushVideoFrameToLiveSession]
+    [showTransientToolBanner, pushVideoFrameToLiveSession, armWebSearchDeliveryWatchdog]
   );
   const clearConnectTimeout = reactExports.useCallback(() => {
     if (connectTimeoutRef.current !== null) {
@@ -543,6 +630,7 @@ const LiveVoiceMode = ({
   }, []);
   const closeTransportOnly = reactExports.useCallback(() => {
     clearConnectTimeout();
+    clearWebSearchWatchdog();
     sessionReadyRef.current = false;
     if (directSessionRef.current) {
       try {
@@ -562,7 +650,7 @@ const LiveVoiceMode = ({
       }
       wsRef.current = null;
     }
-  }, [clearConnectTimeout]);
+  }, [clearConnectTimeout, clearWebSearchWatchdog]);
   const suspendForPause = reactExports.useCallback(() => {
     var _a;
     if (resumeTimerRef.current !== null) {
@@ -601,6 +689,7 @@ const LiveVoiceMode = ({
   }, [clearLoopTimers, stopLoopRecognition, closeTransportOnly, releaseLiveReplyDucking]);
   const cleanupAll = reactExports.useCallback(() => {
     var _a;
+    flushCompletedLiveTurn();
     if (resumeTimerRef.current !== null) {
       window.clearTimeout(resumeTimerRef.current);
       resumeTimerRef.current = null;
@@ -637,10 +726,17 @@ const LiveVoiceMode = ({
       audioEngineRef.current.dispose();
       audioEngineRef.current = null;
     }
-  }, [clearLoopTimers, stopLoopRecognition, stopWebScreenShare, closeTransportOnly, releaseLiveReplyDucking]);
+  }, [
+    flushCompletedLiveTurn,
+    clearLoopTimers,
+    stopLoopRecognition,
+    stopWebScreenShare,
+    closeTransportOnly,
+    releaseLiveReplyDucking
+  ]);
   const runSpokenCommandTurn = reactExports.useCallback(
     async (spokenText, speechMeta, fromNativeBackground = false) => {
-      var _a, _b, _c;
+      var _a, _b, _c, _d;
       const cleaned = spokenText.trim();
       if (!cleaned || !mountedRef.current || intentionalCloseRef.current || loopTurnInProgressRef.current) {
         return;
@@ -778,7 +874,7 @@ const LiveVoiceMode = ({
           try {
             await streamChat({
               contents: contentsToSend,
-              enableSearch: false,
+              enableSearch: webSearchEnabledRef.current,
               enableHardwareTools: true,
               memoryContext: memoryContextRef.current,
               language: getLockedAssistantLanguage(),
@@ -902,6 +998,12 @@ const LiveVoiceMode = ({
             ...turnsForCall,
             { role: "model", parts: [{ text: replyText.trim() }] }
           ];
+          (_d = onRecordLiveTurnRef.current) == null ? void 0 : _d.call(onRecordLiveTurnRef, {
+            mode: presentationModeRef.current === "background" ? "background_voice" : "live_voice",
+            userText: spokenText.trim(),
+            aiText: replyText.trim(),
+            timestamp: Date.now()
+          });
           await streamingSpeech.finalizeAndAwait(replyText);
         } else {
           streamingSpeech.cancel();
@@ -1198,6 +1300,8 @@ const LiveVoiceMode = ({
         mode: "voice",
         memoryContext: latestMemoryContext,
         language: lockedLanguage,
+        webSearchEnabled: webSearchEnabledRef.current,
+        localTime: (/* @__PURE__ */ new Date()).toLocaleString(),
         callbacks: {
           onConnected: () => {
             if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -1215,6 +1319,7 @@ const LiveVoiceMode = ({
           onAudio: (data) => {
             var _a, _b;
             if (!mountedRef.current) return;
+            clearWebSearchWatchdog();
             liveServerTurnDoneRef.current = false;
             engageLiveReplyDucking();
             if ((_a = audioEngineRef.current) == null ? void 0 : _a.isAudioSuspended()) {
@@ -1229,10 +1334,12 @@ const LiveVoiceMode = ({
             releaseLiveReplyDucking();
             (_a = audioEngineRef.current) == null ? void 0 : _a.interrupt();
             setOutputLevel(0);
+            flushCompletedLiveTurn();
           },
           onInputTranscript: (text) => {
             if (mountedRef.current) {
               latestUserUtteranceAtRef.current = Date.now();
+              fullTurnUserTranscriptRef.current = `${fullTurnUserTranscriptRef.current}${text}`.slice(-500);
               setUserCaption((prev) => {
                 const next = `${prev}${text}`.slice(-180);
                 latestUserUtteranceRef.current = next;
@@ -1246,7 +1353,9 @@ const LiveVoiceMode = ({
           },
           onOutputTranscript: (text) => {
             if (mountedRef.current) {
+              clearWebSearchWatchdog();
               activeAiOutputTextRef.current = `${activeAiOutputTextRef.current}${text}`.slice(-320);
+              fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${text}`.slice(-600);
               setAiCaption((prev) => `${prev}${text}`.slice(-240));
             }
           },
@@ -1256,6 +1365,7 @@ const LiveVoiceMode = ({
             liveTurnSeqRef.current += 1;
             const spokenOut = activeAiOutputTextRef.current.trim();
             activeAiOutputTextRef.current = "";
+            flushCompletedLiveTurn();
             if (spokenOut && /\b(?:close|clear|band\s+kar|bondho|confirm|recent\s+app|background\s+app)\b/i.test(spokenOut) && /(?:\?|\bkya\s+main\b|\bshould\s+i\b|\bshall\s+i\b|\bconfirm\b|\bki\s+ami\b)/i.test(spokenOut)) {
               prevTurnAiAskedCloseConfirmAtRef.current = Date.now();
             }
@@ -1311,11 +1421,13 @@ const LiveVoiceMode = ({
       });
       return;
     }
-    const memParam = (latestMemoryContext == null ? void 0 : latestMemoryContext.trim()) ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 2800))}` : "";
+    const memParam = (latestMemoryContext == null ? void 0 : latestMemoryContext.trim()) ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 1800))}` : "";
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
+    const searchParam = `&search=${webSearchEnabledRef.current ? "1" : "0"}`;
+    const timeParam = `&localTime=${encodeURIComponent((/* @__PURE__ */ new Date()).toLocaleString())}`;
     let ws;
     try {
-      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${memParam}`));
+      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}`));
       wsRef.current = ws;
     } catch {
       activateSpeechLoopFallback();
@@ -1328,7 +1440,7 @@ const LiveVoiceMode = ({
       }
     }, 4500);
     ws.onmessage = (event) => {
-      var _a, _b, _c, _d;
+      var _a, _b, _c, _d, _e;
       if (!mountedRef.current || speechLoopActiveRef.current) return;
       try {
         const msg = JSON.parse(event.data);
@@ -1343,6 +1455,9 @@ const LiveVoiceMode = ({
           if (presentationModeRef.current !== "background") {
             haptics.success();
           }
+          if (ws.readyState === WebSocket.OPEN && (((_a = memoryContextRef.current) == null ? void 0 : _a.length) || 0) > 1800) {
+            pushLiveContextUpdate();
+          }
           const queuedCmd = pendingLiveTextCommandRef.current;
           if (queuedCmd && ws.readyState === WebSocket.OPEN) {
             pendingLiveTextCommandRef.current = null;
@@ -1352,19 +1467,22 @@ const LiveVoiceMode = ({
             ws.send(JSON.stringify({ text: queuedCmd }));
           }
         } else if (msg.type === "audio" && msg.data) {
+          clearWebSearchWatchdog();
           liveServerTurnDoneRef.current = false;
           engageLiveReplyDucking();
-          if ((_a = audioEngineRef.current) == null ? void 0 : _a.isAudioSuspended()) {
+          if ((_b = audioEngineRef.current) == null ? void 0 : _b.isAudioSuspended()) {
             setNeedsGestureOverlay(true);
           }
-          (_b = audioEngineRef.current) == null ? void 0 : _b.enqueueOutputChunk(msg.data, setOutputLevelThrottled);
+          (_c = audioEngineRef.current) == null ? void 0 : _c.enqueueOutputChunk(msg.data, setOutputLevelThrottled);
         } else if (msg.type === "interrupted") {
           liveServerTurnDoneRef.current = true;
           releaseLiveReplyDucking();
-          (_c = audioEngineRef.current) == null ? void 0 : _c.interrupt();
+          (_d = audioEngineRef.current) == null ? void 0 : _d.interrupt();
           setOutputLevel(0);
+          flushCompletedLiveTurn();
         } else if (msg.type === "input_transcript" && msg.text) {
           latestUserUtteranceAtRef.current = Date.now();
+          fullTurnUserTranscriptRef.current = `${fullTurnUserTranscriptRef.current}${msg.text}`.slice(-500);
           setUserCaption((prev) => {
             const next = `${prev}${msg.text}`.slice(-180);
             latestUserUtteranceRef.current = next;
@@ -1375,17 +1493,20 @@ const LiveVoiceMode = ({
             return next;
           });
         } else if (msg.type === "output_transcript" && msg.text) {
+          clearWebSearchWatchdog();
           activeAiOutputTextRef.current = `${activeAiOutputTextRef.current}${msg.text}`.slice(-320);
+          fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${msg.text}`.slice(-600);
           setAiCaption((prev) => `${prev}${msg.text}`.slice(-240));
         } else if (msg.type === "turn_complete") {
           liveServerTurnDoneRef.current = true;
           liveTurnSeqRef.current += 1;
           const spokenOut = activeAiOutputTextRef.current.trim();
           activeAiOutputTextRef.current = "";
+          flushCompletedLiveTurn();
           if (spokenOut && /\b(?:close|clear|band\s+kar|bondho|confirm|recent\s+app|background\s+app)\b/i.test(spokenOut) && /(?:\?|\bkya\s+main\b|\bshould\s+i\b|\bshall\s+i\b|\bconfirm\b|\bki\s+ami\b)/i.test(spokenOut)) {
             prevTurnAiAskedCloseConfirmAtRef.current = Date.now();
           }
-          if (!((_d = audioEngineRef.current) == null ? void 0 : _d.hasActiveOutput())) {
+          if (!((_e = audioEngineRef.current) == null ? void 0 : _e.hasActiveOutput())) {
             releaseLiveReplyDucking();
           }
           latestUserUtteranceRef.current = "";
@@ -1429,10 +1550,13 @@ const LiveVoiceMode = ({
     };
   }, [
     clearConnectTimeout,
+    clearWebSearchWatchdog,
     closeTransportOnly,
     activateSpeechLoopFallback,
     executeLiveToolCalls,
     engageLiveReplyDucking,
+    flushCompletedLiveTurn,
+    pushLiveContextUpdate,
     releaseLiveReplyDucking,
     setOutputLevelThrottled
   ]);

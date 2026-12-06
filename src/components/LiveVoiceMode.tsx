@@ -98,6 +98,7 @@ export interface LiveVoiceBackgroundSnapshot {
 
 interface LiveVoiceModeProps {
   memoryContext?: string;
+  webSearchEnabled?: boolean;
   voiceEngine?: VoiceEngineType;
   autoStartedFromUrl?: boolean;
   presentationMode?: 'fullscreen' | 'inline' | 'background';
@@ -107,6 +108,12 @@ interface LiveVoiceModeProps {
   interruptSignal?: number;
   unlockAudioSignal?: number;
   onStatusSnapshot?: (snapshot: LiveVoiceBackgroundSnapshot) => void;
+  onRecordLiveTurn?: (turn: {
+    mode: 'live_voice' | 'background_voice';
+    userText: string;
+    aiText: string;
+    timestamp: number;
+  }) => void;
   onScheduleTimer?: (durationSeconds: number, label: string) => void;
   onOpenSettings?: () => void;
   onOpenContacts?: (query?: string) => void;
@@ -130,6 +137,7 @@ function getSpeechRecognitionCtor(): (new () => any) | null {
 
 export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
   memoryContext,
+  webSearchEnabled = false,
   voiceEngine = 'piper',
   autoStartedFromUrl = false,
   presentationMode = 'fullscreen',
@@ -139,6 +147,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
   interruptSignal = 0,
   unlockAudioSignal = 0,
   onStatusSnapshot,
+  onRecordLiveTurn,
   onScheduleTimer,
   onOpenSettings,
   onOpenContacts,
@@ -182,14 +191,26 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
   const lastMeterUpdateRef = useRef(0);
   const lastInputMeterUpdateRef = useRef(0);
   const memoryContextRef = useRef(memoryContext);
+  const webSearchEnabledRef = useRef(webSearchEnabled);
   const voiceEngineRef = useRef<VoiceEngineType>(voiceEngine);
   const onScheduleTimerRef = useRef(onScheduleTimer);
   const onOpenSettingsRef = useRef(onOpenSettings);
   const onOpenContactsRef = useRef(onOpenContacts);
   const onPostDiagnosticToChatRef = useRef(onPostDiagnosticToChat);
   const onStatusSnapshotRef = useRef(onStatusSnapshot);
+  const onRecordLiveTurnRef = useRef(onRecordLiveTurn);
   const latestUserUtteranceRef = useRef('');
   const latestUserUtteranceAtRef = useRef(0);
+  const fullTurnUserTranscriptRef = useRef('');
+  const fullTurnAiTranscriptRef = useRef('');
+  const webSearchWatchdogTimerRef = useRef<number | null>(null);
+  const pendingWebSearchNoticeRef = useRef<{
+    query: string;
+    ok: boolean;
+    status: string;
+    error?: string;
+    answer?: string;
+  } | null>(null);
   const pausedRef = useRef(paused);
   const presentationModeRef = useRef(presentationMode);
   const resumeTimerRef = useRef<number | null>(null);
@@ -244,9 +265,33 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
     }
   }, [isScreenSharing]);
 
+  const pushLiveContextUpdate = useCallback(() => {
+    if (!sessionReadyRef.current || speechLoopActiveRef.current) return;
+    const payload = {
+      memoryContext: memoryContextRef.current || '',
+      webSearchEnabled: webSearchEnabledRef.current,
+      language: getLockedAssistantLanguage(),
+      localTime: new Date().toLocaleString(),
+    };
+    if (directSessionRef.current) {
+      directSessionRef.current.updateContext(payload);
+      return;
+    }
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'context_update', ...payload }));
+      } catch {
+        // ignore transient send error
+      }
+    }
+  }, []);
+
   useEffect(() => {
     memoryContextRef.current = memoryContext;
-  }, [memoryContext]);
+    webSearchEnabledRef.current = webSearchEnabled;
+    pushLiveContextUpdate();
+  }, [memoryContext, webSearchEnabled, pushLiveContextUpdate]);
 
   useEffect(() => {
     voiceEngineRef.current = voiceEngine;
@@ -254,7 +299,8 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
 
   useEffect(() => {
     onStatusSnapshotRef.current = onStatusSnapshot;
-  }, [onStatusSnapshot]);
+    onRecordLiveTurnRef.current = onRecordLiveTurn;
+  }, [onStatusSnapshot, onRecordLiveTurn]);
 
   useEffect(() => {
     presentationModeRef.current = presentationMode;
@@ -266,6 +312,62 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
     onOpenContactsRef.current = onOpenContacts;
     onPostDiagnosticToChatRef.current = onPostDiagnosticToChat;
   }, [onScheduleTimer, onOpenSettings, onOpenContacts, onPostDiagnosticToChat]);
+
+  const clearWebSearchWatchdog = useCallback(() => {
+    if (webSearchWatchdogTimerRef.current !== null) {
+      window.clearTimeout(webSearchWatchdogTimerRef.current);
+      webSearchWatchdogTimerRef.current = null;
+    }
+    pendingWebSearchNoticeRef.current = null;
+  }, []);
+
+  const flushCompletedLiveTurn = useCallback(() => {
+    const userText = fullTurnUserTranscriptRef.current.trim();
+    const aiText = fullTurnAiTranscriptRef.current.trim();
+    fullTurnUserTranscriptRef.current = '';
+    fullTurnAiTranscriptRef.current = '';
+    if (!userText && !aiText) return;
+    const mode: 'live_voice' | 'background_voice' =
+      presentationModeRef.current === 'background' ? 'background_voice' : 'live_voice';
+    onRecordLiveTurnRef.current?.({
+      mode,
+      userText,
+      aiText,
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const armWebSearchDeliveryWatchdog = useCallback(
+    (report: { query: string; ok: boolean; status: string; error?: string; answer?: string }) => {
+      clearWebSearchWatchdog();
+      pendingWebSearchNoticeRef.current = report;
+      webSearchWatchdogTimerRef.current = window.setTimeout(() => {
+        webSearchWatchdogTimerRef.current = null;
+        const pending = pendingWebSearchNoticeRef.current;
+        pendingWebSearchNoticeRef.current = null;
+        if (!pending || !mountedRef.current || intentionalCloseRef.current || !sessionReadyRef.current) {
+          return;
+        }
+        const noticeText =
+          pending.status === 'web_search_disabled'
+            ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW]: Tell the user immediately in 1 short sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF, so you could not search for "${pending.query}". Ask them to turn Web Search ON if they want you to search.`
+            : !pending.ok
+              ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW EVEN MID-CONVERSATION]: Your web search for "${pending.query}" FAILED (${pending.error || 'search unavailable'}). Politely interject right now in 1 concise sentence in your ACTIVE LOCKED LANGUAGE and tell the user honestly that you could not complete the web search right now.`
+              : `[URGENT VOICE NOTICE — DELIVER SEARCH RESULT NOW]: Your web search for "${pending.query}" finished with this verified answer: "${(pending.answer || '').slice(0, 380)}". Briefly share this result aloud right now in your ACTIVE LOCKED LANGUAGE so the user is not left waiting.`;
+
+        if (directSessionRef.current) {
+          directSessionRef.current.sendText(noticeText);
+        } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ text: noticeText }));
+          } catch {
+            // ignore transient send error
+          }
+        }
+      }, 3200);
+    },
+    [clearWebSearchWatchdog]
+  );
 
   // Keep native background & speech-loop recognition locale synchronized when language changes mid-call
   useEffect(() => {
@@ -643,8 +745,21 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           onOpenContacts: (query) => {
             onOpenContactsRef.current?.(query);
           },
+          webSearchEnabled: webSearchEnabledRef.current,
           userUtterance: latestUserUtteranceRef.current,
         });
+
+        if (callName === 'web_search' && !speechLoopActiveRef.current) {
+          armWebSearchDeliveryWatchdog({
+            query: String(callArgs.query || callArgs.q || '').trim() || 'your query',
+            ok: execResult.ok,
+            status: String(execResult.response.status || (execResult.ok ? 'success' : 'web_search_failed')),
+            error:
+              typeof execResult.response.error === 'string' ? execResult.response.error : undefined,
+            answer:
+              typeof execResult.response.answer === 'string' ? execResult.response.answer : undefined,
+          });
+        }
 
         // Push fresh screen/camera snapshot straight into Gemini Live visual context
         if (execResult.inlineImageBase64) {
@@ -714,7 +829,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
 
       return responses;
     },
-    [showTransientToolBanner, pushVideoFrameToLiveSession]
+    [showTransientToolBanner, pushVideoFrameToLiveSession, armWebSearchDeliveryWatchdog]
   );
 
   const clearConnectTimeout = useCallback(() => {
@@ -774,6 +889,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
 
   const closeTransportOnly = useCallback(() => {
     clearConnectTimeout();
+    clearWebSearchWatchdog();
     sessionReadyRef.current = false;
     if (directSessionRef.current) {
       try {
@@ -795,7 +911,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
       }
       wsRef.current = null;
     }
-  }, [clearConnectTimeout]);
+  }, [clearConnectTimeout, clearWebSearchWatchdog]);
 
   const suspendForPause = useCallback(() => {
     if (resumeTimerRef.current !== null) {
@@ -835,6 +951,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
   }, [clearLoopTimers, stopLoopRecognition, closeTransportOnly, releaseLiveReplyDucking]);
 
   const cleanupAll = useCallback(() => {
+    flushCompletedLiveTurn();
     if (resumeTimerRef.current !== null) {
       window.clearTimeout(resumeTimerRef.current);
       resumeTimerRef.current = null;
@@ -871,7 +988,14 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
       audioEngineRef.current.dispose();
       audioEngineRef.current = null;
     }
-  }, [clearLoopTimers, stopLoopRecognition, stopWebScreenShare, closeTransportOnly, releaseLiveReplyDucking]);
+  }, [
+    flushCompletedLiveTurn,
+    clearLoopTimers,
+    stopLoopRecognition,
+    stopWebScreenShare,
+    closeTransportOnly,
+    releaseLiveReplyDucking,
+  ]);
 
   // Unified Speech / Native Background Turn Executor
   const runSpokenCommandTurn = useCallback(
@@ -1056,7 +1180,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           try {
             await streamChat({
               contents: contentsToSend,
-              enableSearch: false,
+              enableSearch: webSearchEnabledRef.current,
               enableHardwareTools: true,
               memoryContext: memoryContextRef.current,
               language: getLockedAssistantLanguage(),
@@ -1194,6 +1318,12 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             ...turnsForCall,
             { role: 'model', parts: [{ text: replyText.trim() }] },
           ];
+          onRecordLiveTurnRef.current?.({
+            mode: presentationModeRef.current === 'background' ? 'background_voice' : 'live_voice',
+            userText: spokenText.trim(),
+            aiText: replyText.trim(),
+            timestamp: Date.now(),
+          });
           await streamingSpeech.finalizeAndAwait(replyText);
         } else {
           streamingSpeech.cancel();
@@ -1574,6 +1704,8 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
         mode: 'voice',
         memoryContext: latestMemoryContext,
         language: lockedLanguage,
+        webSearchEnabled: webSearchEnabledRef.current,
+        localTime: new Date().toLocaleString(),
         callbacks: {
           onConnected: () => {
             if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -1590,6 +1722,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           },
           onAudio: (data) => {
             if (!mountedRef.current) return;
+            clearWebSearchWatchdog();
             liveServerTurnDoneRef.current = false;
             engageLiveReplyDucking();
             if (audioEngineRef.current?.isAudioSuspended()) {
@@ -1603,10 +1736,12 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             releaseLiveReplyDucking();
             audioEngineRef.current?.interrupt();
             setOutputLevel(0);
+            flushCompletedLiveTurn();
           },
           onInputTranscript: (text) => {
             if (mountedRef.current) {
               latestUserUtteranceAtRef.current = Date.now();
+              fullTurnUserTranscriptRef.current = `${fullTurnUserTranscriptRef.current}${text}`.slice(-500);
               setUserCaption((prev) => {
                 const next = `${prev}${text}`.slice(-180);
                 latestUserUtteranceRef.current = next;
@@ -1620,7 +1755,9 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           },
           onOutputTranscript: (text) => {
             if (mountedRef.current) {
+              clearWebSearchWatchdog();
               activeAiOutputTextRef.current = `${activeAiOutputTextRef.current}${text}`.slice(-320);
+              fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${text}`.slice(-600);
               setAiCaption((prev) => `${prev}${text}`.slice(-240));
             }
           },
@@ -1629,6 +1766,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             liveTurnSeqRef.current += 1;
             const spokenOut = activeAiOutputTextRef.current.trim();
             activeAiOutputTextRef.current = '';
+            flushCompletedLiveTurn();
             if (
               spokenOut &&
               /\b(?:close|clear|band\s+kar|bondho|confirm|recent\s+app|background\s+app)\b/i.test(spokenOut) &&
@@ -1693,13 +1831,15 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
 
     // 2. Server /api/live WebSocket bridge (with fast auto-fallback to Speech Loop on Vercel/serverless)
     const memParam = latestMemoryContext?.trim()
-      ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 2800))}`
+      ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 1800))}`
       : '';
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
+    const searchParam = `&search=${webSearchEnabledRef.current ? '1' : '0'}`;
+    const timeParam = `&localTime=${encodeURIComponent(new Date().toLocaleString())}`;
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${memParam}`));
+      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}`));
       wsRef.current = ws;
     } catch {
       activateSpeechLoopFallback();
@@ -1728,6 +1868,10 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           if (presentationModeRef.current !== 'background') {
             haptics.success();
           }
+          // Push full untruncated memory + timestamped conversation log & search toggle cleanly
+          if (ws.readyState === WebSocket.OPEN && (memoryContextRef.current?.length || 0) > 1800) {
+            pushLiveContextUpdate();
+          }
           const queuedCmd = pendingLiveTextCommandRef.current;
           if (queuedCmd && ws.readyState === WebSocket.OPEN) {
             pendingLiveTextCommandRef.current = null;
@@ -1737,6 +1881,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             ws.send(JSON.stringify({ text: queuedCmd }));
           }
         } else if (msg.type === 'audio' && msg.data) {
+          clearWebSearchWatchdog();
           liveServerTurnDoneRef.current = false;
           engageLiveReplyDucking();
           if (audioEngineRef.current?.isAudioSuspended()) {
@@ -1748,8 +1893,10 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
           releaseLiveReplyDucking();
           audioEngineRef.current?.interrupt();
           setOutputLevel(0);
+          flushCompletedLiveTurn();
         } else if (msg.type === 'input_transcript' && msg.text) {
           latestUserUtteranceAtRef.current = Date.now();
+          fullTurnUserTranscriptRef.current = `${fullTurnUserTranscriptRef.current}${msg.text}`.slice(-500);
           setUserCaption((prev) => {
             const next = `${prev}${msg.text}`.slice(-180);
             latestUserUtteranceRef.current = next;
@@ -1760,13 +1907,16 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             return next;
           });
         } else if (msg.type === 'output_transcript' && msg.text) {
+          clearWebSearchWatchdog();
           activeAiOutputTextRef.current = `${activeAiOutputTextRef.current}${msg.text}`.slice(-320);
+          fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${msg.text}`.slice(-600);
           setAiCaption((prev) => `${prev}${msg.text}`.slice(-240));
         } else if (msg.type === 'turn_complete') {
           liveServerTurnDoneRef.current = true;
           liveTurnSeqRef.current += 1;
           const spokenOut = activeAiOutputTextRef.current.trim();
           activeAiOutputTextRef.current = '';
+          flushCompletedLiveTurn();
           if (
             spokenOut &&
             /\b(?:close|clear|band\s+kar|bondho|confirm|recent\s+app|background\s+app)\b/i.test(spokenOut) &&
@@ -1821,10 +1971,13 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
     };
   }, [
     clearConnectTimeout,
+    clearWebSearchWatchdog,
     closeTransportOnly,
     activateSpeechLoopFallback,
     executeLiveToolCalls,
     engageLiveReplyDucking,
+    flushCompletedLiveTurn,
+    pushLiveContextUpdate,
     releaseLiveReplyDucking,
     setOutputLevelThrottled,
   ]);

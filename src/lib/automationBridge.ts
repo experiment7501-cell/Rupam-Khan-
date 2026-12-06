@@ -1251,6 +1251,8 @@ export interface AutomationExecutionResult {
 export interface AutomationExecutionCallbacks {
   onScheduleTimer?: (durationSeconds: number, label: string) => void;
   onOpenContacts?: (query?: string) => void;
+  onGroundingSources?: (sources: Array<{ uri: string; title: string }>) => void;
+  webSearchEnabled?: boolean;
   userUtterance?: string;
 }
 
@@ -1301,6 +1303,9 @@ const TIER_MAP: Record<string, AutomationTier> = {
   get_navigation_guides: 'web',
   get_self_diagnostics: 'web',
   inspect_own_codebase: 'web',
+  web_search: 'web',
+  save_memory: 'web',
+  recall_memory: 'web',
 };
 
 const ACTION_DISPLAY_LABELS: Record<string, string> = {
@@ -1350,6 +1355,9 @@ const ACTION_DISPLAY_LABELS: Record<string, string> = {
   get_navigation_guides: 'Recalling saved navigation guides',
   get_self_diagnostics: 'Inspecting system health & diagnostics',
   inspect_own_codebase: 'Auditing source code (read-only)',
+  web_search: 'Searching the web',
+  save_memory: 'Saving to persistent memory',
+  recall_memory: 'Recalling past memory & logs',
 };
 
 export function getAutomationTier(actionName: string): AutomationTier {
@@ -5551,6 +5559,167 @@ async function executeAutomationActionInternal(
           response: { status: 'error', message: msg },
         };
       }
+    }
+
+    case 'web_search': {
+      const query = String(args.query || args.q || args.search_query || '').trim();
+
+      // STRICT TOGGLE ENFORCEMENT: Web Search can ONLY execute when the user's Web Search toggle is ON.
+      if (!callbacks?.webSearchEnabled) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Web Search is currently OFF. Turn ON the Web Search toggle to search the web.',
+          response: {
+            status: 'web_search_disabled',
+            query,
+            error: 'Web Search toggle is turned OFF.',
+            replyHonestyDirective:
+              'WEB SEARCH IS DISABLED BY USER TOGGLE. Do NOT pretend you searched. Immediately tell the user cleanly in 1 short sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF and needs to be turned ON to search the web.',
+          },
+        };
+      }
+
+      if (!query) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Missing web search query.',
+          response: {
+            status: 'web_search_failed',
+            error: 'No search query provided.',
+            replyHonestyDirective:
+              'Tell the user briefly that no clear search query was provided and ask what they want searched.',
+          },
+        };
+      }
+
+      const { executeWebSearch } = await import('../services/jarvisApi');
+      const searchResult = await executeWebSearch(query);
+
+      if (!searchResult.ok) {
+        const errReason = searchResult.error || 'Unable to complete web search right now.';
+        return {
+          ok: false,
+          tier: 'web',
+          summary: `Web search failed: ${errReason}`,
+          response: {
+            status: 'web_search_failed',
+            query,
+            error: errReason,
+            replyHonestyDirective:
+              'CRITICAL HONEST FAILURE REPORT: Web search FAILED. Immediately tell the user right now (even mid-conversation) in your ACTIVE LOCKED LANGUAGE that you could not complete the web search right now and briefly mention why. NEVER stay silent and NEVER fabricate results.',
+          },
+        };
+      }
+
+      if (searchResult.sources.length > 0 && callbacks?.onGroundingSources) {
+        callbacks.onGroundingSources(searchResult.sources);
+      }
+
+      return {
+        ok: true,
+        tier: 'web',
+        summary: `Web search completed for "${query}" (${searchResult.sources.length} sources).`,
+        response: {
+          status: 'success',
+          query,
+          answer: searchResult.answer,
+          sources: searchResult.sources,
+          grounded: searchResult.grounded,
+          replyHonestyDirective:
+            'Deliver the verified web search answer concisely and naturally in your ACTIVE LOCKED LANGUAGE right away.',
+        },
+      };
+    }
+
+    case 'save_memory': {
+      const content = String(args.content || args.memory || args.fact || '').trim();
+      if (!content) {
+        return {
+          ok: false,
+          tier: 'web',
+          summary: 'Missing memory content to save.',
+          response: { status: 'error', message: 'Provide content to save in memory.' },
+        };
+      }
+      const rawCat = String(args.category || 'facts').trim().toLowerCase();
+      const category =
+        rawCat === 'user_profile' ||
+        rawCat === 'preferences' ||
+        rawCat === 'habits_routines' ||
+        rawCat === 'facts' ||
+        rawCat === 'corrections'
+          ? rawCat
+          : 'facts';
+      const importance = Math.min(5, Math.max(1, Number(args.importance) || 4));
+      const replacesTopic =
+        typeof args.replaces_topic === 'string' && args.replaces_topic.trim()
+          ? args.replaces_topic.trim()
+          : undefined;
+
+      const { loadMemories, mergeLearnedMemories, notifyMemoryBankChanged } = await import(
+        './memoryBank'
+      );
+      const current = loadMemories();
+      const { changedCount } = mergeLearnedMemories(current, [
+        { category, content, importance, replacesTopic },
+      ]);
+      if (changedCount > 0) {
+        notifyMemoryBankChanged();
+      }
+      return {
+        ok: true,
+        tier: 'web',
+        summary: `Saved memory (${category}): ${content.slice(0, 90)}`,
+        response: {
+          status: 'success',
+          saved: true,
+          changedCount,
+          category,
+          content,
+        },
+      };
+    }
+
+    case 'recall_memory': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const timeHint = typeof args.time_hint === 'string' ? args.time_hint.trim() : '';
+      const rawMode = typeof args.mode === 'string' ? args.mode.trim().toLowerCase() : 'all';
+      const mode =
+        rawMode === 'chat' ||
+        rawMode === 'live_voice' ||
+        rawMode === 'background_voice' ||
+        rawMode === 'live_vision'
+          ? rawMode
+          : 'all';
+      const limit = Math.min(15, Math.max(1, Number(args.limit) || 8));
+
+      const { recallUnifiedMemory } = await import('./memoryBank');
+      const recalled = recallUnifiedMemory({ query, timeHint, mode, limit });
+      const foundCount = recalled.memories.length + recalled.conversations.length;
+
+      return {
+        ok: true,
+        tier: 'web',
+        summary:
+          foundCount > 0
+            ? `Found ${recalled.memories.length} memories and ${recalled.conversations.length} timestamped conversation logs.`
+            : 'No matching past memory or timestamped log found.',
+        response: {
+          status: 'success',
+          query,
+          timeHint,
+          memories: recalled.memories,
+          conversations: recalled.conversations,
+          totalMemories: recalled.totalMemories,
+          totalLoggedTurns: recalled.totalLoggedTurns,
+          replyHonestyDirective:
+            foundCount > 0
+              ? 'Answer strictly using the returned memories and timestamped conversation entries (citing exact times when helpful). Do NOT invent anything not in the returned records.'
+              : 'Honestly tell the user you did not find a matching record in your stored memories or conversation logs for that topic/time.',
+        },
+      };
     }
 
     default:

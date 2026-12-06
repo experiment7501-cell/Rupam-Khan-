@@ -138,6 +138,8 @@ export const JARVIS_ARCHITECTURE_MODULES: readonly BlueprintModuleEntry[] = [
     paths: [
       'server.ts',
       'api/chat.ts',
+      'api/web-search.ts',
+      'src/lib/webSearchFallback.ts',
       'src/services/jarvisApi.ts',
       'src/lib/directGemini.ts',
       'src/lib/apiConfig.ts',
@@ -256,6 +258,33 @@ export const JARVIS_TOOL_REGISTRY: readonly BlueprintToolEntry[] = [
     requiresConfirmation: false,
     prerequisites: ['works_offline'],
     purpose: 'Retrieves saved learned app navigation playbooks.',
+  },
+  {
+    name: 'web_search',
+    category: 'assistant_core',
+    readOnly: true,
+    requiresConfirmation: false,
+    prerequisites: ['internet', 'gemini_api_key'],
+    purpose:
+      'Runs live grounded Google Web Search across Chat, Live Voice, Background Voice, and Live Vision strictly when the Web Search toggle is ON.',
+  },
+  {
+    name: 'save_memory',
+    category: 'memory_navigation',
+    readOnly: false,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose:
+      'Saves durable user facts, preferences, habits, routines, or important context into JARVIS persistent memory across all modes.',
+  },
+  {
+    name: 'recall_memory',
+    category: 'memory_navigation',
+    readOnly: true,
+    requiresConfirmation: false,
+    prerequisites: ['works_offline'],
+    purpose:
+      'Searches persistent learned memories and timestamped conversation logs across Chat, Live Voice, Background Voice, and Live Vision.',
   },
 
   // Device Hardware & Browser Utilities

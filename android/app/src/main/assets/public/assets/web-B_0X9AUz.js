@@ -1,4 +1,4 @@
-import { az as WebPlugin } from "./index-DliEDwm-.js";
+import { az as WebPlugin } from "./index-Cb0dRoap.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-icons-DLIY_j40.js";

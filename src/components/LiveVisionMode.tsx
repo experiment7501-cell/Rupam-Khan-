@@ -28,7 +28,14 @@ import { recordDiagnosticEvent } from '../lib/diagnosticCollector';
 
 interface LiveVisionModeProps {
   memoryContext?: string;
+  webSearchEnabled?: boolean;
   presentationMode?: 'fullscreen' | 'inline';
+  onRecordLiveTurn?: (turn: {
+    mode: 'live_vision';
+    userText: string;
+    aiText: string;
+    timestamp: number;
+  }) => void;
   onClose: () => void;
   onCaptureToChat?: (base64Jpeg: string) => void;
 }
@@ -195,7 +202,9 @@ function isFatalLiveReason(reason: string): boolean {
 
 export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
   memoryContext,
+  webSearchEnabled = false,
   presentationMode = 'fullscreen',
+  onRecordLiveTurn,
   onClose,
   onCaptureToChat,
 }) => {
@@ -238,11 +247,105 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
   const reconnectTimerRef = useRef<number | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
   const memoryContextRef = useRef(memoryContext);
+  const webSearchEnabledRef = useRef(webSearchEnabled);
+  const onRecordLiveTurnRef = useRef(onRecordLiveTurn);
   const recentInputTranscriptRef = useRef('');
+  const fullTurnUserTranscriptRef = useRef('');
+  const fullTurnAiTranscriptRef = useRef('');
+  const webSearchWatchdogTimerRef = useRef<number | null>(null);
+  const pendingWebSearchNoticeRef = useRef<{
+    query: string;
+    ok: boolean;
+    status: string;
+    error?: string;
+    answer?: string;
+  } | null>(null);
+
+  const pushVisionContextUpdate = useCallback(() => {
+    if (!sessionReadyRef.current) return;
+    const payload = {
+      memoryContext: memoryContextRef.current || '',
+      webSearchEnabled: webSearchEnabledRef.current,
+      language: getLockedAssistantLanguage(),
+      localTime: new Date().toLocaleString(),
+    };
+    if (directSessionRef.current) {
+      directSessionRef.current.updateContext(payload);
+      return;
+    }
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'context_update', ...payload }));
+      } catch {
+        // ignore transient send error
+      }
+    }
+  }, []);
 
   useEffect(() => {
     memoryContextRef.current = memoryContext;
-  }, [memoryContext]);
+    webSearchEnabledRef.current = webSearchEnabled;
+    pushVisionContextUpdate();
+  }, [memoryContext, webSearchEnabled, pushVisionContextUpdate]);
+
+  useEffect(() => {
+    onRecordLiveTurnRef.current = onRecordLiveTurn;
+  }, [onRecordLiveTurn]);
+
+  const clearWebSearchWatchdog = useCallback(() => {
+    if (webSearchWatchdogTimerRef.current !== null) {
+      window.clearTimeout(webSearchWatchdogTimerRef.current);
+      webSearchWatchdogTimerRef.current = null;
+    }
+    pendingWebSearchNoticeRef.current = null;
+  }, []);
+
+  const flushCompletedVisionTurn = useCallback(() => {
+    const userText = fullTurnUserTranscriptRef.current.trim();
+    const aiText = fullTurnAiTranscriptRef.current.trim();
+    fullTurnUserTranscriptRef.current = '';
+    fullTurnAiTranscriptRef.current = '';
+    if (!userText && !aiText) return;
+    onRecordLiveTurnRef.current?.({
+      mode: 'live_vision',
+      userText,
+      aiText,
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const armWebSearchDeliveryWatchdog = useCallback(
+    (report: { query: string; ok: boolean; status: string; error?: string; answer?: string }) => {
+      clearWebSearchWatchdog();
+      pendingWebSearchNoticeRef.current = report;
+      webSearchWatchdogTimerRef.current = window.setTimeout(() => {
+        webSearchWatchdogTimerRef.current = null;
+        const pending = pendingWebSearchNoticeRef.current;
+        pendingWebSearchNoticeRef.current = null;
+        if (!pending || !mountedRef.current || intentionalCloseRef.current || !sessionReadyRef.current) {
+          return;
+        }
+        const noticeText =
+          pending.status === 'web_search_disabled'
+            ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW]: Tell the user immediately in 1 short sentence in your ACTIVE LOCKED LANGUAGE that the Web Search toggle is currently OFF, so you could not search for "${pending.query}".`
+            : !pending.ok
+              ? `[URGENT VOICE NOTICE — SPEAK RIGHT NOW EVEN MID-CONVERSATION]: Your web search for "${pending.query}" FAILED (${pending.error || 'search unavailable'}). Politely interject right now in 1 concise sentence in your ACTIVE LOCKED LANGUAGE and tell the user honestly that you could not complete the web search right now.`
+              : `[URGENT VOICE NOTICE — DELIVER SEARCH RESULT NOW]: Your web search for "${pending.query}" finished with this verified answer: "${(pending.answer || '').slice(0, 380)}". Briefly share this result aloud right now in your ACTIVE LOCKED LANGUAGE.`;
+
+        if (directSessionRef.current) {
+          directSessionRef.current.sendText(noticeText);
+        } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ text: noticeText }));
+          } catch {
+            // ignore transient send error
+          }
+        }
+      }, 3200);
+    },
+    [clearWebSearchWatchdog]
+  );
 
   const showCameraNotice = useCallback((message: string, durationMs = 2600) => {
     if (!mountedRef.current) return;
@@ -275,6 +378,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
 
   const closeTransportOnly = useCallback(() => {
     clearConnectTimeout();
+    clearWebSearchWatchdog();
     sessionReadyRef.current = false;
     if (directSessionRef.current) {
       try {
@@ -296,7 +400,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
       }
       wsRef.current = null;
     }
-  }, [clearConnectTimeout]);
+  }, [clearConnectTimeout, clearWebSearchWatchdog]);
 
   const turnOffTorchSilently = useCallback(() => {
     const wasOn = torchEnabledRef.current;
@@ -354,6 +458,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
   }, [turnOffTorchSilently]);
 
   const cleanupAll = useCallback(() => {
+    flushCompletedVisionTurn();
     intentionalCloseRef.current = true;
     cameraSwitchGenRef.current += 1;
     isFlippingCameraRef.current = false;
@@ -368,7 +473,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
       audioEngineRef.current.dispose();
       audioEngineRef.current = null;
     }
-  }, [clearReconnectTimer, stopCameraTracks, closeTransportOnly]);
+  }, [flushCompletedVisionTurn, clearReconnectTimer, stopCameraTracks, closeTransportOnly]);
 
   const startCameraFeed = useCallback(
     async (mode: CameraFacing, options?: { isSwitch?: boolean }) => {
@@ -642,6 +747,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
       const lockedLanguage = getLockedAssistantLanguage();
 
       const handleCameraInputTranscript = (text: string) => {
+        fullTurnUserTranscriptRef.current = `${fullTurnUserTranscriptRef.current}${text}`.slice(-500);
         const merged = `${recentInputTranscriptRef.current}${text}`.slice(-200);
         recentInputTranscriptRef.current = merged;
         const detected = detectLanguageSwitchCommand(merged);
@@ -656,7 +762,38 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
         for (const call of calls) {
           const name = (call.name || '').trim();
           if (!name) continue;
-          const result = await executeAutomationAction(name, call.args || {});
+          const callArgs = (call.args as Record<string, unknown>) || {};
+          if (name === 'web_search') {
+            showCameraNotice(
+              webSearchEnabledRef.current ? 'Searching the web...' : 'Web Search is OFF'
+            );
+          } else if (name === 'save_memory') {
+            showCameraNotice('Saving to memory...');
+          } else if (name === 'recall_memory') {
+            showCameraNotice('Checking memory...');
+          }
+
+          const result = await executeAutomationAction(name, callArgs, {
+            webSearchEnabled: webSearchEnabledRef.current,
+            userUtterance: fullTurnUserTranscriptRef.current,
+          });
+
+          if (name === 'web_search') {
+            if (!result.ok) {
+              showCameraNotice(result.summary, 3600);
+            }
+            armWebSearchDeliveryWatchdog({
+              query: String(callArgs.query || callArgs.q || '').trim() || 'your query',
+              ok: result.ok,
+              status: String(result.response.status || (result.ok ? 'success' : 'web_search_failed')),
+              error: typeof result.response.error === 'string' ? result.response.error : undefined,
+              answer:
+                typeof result.response.answer === 'string' ? result.response.answer : undefined,
+            });
+          } else if (name === 'save_memory' && result.ok) {
+            showCameraNotice('Memory saved', 2200);
+          }
+
           responses.push({
             ...(call.id ? { id: call.id } : {}),
             name,
@@ -681,6 +818,8 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
           mode: 'camera',
           memoryContext: latestMemoryContext,
           language: lockedLanguage,
+          webSearchEnabled: webSearchEnabledRef.current,
+          localTime: new Date().toLocaleString(),
           callbacks: {
             onConnected: () => {
               if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -693,12 +832,14 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
             },
             onAudio: (data) => {
               if (mountedRef.current) {
+                clearWebSearchWatchdog();
                 audioEngineRef.current?.enqueueOutputChunk(data);
               }
             },
             onInterrupted: () => {
               if (mountedRef.current) {
                 audioEngineRef.current?.interrupt();
+                flushCompletedVisionTurn();
               }
             },
             onInputTranscript: (text) => {
@@ -708,8 +849,13 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
             },
             onOutputTranscript: (text) => {
               if (mountedRef.current) {
+                clearWebSearchWatchdog();
+                fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${text}`.slice(-600);
                 setCaption((prev) => `${prev}${text}`.slice(-220));
               }
+            },
+            onTurnComplete: () => {
+              flushCompletedVisionTurn();
             },
             onToolCall: (calls) => {
               if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -742,6 +888,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
               if (!mountedRef.current || intentionalCloseRef.current) return;
               clearConnectTimeout();
               sessionReadyRef.current = false;
+              flushCompletedVisionTurn();
               if (reason && isFatalLiveReason(reason)) {
                 receivedFatalError = true;
                 recordDiagnosticEvent({
@@ -790,10 +937,14 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
 
       // Default path when no custom key is saved: use server /api/live WebSocket bridge
       const memParam = latestMemoryContext?.trim()
-        ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 2800))}`
+        ? `&memory=${encodeURIComponent(latestMemoryContext.trim().slice(0, 1800))}`
         : '';
       const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
-      const ws = new WebSocket(resolveWsUrl(`/api/live?mode=camera${langParam}${memParam}`));
+      const searchParam = `&search=${webSearchEnabledRef.current ? '1' : '0'}`;
+      const timeParam = `&localTime=${encodeURIComponent(new Date().toLocaleString())}`;
+      const ws = new WebSocket(
+        resolveWsUrl(`/api/live?mode=camera${langParam}${searchParam}${timeParam}${memParam}`)
+      );
       wsRef.current = ws;
 
       connectTimeoutRef.current = window.setTimeout(() => {
@@ -821,14 +972,23 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
             setStatus('connected');
             setErrorMsg(null);
             haptics.success();
+            if (ws.readyState === WebSocket.OPEN && (memoryContextRef.current?.length || 0) > 1800) {
+              pushVisionContextUpdate();
+            }
           } else if (msg.type === 'audio' && msg.data) {
+            clearWebSearchWatchdog();
             audioEngineRef.current?.enqueueOutputChunk(msg.data);
           } else if (msg.type === 'interrupted') {
             audioEngineRef.current?.interrupt();
+            flushCompletedVisionTurn();
           } else if (msg.type === 'input_transcript' && msg.text) {
             handleCameraInputTranscript(msg.text);
           } else if (msg.type === 'output_transcript' && msg.text) {
+            clearWebSearchWatchdog();
+            fullTurnAiTranscriptRef.current = `${fullTurnAiTranscriptRef.current}${msg.text}`.slice(-600);
             setCaption((prev) => `${prev}${msg.text}`.slice(-220));
+          } else if (msg.type === 'turn_complete') {
+            flushCompletedVisionTurn();
           } else if (msg.type === 'tool_call' && Array.isArray(msg.calls)) {
             void executeCameraTools(msg.calls as ToolCallItem[]).then((functionResponses) => {
               if (!mountedRef.current || intentionalCloseRef.current) return;
@@ -857,6 +1017,7 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
           } else if (msg.type === 'closed') {
             clearConnectTimeout();
             sessionReadyRef.current = false;
+            flushCompletedVisionTurn();
             scheduleReconnect('Camera session closed. Tap Retry to reconnect.');
           }
         } catch {
@@ -877,7 +1038,16 @@ export const LiveVisionMode: React.FC<LiveVisionModeProps> = ({
         );
       };
     },
-    [clearConnectTimeout, clearReconnectTimer, closeTransportOnly]
+    [
+      armWebSearchDeliveryWatchdog,
+      clearConnectTimeout,
+      clearReconnectTimer,
+      clearWebSearchWatchdog,
+      closeTransportOnly,
+      flushCompletedVisionTurn,
+      pushVisionContextUpdate,
+      showCameraNotice,
+    ]
   );
 
   const startSession = useCallback(async () => {
