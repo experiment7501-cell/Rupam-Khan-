@@ -76,7 +76,7 @@ const RING_DELAY_PRESETS = [
 ] as const;
 
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7A7066] dark:text-[#9A8E80]">
+  <p className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5E544B] dark:text-[#C9BEB0]">
     {children}
   </p>
 );
@@ -156,9 +156,21 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     if (!isOpen) return;
     void refreshState();
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       void refreshState();
     }, 4000);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [isOpen, refreshState]);
 
   const handleIdentitySave = async (
@@ -429,7 +441,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                                 haptics.light();
                                 void handlePickupDelayChange(preset.value);
                               }}
-                              className={`min-h-[34px] rounded-xl text-xs font-mono tabular-nums font-semibold transition-colors ${
+                              className={`min-h-[40px] rounded-xl text-xs font-mono tabular-nums font-semibold transition-colors ${
                                 isSelected
                                   ? 'clay-btn-teal'
                                   : 'clay-btn-soft text-[#5E544B] dark:text-[#C9BEB0]'
@@ -515,7 +527,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                     <button
                       type="button"
                       onClick={() => void handlePlaybackCommand('play')}
-                      className="min-h-[42px] px-2.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      className="min-h-[44px] px-2.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Play size={13} />
                       <span>Play</span>
@@ -523,7 +535,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                     <button
                       type="button"
                       onClick={() => void handlePlaybackCommand('pause')}
-                      className="min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
+                      className="min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
                     >
                       <Pause size={13} />
                       <span>Pause</span>
@@ -531,7 +543,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                     <button
                       type="button"
                       onClick={() => void handlePlaybackCommand('replay')}
-                      className="min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
+                      className="min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
                     >
                       <RotateCcw size={13} />
                       <span>Replay</span>
@@ -539,7 +551,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                     <button
                       type="button"
                       onClick={() => void handlePlaybackCommand('next')}
-                      className="min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
+                      className="min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5"
                     >
                       <SkipForward size={13} />
                       <span>Next</span>
@@ -604,7 +616,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                             <span className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
                               {rec.direction === 'OUTBOUND' ? 'Outgoing' : 'Incoming'}
                             </span>
-                            <span className="text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]">
+                            <span className="text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
                               · {rec.durationSeconds}s
                             </span>
                             {!rec.isBriefed && (
@@ -613,7 +625,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-[#6B6259] dark:text-[#A89C8E]">
+                          <p className="text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
                             {rec.phoneNumber} · {rec.telecomCircle || 'Regional'} ·{' '}
                             {rec.detectedLanguage} · SIM {rec.simSlot}
                           </p>
@@ -624,7 +636,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                             type="button"
                             onClick={() => void handlePlaybackCommand('play', rec.id)}
                             aria-label="Play call recording"
-                            className="w-10 h-10 rounded-xl clay-btn-teal flex items-center justify-center"
+                            className="w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center"
                           >
                             <Play size={15} />
                           </button>
@@ -632,7 +644,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                             type="button"
                             onClick={() => void handlePlaybackCommand('delete', rec.id)}
                             aria-label="Delete call recording"
-                            className="w-10 h-10 rounded-xl clay-btn-soft flex items-center justify-center text-[#6B6259] hover:text-[#CA3838] dark:text-[#A89C8E] dark:hover:text-[#F58585]"
+                            className="w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]"
                           >
                             <Trash2 size={15} />
                           </button>

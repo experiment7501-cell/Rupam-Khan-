@@ -1,6 +1,8 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion, R as React } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, aA as ClaySegmentedControl, S as SPRING_SNAPPY, $ as ClayEmptyState, a0 as ClaySelect, aB as openOemPermissionScreen, aC as openNativeAutoPilotSettingsScreen, aD as evaluateVoiceOverrideCommand, aE as controlCallRecordingPlayback, aF as saveAutoPilotConfig } from "./index-BNlZFfqQ.js";
-import { aD as SlidersVertical, V as Volume2, aE as User, S as ShieldCheck, aF as Play, aG as Pause, u as RotateCcw, aH as SkipForward, b as PhoneCall, T as Trash2, aI as ListChecks, l as Mic, J as ExternalLink, O as Smartphone, a6 as ArrowLeft } from "./vendor-icons-C6tmm5zv.js";
+import { i as isNativeApp, aw as loadAutoPilotState, ax as loadContactLanguageMemories, ay as buildPersonalizedCallGreeting, at as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, az as openOemPermissionScreen, aA as openNativeAutoPilotSettingsScreen, aB as evaluateVoiceOverrideCommand, aC as controlCallRecordingPlayback, aD as saveAutoPilotConfig } from "./index-BVz0rL1K.js";
+import { C as ClaySegmentedControl } from "./ClayControls-JGOV3B8I.js";
+import { C as ClaySelect } from "./ClaySelect-D08G40-0.js";
+import { az as SlidersVertical, V as Volume2, aA as User, S as ShieldCheck, aB as Play, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-DqtQw1S6.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const HONORIFIC_OPTIONS = ["Sir", "Ma'am", "Bhai", "Boss", "None"];
@@ -28,7 +30,7 @@ const RING_DELAY_PRESETS = [
   { label: "12s", value: 12 },
   { label: "18s", value: 18 }
 ];
-const SectionLabel = ({ children }) => /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7A7066] dark:text-[#9A8E80]", children });
+const SectionLabel = ({ children }) => /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5E544B] dark:text-[#C9BEB0]", children });
 const ClayToggleRow = React.memo(
   ({ title, description, checked, onChange }) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "button",
@@ -97,9 +99,21 @@ const AutonomousCommunicationSheet = ({
     if (!isOpen) return;
     void refreshState();
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
       void refreshState();
     }, 4e3);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshState();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [isOpen, refreshState]);
   const handleIdentitySave = async (nextName, nextHon, nextAssistant) => {
     const cleanHon = nextHon === "None" ? "" : nextHon;
@@ -344,7 +358,7 @@ const AutonomousCommunicationSheet = ({
                           haptics.light();
                           void handlePickupDelayChange(preset.value);
                         },
-                        className: `min-h-[34px] rounded-xl text-xs font-mono tabular-nums font-semibold transition-colors ${isSelected ? "clay-btn-teal" : "clay-btn-soft text-[#5E544B] dark:text-[#C9BEB0]"}`,
+                        className: `min-h-[40px] rounded-xl text-xs font-mono tabular-nums font-semibold transition-colors ${isSelected ? "clay-btn-teal" : "clay-btn-soft text-[#5E544B] dark:text-[#C9BEB0]"}`,
                         children: preset.label
                       },
                       preset.value
@@ -417,7 +431,7 @@ const AutonomousCommunicationSheet = ({
                   {
                     type: "button",
                     onClick: () => void handlePlaybackCommand("play"),
-                    className: "min-h-[42px] px-2.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5",
+                    className: "min-h-[44px] px-2.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { size: 13 }),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Play" })
@@ -429,7 +443,7 @@ const AutonomousCommunicationSheet = ({
                   {
                     type: "button",
                     onClick: () => void handlePlaybackCommand("pause"),
-                    className: "min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
+                    className: "min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(Pause, { size: 13 }),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Pause" })
@@ -441,7 +455,7 @@ const AutonomousCommunicationSheet = ({
                   {
                     type: "button",
                     onClick: () => void handlePlaybackCommand("replay"),
-                    className: "min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
+                    className: "min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(RotateCcw, { size: 13 }),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Replay" })
@@ -453,7 +467,7 @@ const AutonomousCommunicationSheet = ({
                   {
                     type: "button",
                     onClick: () => void handlePlaybackCommand("next"),
-                    className: "min-h-[42px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
+                    className: "min-h-[44px] px-2.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-1.5",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(SkipForward, { size: 13 }),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Next" })
@@ -506,14 +520,14 @@ const AutonomousCommunicationSheet = ({
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: rec.callerName || rec.phoneNumber }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: rec.direction === "OUTBOUND" ? "Outgoing" : "Incoming" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
                       "· ",
                       rec.durationSeconds,
                       "s"
                     ] }),
                     !rec.isBriefed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#C94B30] dark:text-[#F5A087]", children: "· New" })
                   ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E]", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
                     rec.phoneNumber,
                     " · ",
                     rec.telecomCircle || "Regional",
@@ -531,7 +545,7 @@ const AutonomousCommunicationSheet = ({
                       type: "button",
                       onClick: () => void handlePlaybackCommand("play", rec.id),
                       "aria-label": "Play call recording",
-                      className: "w-10 h-10 rounded-xl clay-btn-teal flex items-center justify-center",
+                      className: "w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center",
                       children: /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { size: 15 })
                     }
                   ),
@@ -541,7 +555,7 @@ const AutonomousCommunicationSheet = ({
                       type: "button",
                       onClick: () => void handlePlaybackCommand("delete", rec.id),
                       "aria-label": "Delete call recording",
-                      className: "w-10 h-10 rounded-xl clay-btn-soft flex items-center justify-center text-[#6B6259] hover:text-[#CA3838] dark:text-[#A89C8E] dark:hover:text-[#F58585]",
+                      className: "w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]",
                       children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 15 })
                     }
                   )

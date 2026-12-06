@@ -71,6 +71,7 @@ import {
   evaluateVoiceOverrideCommand,
   parseOutboundCallCommand,
   startOutboundAutonomousAiCall,
+  tryResolvePendingCallDisambiguation,
   type BridgeHealthResult,
   type BridgeHardwareStats,
 } from './lib/automationBridge';
@@ -151,7 +152,6 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { GlassCottonDock, type DockTabId } from './components/GlassCottonDock';
 import { DesktopSidebar, type DesktopStageId } from './components/DesktopSidebar';
-import { DesktopTelemetryPanel } from './components/DesktopTelemetryPanel';
 import {
   IconCpuChip,
   IconGpuCore,
@@ -160,7 +160,6 @@ import {
   IconSidebarDock,
   IconReminderBell,
 } from './components/DesktopIcons';
-import { RemindersPage } from './components/RemindersPage';
 import {
   ReminderAlertOverlay,
   ReminderNotificationBell,
@@ -210,6 +209,14 @@ const LazyGoogleContactsSheet = lazy(() =>
 const LazyAutonomousCommunicationSheet = lazy(() =>
   import('./components/AutonomousCommunicationSheet').then((m) => ({
     default: m.AutonomousCommunicationSheet,
+  }))
+);
+const LazyRemindersPage = lazy(() =>
+  import('./components/RemindersPage').then((m) => ({ default: m.RemindersPage }))
+);
+const LazyDesktopTelemetryPanel = lazy(() =>
+  import('./components/DesktopTelemetryPanel').then((m) => ({
+    default: m.DesktopTelemetryPanel,
   }))
 );
 
@@ -1504,10 +1511,13 @@ function JarvisShell() {
         // High-priority Voice Command Override check (forces Full Autonomous Auto-Reply even if toggles are OFF)
         void evaluateVoiceOverrideCommand({ utterance: targetUserMessage.text });
 
-        // Instant Outbound AI Call Intent check ("Call [Contact] and talk about [Topic]")
-        const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
-        if (outboundIntent.isOutboundAiCall) {
-          void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+        // Instant Outbound AI Call Intent & Pending Contact Disambiguation check
+        const resolvedDisambig = await tryResolvePendingCallDisambiguation(targetUserMessage.text);
+        if (!resolvedDisambig) {
+          const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
+          if (outboundIntent.isOutboundAiCall) {
+            void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+          }
         }
 
         while (roundTrips < 3) {
@@ -3088,18 +3098,18 @@ function JarvisShell() {
             </section>
 
             {/* Stage 1.5: Dedicated Reminders Workspace (Desktop) */}
-            {viewport.isCommandCenterShell && (
+            {viewport.isCommandCenterShell && activeDesktopStage === 'reminders' && (
               <section
                 aria-label="Reminders Workspace"
-                className={`h-full w-full min-h-0 ${
-                  activeDesktopStage === 'reminders' ? 'block' : 'hidden'
-                }`}
+                className="h-full w-full min-h-0 block"
               >
-                <RemindersPage
-                  mode="desktop"
-                  initialFilter={remindersFilter}
-                  highlightId={remindersHighlightId}
-                />
+                <Suspense fallback={null}>
+                  <LazyRemindersPage
+                    mode="desktop"
+                    initialFilter={remindersFilter}
+                    highlightId={remindersHighlightId}
+                  />
+                </Suspense>
               </section>
             )}
 
@@ -3254,24 +3264,26 @@ function JarvisShell() {
 
         {/* ZONE C: Right Collapsible System Drawer (Collapsed by default, toggleable via Ctrl+.) */}
         {viewport.isCommandCenterShell && (
-          <DesktopTelemetryPanel
-            isOpen={telemetryOpen}
-            isDrawerMode={!viewport.isWideDesktop}
-            onClosePanel={() => setTelemetryOpen(false)}
-            bridgeHealth={bridgeHealth}
-            bridgeUrl={getBridgeUrl()}
-            isCheckingBridge={isCheckingBridge}
-            onRefreshBridge={() => void refreshBridgeHealth()}
-            onOpenPcAutomationStage={handleOpenSettings}
-            onOpenReminders={() => handleOpenReminders('upcoming')}
-            wakeWordEnabled={settings.wakeWord}
-            backgroundVoice={backgroundVoiceState}
-            onToggleWakeWord={handleToggleWakeWord}
-            onToggleBackgroundMute={handleToggleBackgroundMute}
-            onUnlockBackgroundAudio={handleUnlockBackgroundAudio}
-            activeTimers={activeTimers}
-            onDismissTimer={handleDismissTimer}
-          />
+          <Suspense fallback={null}>
+            <LazyDesktopTelemetryPanel
+              isOpen={telemetryOpen}
+              isDrawerMode={!viewport.isWideDesktop}
+              onClosePanel={() => setTelemetryOpen(false)}
+              bridgeHealth={bridgeHealth}
+              bridgeUrl={getBridgeUrl()}
+              isCheckingBridge={isCheckingBridge}
+              onRefreshBridge={() => void refreshBridgeHealth()}
+              onOpenPcAutomationStage={handleOpenSettings}
+              onOpenReminders={() => handleOpenReminders('upcoming')}
+              wakeWordEnabled={settings.wakeWord}
+              backgroundVoice={backgroundVoiceState}
+              onToggleWakeWord={handleToggleWakeWord}
+              onToggleBackgroundMute={handleToggleBackgroundMute}
+              onUnlockBackgroundAudio={handleUnlockBackgroundAudio}
+              activeTimers={activeTimers}
+              onDismissTimer={handleDismissTimer}
+            />
+          </Suspense>
         )}
       </div>
 
@@ -3438,12 +3450,14 @@ function JarvisShell() {
 
       {/* Dedicated Full-Screen Reminders Page on Mobile */}
       {!viewport.isCommandCenterShell && remindersOpen && (
-        <RemindersPage
-          mode="mobile"
-          initialFilter={remindersFilter}
-          highlightId={remindersHighlightId}
-          onBack={() => setRemindersOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyRemindersPage
+            mode="mobile"
+            initialFilter={remindersFilter}
+            highlightId={remindersHighlightId}
+            onBack={() => setRemindersOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Unified Live Autonomous Call HUD (Inbound & Outbound AI Calling + Pre-Call Geo-Language) */}

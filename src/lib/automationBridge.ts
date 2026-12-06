@@ -24,6 +24,8 @@ import {
 } from './verificationEngine';
 import {
   buildTelegramCandidateNames,
+  evaluateContactResolution,
+  normalizePhoneDigitsLast10,
   rankContactsForQuery,
 } from './contactMatcher';
 import {
@@ -7982,6 +7984,23 @@ async function executeAutomationActionInternal(
           ? args.explicit_language_override.trim()
           : undefined;
 
+      // Check if user is resolving a pending contact disambiguation prompt
+      const resolvedPending = await tryResolvePendingCallDisambiguation(
+        callbacks?.userUtterance || targetContact || phoneNumber
+      );
+      if (resolvedPending && resolvedPending.stage !== 'IDLE') {
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: `Placed autonomous outgoing AI call to ${resolvedPending.callerName} (${resolvedPending.phoneNumber}) • Pre-resolved ${resolvedPending.telecomCircle} → ${resolvedPending.languageLabel}.${resolvedPending.conversationGoal ? ` Goal: "${resolvedPending.conversationGoal}".` : ''}`,
+          response: {
+            status: 'success',
+            callAction: 'start_outbound',
+            callRuntime: resolvedPending,
+          },
+        };
+      }
+
       const runtime = await startOutboundAutonomousAiCall({
         command: callbacks?.userUtterance,
         targetContact,
@@ -7989,6 +8008,24 @@ async function executeAutomationActionInternal(
         conversationGoal,
         explicitLanguageOverride,
       });
+
+      if (runtime.stage === 'DISAMBIGUATING' && runtime.disambiguationCandidates?.length) {
+        const optionsList = runtime.disambiguationCandidates
+          .map((c, idx) => `${idx + 1}. ${c.displayName} (${c.phoneNumber}${c.phoneLabel ? ` · ${c.phoneLabel}` : ''})`)
+          .join('; ');
+        return {
+          ok: true,
+          tier: native ? 'android' : 'web',
+          summary: `Multiple saved contacts match "${runtime.disambiguationQuery || targetContact}": ${optionsList}. Ask the user which contact to call before dialing.`,
+          response: {
+            status: 'disambiguation_required',
+            callAction: 'start_outbound',
+            query: runtime.disambiguationQuery || targetContact,
+            candidates: runtime.disambiguationCandidates,
+            message: `Multiple contacts match "${runtime.disambiguationQuery || targetContact}". Ask the user which contact to call before dialing: ${optionsList}`,
+          },
+        };
+      }
 
       if (!runtime.phoneNumber || runtime.stage === 'IDLE') {
         const missingLabel = targetContact || 'that contact';
@@ -8138,9 +8175,17 @@ export interface ParsedOutboundCallCommand {
   explicitLanguageOverride?: string;
 }
 
+export interface OutboundCallContactCandidate {
+  id: string;
+  displayName: string;
+  phoneNumber: string;
+  phoneLabel?: string;
+}
+
 export interface AutonomousCallRuntimeSnapshot {
   stage:
     | 'IDLE'
+    | 'DISAMBIGUATING'
     | 'PRE_RESOLVE_REGION'
     | 'DIALING'
     | 'RINGING'
@@ -8161,6 +8206,9 @@ export interface AutonomousCallRuntimeSnapshot {
   resolutionSource?: string;
   languageSwitchedMidCall?: boolean;
   conversationGoal?: string;
+  explicitLanguageOverride?: string;
+  disambiguationQuery?: string;
+  disambiguationCandidates?: OutboundCallContactCandidate[];
   aiVoiceState?: string;
   isUserTakenOver?: boolean;
   bargeInCount?: number;
@@ -9125,62 +9173,86 @@ export function buildLocalizedInstantOpeningGreeting(options: {
 
   if (code.startsWith('bn')) {
     return isOutbound
-      ? `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || 'উনি একটি জরুরি বার্তা পাঠিয়েছেন'}।`
+      ? goal
+        ? `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal}।`
+        : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি আপনাকে কল করে কথা বলতে বলেছেন, বলুন কেমন আছেন?`
       : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?`;
   }
   if (code.startsWith('mr')) {
     return isOutbound
-      ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal || 'त्यांनी एक निरोप दिला आहे'}.`
+      ? goal
+        ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal}.`
+        : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. त्यांनी तुमच्याशी संवाद साधण्यासाठी कॉल करायला सांगितले आहे.`
       : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची काय मदत करू शकतो?`;
   }
   if (code.startsWith('gu')) {
     return isOutbound
-      ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal || 'તેમણે એક સંદેશ મોકલ્યો છે'}.`
+      ? goal
+        ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal}.`
+        : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેમણે આપની સાથે વાત કરવા માટે કોલ કરવા કહ્યું છે.`
       : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેઓ અત્યારે વ્યસ્ત છે, કહો હું આપની શું મદદ કરી શકું?`;
   }
   if (code.startsWith('pa')) {
     return isOutbound
-      ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal || 'ਉਨ੍ਹਾਂ ਨੇ ਸੁਨੇਹਾ ਭੇਜਿਆ ਹੈ'}.`
+      ? goal
+        ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal}.`
+        : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਨ੍ਹਾਂ ਨੇ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕਰਨ ਨੂੰ ਕਿਹਾ ਹੈ।`
       : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?`;
   }
   if (code.startsWith('ta')) {
     return isOutbound
-      ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal || 'அவர் ஒரு தகவல் அனுப்பியுள்ளார்'}.`
+      ? goal
+        ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal}.`
+        : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் பேசச் சொல்லி அவர் என்னை அழைக்கச் சொன்னார்.`
       : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். அவர் இப்போது வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?`;
   }
   if (code.startsWith('kn')) {
     return isOutbound
-      ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal || 'ಅವರು ಸಂದೇಶ ಕಳುಹಿಸಿದ್ದಾರೆ'}.`
+      ? goal
+        ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal}.`
+        : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಮಾತನಾಡಲು ಅವರು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದಾರೆ.`
       : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`;
   }
   if (code.startsWith('ml')) {
     return isOutbound
-      ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal || 'അദ്ദേഹം ഒരു സന്ദേശം അയച്ചിട്ടുണ്ട്'}.`
+      ? goal
+        ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal}.`
+        : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. താങ്കളോട് സംസാരിക്കാൻ അദ്ദേഹം എന്നെ ചുമതലപ്പെടുത്തിയിട്ടുണ്ട്.`
       : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?`;
   }
   if (code.startsWith('te')) {
     return isOutbound
-      ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal || 'ఆయన ఒక సందేశం పంపారు'}.`
+      ? goal
+        ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal}.`
+        : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో మాట్లాడమని వారు నాకు కాల్ చేయమన్నారు.`
       : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. ఆయన ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?`;
   }
   if (code.startsWith('or')) {
     return isOutbound
-      ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal || 'ସେ ଏକ ବାର୍ତ୍ତା ପଠାଇଛନ୍ତି'}.`
+      ? goal
+        ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal}.`
+        : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ କଥା হওয়ার ପାଇଁ ସେ କଲ୍ କରିବାକୁ କହିଛନ୍ତି।`
       : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?`;
   }
   if (code.startsWith('as')) {
     return isOutbound
-      ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal || 'তেওঁ এটা বাৰ্তা পঠিয়াইছে'}।`
+      ? goal
+        ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal}।`
+        : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেখেতে আপোনাৰ সৈতে কথা পাতিবলৈ মোক কল কৰিবলৈ কৈছে।`
       : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেওঁ এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?`;
   }
   if (code.startsWith('en')) {
     return isOutbound
-      ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal || 'an important update from them'}.`
+      ? goal
+        ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal}.`
+        : `Hello, this is ${assistant} calling on behalf of ${enTitle}. They asked me to reach out and speak with you—how are you doing today?`
       : `Hello, this is ${assistant} speaking on behalf of ${enTitle}. They are currently busy, please tell me how I may help you?`;
   }
   // Default Hindi (hi-IN)
   return isOutbound
-    ? `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || 'उन्होंने एक ज़रूरी संदेश भेजा है'}।`
+    ? goal
+      ? `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal}।`
+      : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। उन्होंने आपको कॉल करके बात करने के लिए कहा था, बताइए आप कैसे हैं?`
     : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?`;
 }
 
@@ -9549,6 +9621,12 @@ export async function getLiveCallHudState(): Promise<{
   runtime: AutonomousCallRuntimeSnapshot;
   contactLanguageMemories: ContactLanguageMemoryItem[];
 }> {
+  if (inMemoryCallRuntime.stage === 'DISAMBIGUATING') {
+    return {
+      runtime: inMemoryCallRuntime,
+      contactLanguageMemories: loadContactLanguageMemories(),
+    };
+  }
   if (isNativeApp()) {
     try {
       const res = (await AndroidAutomation.getLiveCallHudState()) as Record<string, unknown>;
@@ -9595,13 +9673,141 @@ function clearInboundCountdownInterval(): void {
   }
 }
 
+export async function selectDisambiguatedOutboundContact(
+  candidate: OutboundCallContactCandidate
+): Promise<AutonomousCallRuntimeSnapshot> {
+  const goal = inMemoryCallRuntime.conversationGoal || '';
+  const explicitOverride = inMemoryCallRuntime.explicitLanguageOverride;
+  const query = inMemoryCallRuntime.disambiguationQuery || '';
+  if (query && candidate.displayName) {
+    try {
+      const { learnContactAlias } = await import('./contactMatcher');
+      learnContactAlias(query, {
+        resourceName: candidate.id,
+        displayName: candidate.displayName,
+        phones: [{ value: candidate.phoneNumber, type: candidate.phoneLabel }],
+      });
+    } catch {
+      // ignore alias persistence errors
+    }
+  }
+  return startOutboundAutonomousAiCall({
+    targetContact: candidate.displayName,
+    phoneNumber: candidate.phoneNumber,
+    conversationGoal: goal,
+    explicitLanguageOverride: explicitOverride,
+    skipDisambiguation: true,
+  });
+}
+
+export async function cancelDisambiguatedOutboundCall(): Promise<AutonomousCallRuntimeSnapshot> {
+  clearOutboundRingTimeout();
+  clearInboundCountdownInterval();
+  lastOutboundLaunchSignature = '';
+  return persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
+}
+
+export async function tryResolvePendingCallDisambiguation(
+  rawUtterance?: string
+): Promise<AutonomousCallRuntimeSnapshot | null> {
+  if (
+    inMemoryCallRuntime.stage !== 'DISAMBIGUATING' ||
+    !inMemoryCallRuntime.disambiguationCandidates ||
+    inMemoryCallRuntime.disambiguationCandidates.length === 0
+  ) {
+    return null;
+  }
+  const text = (rawUtterance || '').trim();
+  if (!text) return null;
+
+  // Check if user wants to cancel the pending disambiguation
+  if (
+    /\b(?:cancel|never\s*mind|don'?t\s+call|stop|no\s+one|mat\s+karo|rehnde|rehne\s+do)\b/i.test(text) ||
+    /(?:रहने\s+दो|मत\s+करो|कैंसल|বাদ\s+দাও|কল\s+করো\s+না)/.test(text)
+  ) {
+    return cancelDisambiguatedOutboundCall();
+  }
+
+  const candidates = inMemoryCallRuntime.disambiguationCandidates;
+
+  // 1. Check ordinal spoken/typed choices ("first", "1st", "pahla", "second", "2nd", "doosra", etc.)
+  if (
+    /\b(?:1|1st|first|one|pahla|pehla|पहला|पहले|প্রথম)\b/i.test(text) &&
+    !/\b(?:2|2nd|second|two|doosra|dusra|दूसरा|দ্বিতীয়)\b/i.test(text)
+  ) {
+    return selectDisambiguatedOutboundContact(candidates[0]);
+  }
+  if (
+    candidates.length >= 2 &&
+    /\b(?:2|2nd|second|two|doosra|dusra|दूसरा|दूसरे|দ্বিতীয়)\b/i.test(text)
+  ) {
+    return selectDisambiguatedOutboundContact(candidates[1]);
+  }
+  if (
+    candidates.length >= 3 &&
+    /\b(?:3|3rd|third|three|teesra|tisra|तीसरा|তৃতীয়)\b/i.test(text)
+  ) {
+    return selectDisambiguatedOutboundContact(candidates[2]);
+  }
+  if (
+    candidates.length >= 4 &&
+    /\b(?:4|4th|fourth|four|chautha|चौथा|চতুর্থ)\b/i.test(text)
+  ) {
+    return selectDisambiguatedOutboundContact(candidates[3]);
+  }
+
+  // 2. Check trailing phone digits (e.g. last 3-10 digits spoken by user)
+  const digits = text.replace(/\D/g, '');
+  if (digits.length >= 3) {
+    const digitMatches = candidates.filter((c) =>
+      c.phoneNumber.replace(/\D/g, '').endsWith(digits)
+    );
+    if (digitMatches.length === 1) {
+      return selectDisambiguatedOutboundContact(digitMatches[0]);
+    }
+  }
+
+  // 3. Check phone label match (e.g. "mobile", "work", "office", "home")
+  const labelMatches = candidates.filter(
+    (c) => c.phoneLabel && new RegExp(`\\b${c.phoneLabel}\\b`, 'i').test(text)
+  );
+  if (labelMatches.length === 1) {
+    return selectDisambiguatedOutboundContact(labelMatches[0]);
+  }
+
+  // 4. Score candidate display names against the follow-up utterance
+  const parsed = parseOutboundCallCommand(text);
+  const queryToMatch = (parsed.isOutboundAiCall ? parsed.targetContact : text)
+    .replace(/^(?:call|dial|phone)\s+/i, '')
+    .trim();
+
+  if (queryToMatch) {
+    const pseudoContacts = candidates.map((c) => ({
+      resourceName: c.id,
+      displayName: c.displayName,
+      phones: [{ value: c.phoneNumber, type: c.phoneLabel }],
+      candidate: c,
+    }));
+    const ranked = rankContactsForQuery(pseudoContacts, queryToMatch, 70);
+    if (
+      ranked.length === 1 ||
+      (ranked.length >= 2 && ranked[0].matchScore - ranked[1].matchScore >= 8)
+    ) {
+      return selectDisambiguatedOutboundContact(ranked[0].candidate);
+    }
+  }
+
+  return null;
+}
+
 /**
  * Starts an Autonomous Outbound AI Call:
  *   1. Deduplicates identical outbound call triggers within an 8-second window (prevents double-dialing when both App.tsx and Gemini tool fire).
- *   2. Executes Pre-Call Geo-Location & Telecom Circle Language Resolver BEFORE dialing.
- *   3. Resolves Dual-SIM preference (last-used SIM for contact or default voice SIM 1).
- *   4. Transitions through PRE_RESOLVE_REGION -> DIALING -> RINGING (strictly silent during DIALING/RINGING).
- *   5. Arms a 35-second ring timeout watchdog that auto-dismisses and logs a missed outbound call if unanswered.
+ *   2. Resolves saved contacts and enters DISAMBIGUATING stage if 2+ saved contacts or phone numbers match the spoken query.
+ *   3. Executes Pre-Call Geo-Location & Telecom Circle Language Resolver BEFORE dialing.
+ *   4. Resolves Dual-SIM preference (last-used SIM for contact or default voice SIM 1).
+ *   5. Transitions through PRE_RESOLVE_REGION -> DIALING -> RINGING (strictly silent during DIALING/RINGING).
+ *   6. Arms a 35-second ring timeout watchdog that auto-dismisses and logs a missed outbound call if unanswered.
  */
 export async function startOutboundAutonomousAiCall(options: {
   command?: string;
@@ -9611,6 +9817,7 @@ export async function startOutboundAutonomousAiCall(options: {
   explicitLanguageOverride?: string;
   autoConnectForSimulation?: boolean;
   ringTimeoutMs?: number;
+  skipDisambiguation?: boolean;
 }): Promise<AutonomousCallRuntimeSnapshot> {
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
   let contactName =
@@ -9622,11 +9829,72 @@ export async function startOutboundAutonomousAiCall(options: {
 
   // Resolve spoken contact name against synced local contacts when no explicit phone number was provided
   if (!phone && contactName) {
+    // If we already entered DISAMBIGUATING for this exact contact query within the last 8 seconds, return it idempotently
+    const disambigSig = `${contactName.toLowerCase()}|DISAMBIGUATE`;
+    if (
+      !options.skipDisambiguation &&
+      !options.autoConnectForSimulation &&
+      inMemoryCallRuntime.stage === 'DISAMBIGUATING' &&
+      lastOutboundLaunchSignature === disambigSig &&
+      Date.now() - lastOutboundLaunchTimestampMs < 8000
+    ) {
+      return inMemoryCallRuntime;
+    }
+
     try {
       const { getLocalContacts } = await import('./googleContacts');
       const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
-      const topMatch = ranked.find((item) => Boolean(item.phones?.[0]?.value?.trim()));
-      if (topMatch) {
+      const decision = evaluateContactResolution(ranked, { requirePhone: true });
+
+      const candidateItems: OutboundCallContactCandidate[] = [];
+      for (const matchedContact of decision.candidates) {
+        const seenPhones = new Set<string>();
+        for (const p of matchedContact.phones || []) {
+          const rawVal = (p.value || '').trim();
+          const norm10 = normalizePhoneDigitsLast10(rawVal);
+          if (!rawVal || !norm10 || seenPhones.has(norm10)) continue;
+          seenPhones.add(norm10);
+          candidateItems.push({
+            id: `${matchedContact.resourceName || matchedContact.displayName}-${norm10}`,
+            displayName: matchedContact.displayName?.trim() || contactName,
+            phoneNumber: rawVal,
+            phoneLabel: p.type?.trim() || undefined,
+          });
+        }
+      }
+
+      const needsDisambiguation =
+        !options.skipDisambiguation &&
+        !options.autoConnectForSimulation &&
+        ((decision.mode === 'disambiguate' && candidateItems.length >= 2) ||
+          (decision.mode === 'auto_proceed' &&
+            decision.candidates.length === 1 &&
+            candidateItems.length >= 2));
+
+      if (needsDisambiguation) {
+        clearOutboundRingTimeout();
+        clearInboundCountdownInterval();
+        lastOutboundLaunchSignature = disambigSig;
+        lastOutboundLaunchTimestampMs = Date.now();
+
+        const disambiguatingState: AutonomousCallRuntimeSnapshot = {
+          ...getDefaultIdleCallRuntime(),
+          stage: 'DISAMBIGUATING',
+          direction: 'OUTBOUND',
+          callerName: contactName,
+          phoneNumber: '',
+          conversationGoal: goal,
+          explicitLanguageOverride: explicitOverride,
+          disambiguationQuery: contactName,
+          disambiguationCandidates: candidateItems.slice(0, 4),
+          aiVoiceState: 'AWAITING_CONTACT_CHOICE',
+          callStartedAtMs: Date.now(),
+        };
+        return persistAndBroadcastCallRuntime(disambiguatingState);
+      }
+
+      const topMatch = decision.bestMatch || ranked.find((item) => Boolean(item.phones?.[0]?.value?.trim()));
+      if (topMatch && topMatch.phones?.[0]?.value?.trim()) {
         phone = topMatch.phones[0].value.trim();
         contactName = topMatch.displayName?.trim() || contactName;
       }
@@ -9642,6 +9910,7 @@ export async function startOutboundAutonomousAiCall(options: {
     !options.autoConnectForSimulation &&
     inMemoryCallRuntime.direction === 'OUTBOUND' &&
     inMemoryCallRuntime.stage !== 'IDLE' &&
+    inMemoryCallRuntime.stage !== 'DISAMBIGUATING' &&
     inMemoryCallRuntime.stage !== 'FINALIZED_UNBRIEFED' &&
     launchSig === lastOutboundLaunchSignature &&
     nowMs - lastOutboundLaunchTimestampMs < 8000

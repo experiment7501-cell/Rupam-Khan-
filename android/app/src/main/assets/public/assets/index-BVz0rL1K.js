@@ -1,8 +1,8 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-C9jJs-Lb.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-C6tmm5zv.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-5cyWtMVO.js","assets/googleContacts-Cp1hgU2l.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-Cld5aHoc.js","assets/LiveVoiceMode-a1NcXPj_.js","assets/LiveVisionMode-BlWe_kr8.js","assets/SettingsSheetContent-C_URtaGY.js","assets/GoogleContactsSheet-DTBdMEkC.js","assets/AutonomousCommunicationSheet-CZw8f_y0.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-BkRyj41t.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DqtQw1S6.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-Ciu8z02G.js","assets/googleContacts-9UFZkT25.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CjSAOWzu.js","assets/LiveVoiceMode-BPduVBxw.js","assets/LiveVisionMode-CG48R4Y-.js","assets/SettingsSheetContent-BgK_ZQNU.js","assets/ClaySelect-D08G40-0.js","assets/GoogleContactsSheet-BsYprvkn.js","assets/AutonomousCommunicationSheet-BA4WHlVq.js","assets/ClayControls-JGOV3B8I.js","assets/RemindersPage-hcXL1QzG.js","assets/DesktopTelemetryPanel-5jv8q0Z8.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
-import { P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, b as PhoneCall, B as Bot, U as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, X, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, R as Radio, o as ChevronRight, p as Phone, q as MessageSquare, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as Users, J as ExternalLink, T as Trash2, K as ArrowDown, N as Timer, O as Smartphone, Q as Share, W as SquarePlus, Y as WifiOff, _ as House, $ as Sun, a0 as Moon, a1 as RefreshCw, a2 as Minus, a3 as Plus, a4 as ChevronLeft, a5 as ChevronDown, a6 as ArrowLeft, a7 as VolumeX, a8 as TriangleAlert, a9 as History, aa as Brain } from "./vendor-icons-C6tmm5zv.js";
+import { U as Users, X, P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, B as Bot, b as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, R as Radio, o as ChevronRight, p as Phone, q as MessageSquare, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as ExternalLink, T as Trash2, J as ArrowDown, K as Timer, N as Smartphone, O as Share, Q as SquarePlus, W as WifiOff, Y as House, _ as Sun, $ as Moon, a0 as TriangleAlert, a1 as RefreshCw, a2 as History, a3 as Brain } from "./vendor-icons-DqtQw1S6.js";
 import { M as Markdown, r as rehypeHighlight, a as remarkGfm } from "./vendor-markdown-Ck1ooA-F.js";
 (function polyfill() {
   const relList = document.createElement("link").relList;
@@ -23750,7 +23750,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-C9jJs-Lb.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-BkRyj41t.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23763,7 +23763,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-5cyWtMVO.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-Ciu8z02G.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -27246,7 +27246,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27498,7 +27498,7 @@ async function executeAutomationAction(actionName, args = {}, callbacks) {
   return result;
 }
 async function executeAutomationActionInternal(actionName, args = {}, callbacks) {
-  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
   const native = isNativeApp();
   const androidDevice = isAndroidDevice();
   switch (actionName) {
@@ -27807,7 +27807,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28011,7 +28011,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28138,7 +28138,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28688,7 +28688,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28792,7 +28792,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-Cp1hgU2l.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -29848,12 +29848,12 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-9UFZkT25.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
-        const { evaluateContactResolution: evaluateContactResolution3, learnContactAlias: learnContactAlias3 } = await Promise.resolve().then(() => contactMatcher);
-        return { evaluateContactResolution: evaluateContactResolution3, learnContactAlias: learnContactAlias3 };
+        const { evaluateContactResolution: evaluateContactResolution22, learnContactAlias: learnContactAlias3 } = await Promise.resolve().then(() => contactMatcher);
+        return { evaluateContactResolution: evaluateContactResolution22, learnContactAlias: learnContactAlias3 };
       }, true ? void 0 : void 0);
       try {
         const matches = await searchAllAvailableContacts(query);
@@ -29927,7 +29927,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-9UFZkT25.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29992,7 +29992,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-9UFZkT25.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30058,7 +30058,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-9UFZkT25.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30699,6 +30699,21 @@ ${body}` : body || title
       const phoneNumber = String(args.phone_number || "").trim();
       const conversationGoal = String(args.conversation_goal || args.topic || args.goal || "").trim();
       const explicitLanguageOverride = typeof args.explicit_language_override === "string" && args.explicit_language_override.trim() ? args.explicit_language_override.trim() : void 0;
+      const resolvedPending = await tryResolvePendingCallDisambiguation(
+        (callbacks == null ? void 0 : callbacks.userUtterance) || targetContact || phoneNumber
+      );
+      if (resolvedPending && resolvedPending.stage !== "IDLE") {
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: `Placed autonomous outgoing AI call to ${resolvedPending.callerName} (${resolvedPending.phoneNumber}) • Pre-resolved ${resolvedPending.telecomCircle} → ${resolvedPending.languageLabel}.${resolvedPending.conversationGoal ? ` Goal: "${resolvedPending.conversationGoal}".` : ""}`,
+          response: {
+            status: "success",
+            callAction: "start_outbound",
+            callRuntime: resolvedPending
+          }
+        };
+      }
       const runtime = await startOutboundAutonomousAiCall({
         command: callbacks == null ? void 0 : callbacks.userUtterance,
         targetContact,
@@ -30706,6 +30721,21 @@ ${body}` : body || title
         conversationGoal,
         explicitLanguageOverride
       });
+      if (runtime.stage === "DISAMBIGUATING" && ((_n = runtime.disambiguationCandidates) == null ? void 0 : _n.length)) {
+        const optionsList = runtime.disambiguationCandidates.map((c, idx) => `${idx + 1}. ${c.displayName} (${c.phoneNumber}${c.phoneLabel ? ` · ${c.phoneLabel}` : ""})`).join("; ");
+        return {
+          ok: true,
+          tier: native ? "android" : "web",
+          summary: `Multiple saved contacts match "${runtime.disambiguationQuery || targetContact}": ${optionsList}. Ask the user which contact to call before dialing.`,
+          response: {
+            status: "disambiguation_required",
+            callAction: "start_outbound",
+            query: runtime.disambiguationQuery || targetContact,
+            candidates: runtime.disambiguationCandidates,
+            message: `Multiple contacts match "${runtime.disambiguationQuery || targetContact}". Ask the user which contact to call before dialing: ${optionsList}`
+          }
+        };
+      }
       if (!runtime.phoneNumber || runtime.stage === "IDLE") {
         const missingLabel = targetContact || "that contact";
         return {
@@ -31465,39 +31495,39 @@ function buildLocalizedInstantOpeningGreeting(options) {
   const goal = (options.conversationGoal || "").trim();
   const code = (options.languageCode || "hi-IN").toLowerCase();
   if (code.startsWith("bn")) {
-    return isOutbound ? `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal || "উনি একটি জরুরি বার্তা পাঠিয়েছেন"}।` : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?`;
+    return isOutbound ? goal ? `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার ছিল—${goal}।` : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি আপনাকে কল করে কথা বলতে বলেছেন, বলুন কেমন আছেন?` : `নমস্কার, আমি ${bnAssistant} বলছি ${bnTitle}-এর পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?`;
   }
   if (code.startsWith("mr")) {
-    return isOutbound ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal || "त्यांनी एक निरोप दिला आहे"}.` : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची काय मदत करू शकतो?`;
+    return isOutbound ? goal ? `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. मला तुमच्याशी एका विषयावर बोलायचे होते: ${goal}.` : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. त्यांनी तुमच्याशी संवाद साधण्यासाठी कॉल करायला सांगितले आहे.` : `नमस्कार, मी ${enTitle} यांच्या वतीने ${assistant} बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची काय मदत करू शकतो?`;
   }
   if (code.startsWith("gu")) {
-    return isOutbound ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal || "તેમણે એક સંદેશ મોકલ્યો છે"}.` : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેઓ અત્યારે વ્યસ્ત છે, કહો હું આપની શું મદદ કરી શકું?`;
+    return isOutbound ? goal ? `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. મારે તમારી સાથે વાત કરવાની હતી: ${goal}.` : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેમણે આપની સાથે વાત કરવા માટે કોલ કરવા કહ્યું છે.` : `નમસ્તે, હું ${enTitle} તરફથી ${assistant} બોલું છું. તેઓ અત્યારે વ્યસ્ત છે, કહો હું આપની શું મદદ કરી શકું?`;
   }
   if (code.startsWith("pa")) {
-    return isOutbound ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal || "ਉਨ੍ਹਾਂ ਨੇ ਸੁਨੇਹਾ ਭੇਜਿਆ ਹੈ"}.` : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?`;
+    return isOutbound ? goal ? `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਜ਼ਰੂਰੀ ਗੱਲ ਕਰਨੀ ਸੀ: ${goal}.` : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਨ੍ਹਾਂ ਨੇ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕਰਨ ਨੂੰ ਕਿਹਾ ਹੈ।` : `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${enTitle} ਵੱਲੋਂ ${assistant} ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?`;
   }
   if (code.startsWith("ta")) {
-    return isOutbound ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal || "அவர் ஒரு தகவல் அனுப்பியுள்ளார்"}.` : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். அவர் இப்போது வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?`;
+    return isOutbound ? goal ? `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் ஒரு விஷயத்தைப் பற்றி பேச வேண்டும்: ${goal}.` : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். உங்களிடம் பேசச் சொல்லி அவர் என்னை அழைக்கச் சொன்னார்.` : `வணக்கம், நான் ${enTitle} சார்பாக ${assistant} பேசுகிறேன். அவர் இப்போது வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?`;
   }
   if (code.startsWith("kn")) {
-    return isOutbound ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal || "ಅವರು ಸಂದೇಶ ಕಳುಹಿಸಿದ್ದಾರೆ"}.` : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`;
+    return isOutbound ? goal ? `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಒಂದು ವಿಷಯದ ಬಗ್ಗೆ ಮಾತನಾಡಬೇಕಿತ್ತು: ${goal}.` : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಿಮ್ಮೊಂದಿಗೆ ಮಾತನಾಡಲು ಅವರು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದಾರೆ.` : `ನಮಸ್ಕಾರ, ನಾನು ${enTitle} ಅವರ ಪರವಾಗಿ ${assistant} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`;
   }
   if (code.startsWith("ml")) {
-    return isOutbound ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal || "അദ്ദേഹം ഒരു സന്ദേശം അയച്ചിട്ടുണ്ട്"}.` : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?`;
+    return isOutbound ? goal ? `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. ഒരു കാര്യം സംസാരിക്കാനുണ്ടായിരുന്നു: ${goal}.` : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. താങ്കളോട് സംസാരിക്കാൻ അദ്ദേഹം എന്നെ ചുമതലപ്പെടുത്തിയിട്ടുണ്ട്.` : `നമസ്കാരം, ഞാൻ ${enTitle}-ന് വേണ്ടി ${assistant} ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?`;
   }
   if (code.startsWith("te")) {
-    return isOutbound ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal || "ఆయన ఒక సందేశం పంపారు"}.` : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. ఆయన ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?`;
+    return isOutbound ? goal ? `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో ఒక విషయం గురించి మాట్లాడాలి: ${goal}.` : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. మీతో మాట్లాడమని వారు నాకు కాల్ చేయమన్నారు.` : `నమస్కారం, నేను ${enTitle} తరపున ${assistant} మాట్లాడుతున్నాను. ఆయన ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?`;
   }
   if (code.startsWith("or")) {
-    return isOutbound ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal || "ସେ ଏକ ବାର୍ତ୍ତା ପଠାଇଛନ୍ତି"}.` : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?`;
+    return isOutbound ? goal ? `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ ଏକ ବିଷୟରେ କଥା ହେବାର ଥିଲା: ${goal}.` : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ଆପଣଙ୍କ ସହ କଥା হওয়ার ପାଇଁ ସେ କଲ୍ କରିବାକୁ କହିଛନ୍ତି।` : `ନମସ୍କାର, ମୁଁ ${enTitle} ଙ୍କ ତରଫରୁ ${assistant} କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?`;
   }
   if (code.startsWith("as")) {
-    return isOutbound ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal || "তেওঁ এটা বাৰ্তা পঠিয়াইছে"}।` : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেওঁ এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?`;
+    return isOutbound ? goal ? `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। আপোনাৰ সৈতে এটা বিষয়ে কথা পাতিব লগা আছিল: ${goal}।` : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেখেতে আপোনাৰ সৈতে কথা পাতিবলৈ মোক কল কৰিবলৈ কৈছে।` : `নমস্কাৰ, মই ${enTitle} ৰ ফালৰ পৰা ${assistant} কৈছোঁ। তেওঁ এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?`;
   }
   if (code.startsWith("en")) {
-    return isOutbound ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal || "an important update from them"}.` : `Hello, this is ${assistant} speaking on behalf of ${enTitle}. They are currently busy, please tell me how I may help you?`;
+    return isOutbound ? goal ? `Hello, this is ${assistant} calling on behalf of ${enTitle}. I wanted to speak with you regarding: ${goal}.` : `Hello, this is ${assistant} calling on behalf of ${enTitle}. They asked me to reach out and speak with you—how are you doing today?` : `Hello, this is ${assistant} speaking on behalf of ${enTitle}. They are currently busy, please tell me how I may help you?`;
   }
-  return isOutbound ? `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal || "उन्होंने एक ज़रूरी संदेश भेजा है"}।` : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?`;
+  return isOutbound ? goal ? `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। आपसे इस बारे में बात करनी थी: ${goal}।` : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बोल रहा हूँ। उन्होंने आपको कॉल करके बात करने के लिए कहा था, बताइए आप कैसे हैं?` : `नमस्ते, मैं ${hiTitle} की तरफ से ${hiAssistant} बात कर रहा हूँ। वे अभी व्यस्त हैं, बताइए मैं आपकी क्या मदद कर सकता हूँ?`;
 }
 function parseOutboundCallCommand(rawUtterance) {
   const text = (rawUtterance || "").trim();
@@ -31710,6 +31740,12 @@ function persistAndBroadcastCallRuntime(next) {
   return next;
 }
 async function getLiveCallHudState() {
+  if (inMemoryCallRuntime.stage === "DISAMBIGUATING") {
+    return {
+      runtime: inMemoryCallRuntime,
+      contactLanguageMemories: loadContactLanguageMemories()
+    };
+  }
   if (isNativeApp()) {
     try {
       const res = await AndroidAutomation.getLiveCallHudState();
@@ -31741,34 +31777,162 @@ function clearOutboundRingTimeout() {
     outboundRingTimeoutHandle = null;
   }
 }
+function clearInboundCountdownInterval() {
+}
+async function selectDisambiguatedOutboundContact(candidate) {
+  const goal = inMemoryCallRuntime.conversationGoal || "";
+  const explicitOverride = inMemoryCallRuntime.explicitLanguageOverride;
+  const query = inMemoryCallRuntime.disambiguationQuery || "";
+  if (query && candidate.displayName) {
+    try {
+      const { learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
+        const { learnContactAlias: learnContactAlias3 } = await Promise.resolve().then(() => contactMatcher);
+        return { learnContactAlias: learnContactAlias3 };
+      }, true ? void 0 : void 0);
+      learnContactAlias2(query, {
+        resourceName: candidate.id,
+        displayName: candidate.displayName,
+        phones: [{ value: candidate.phoneNumber, type: candidate.phoneLabel }]
+      });
+    } catch {
+    }
+  }
+  return startOutboundAutonomousAiCall({
+    targetContact: candidate.displayName,
+    phoneNumber: candidate.phoneNumber,
+    conversationGoal: goal,
+    explicitLanguageOverride: explicitOverride,
+    skipDisambiguation: true
+  });
+}
+async function cancelDisambiguatedOutboundCall() {
+  clearOutboundRingTimeout();
+  lastOutboundLaunchSignature = "";
+  return persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
+}
+async function tryResolvePendingCallDisambiguation(rawUtterance) {
+  if (inMemoryCallRuntime.stage !== "DISAMBIGUATING" || !inMemoryCallRuntime.disambiguationCandidates || inMemoryCallRuntime.disambiguationCandidates.length === 0) {
+    return null;
+  }
+  const text = (rawUtterance || "").trim();
+  if (!text) return null;
+  if (/\b(?:cancel|never\s*mind|don'?t\s+call|stop|no\s+one|mat\s+karo|rehnde|rehne\s+do)\b/i.test(text) || /(?:रहने\s+दो|मत\s+करो|कैंसल|বাদ\s+দাও|কল\s+করো\s+না)/.test(text)) {
+    return cancelDisambiguatedOutboundCall();
+  }
+  const candidates = inMemoryCallRuntime.disambiguationCandidates;
+  if (/\b(?:1|1st|first|one|pahla|pehla|पहला|पहले|প্রথম)\b/i.test(text) && !/\b(?:2|2nd|second|two|doosra|dusra|दूसरा|দ্বিতীয়)\b/i.test(text)) {
+    return selectDisambiguatedOutboundContact(candidates[0]);
+  }
+  if (candidates.length >= 2 && /\b(?:2|2nd|second|two|doosra|dusra|दूसरा|दूसरे|দ্বিতীয়)\b/i.test(text)) {
+    return selectDisambiguatedOutboundContact(candidates[1]);
+  }
+  if (candidates.length >= 3 && /\b(?:3|3rd|third|three|teesra|tisra|तीसरा|তৃতীয়)\b/i.test(text)) {
+    return selectDisambiguatedOutboundContact(candidates[2]);
+  }
+  if (candidates.length >= 4 && /\b(?:4|4th|fourth|four|chautha|चौथा|চতুর্থ)\b/i.test(text)) {
+    return selectDisambiguatedOutboundContact(candidates[3]);
+  }
+  const digits = text.replace(/\D/g, "");
+  if (digits.length >= 3) {
+    const digitMatches = candidates.filter(
+      (c) => c.phoneNumber.replace(/\D/g, "").endsWith(digits)
+    );
+    if (digitMatches.length === 1) {
+      return selectDisambiguatedOutboundContact(digitMatches[0]);
+    }
+  }
+  const labelMatches = candidates.filter(
+    (c) => c.phoneLabel && new RegExp(`\\b${c.phoneLabel}\\b`, "i").test(text)
+  );
+  if (labelMatches.length === 1) {
+    return selectDisambiguatedOutboundContact(labelMatches[0]);
+  }
+  const parsed = parseOutboundCallCommand(text);
+  const queryToMatch = (parsed.isOutboundAiCall ? parsed.targetContact : text).replace(/^(?:call|dial|phone)\s+/i, "").trim();
+  if (queryToMatch) {
+    const pseudoContacts = candidates.map((c) => ({
+      resourceName: c.id,
+      displayName: c.displayName,
+      phones: [{ value: c.phoneNumber, type: c.phoneLabel }],
+      candidate: c
+    }));
+    const ranked = rankContactsForQuery(pseudoContacts, queryToMatch, 70);
+    if (ranked.length === 1 || ranked.length >= 2 && ranked[0].matchScore - ranked[1].matchScore >= 8) {
+      return selectDisambiguatedOutboundContact(ranked[0].candidate);
+    }
+  }
+  return null;
+}
 async function startOutboundAutonomousAiCall(options) {
-  var _a2;
+  var _a2, _b, _c, _d, _e, _f;
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
   let contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || options.phoneNumber || "").trim();
   let phone = (options.phoneNumber || (parsed == null ? void 0 : parsed.phoneNumber) || "").trim();
   const goal = (options.conversationGoal || (parsed == null ? void 0 : parsed.conversationGoal) || "").trim();
   const explicitOverride = options.explicitLanguageOverride || (parsed == null ? void 0 : parsed.explicitLanguageOverride) || void 0;
   if (!phone && contactName) {
+    const disambigSig = `${contactName.toLowerCase()}|DISAMBIGUATE`;
+    if (!options.skipDisambiguation && !options.autoConnectForSimulation && inMemoryCallRuntime.stage === "DISAMBIGUATING" && lastOutboundLaunchSignature === disambigSig && Date.now() - lastOutboundLaunchTimestampMs < 8e3) {
+      return inMemoryCallRuntime;
+    }
     try {
       const { getLocalContacts } = await __vitePreload(async () => {
-        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-Cp1hgU2l.js");
+        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
         return { getLocalContacts: getLocalContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
-      const topMatch = ranked.find((item) => {
-        var _a3, _b, _c;
-        return Boolean((_c = (_b = (_a3 = item.phones) == null ? void 0 : _a3[0]) == null ? void 0 : _b.value) == null ? void 0 : _c.trim());
+      const decision = evaluateContactResolution(ranked, { requirePhone: true });
+      const candidateItems = [];
+      for (const matchedContact of decision.candidates) {
+        const seenPhones = /* @__PURE__ */ new Set();
+        for (const p of matchedContact.phones || []) {
+          const rawVal = (p.value || "").trim();
+          const norm10 = normalizePhoneDigitsLast10(rawVal);
+          if (!rawVal || !norm10 || seenPhones.has(norm10)) continue;
+          seenPhones.add(norm10);
+          candidateItems.push({
+            id: `${matchedContact.resourceName || matchedContact.displayName}-${norm10}`,
+            displayName: ((_a2 = matchedContact.displayName) == null ? void 0 : _a2.trim()) || contactName,
+            phoneNumber: rawVal,
+            phoneLabel: ((_b = p.type) == null ? void 0 : _b.trim()) || void 0
+          });
+        }
+      }
+      const needsDisambiguation = !options.skipDisambiguation && !options.autoConnectForSimulation && (decision.mode === "disambiguate" && candidateItems.length >= 2 || decision.mode === "auto_proceed" && decision.candidates.length === 1 && candidateItems.length >= 2);
+      if (needsDisambiguation) {
+        clearOutboundRingTimeout();
+        clearInboundCountdownInterval();
+        lastOutboundLaunchSignature = disambigSig;
+        lastOutboundLaunchTimestampMs = Date.now();
+        const disambiguatingState = {
+          ...getDefaultIdleCallRuntime(),
+          stage: "DISAMBIGUATING",
+          direction: "OUTBOUND",
+          callerName: contactName,
+          phoneNumber: "",
+          conversationGoal: goal,
+          explicitLanguageOverride: explicitOverride,
+          disambiguationQuery: contactName,
+          disambiguationCandidates: candidateItems.slice(0, 4),
+          aiVoiceState: "AWAITING_CONTACT_CHOICE",
+          callStartedAtMs: Date.now()
+        };
+        return persistAndBroadcastCallRuntime(disambiguatingState);
+      }
+      const topMatch = decision.bestMatch || ranked.find((item) => {
+        var _a3, _b2, _c2;
+        return Boolean((_c2 = (_b2 = (_a3 = item.phones) == null ? void 0 : _a3[0]) == null ? void 0 : _b2.value) == null ? void 0 : _c2.trim());
       });
-      if (topMatch) {
+      if (topMatch && ((_e = (_d = (_c = topMatch.phones) == null ? void 0 : _c[0]) == null ? void 0 : _d.value) == null ? void 0 : _e.trim())) {
         phone = topMatch.phones[0].value.trim();
-        contactName = ((_a2 = topMatch.displayName) == null ? void 0 : _a2.trim()) || contactName;
+        contactName = ((_f = topMatch.displayName) == null ? void 0 : _f.trim()) || contactName;
       }
     } catch {
     }
   }
   const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
   const nowMs2 = Date.now();
-  if (!options.autoConnectForSimulation && inMemoryCallRuntime.direction === "OUTBOUND" && inMemoryCallRuntime.stage !== "IDLE" && inMemoryCallRuntime.stage !== "FINALIZED_UNBRIEFED" && launchSig === lastOutboundLaunchSignature && nowMs2 - lastOutboundLaunchTimestampMs < 8e3) {
+  if (!options.autoConnectForSimulation && inMemoryCallRuntime.direction === "OUTBOUND" && inMemoryCallRuntime.stage !== "IDLE" && inMemoryCallRuntime.stage !== "DISAMBIGUATING" && inMemoryCallRuntime.stage !== "FINALIZED_UNBRIEFED" && launchSig === lastOutboundLaunchSignature && nowMs2 - lastOutboundLaunchTimestampMs < 8e3) {
     return inMemoryCallRuntime;
   }
   lastOutboundLaunchSignature = launchSig;
@@ -32025,32 +32189,60 @@ async function endActiveAiCall() {
   });
 }
 const LiveAutonomousCallHud = ({ onSpeakText }) => {
-  var _a2;
+  var _a2, _b;
   const [runtime, setRuntime] = reactExports.useState(null);
   const [elapsedSec, setElapsedSec] = reactExports.useState(0);
   const transcriptEndRef = reactExports.useRef(null);
+  const stageStr = runtime ? String(runtime.stage) : "IDLE";
+  const isTerminalStage = !runtime || stageStr === "IDLE" || stageStr === "FINALIZED_UNBRIEFED" || stageStr === "DISCONNECTED" || stageStr === "NO_ANSWER_TIMEOUT";
+  const syncHud = reactExports.useCallback(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return;
+    }
+    void getLiveCallHudState().then(({ runtime: latest }) => {
+      setRuntime({ ...latest });
+    });
+  }, []);
   reactExports.useEffect(() => {
     let active = true;
-    const syncHud = () => {
-      void getLiveCallHudState().then(({ runtime: latest }) => {
-        if (active) setRuntime({ ...latest });
-      });
-    };
     syncHud();
     const unsub = subscribeLiveCallHudState((next) => {
       if (active) setRuntime({ ...next });
     });
-    const nativePoll = isNativeApp() ? window.setInterval(syncHud, 1e3) : null;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncHud();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
       unsub();
-      if (nativePoll !== null) window.clearInterval(nativePoll);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
-  const stageStr = runtime ? String(runtime.stage) : "IDLE";
-  const isTerminalStage = !runtime || stageStr === "IDLE" || stageStr === "FINALIZED_UNBRIEFED" || stageStr === "DISCONNECTED" || stageStr === "NO_ANSWER_TIMEOUT";
+  }, [syncHud]);
   reactExports.useEffect(() => {
-    if (isTerminalStage) {
+    if (!isNativeApp()) return;
+    const intervalMs = isTerminalStage ? 3500 : 900;
+    const nativePoll = window.setInterval(syncHud, intervalMs);
+    return () => window.clearInterval(nativePoll);
+  }, [isTerminalStage, syncHud]);
+  reactExports.useEffect(() => {
+    if (isNativeApp() || !runtime || runtime.direction !== "OUTBOUND" || runtime.stage !== "RINGING" && runtime.stage !== "DIALING") {
+      return;
+    }
+    const connectTimer = window.setTimeout(() => {
+      void connectActiveAiCallSession().then((next) => {
+        setRuntime({ ...next });
+        if (next.lastSpokenAssistantLine && onSpeakText) {
+          onSpeakText(next.lastSpokenAssistantLine);
+        }
+      });
+    }, 2200);
+    return () => window.clearTimeout(connectTimer);
+  }, [runtime == null ? void 0 : runtime.stage, runtime == null ? void 0 : runtime.direction, runtime == null ? void 0 : runtime.phoneNumber, onSpeakText]);
+  reactExports.useEffect(() => {
+    if (isTerminalStage || stageStr === "DISAMBIGUATING") {
       setElapsedSec(0);
       return;
     }
@@ -32061,13 +32253,79 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
     updateTimer();
     const timer = window.setInterval(updateTimer, 1e3);
     return () => window.clearInterval(timer);
-  }, [isTerminalStage, runtime == null ? void 0 : runtime.callStartedAtMs]);
+  }, [isTerminalStage, stageStr, runtime == null ? void 0 : runtime.callStartedAtMs]);
   reactExports.useEffect(() => {
     var _a3;
     (_a3 = transcriptEndRef.current) == null ? void 0 : _a3.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [(_a2 = runtime == null ? void 0 : runtime.transcript) == null ? void 0 : _a2.length]);
   if (isTerminalStage || !runtime) {
     return null;
+  }
+  const handleSelectCandidate = async (candidate) => {
+    haptics.medium();
+    const next = await selectDisambiguatedOutboundContact(candidate);
+    setRuntime({ ...next });
+  };
+  const handleCancelDisambiguation = async () => {
+    haptics.light();
+    const next = await cancelDisambiguatedOutboundCall();
+    setRuntime({ ...next });
+  };
+  if (runtime.stage === "DISAMBIGUATING" && ((_b = runtime.disambiguationCandidates) == null ? void 0 : _b.length)) {
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        className: "fixed bottom-4 right-4 left-4 md:left-auto md:w-[420px] z-[85] rounded-3xl clay-card overflow-hidden",
+        style: { marginBottom: "env(safe-area-inset-bottom, 0px)" },
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3.5 border-b border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between gap-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-10 h-10 rounded-2xl clay-btn-primary flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { size: 17 }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold uppercase tracking-wider text-[#C94B30] dark:text-[#F07A5B]", children: "Choose Contact Before Dialing" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm font-display font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: [
+                  "Which “",
+                  runtime.disambiguationQuery || runtime.callerName,
+                  "” should JARVIS call?"
+                ] })
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: () => void handleCancelDisambiguation(),
+                "aria-label": "Cancel call disambiguation",
+                className: "w-11 h-11 rounded-2xl clay-btn-soft flex items-center justify-center text-[#5E544B] dark:text-[#C9BEB0] shrink-0",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 16 })
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "p-3.5 space-y-2 max-h-60 overflow-y-auto custom-scrollbar", children: runtime.disambiguationCandidates.map((candidate) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "button",
+            {
+              type: "button",
+              onClick: () => void handleSelectCandidate(candidate),
+              className: "w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99]",
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-display font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: candidate.displayName }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0] truncate mt-0.5", children: [
+                    candidate.phoneNumber,
+                    candidate.phoneLabel ? ` · ${candidate.phoneLabel}` : ""
+                  ] })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "min-h-[36px] px-3 rounded-xl clay-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 shrink-0", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneOutgoing, { size: 13 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Call" })
+                ] })
+              ]
+            },
+            candidate.id
+          )) })
+        ]
+      }
+    );
   }
   const isOutbound = runtime.direction === "OUTBOUND";
   const isRinging = runtime.stage === "RINGING" || runtime.stage === "DIALING" || runtime.stage === "INCOMING_RINGING" || runtime.stage === "RINGING_COUNTDOWN" || runtime.stage === "PRE_RESOLVE_REGION";
@@ -32085,14 +32343,6 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
       onSpeakText(next.lastSpokenAssistantLine);
     }
   };
-  const handleConnectOutbound = async () => {
-    haptics.medium();
-    const next = await connectActiveAiCallSession();
-    setRuntime({ ...next });
-    if (next.lastSpokenAssistantLine && onSpeakText) {
-      onSpeakText(next.lastSpokenAssistantLine);
-    }
-  };
   const handleTakeOver = async () => {
     haptics.medium();
     const next = await takeOverActiveAiCall();
@@ -32103,7 +32353,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
     const next = await endActiveAiCall();
     setRuntime({ ...next });
   };
-  const aiStatusLabel = isUserTakenOver ? "You are in control" : isRinging ? isOutbound ? "Connecting call" : `Auto-answering in ${runtime.countdownRemainingSec}s` : runtime.aiVoiceState === "SPEAKING" ? "JARVIS speaking" : "JARVIS listening";
+  const aiStatusLabel = isUserTakenOver ? "You are in control" : isRinging ? isOutbound ? "Dialing · Speaking on your behalf" : `Auto-answering in ${runtime.countdownRemainingSec}s` : runtime.aiVoiceState === "SPEAKING" ? "JARVIS speaking on your behalf" : "JARVIS listening";
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     {
@@ -32122,18 +32372,18 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold uppercase tracking-wider text-[#2C6769] dark:text-[#63BEB9]", children: isOutbound ? "Outgoing Call" : "Incoming Call" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
                   "· SIM ",
                   runtime.simSlot || 1
                 ] })
               ] }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-display font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: runtime.callerName || "Caller" }),
-              runtime.phoneNumber && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-mono text-[#6B6259] dark:text-[#A89C8E] truncate", children: runtime.phoneNumber })
+              runtime.phoneNumber && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0] truncate", children: runtime.phoneNumber })
             ] })
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-right shrink-0", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono tabular-nums text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: formatTimer2(elapsedSec) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] mt-0.5", children: aiStatusLabel })
+            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#5E544B] dark:text-[#C9BEB0] mt-0.5", children: aiStatusLabel })
           ] })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2.5 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs", children: [
@@ -32150,7 +32400,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: "Objective: " }),
           runtime.conversationGoal
         ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex items-center gap-2 text-xs text-[#6B6259] dark:text-[#A89C8E]", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex items-center gap-2 text-xs text-[#5E544B] dark:text-[#C9BEB0]", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx(
             Volume2,
             {
@@ -32161,7 +32411,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: aiStatusLabel })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3 max-h-44 overflow-y-auto custom-scrollbar space-y-2", children: [
-          !runtime.transcript || runtime.transcript.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#6B6259] dark:text-[#A89C8E]", children: isRinging ? "Waiting for the call to connect..." : "Live conversation transcript will appear here." }) : runtime.transcript.map((turn, idx) => {
+          !runtime.transcript || runtime.transcript.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#5E544B] dark:text-[#C9BEB0]", children: isRinging ? "Connecting autonomous voice line..." : "Live conversation transcript will appear here." }) : runtime.transcript.map((turn, idx) => {
             const isJarvis = turn.speaker === "JARVIS";
             return /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "div",
@@ -32172,11 +32422,11 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
                     /* @__PURE__ */ jsxRuntimeExports.jsx(
                       "span",
                       {
-                        className: `font-semibold text-[11px] ${isJarvis ? "text-[#2C6769] dark:text-[#63BEB9]" : "text-[#6B6259] dark:text-[#A89C8E]"}`,
+                        className: `font-semibold text-[11px] ${isJarvis ? "text-[#2C6769] dark:text-[#63BEB9]" : "text-[#5E544B] dark:text-[#C9BEB0]"}`,
                         children: isJarvis ? "JARVIS" : runtime.callerName || "Caller"
                       }
                     ),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-[10px] text-[#7A7066] dark:text-[#9A8E80]", children: turn.languageCode })
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono tabular-nums text-[10px] text-[#5E544B] dark:text-[#C9BEB0]", children: turn.languageCode })
                   ] }),
                   /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: turn.text })
                 ]
@@ -32187,18 +32437,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { ref: transcriptEndRef })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3.5 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between gap-2.5", children: [
-          isRinging ? isOutbound ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              type: "button",
-              onClick: () => void handleConnectOutbound(),
-              className: "flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(PhoneCall, { size: 15 }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Mark Connected" })
-              ]
-            }
-          ) : /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          isRinging && !isOutbound && /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "button",
             {
               type: "button",
@@ -32209,7 +32448,8 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Let JARVIS Handle" })
               ]
             }
-          ) : !isUserTakenOver && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          ),
+          !isUserTakenOver && /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "button",
             {
               type: "button",
@@ -38381,7 +38621,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-Cld5aHoc.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-CjSAOWzu.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -43288,2184 +43528,6 @@ const ClayEmptyState = ({
     }
   );
 };
-const DesktopTelemetryPanel = React.memo(
-  ({
-    isOpen,
-    isDrawerMode,
-    bridgeHealth,
-    bridgeUrl,
-    isCheckingBridge,
-    wakeWordEnabled,
-    backgroundVoice,
-    activeTimers,
-    onClosePanel,
-    onRefreshBridge,
-    onOpenPcAutomationStage,
-    onOpenReminders,
-    onToggleWakeWord,
-    onToggleBackgroundMute,
-    onUnlockBackgroundAudio,
-    onDismissTimer
-  }) => {
-    const [reminders, setReminders] = reactExports.useState(() => loadReminders());
-    const [nowMs2, setNowMs] = reactExports.useState(() => Date.now());
-    reactExports.useEffect(() => {
-      const unsub = subscribeReminders(setReminders);
-      const timer = setInterval(() => setNowMs(Date.now()), 5e3);
-      return () => {
-        unsub();
-        clearInterval(timer);
-      };
-    }, []);
-    if (!isOpen) return null;
-    const activeReminders = reminders.filter(
-      (r) => r.status === "ringing" || r.status === "missed" || r.status === "scheduled" || r.status === "snoozed"
-    ).slice(0, 4);
-    const bridgeOnline = Boolean(bridgeHealth == null ? void 0 : bridgeHealth.online);
-    const bgConnected = Boolean(wakeWordEnabled && (backgroundVoice == null ? void 0 : backgroundVoice.status) === "connected");
-    const bgMuted = Boolean(bgConnected && (backgroundVoice == null ? void 0 : backgroundVoice.isMuted));
-    const bgSpeaking = Boolean(bgConnected && (backgroundVoice == null ? void 0 : backgroundVoice.isSpeaking));
-    const bgListening = Boolean(bgConnected && (backgroundVoice == null ? void 0 : backgroundVoice.isListening));
-    const bgNeedsUnlock = Boolean(wakeWordEnabled && (backgroundVoice == null ? void 0 : backgroundVoice.needsAudioUnlock));
-    const liveCaption = (backgroundVoice == null ? void 0 : backgroundVoice.aiCaption) || (backgroundVoice == null ? void 0 : backgroundVoice.userCaption) || (backgroundVoice == null ? void 0 : backgroundVoice.toolStatusBanner) || "";
-    const panelBody = /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "aside",
-      {
-        "aria-label": "System Drawer",
-        className: `w-[308px] shrink-0 h-full border-l border-[#1F1B18]/[0.08] dark:border-white/[0.08] bg-[#F4EFE6]/95 dark:bg-[#151210]/95 backdrop-blur-xl flex flex-col select-none z-30 ${isDrawerMode ? "shadow-2xl" : ""}`,
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3.5 border-b border-[#1F1B18]/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-xs font-semibold uppercase tracking-wider text-[#1F1B18] dark:text-[#F4EEE6]", children: "System Controls" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: "PC Bridge, acoustic monitor & timers" })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                onClick: () => {
-                  haptics.light();
-                  onClosePanel();
-                },
-                title: "Hide System Drawer (Ctrl+.)",
-                "aria-label": "Hide system drawer",
-                className: "h-7 px-2 rounded-lg border border-[#1F1B18]/[0.08] dark:border-white/[0.08] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-white/[0.06] flex items-center gap-1.5 text-[11px] font-medium text-[#5A5148] hover:text-[#1F1B18] dark:text-[#C9BEB0] dark:hover:text-[#F4EEE6] shrink-0 transition-colors",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(IconPanelDrawer, { size: 13 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Hide" })
-                ]
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 overflow-y-auto custom-scrollbar p-3.5 space-y-3.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl clay-card p-3.5 space-y-3 border border-[#1F1B18]/[0.06] dark:border-white/[0.07]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-2", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    IconDesktopBridge,
-                    {
-                      size: 17,
-                      className: bridgeOnline ? "text-[#10B981] shrink-0" : "text-[#C94B30] dark:text-[#FF7E52] shrink-0"
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: "Local PC Bridge" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1 text-[10px] font-mono text-[#6B6259] dark:text-[#9A8E80]", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "span",
-                          {
-                            className: `w-1.5 h-1.5 rounded-full ${bridgeOnline ? "bg-[#10B981]" : "bg-[#8A8075]"}`
-                          }
-                        ),
-                        bridgeOnline ? "Online" : "Offline"
-                      ] })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-mono text-[#6B6259] dark:text-[#9A8E80] truncate mt-0.5", children: (bridgeHealth == null ? void 0 : bridgeHealth.normalizedUrl) || bridgeUrl })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => {
-                      haptics.light();
-                      onRefreshBridge();
-                    },
-                    disabled: isCheckingBridge,
-                    title: "Probe PC Bridge health",
-                    "aria-label": "Probe PC Bridge health",
-                    className: "w-7 h-7 rounded-lg border border-[#1F1B18]/[0.08] dark:border-white/[0.08] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-[#6B6259] hover:text-[#1F1B18] dark:text-[#A89C8E] dark:hover:text-[#F4EEE6] shrink-0 transition-colors",
-                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(RefreshCw, { size: 12, className: isCheckingBridge ? "animate-spin" : "" })
-                  }
-                )
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2 pt-0.5", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl clay-inset px-2.5 py-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] text-[#7A7066] dark:text-[#8E8275]", children: "Latency" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-mono tabular-nums font-semibold text-[#1F1B18] dark:text-[#F4EEE6] mt-0.5", children: bridgeOnline && typeof (bridgeHealth == null ? void 0 : bridgeHealth.latencyMs) === "number" ? `${bridgeHealth.latencyMs} ms` : "—" })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl clay-inset px-2.5 py-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] text-[#7A7066] dark:text-[#8E8275]", children: "Host" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-mono truncate font-semibold text-[#1F1B18] dark:text-[#F4EEE6] mt-0.5", children: bridgeOnline ? (bridgeHealth == null ? void 0 : bridgeHealth.hostname) || (bridgeHealth == null ? void 0 : bridgeHealth.platform) || "Local PC" : "Standby" })
-                ] })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    haptics.light();
-                    onOpenPcAutomationStage();
-                  },
-                  className: "w-full min-h-[34px] px-3 rounded-xl border border-[#1F1B18]/[0.08] dark:border-white/[0.08] bg-[#1F1B18]/[0.03] dark:bg-white/[0.03] hover:bg-[#1F1B18]/[0.06] dark:hover:bg-white/[0.06] text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-between gap-2 transition-colors",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2 truncate", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(IconTerminalPrompt, { size: 14, className: "text-[#C94B30] dark:text-[#FF7E52]" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: bridgeOnline ? "Manage PC Bridge & Token" : "1-Command PowerShell Setup" })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(ExternalLink, { size: 12, className: "text-[#7A7066] dark:text-[#8E8275] shrink-0" })
-                  ]
-                }
-              )
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl clay-card p-3.5 space-y-2.5 border border-[#1F1B18]/[0.06] dark:border-white/[0.07]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    IconAcousticPulse,
-                    {
-                      size: 15,
-                      className: bgSpeaking ? "text-[#C94B30] dark:text-[#FF7E52]" : bgListening ? "text-[#10B981]" : "text-[#7A7066] dark:text-[#8E8275]"
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: "All-Time Voice Monitor" })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
-                  wakeWordEnabled && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: () => {
-                        haptics.light();
-                        onToggleBackgroundMute();
-                      },
-                      title: bgMuted ? "Unmute background mic" : "Mute background mic",
-                      className: `h-7 px-2 rounded-lg text-[11px] font-medium border flex items-center gap-1 transition-colors ${bgMuted ? "bg-[#C94B30]/15 border-[#C94B30]/30 text-[#C94B30] dark:text-[#FF7E52]" : "border-[#1F1B18]/[0.08] dark:border-white/[0.08] text-[#5A5148] dark:text-[#C9BEB0]"}`,
-                      children: [
-                        bgMuted ? /* @__PURE__ */ jsxRuntimeExports.jsx(IconMicMutedMono, { size: 12 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(IconMicMono, { size: 12 }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: bgMuted ? "Muted" : "Live" })
-                      ]
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: () => {
-                        haptics.light();
-                        onToggleWakeWord();
-                      },
-                      className: `h-7 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${wakeWordEnabled ? "bg-[#10B981]/12 border-[#10B981]/30 text-[#0F766E] dark:text-[#34D399]" : "border-[#1F1B18]/[0.08] dark:border-white/[0.08] text-[#5A5148] dark:text-[#C9BEB0]"}`,
-                      children: wakeWordEnabled ? "ON" : "OFF"
-                    }
-                  )
-                ] })
-              ] }),
-              bgNeedsUnlock && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    haptics.medium();
-                    onUnlockBackgroundAudio();
-                  },
-                  className: "w-full min-h-[34px] px-3 rounded-xl clay-btn-primary text-[11px] font-semibold text-white flex items-center justify-center gap-1.5",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 13 }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Unlock Live Voice Speaker" })
-                  ]
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-xl clay-inset px-3 py-2 text-[11px] text-[#5E544B] dark:text-[#C9BEB0] leading-relaxed", children: liveCaption ? /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "line-clamp-3 font-medium text-[#1F1B18] dark:text-[#F4EEE6]", children: [
-                "“",
-                liveCaption,
-                "”"
-              ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[#7A7066] dark:text-[#8E8275]", children: wakeWordEnabled ? "Continuous hands-free listening active across desktop & media." : "Enable All-Time Voice for continuous hands-free commands." }) })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl clay-card p-3.5 space-y-2 border border-[#1F1B18]/[0.06] dark:border-white/[0.07]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(IconHistoryClock, { size: 14, className: "text-[#C94B30] dark:text-[#FF7E52]" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Active Timers" })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#8E8275]", children: activeTimers.length })
-              ] }),
-              activeTimers.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                ClayEmptyState,
-                {
-                  compact: true,
-                  accent: "neutral",
-                  icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconHistoryClock, { size: 14 }),
-                  title: "No active timers",
-                  description: "Ask JARVIS to start one."
-                }
-              ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: activeTimers.map((t) => {
-                const remainingSec = Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1e3));
-                const mins = Math.floor(remainingSec / 60);
-                const secs = remainingSec % 60;
-                return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                  "div",
-                  {
-                    className: "rounded-xl clay-inset px-2.5 py-2 flex items-center justify-between gap-2",
-                    children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: t.label }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-mono tabular-nums text-[#2C6769] dark:text-[#63BEB9]", children: t.completed ? "Completed" : `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}` })
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "button",
-                        {
-                          type: "button",
-                          onClick: () => onDismissTimer(t.id),
-                          "aria-label": `Dismiss ${t.label}`,
-                          className: "w-6 h-6 rounded-lg hover:bg-[#1F1B18]/[0.06] dark:hover:bg-white/[0.07] flex items-center justify-center text-[#7A7066] hover:text-[#1F1B18] dark:text-[#9A8E80] dark:hover:text-white transition-colors",
-                          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 12 })
-                        }
-                      )
-                    ]
-                  },
-                  t.id
-                );
-              }) })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl clay-card p-3.5 space-y-2 border border-[#1F1B18]/[0.06] dark:border-white/[0.07]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 14, className: "text-[#C94B30] dark:text-[#E07855]" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Reminders" })
-                ] }),
-                onOpenReminders && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => {
-                      haptics.light();
-                      onOpenReminders();
-                    },
-                    className: "text-[11px] font-medium text-[#C94B30] dark:text-[#FF7E52] hover:underline",
-                    children: "Open"
-                  }
-                )
-              ] }),
-              activeReminders.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                ClayEmptyState,
-                {
-                  compact: true,
-                  accent: "coral",
-                  icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 14 }),
-                  title: "No upcoming alerts",
-                  actionLabel: onOpenReminders ? "Add" : void 0,
-                  onAction: onOpenReminders
-                }
-              ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: activeReminders.map((r) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "div",
-                {
-                  className: "rounded-xl clay-inset px-2.5 py-2 flex items-center justify-between gap-2",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: r.title }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[10px] font-mono tabular-nums text-[#6B6259] dark:text-[#9A8E80] truncate mt-0.5", children: [
-                        formatReminderLocalTime(r.triggerAtUtc, r.timezone),
-                        " ·",
-                        " ",
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "span",
-                          {
-                            className: r.status === "missed" || r.status === "ringing" ? "text-[#C94B30] dark:text-[#FF7E52] font-semibold" : "text-[#2C6769] dark:text-[#63BEB9]",
-                            children: r.status === "missed" ? "Missed" : r.status === "ringing" ? "Now" : formatReminderCountdown(r.triggerAtUtc, nowMs2)
-                          }
-                        )
-                      ] })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 shrink-0", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "button",
-                        {
-                          type: "button",
-                          onClick: () => {
-                            haptics.light();
-                            void handleSnoozeReminder(r.id, 10);
-                          },
-                          title: "Snooze 10m",
-                          className: "h-6 px-1.5 rounded-md border border-[#1F1B18]/[0.09] dark:border-white/[0.09] text-[10px] font-mono tabular-nums text-[#5A5148] dark:text-[#CFC5B8]",
-                          children: "+10m"
-                        }
-                      ),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "button",
-                        {
-                          type: "button",
-                          onClick: () => {
-                            haptics.success();
-                            void handleCompleteReminder(r.id);
-                          },
-                          "aria-label": `Complete ${r.title}`,
-                          title: "Mark Done",
-                          className: "w-6 h-6 rounded-md bg-[#2C6769]/12 dark:bg-[#34A88B]/18 text-[#2C6769] dark:text-[#63BEB9] flex items-center justify-center",
-                          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { size: 11, strokeWidth: 2.5 })
-                        }
-                      )
-                    ] })
-                  ]
-                },
-                r.id
-              )) })
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-2.5 border-t border-[#1F1B18]/[0.07] dark:border-white/[0.07] flex items-center justify-between text-[10px] text-[#7A7066] dark:text-[#8E8275] font-mono", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Prompt: Ctrl+K" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Drawer: Ctrl+." })
-          ] })
-        ]
-      }
-    );
-    if (isDrawerMode) {
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "fixed inset-0 z-50 flex justify-end", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            onClick: onClosePanel,
-            className: "fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative z-10 h-full", children: panelBody })
-      ] });
-    }
-    return panelBody;
-  }
-);
-DesktopTelemetryPanel.displayName = "DesktopTelemetryPanel";
-function ClaySegmentedControl({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-  accent = "teal",
-  size = "md",
-  className = ""
-}) {
-  const layoutGroupId = reactExports.useId();
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "div",
-    {
-      role: "radiogroup",
-      "aria-label": ariaLabel,
-      className: `clay-inset rounded-2xl p-1 flex items-center gap-1 ${className}`,
-      children: options.map((opt) => {
-        const active = opt.value === value;
-        return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            role: "radio",
-            "aria-checked": active,
-            onClick: () => {
-              if (!active) {
-                haptics.light();
-                onChange(opt.value);
-              }
-            },
-            className: `relative flex-1 ${size === "sm" ? "min-h-[34px] px-2.5 text-[11px]" : "min-h-[40px] px-3 text-xs"} rounded-xl font-semibold transition-colors flex items-center justify-center gap-1.5 select-none ${active ? accent === "coral" ? "text-[#B63E23] dark:text-[#F5A087]" : "text-[#1F4E50] dark:text-[#86DAD5]" : "text-[#74695E] dark:text-[#9E9284] hover:text-[#1F1B18] dark:hover:text-[#F4EEE6]"}`,
-            children: [
-              active && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                motion.span,
-                {
-                  layoutId: `clay-seg-${layoutGroupId}`,
-                  transition: SPRING_SNAPPY,
-                  className: `absolute inset-0 rounded-xl ${accent === "coral" ? "clay-surface-soft ring-1 ring-[#DC5537]/28 dark:ring-[#F07A5B]/30" : "clay-surface-soft ring-1 ring-[#2C6769]/28 dark:ring-[#63BEB9]/30"}`
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "relative z-10 flex items-center gap-1.5 truncate", children: [
-                opt.icon && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 flex items-center", children: opt.icon }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: opt.label }),
-                opt.badge && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-mono tabular-nums opacity-70", children: opt.badge })
-              ] })
-            ]
-          },
-          opt.value
-        );
-      })
-    }
-  );
-}
-const ClayStepper = ({
-  value,
-  min = 1,
-  max = 10080,
-  step = 5,
-  unitLabel = "min",
-  presets,
-  onChange,
-  ariaLabel,
-  className = ""
-}) => {
-  const clamp = (next) => Math.max(min, Math.min(max, Math.round(next)));
-  const handleDecrement = () => {
-    haptics.light();
-    onChange(clamp(value - step));
-  };
-  const handleIncrement = () => {
-    haptics.light();
-    onChange(clamp(value + step));
-  };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `space-y-2 ${className}`, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-inset rounded-2xl p-1.5 flex items-center justify-between gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: handleDecrement,
-          disabled: value <= min,
-          "aria-label": `Decrease ${ariaLabel}`,
-          className: "clay-btn-soft w-10 h-10 rounded-xl flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6] disabled:opacity-35 shrink-0",
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Minus, { size: 14 })
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex items-baseline justify-center gap-1.5 px-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "input",
-          {
-            type: "number",
-            inputMode: "numeric",
-            min,
-            max,
-            value,
-            "aria-label": ariaLabel,
-            onChange: (e) => {
-              const parsed = Number(e.target.value);
-              if (Number.isFinite(parsed)) {
-                onChange(clamp(parsed));
-              }
-            },
-            className: "no-spinner w-16 text-center bg-transparent text-sm font-mono font-semibold tabular-nums text-[#1F1B18] dark:text-[#F4EEE6] outline-none"
-          }
-        ),
-        unitLabel && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-[#7A7066] dark:text-[#9A8E80]", children: unitLabel })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: handleIncrement,
-          disabled: value >= max,
-          "aria-label": `Increase ${ariaLabel}`,
-          className: "clay-btn-soft w-10 h-10 rounded-xl flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6] disabled:opacity-35 shrink-0",
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus, { size: 14 })
-        }
-      )
-    ] }),
-    presets && presets.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-1.5", children: presets.map((preset) => {
-      const isSelected = value === preset.value;
-      return /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: () => {
-            haptics.light();
-            onChange(preset.value);
-          },
-          className: `min-h-[30px] px-2.5 py-1 rounded-xl text-[11px] font-mono tabular-nums font-medium transition-all ${isSelected ? "clay-btn-teal" : "clay-surface-soft text-[#5C5349] dark:text-[#B9AD9F] hover:text-[#1F1B18] dark:hover:text-[#F4EEE6]"}`,
-          children: preset.label
-        },
-        preset.value
-      );
-    }) })
-  ] });
-};
-function pad2(num) {
-  return String(Math.floor(Math.abs(num))).padStart(2, "0");
-}
-function startOfLocalDay(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
-}
-function isSameLocalDay(a, b) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-function parseLocalDateTimeValue(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const parsed = new Date(year, month, day, hour, minute, 0, 0);
-  if (parsed.getFullYear() !== year || parsed.getMonth() !== month || parsed.getDate() !== day || parsed.getHours() !== hour || parsed.getMinutes() !== minute) {
-    return null;
-  }
-  return parsed;
-}
-function formatLocalDateTimeValue(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-}
-function to12HourParts(hour24) {
-  const normalized = (Math.floor(hour24) % 24 + 24) % 24;
-  const meridiem = normalized >= 12 ? "PM" : "AM";
-  const mod = normalized % 12;
-  return {
-    hour12: mod === 0 ? 12 : mod,
-    meridiem
-  };
-}
-function to24Hour(hour12, meridiem) {
-  const clamped = Math.max(1, Math.min(12, Math.floor(hour12)));
-  if (meridiem === "AM") {
-    return clamped === 12 ? 0 : clamped;
-  }
-  return clamped === 12 ? 12 : clamped + 12;
-}
-function buildCalendarMonthCells(year, monthIndex, minDate) {
-  const firstOfMonth = new Date(year, monthIndex, 1, 0, 0, 0, 0);
-  const mondayBasedWeekday = (firstOfMonth.getDay() + 6) % 7;
-  const gridStart = new Date(year, monthIndex, 1 - mondayBasedWeekday, 0, 0, 0, 0);
-  const today = startOfLocalDay(/* @__PURE__ */ new Date());
-  const minDayStart = minDate ? startOfLocalDay(minDate) : null;
-  const cells = [];
-  for (let i = 0; i < 42; i += 1) {
-    const cellDate = new Date(
-      gridStart.getFullYear(),
-      gridStart.getMonth(),
-      gridStart.getDate() + i,
-      0,
-      0,
-      0,
-      0
-    );
-    const key = `${cellDate.getFullYear()}-${pad2(cellDate.getMonth() + 1)}-${pad2(cellDate.getDate())}`;
-    const isCurrentMonth = cellDate.getFullYear() === year && cellDate.getMonth() === monthIndex;
-    const isToday = isSameLocalDay(cellDate, today);
-    const isDisabled = minDayStart ? cellDate.getTime() < minDayStart.getTime() : false;
-    cells.push({
-      key,
-      date: cellDate,
-      dayOfMonth: cellDate.getDate(),
-      isCurrentMonth,
-      isToday,
-      isDisabled
-    });
-  }
-  return cells;
-}
-function clampDateTimeNotBeforeMin(candidate, minDate) {
-  const normalizedCandidate = new Date(candidate.getTime());
-  normalizedCandidate.setSeconds(0, 0);
-  const normalizedMin = new Date(minDate.getTime());
-  normalizedMin.setSeconds(0, 0);
-  if (normalizedCandidate.getTime() < normalizedMin.getTime()) {
-    return { date: normalizedMin, wasClamped: true };
-  }
-  return { date: normalizedCandidate, wasClamped: false };
-}
-function formatRelativeScheduleHint(targetDate, nowMs2 = Date.now()) {
-  const diffMs = targetDate.getTime() - nowMs2;
-  if (diffMs <= -3e4) return "Past time";
-  if (diffMs <= 6e4) return "In < 1m";
-  const totalMins = Math.round(diffMs / 6e4);
-  if (totalMins < 60) return `In ${totalMins}m`;
-  const hours = Math.floor(totalMins / 60);
-  const mins = totalMins % 60;
-  if (hours < 24) {
-    return mins > 0 ? `In ${hours}h ${mins}m` : `In ${hours}h`;
-  }
-  const days = Math.round(hours / 24);
-  if (days === 1) return "Tomorrow";
-  return `In ${days}d`;
-}
-const WEEKDAY_LABELS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const MINUTES_60 = Array.from({ length: 60 }, (_, idx) => idx);
-const QUICK_MINUTE_MARKS = [0, 15, 30, 45];
-const WHEEL_ITEM_HEIGHT = 38;
-const WHEEL_VISIBLE_ROWS = 3;
-const ScrollWheelColumn = ({
-  items,
-  selectedValue,
-  onSelect,
-  ariaLabel
-}) => {
-  const scrollRef = reactExports.useRef(null);
-  const scrollTimerRef = reactExports.useRef(null);
-  const isProgrammaticRef = reactExports.useRef(false);
-  const hasMountedRef = reactExports.useRef(false);
-  const selectedIdx = Math.max(0, items.indexOf(selectedValue));
-  reactExports.useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const targetTop = selectedIdx * WHEEL_ITEM_HEIGHT;
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true;
-      el.scrollTop = targetTop;
-      return;
-    }
-    if (Math.abs(el.scrollTop - targetTop) > 2) {
-      isProgrammaticRef.current = true;
-      el.scrollTo({ top: targetTop, behavior: "smooth" });
-      const timer = window.setTimeout(() => {
-        isProgrammaticRef.current = false;
-      }, 220);
-      return () => window.clearTimeout(timer);
-    }
-  }, [selectedIdx]);
-  reactExports.useEffect(() => {
-    return () => {
-      if (scrollTimerRef.current !== null) {
-        window.clearTimeout(scrollTimerRef.current);
-      }
-    };
-  }, []);
-  const commitFromScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const rawIndex = Math.round(el.scrollTop / WHEEL_ITEM_HEIGHT);
-    const clampedIndex = Math.max(0, Math.min(items.length - 1, rawIndex));
-    const nextVal = items[clampedIndex];
-    const snappedTop = clampedIndex * WHEEL_ITEM_HEIGHT;
-    if (Math.abs(el.scrollTop - snappedTop) > 1) {
-      el.scrollTo({ top: snappedTop, behavior: "smooth" });
-    }
-    if (nextVal !== void 0 && nextVal !== selectedValue) {
-      haptics.light();
-      onSelect(nextVal);
-    }
-  };
-  const handleScroll = () => {
-    if (isProgrammaticRef.current) return;
-    if (scrollTimerRef.current !== null) {
-      window.clearTimeout(scrollTimerRef.current);
-    }
-    scrollTimerRef.current = window.setTimeout(() => {
-      commitFromScroll();
-    }, 85);
-  };
-  const spacerHeight = (WHEEL_VISIBLE_ROWS - 1) / 2 * WHEEL_ITEM_HEIGHT;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "div",
-    {
-      ref: scrollRef,
-      role: "listbox",
-      "aria-label": ariaLabel,
-      onScroll: handleScroll,
-      style: { height: WHEEL_VISIBLE_ROWS * WHEEL_ITEM_HEIGHT },
-      className: "clay-wheel-col relative w-14 overflow-y-auto select-none cursor-grab active:cursor-grabbing",
-      children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { height: spacerHeight }, "aria-hidden": "true" }),
-        items.map((item) => {
-          const active = item === selectedValue;
-          return /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              role: "option",
-              "aria-selected": active,
-              onClick: () => {
-                haptics.light();
-                onSelect(item);
-              },
-              style: { height: WHEEL_ITEM_HEIGHT },
-              className: `clay-wheel-item w-full flex items-center justify-center font-mono tabular-nums transition-all ${active ? "text-base font-bold text-[#1F1B18] dark:text-[#F4EEE6] scale-105" : "text-xs font-medium text-[#8A8075] dark:text-[#8E8275] hover:text-[#4E463F] dark:hover:text-[#D5C9BB]"}`,
-              children: pad2(item)
-            },
-            item
-          );
-        }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { height: spacerHeight }, "aria-hidden": "true" })
-      ]
-    }
-  );
-};
-const ClayDateTimePicker = ({
-  value,
-  onChange,
-  ariaLabel = "Schedule date and time",
-  accent = "coral",
-  allowPast = false,
-  className = ""
-}) => {
-  const [open, setOpen] = reactExports.useState(false);
-  const [coords, setCoords] = reactExports.useState(null);
-  const triggerRef = reactExports.useRef(null);
-  const parsedValue = reactExports.useMemo(() => {
-    const parsed = parseLocalDateTimeValue(value);
-    if (parsed) return parsed;
-    const fallback = new Date(Date.now() + 30 * 6e4);
-    fallback.setSeconds(0, 0);
-    return fallback;
-  }, [value]);
-  const [draftDate, setDraftDate] = reactExports.useState(parsedValue);
-  const [viewYear, setViewYear] = reactExports.useState(parsedValue.getFullYear());
-  const [viewMonth, setViewMonth] = reactExports.useState(parsedValue.getMonth());
-  const [clampedHint, setClampedHint] = reactExports.useState(false);
-  const getMinSelectableDate = reactExports.useCallback(() => {
-    const min = new Date(Date.now() + 6e4);
-    min.setSeconds(0, 0);
-    return min;
-  }, []);
-  const syncDraftFromCurrent = reactExports.useCallback(() => {
-    setDraftDate(parsedValue);
-    setViewYear(parsedValue.getFullYear());
-    setViewMonth(parsedValue.getMonth());
-    setClampedHint(false);
-  }, [parsedValue]);
-  const computeCoords = reactExports.useCallback(() => {
-    if (typeof window === "undefined") return;
-    const isMobileSheet = window.innerWidth < 640;
-    if (isMobileSheet) {
-      setCoords({ top: 0, left: 0, width: window.innerWidth, isMobileSheet: true });
-      return;
-    }
-    const el = triggerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const popoverWidth = Math.min(392, window.innerWidth - 24);
-    const estimatedHeight = 528;
-    const spaceBelow = window.innerHeight - rect.bottom - 12;
-    const openUpward = spaceBelow < estimatedHeight && rect.top > spaceBelow;
-    const maxTop = Math.max(12, window.innerHeight - estimatedHeight - 12);
-    const top = openUpward ? Math.max(12, rect.top - estimatedHeight - 8) : Math.min(maxTop, rect.bottom + 8);
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - popoverWidth - 12));
-    setCoords({ top, left, width: popoverWidth, isMobileSheet: false });
-  }, []);
-  reactExports.useLayoutEffect(() => {
-    if (!open) return;
-    computeCoords();
-  }, [open, computeCoords]);
-  reactExports.useEffect(() => {
-    if (!open) return;
-    const onResize = () => computeCoords();
-    const onKeyDown = (e) => {
-      var _a2;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-        (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
-      }
-    };
-    window.addEventListener("resize", onResize);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, computeCoords]);
-  const applyDraftCandidate = reactExports.useCallback(
-    (candidate) => {
-      if (allowPast) {
-        candidate.setSeconds(0, 0);
-        setDraftDate(candidate);
-        setClampedHint(false);
-        return;
-      }
-      const { date: clamped, wasClamped } = clampDateTimeNotBeforeMin(
-        candidate,
-        getMinSelectableDate()
-      );
-      setDraftDate(clamped);
-      setClampedHint(wasClamped);
-    },
-    [allowPast, getMinSelectableDate]
-  );
-  const handleSelectDay = (dayCellDate) => {
-    haptics.light();
-    const next = new Date(
-      dayCellDate.getFullYear(),
-      dayCellDate.getMonth(),
-      dayCellDate.getDate(),
-      draftDate.getHours(),
-      draftDate.getMinutes(),
-      0,
-      0
-    );
-    setViewYear(dayCellDate.getFullYear());
-    setViewMonth(dayCellDate.getMonth());
-    applyDraftCandidate(next);
-  };
-  const { hour12, meridiem } = to12HourParts(draftDate.getHours());
-  const minute = draftDate.getMinutes();
-  const handleHourChange = (nextHour12) => {
-    const next = new Date(draftDate.getTime());
-    next.setHours(to24Hour(nextHour12, meridiem));
-    applyDraftCandidate(next);
-  };
-  const handleMinuteChange = (nextMinute) => {
-    const next = new Date(draftDate.getTime());
-    next.setMinutes(nextMinute);
-    applyDraftCandidate(next);
-  };
-  const handleMeridiemChange = (nextMeridiem) => {
-    if (nextMeridiem === meridiem) return;
-    haptics.light();
-    const next = new Date(draftDate.getTime());
-    next.setHours(to24Hour(hour12, nextMeridiem));
-    applyDraftCandidate(next);
-  };
-  const applyQuickPreset = (preset) => {
-    haptics.light();
-    const now = /* @__PURE__ */ new Date();
-    let target;
-    if (preset === "10m") {
-      target = new Date(now.getTime() + 10 * 6e4);
-    } else if (preset === "30m") {
-      target = new Date(now.getTime() + 30 * 6e4);
-    } else if (preset === "1h") {
-      target = new Date(now.getTime() + 60 * 6e4);
-    } else if (preset === "tonight") {
-      target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0);
-      if (target.getTime() <= now.getTime() + 6e4) {
-        target.setDate(target.getDate() + 1);
-      }
-    } else {
-      target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
-    }
-    target.setSeconds(0, 0);
-    setViewYear(target.getFullYear());
-    setViewMonth(target.getMonth());
-    applyDraftCandidate(target);
-  };
-  const handleMonthStep = (delta) => {
-    haptics.light();
-    const next = new Date(viewYear, viewMonth + delta, 1);
-    setViewYear(next.getFullYear());
-    setViewMonth(next.getMonth());
-  };
-  const handleCommit = () => {
-    var _a2;
-    haptics.medium();
-    const finalDate = allowPast ? draftDate : clampDateTimeNotBeforeMin(draftDate, getMinSelectableDate()).date;
-    onChange(formatLocalDateTimeValue(finalDate));
-    setOpen(false);
-    (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
-  };
-  const minDateLimit = reactExports.useMemo(
-    () => allowPast ? void 0 : getMinSelectableDate(),
-    [allowPast, getMinSelectableDate, open]
-  );
-  const calendarCells = reactExports.useMemo(
-    () => buildCalendarMonthCells(viewYear, viewMonth, minDateLimit),
-    [viewYear, viewMonth, minDateLimit]
-  );
-  const monthHeading = reactExports.useMemo(
-    () => new Intl.DateTimeFormat(void 0, {
-      month: "long",
-      year: "numeric"
-    }).format(new Date(viewYear, viewMonth, 1)),
-    [viewYear, viewMonth]
-  );
-  const triggerDateLabel = reactExports.useMemo(
-    () => new Intl.DateTimeFormat(void 0, {
-      weekday: "short",
-      month: "short",
-      day: "numeric"
-    }).format(parsedValue),
-    [parsedValue]
-  );
-  const triggerTimeLabel = reactExports.useMemo(
-    () => new Intl.DateTimeFormat(void 0, {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true
-    }).format(parsedValue),
-    [parsedValue]
-  );
-  const relativeHint = formatRelativeScheduleHint(parsedValue);
-  const activeDayClass = accent === "teal" ? "clay-btn-teal" : "clay-btn-primary";
-  const activeDotClass = accent === "teal" ? "bg-[#2C6769] dark:bg-[#63BEB9]" : "bg-[#C94B30] dark:bg-[#F07A5B]";
-  const panelBody = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3.5", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8A8075] dark:text-[#9A8E80]", children: "Schedule Time" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-baseline gap-2 mt-0.5", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: new Intl.DateTimeFormat(void 0, {
-            weekday: "short",
-            month: "short",
-            day: "numeric"
-          }).format(draftDate) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm font-mono font-semibold tabular-nums text-[#C94B30] dark:text-[#F5A087]", children: [
-            pad2(hour12),
-            ":",
-            pad2(minute),
-            " ",
-            meridiem
-          ] })
-        ] })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: () => setOpen(false),
-          "aria-label": "Close calendar picker",
-          className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#6B6259] dark:text-[#A89C8E] shrink-0",
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 14 })
-        }
-      )
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-1.5 overflow-x-auto pb-0.5 custom-scrollbar", children: [
-      { key: "10m", label: "+10m" },
-      { key: "30m", label: "+30m" },
-      { key: "1h", label: "+1h" },
-      { key: "tonight", label: "Tonight 8 PM" },
-      { key: "tomorrow9am", label: "Tomorrow 9 AM" }
-    ].map((chip) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "button",
-      {
-        type: "button",
-        onClick: () => applyQuickPreset(chip.key),
-        className: "clay-surface-soft shrink-0 min-h-[30px] px-2.5 py-1 rounded-xl text-[11px] font-medium text-[#4E463F] dark:text-[#D5C9BB] hover:text-[#1F1B18] dark:hover:text-[#F4EEE6] active:scale-95 transition-all",
-        children: chip.label
-      },
-      chip.key
-    )) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-inset rounded-2xl p-3", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between mb-2.5", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: () => handleMonthStep(-1),
-            "aria-label": "Previous month",
-            className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6]",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronLeft, { size: 14 })
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold tracking-tight text-[#1F1B18] dark:text-[#F4EEE6]", children: monthHeading }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: () => handleMonthStep(1),
-            "aria-label": "Next month",
-            className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6]",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 14 })
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1 mb-1", children: WEEKDAY_LABELS.map((dayName) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "div",
-        {
-          className: "text-center text-[10px] font-semibold uppercase tracking-[0.08em] text-[#8A8075] dark:text-[#8E8275] py-1",
-          children: dayName
-        },
-        dayName
-      )) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1", children: calendarCells.map((cell) => {
-        const isSelected = isSameLocalDay(cell.date, draftDate);
-        return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            disabled: cell.isDisabled,
-            onClick: () => handleSelectDay(cell.date),
-            "aria-label": cell.date.toDateString(),
-            "aria-pressed": isSelected,
-            className: `relative h-9 rounded-xl text-xs font-mono tabular-nums flex items-center justify-center transition-all select-none ${cell.isDisabled ? "opacity-25 cursor-not-allowed text-[#8A8075] dark:text-[#7D7166]" : isSelected ? `${activeDayClass} font-bold` : cell.isCurrentMonth ? "text-[#1F1B18] dark:text-[#F4EEE6] hover:bg-[#1F1B18]/[0.06] dark:hover:bg-[#F4EEE6]/[0.08] font-medium" : "text-[#9A9085] dark:text-[#6E6359] hover:bg-[#1F1B18]/[0.04] dark:hover:bg-[#F4EEE6]/[0.05]"}`,
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: cell.dayOfMonth }),
-              cell.isToday && !isSelected && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "span",
-                {
-                  className: `absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${activeDotClass}`
-                }
-              )
-            ]
-          },
-          cell.key
-        );
-      }) })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-inset rounded-2xl p-3", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between mb-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#7A7066] dark:text-[#9A8E80]", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size: 12 }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Time Wheel" })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-1", children: QUICK_MINUTE_MARKS.map((mark) => {
-          const active = minute === mark;
-          return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              type: "button",
-              onClick: () => {
-                haptics.light();
-                handleMinuteChange(mark);
-              },
-              className: `px-2 py-0.5 rounded-lg text-[10.5px] font-mono tabular-nums font-medium transition-colors ${active ? "bg-[#DC5537]/14 dark:bg-[#F07A5B]/18 text-[#B63E23] dark:text-[#F5A087]" : "text-[#7A7066] dark:text-[#9A8E80] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-[#F4EEE6]/[0.06]"}`,
-              children: [
-                ":",
-                pad2(mark)
-              ]
-            },
-            mark
-          );
-        }) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex items-center justify-center gap-3 py-1", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            "aria-hidden": "true",
-            className: "pointer-events-none absolute left-2 right-2 top-1/2 -translate-y-1/2 h-[38px] rounded-xl clay-surface-soft opacity-90"
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative z-10 flex items-center gap-1", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            ScrollWheelColumn,
-            {
-              items: HOURS_12,
-              selectedValue: hour12,
-              onSelect: handleHourChange,
-              ariaLabel: "Hour wheel"
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-base font-mono font-bold text-[#7A7066] dark:text-[#9A8E80] px-0.5", children: ":" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            ScrollWheelColumn,
-            {
-              items: MINUTES_60,
-              selectedValue: minute,
-              onSelect: handleMinuteChange,
-              ariaLabel: "Minute wheel"
-            }
-          )
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative z-10 flex flex-col gap-1.5 pl-1", children: ["AM", "PM"].map((period) => {
-          const isSelected = meridiem === period;
-          return /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              "aria-pressed": isSelected,
-              onClick: () => handleMeridiemChange(period),
-              className: `min-w-[50px] min-h-[38px] px-3 rounded-xl text-xs font-mono font-bold tracking-wider transition-all ${isSelected ? accent === "teal" ? "clay-btn-teal" : "clay-btn-primary" : "clay-surface-soft text-[#6B6259] dark:text-[#A89C8E]"}`,
-              children: period
-            },
-            period
-          );
-        }) })
-      ] }),
-      clampedHint && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-[10.5px] text-center text-[#C94B30] dark:text-[#F5A087]", children: "Adjusted to the earliest upcoming minute so your alert can fire reliably." })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-2 pt-0.5", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: () => setOpen(false),
-          className: "clay-btn-soft min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium text-[#5C5349] dark:text-[#C4B8AA]",
-          children: "Cancel"
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "button",
-        {
-          type: "button",
-          onClick: handleCommit,
-          className: `${activeDayClass} min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5`,
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { size: 14 }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Apply Time" })
-          ]
-        }
-      )
-    ] })
-  ] });
-  const portalOverlay = typeof document !== "undefined" ? reactDomExports.createPortal(
-    /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: open && coords && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "fixed inset-0 z-[230]", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          initial: { opacity: 0 },
-          animate: { opacity: 1 },
-          exit: { opacity: 0 },
-          transition: { duration: 0.16 },
-          onClick: () => setOpen(false),
-          className: "fixed inset-0 bg-[#1F1B18]/28 dark:bg-black/55"
-        }
-      ),
-      coords.isMobileSheet ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.div,
-        {
-          role: "dialog",
-          "aria-modal": "true",
-          "aria-label": ariaLabel,
-          initial: { y: "100%" },
-          animate: { y: 0 },
-          exit: { y: "100%" },
-          transition: SPRING_SMOOTH,
-          className: "clay-card fixed inset-x-0 bottom-0 max-h-[90dvh] overflow-y-auto rounded-t-[28px] px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-[0_-18px_42px_rgba(31,27,24,0.22)] dark:shadow-[0_-18px_48px_rgba(0,0,0,0.72)]",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-10 h-1 rounded-full bg-[#1F1B18]/18 dark:bg-[#F4EEE6]/18 mx-auto mb-3" }),
-            panelBody
-          ]
-        }
-      ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          role: "dialog",
-          "aria-modal": "true",
-          "aria-label": ariaLabel,
-          initial: { opacity: 0, scale: 0.96, y: 6 },
-          animate: { opacity: 1, scale: 1, y: 0 },
-          exit: { opacity: 0, scale: 0.96, y: 4 },
-          transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-          style: {
-            position: "fixed",
-            top: coords.top,
-            left: coords.left,
-            width: coords.width
-          },
-          className: "clay-card rounded-[24px] p-4 shadow-[0_22px_52px_rgba(31,27,24,0.22)] dark:shadow-[0_24px_56px_rgba(0,0,0,0.7)]",
-          children: panelBody
-        }
-      )
-    ] }) }),
-    document.body
-  ) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "button",
-      {
-        ref: triggerRef,
-        type: "button",
-        "aria-label": ariaLabel,
-        "aria-expanded": open,
-        "aria-haspopup": "dialog",
-        onClick: () => {
-          haptics.light();
-          syncDraftFromCurrent();
-          setOpen(true);
-        },
-        className: `clay-input w-full min-h-[44px] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-left ${open ? "ring-2 ring-[#2C6769]/20 dark:ring-[#63BEB9]/22" : ""} ${className}`,
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 min-w-0", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-surface-soft w-7 h-7 rounded-lg flex items-center justify-center text-[#C94B30] dark:text-[#F5A087] shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconCalendarGrid, { size: 14 }) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-w-0", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs sm:text-sm font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate block", children: [
-              triggerDateLabel,
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "mx-1.5 text-[#8A8075] dark:text-[#8E8275]", children: "·" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono font-semibold tabular-nums", children: triggerTimeLabel })
-            ] }) })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 shrink-0", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80]", children: relativeHint }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              motion.span,
-              {
-                animate: { rotate: open ? 90 : 0 },
-                transition: SPRING_SNAPPY,
-                className: "text-[#8A8075] dark:text-[#8E8275]",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 14 })
-              }
-            )
-          ] })
-        ]
-      }
-    ),
-    portalOverlay
-  ] });
-};
-function ClaySelect({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-  compact = false,
-  variant = "surface",
-  className = ""
-}) {
-  const [open, setOpen] = reactExports.useState(false);
-  const [coords, setCoords] = reactExports.useState(null);
-  const [highlightedIndex, setHighlightedIndex] = reactExports.useState(() => {
-    const idx = options.findIndex((opt) => opt.value === value);
-    return idx >= 0 ? idx : 0;
-  });
-  const triggerRef = reactExports.useRef(null);
-  const listboxRef = reactExports.useRef(null);
-  const listboxId = reactExports.useId();
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((opt) => opt.value === value)
-  );
-  const selectedOption = options[selectedIndex] ?? options[0];
-  const hasDescriptions = options.some((opt) => Boolean(opt.description));
-  const computePosition = reactExports.useCallback(() => {
-    const el = triggerRef.current;
-    if (!el || typeof window === "undefined") return;
-    const rect = el.getBoundingClientRect();
-    const rowHeight = hasDescriptions ? 54 : 44;
-    const estimatedHeight = Math.min(310, options.length * rowHeight + 16);
-    const spaceBelow = window.innerHeight - rect.bottom - 16;
-    const spaceAbove = rect.top - 16;
-    const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-    const menuWidth = Math.min(window.innerWidth - 24, Math.max(rect.width, hasDescriptions ? 248 : 204));
-    const maxLeft = window.innerWidth - menuWidth - 12;
-    const clampedLeft = Math.max(12, Math.min(rect.left, maxLeft));
-    const top = openUpward ? Math.max(12, rect.top - estimatedHeight - 6) : Math.min(window.innerHeight - estimatedHeight - 12, rect.bottom + 6);
-    setCoords({
-      top,
-      left: clampedLeft,
-      width: menuWidth,
-      openUpward
-    });
-  }, [hasDescriptions, options.length]);
-  reactExports.useLayoutEffect(() => {
-    if (!open) return;
-    computePosition();
-    setHighlightedIndex(selectedIndex);
-  }, [open, computePosition, selectedIndex]);
-  const handleSelect = reactExports.useCallback(
-    (nextValue) => {
-      var _a2;
-      haptics.light();
-      onChange(nextValue);
-      setOpen(false);
-      (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
-    },
-    [onChange]
-  );
-  reactExports.useEffect(() => {
-    if (!open) return;
-    const onResizeOrScroll = () => computePosition();
-    const onKeyDown = (e) => {
-      var _a2;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-        (_a2 = triggerRef.current) == null ? void 0 : _a2.focus();
-        return;
-      }
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setHighlightedIndex((prev) => (prev + 1) % Math.max(1, options.length));
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setHighlightedIndex((prev) => (prev - 1 + options.length) % Math.max(1, options.length));
-        return;
-      }
-      if (e.key === "Home") {
-        e.preventDefault();
-        setHighlightedIndex(0);
-        return;
-      }
-      if (e.key === "End") {
-        e.preventDefault();
-        setHighlightedIndex(Math.max(0, options.length - 1));
-        return;
-      }
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        const target = options[highlightedIndex];
-        if (target) {
-          handleSelect(target.value);
-        }
-      }
-    };
-    window.addEventListener("resize", onResizeOrScroll);
-    window.addEventListener("scroll", onResizeOrScroll, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("resize", onResizeOrScroll);
-      window.removeEventListener("scroll", onResizeOrScroll, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, computePosition, options, highlightedIndex, handleSelect]);
-  const handleTriggerKeyDown = (e) => {
-    if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      e.preventDefault();
-      haptics.light();
-      setOpen(true);
-    }
-  };
-  const handleToggle = () => {
-    haptics.light();
-    setOpen((prev) => !prev);
-  };
-  const triggerBaseClass = variant === "inset" ? "clay-input" : "clay-surface-soft";
-  const menuPortal = typeof document !== "undefined" ? reactDomExports.createPortal(
-    /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: open && coords && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "fixed inset-0 z-[220]", "aria-hidden": false, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          initial: { opacity: 0 },
-          animate: { opacity: 1 },
-          exit: { opacity: 0 },
-          transition: { duration: 0.14 },
-          onClick: () => setOpen(false),
-          className: "fixed inset-0 bg-[#1F1B18]/18 dark:bg-black/45"
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          ref: listboxRef,
-          id: listboxId,
-          role: "listbox",
-          "aria-label": ariaLabel,
-          initial: {
-            opacity: 0,
-            scale: 0.96,
-            y: coords.openUpward ? 6 : -6
-          },
-          animate: { opacity: 1, scale: 1, y: 0 },
-          exit: {
-            opacity: 0,
-            scale: 0.96,
-            y: coords.openUpward ? 4 : -4
-          },
-          transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-          style: {
-            position: "fixed",
-            top: coords.top,
-            left: coords.left,
-            width: coords.width
-          },
-          className: "clay-card rounded-2xl p-1.5 shadow-[0_18px_40px_rgba(31,27,24,0.18),0_2px_8px_rgba(31,27,24,0.08)] dark:shadow-[0_20px_44px_rgba(0,0,0,0.64),0_2px_10px_rgba(0,0,0,0.4)] transform-gpu will-change-transform",
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-0.5 max-h-[280px] overflow-y-auto custom-scrollbar pr-0.5", children: options.map((opt, idx) => {
-            const isSelected = opt.value === value;
-            const isHighlighted = idx === highlightedIndex;
-            return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                role: "option",
-                "aria-selected": isSelected,
-                onMouseEnter: () => setHighlightedIndex(idx),
-                onClick: () => handleSelect(opt.value),
-                className: `w-full ${opt.description ? "min-h-[48px] py-2" : "min-h-[41px] py-2"} px-3 rounded-xl text-left flex items-center justify-between gap-2.5 transition-all ${isSelected ? "bg-[#DC5537]/12 dark:bg-[#F07A5B]/16 text-[#B63E23] dark:text-[#F5A087] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-none" : isHighlighted ? "bg-[#1F1B18]/[0.06] dark:bg-[#F4EEE6]/[0.08] text-[#1F1B18] dark:text-[#F4EEE6] font-medium" : "text-[#1F1B18] dark:text-[#F4EEE6] hover:bg-[#1F1B18]/[0.05] dark:hover:bg-[#F4EEE6]/[0.07] font-medium"}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 min-w-0 flex-1", children: [
-                    opt.icon && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "span",
-                      {
-                        className: `shrink-0 flex items-center justify-center w-6 h-6 rounded-lg ${isSelected ? "bg-[#DC5537]/15 dark:bg-[#F07A5B]/20 text-[#C94B30] dark:text-[#F5A087]" : "bg-[#1F1B18]/[0.05] dark:bg-[#F4EEE6]/[0.06] text-[#7A7066] dark:text-[#A89C8E]"}`,
-                        children: opt.icon
-                      }
-                    ),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs truncate", children: opt.label }),
-                        opt.badge && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                          "span",
-                          {
-                            className: `text-[10px] font-medium shrink-0 ${isSelected ? "text-[#B63E23]/80 dark:text-[#F5A087]/80" : "text-[#8A8075] dark:text-[#9A8E80]"}`,
-                            children: [
-                              "· ",
-                              opt.badge
-                            ]
-                          }
-                        )
-                      ] }),
-                      opt.description && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10.5px] leading-snug text-[#7A7066] dark:text-[#9A8E80] truncate mt-0.5 font-normal", children: opt.description })
-                    ] })
-                  ] }),
-                  isSelected && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    Check,
-                    {
-                      size: 14,
-                      className: "shrink-0 text-[#C94B30] dark:text-[#F07A5B]"
-                    }
-                  )
-                ]
-              },
-              String(opt.value)
-            );
-          }) })
-        }
-      )
-    ] }) }),
-    document.body
-  ) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "button",
-      {
-        ref: triggerRef,
-        type: "button",
-        role: "combobox",
-        "aria-label": ariaLabel,
-        "aria-expanded": open,
-        "aria-haspopup": "listbox",
-        "aria-controls": open ? listboxId : void 0,
-        onClick: handleToggle,
-        onKeyDown: handleTriggerKeyDown,
-        className: `w-full ${compact ? "min-h-[38px]" : "min-h-[42px]"} rounded-xl ${triggerBaseClass} transition-all px-3 flex items-center justify-between gap-2 text-left outline-none ${open ? "!border-[#2C6769]/55 dark:!border-[#63BEB9]/55 ring-2 ring-[#2C6769]/15 dark:ring-[#63BEB9]/18" : ""} ${className}`,
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2 min-w-0", children: [
-            (selectedOption == null ? void 0 : selectedOption.icon) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#2C6769] dark:text-[#63BEB9] shrink-0 flex items-center", children: selectedOption.icon }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: [
-              selectedOption == null ? void 0 : selectedOption.label,
-              (selectedOption == null ? void 0 : selectedOption.badge) ? ` · ${selectedOption.badge}` : ""
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            motion.span,
-            {
-              animate: { rotate: open ? 180 : 0 },
-              transition: SPRING_SNAPPY,
-              className: "text-[#7A7066] dark:text-[#9A8E80] shrink-0 flex items-center",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 14 })
-            }
-          )
-        ]
-      }
-    ),
-    menuPortal
-  ] });
-}
-const FILTER_TABS = [
-  { id: "upcoming", label: "Upcoming" },
-  { id: "missed", label: "Missed" },
-  { id: "completed", label: "Completed" },
-  { id: "all", label: "All" }
-];
-const RECURRENCE_OPTIONS = [
-  {
-    value: "none",
-    label: "One-time",
-    description: "Fires once at the chosen time",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size: 13 })
-  },
-  {
-    value: "daily",
-    label: "Daily",
-    description: "Repeats every day",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  },
-  {
-    value: "weekdays",
-    label: "Weekdays",
-    description: "Monday through Friday",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  },
-  {
-    value: "weekends",
-    label: "Weekends",
-    description: "Saturday & Sunday",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  },
-  {
-    value: "weekly",
-    label: "Weekly",
-    description: "Once every week on this day",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  },
-  {
-    value: "monthly",
-    label: "Monthly",
-    description: "Same day every month",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  },
-  {
-    value: "interval",
-    label: "Custom Interval",
-    description: "Repeat after fixed minutes",
-    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 13 })
-  }
-];
-const INTERVAL_PRESETS = [
-  { value: 15, label: "15m" },
-  { value: 30, label: "30m" },
-  { value: 60, label: "1h" },
-  { value: 120, label: "2h" }
-];
-function toDateTimeLocalValue(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${y}-${m}-${d}T${hh}:${mm}`;
-}
-function defaultFutureDateTimeLocal(offsetMinutes = 30) {
-  return toDateTimeLocalValue(new Date(Date.now() + offsetMinutes * 6e4));
-}
-const RemindersPage = ({
-  mode,
-  initialFilter = "upcoming",
-  highlightId = null,
-  onBack
-}) => {
-  const [reminders, setReminders] = reactExports.useState(() => loadReminders());
-  const [activeFilter, setActiveFilter] = reactExports.useState(initialFilter);
-  const [nowMs2, setNowMs] = reactExports.useState(() => Date.now());
-  const [nativePerm, setNativePerm] = reactExports.useState("web");
-  const [webPerm, setWebPerm] = reactExports.useState(
-    () => getWebNotificationPermissionState()
-  );
-  const [batteryRestricted, setBatteryRestricted] = reactExports.useState(false);
-  const [formOpen, setFormOpen] = reactExports.useState(false);
-  const [editingId, setEditingId] = reactExports.useState(null);
-  const [snoozeMenuId, setSnoozeMenuId] = reactExports.useState(null);
-  const [formError, setFormError] = reactExports.useState(null);
-  const [saving, setSaving] = reactExports.useState(false);
-  const [title, setTitle] = reactExports.useState("");
-  const [notes, setNotes] = reactExports.useState("");
-  const [dateTimeLocal, setDateTimeLocal] = reactExports.useState(() => defaultFutureDateTimeLocal(30));
-  const [kind, setKind] = reactExports.useState("reminder");
-  const [priority, setPriority] = reactExports.useState("normal");
-  const [recurrence, setRecurrence] = reactExports.useState("none");
-  const [intervalMinutes, setIntervalMinutes] = reactExports.useState(60);
-  const [speakAloud, setSpeakAloud] = reactExports.useState(true);
-  reactExports.useEffect(() => {
-    setActiveFilter(initialFilter);
-  }, [initialFilter]);
-  reactExports.useEffect(() => {
-    const unsub = subscribeReminders((next) => setReminders(next));
-    void getNativeNotificationPermissionState().then(setNativePerm);
-    setWebPerm(getWebNotificationPermissionState());
-    void getNativePermissionsStatus().then((status) => {
-      if (status) {
-        setBatteryRestricted(status.batteryUnrestricted === false);
-      }
-    });
-    return () => {
-      unsub();
-    };
-  }, []);
-  reactExports.useEffect(() => {
-    const hasImminent = reminders.some((r) => {
-      if (r.status !== "scheduled" && r.status !== "snoozed" && r.status !== "ringing") {
-        return false;
-      }
-      const diff = Date.parse(r.triggerAtUtc) - Date.now();
-      return diff <= 12e4;
-    });
-    const intervalMs = hasImminent ? 1e3 : 15e3;
-    const timer = setInterval(() => setNowMs(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [reminders]);
-  const counts = reactExports.useMemo(
-    () => ({
-      upcoming: filterReminders(reminders, "upcoming", nowMs2).length,
-      missed: filterReminders(reminders, "missed", nowMs2).length,
-      completed: filterReminders(reminders, "completed", nowMs2).length,
-      all: filterReminders(reminders, "all", nowMs2).length
-    }),
-    [reminders, nowMs2]
-  );
-  const visibleReminders = reactExports.useMemo(
-    () => filterReminders(reminders, activeFilter, nowMs2),
-    [reminders, activeFilter, nowMs2]
-  );
-  const resetForm = () => {
-    setEditingId(null);
-    setTitle("");
-    setNotes("");
-    setDateTimeLocal(defaultFutureDateTimeLocal(30));
-    setKind("reminder");
-    setPriority("normal");
-    setRecurrence("none");
-    setIntervalMinutes(60);
-    setSpeakAloud(true);
-    setFormError(null);
-  };
-  const openCreateForm = () => {
-    haptics.light();
-    resetForm();
-    setFormOpen(true);
-  };
-  const openEditForm = (item) => {
-    haptics.light();
-    setEditingId(item.id);
-    setTitle(item.title);
-    setNotes(item.notes || "");
-    const parsedMs = Date.parse(item.triggerAtUtc);
-    setDateTimeLocal(
-      Number.isFinite(parsedMs) && parsedMs > Date.now() ? toDateTimeLocalValue(new Date(parsedMs)) : defaultFutureDateTimeLocal(15)
-    );
-    setKind(item.kind);
-    setPriority(item.priority);
-    setRecurrence(item.recurrence);
-    setIntervalMinutes(item.intervalMinutes || 60);
-    setSpeakAloud(item.speakAloud);
-    setFormError(null);
-    setFormOpen(true);
-  };
-  const handleSave = async (e) => {
-    e.preventDefault();
-    const cleanTitle = title.trim();
-    if (!cleanTitle) {
-      setFormError("Please enter what you want to be reminded about.");
-      return;
-    }
-    const parsedDate = parseDateTimeLocalInput(dateTimeLocal);
-    const triggerMs = parsedDate ? parsedDate.getTime() : NaN;
-    if (!parsedDate || !Number.isFinite(triggerMs)) {
-      setFormError("Please choose a valid date and time.");
-      return;
-    }
-    if (triggerMs <= Date.now() - 5e3) {
-      setFormError("Choose a future date and time.");
-      return;
-    }
-    setSaving(true);
-    setFormError(null);
-    try {
-      const triggerAtUtc = parsedDate.toISOString();
-      if (editingId) {
-        await updateAndScheduleReminder(editingId, {
-          title: cleanTitle,
-          notes: notes.trim(),
-          kind,
-          priority,
-          recurrence,
-          intervalMinutes: recurrence === "interval" ? intervalMinutes : void 0,
-          speakAloud,
-          triggerAtUtc,
-          timezone: getLocalTimezone(),
-          status: "scheduled"
-        });
-      } else {
-        await createAndScheduleReminder({
-          title: cleanTitle,
-          notes: notes.trim() || void 0,
-          kind,
-          priority,
-          recurrence,
-          intervalMinutes: recurrence === "interval" ? intervalMinutes : void 0,
-          speakAloud,
-          triggerAtUtc,
-          timezone: getLocalTimezone()
-        });
-      }
-      haptics.success();
-      setFormOpen(false);
-      resetForm();
-      if (activeFilter === "completed" || activeFilter === "missed") {
-        setActiveFilter("upcoming");
-      }
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Unable to save reminder.");
-    } finally {
-      setSaving(false);
-    }
-  };
-  const handleRequestPerm = async () => {
-    haptics.light();
-    const next = await requestNativeNotificationPermission();
-    setNativePerm(next);
-  };
-  const handleRequestWebPerm = async () => {
-    haptics.light();
-    const next = await requestWebNotificationPermission();
-    setWebPerm(next);
-  };
-  const handleAllowUnrestrictedBattery = async () => {
-    haptics.light();
-    await requestNativeUnrestrictedBattery();
-    setTimeout(() => {
-      void getNativePermissionsStatus().then((status) => {
-        if (status) {
-          setBatteryRestricted(status.batteryUnrestricted === false);
-        }
-      });
-    }, 1500);
-  };
-  const isMobile = mode === "mobile";
-  const filterSegmentOptions = reactExports.useMemo(
-    () => FILTER_TABS.map((tab) => ({
-      value: tab.id,
-      label: tab.label,
-      badge: counts[tab.id] > 0 ? String(counts[tab.id]) : void 0
-    })),
-    [counts]
-  );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "div",
-    {
-      className: `flex flex-col h-full w-full overflow-hidden bg-[#F7F2E9] dark:bg-[#171310] text-[#1F1B18] dark:text-[#F4EEE6] ${isMobile ? "fixed inset-0 z-50" : "relative"}`,
-      children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "header",
-          {
-            className: `shrink-0 flex items-center justify-between gap-3 border-b border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.08] bg-[#F7F2E9]/95 dark:bg-[#171310]/95 backdrop-blur-md ${isMobile ? "px-4 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]" : "px-7 py-4"}`,
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-                isMobile && onBack && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => {
-                      haptics.light();
-                      onBack();
-                    },
-                    "aria-label": "Back to Home",
-                    className: "clay-btn-soft w-10 h-10 -ml-1 rounded-xl flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6] shrink-0",
-                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowLeft, { size: 18, strokeWidth: 1.75 })
-                  }
-                ),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-7 h-7 rounded-lg flex items-center justify-center text-[#C94B30] dark:text-[#F07A5B] shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 15 }) }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "font-display text-lg font-semibold tracking-tight truncate", children: "Reminders" })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80] truncate mt-0.5", children: [
-                    counts.upcoming,
-                    " upcoming · ",
-                    getLocalTimezone()
-                  ] })
-                ] })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "button",
-                {
-                  type: "button",
-                  onClick: formOpen ? () => {
-                    haptics.light();
-                    setFormOpen(false);
-                    resetForm();
-                  } : openCreateForm,
-                  className: `min-h-[40px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 ${formOpen ? "clay-btn-soft text-[#5C5349] dark:text-[#CFC5B8]" : "clay-btn-primary"}`,
-                  children: [
-                    formOpen ? /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 15 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Plus, { size: 15 }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formOpen ? "Close" : "New Reminder" })
-                  ]
-                }
-              )
-            ]
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            className: `flex-1 overflow-y-auto custom-scrollbar ${isMobile ? "px-4 pt-3.5 pb-[max(1.5rem,env(safe-area-inset-bottom))]" : "px-7 py-5"}`,
-            children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "w-full max-w-3xl mx-auto space-y-4", children: [
-              nativePerm === "denied" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-card rounded-2xl px-4 py-3 ring-1 ring-[#DC5537]/30 dark:ring-[#F07A5B]/35 flex items-center justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-2.5 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-8 h-8 rounded-xl flex items-center justify-center text-[#C94B30] dark:text-[#F5A087] shrink-0 mt-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(CircleAlert, { size: 15 }) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Background Android alerts are blocked" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] mt-0.5", children: "Allow notifications so reminders still ring when your screen is locked." })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: handleRequestPerm,
-                    className: "clay-btn-primary min-h-[36px] px-3.5 rounded-xl text-xs font-semibold shrink-0",
-                    children: "Enable"
-                  }
-                )
-              ] }),
-              nativePerm !== "denied" && batteryRestricted && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-card rounded-2xl px-4 py-3 flex items-center justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Keep alarms reliable in deep sleep" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] mt-0.5", children: "Allow unrestricted background battery so Android battery savers don't delay scheduled alerts." })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: handleAllowUnrestrictedBattery,
-                    className: "clay-btn-teal min-h-[36px] px-3.5 rounded-xl text-xs font-semibold shrink-0",
-                    children: "Allow"
-                  }
-                )
-              ] }),
-              nativePerm === "web" && webPerm === "default" && counts.upcoming > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-surface-soft rounded-2xl px-4 py-3 flex items-center justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#5A5148] dark:text-[#C9BEB0] min-w-0", children: "Enable browser notifications to get alerts even when this tab is minimized." }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: handleRequestWebPerm,
-                    className: "clay-btn-soft min-h-[34px] px-3 rounded-xl text-xs font-semibold shrink-0",
-                    children: "Enable"
-                  }
-                )
-              ] }),
-              formOpen && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "form",
-                {
-                  onSubmit: handleSave,
-                  className: "clay-card rounded-[24px] p-4 sm:p-5 space-y-4",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[10px] font-mono uppercase tracking-[0.14em] text-[#8A8075] dark:text-[#9A8E80]", children: editingId ? "Modify Alert" : "New Schedule" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-sm font-semibold tracking-tight mt-0.5", children: editingId ? "Edit Reminder" : "Schedule New Reminder" })
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "button",
-                        {
-                          type: "button",
-                          onClick: () => {
-                            haptics.light();
-                            setFormOpen(false);
-                            resetForm();
-                          },
-                          "aria-label": "Close form",
-                          className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#6B6259] dark:text-[#9A8E80]",
-                          children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 14 })
-                        }
-                      )
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3.5", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: "Title" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "input",
-                          {
-                            type: "text",
-                            value: title,
-                            onChange: (e) => setTitle(e.target.value),
-                            placeholder: "e.g., Morning workout, Call Dr. Sen, Take vitamin D",
-                            maxLength: 180,
-                            autoFocus: true,
-                            className: "clay-input w-full min-h-[44px] px-3.5 rounded-xl text-sm"
-                          }
-                        )
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: [
-                          "Notes ",
-                          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-normal opacity-75", children: "(Optional)" })
-                        ] }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "input",
-                          {
-                            type: "text",
-                            value: notes,
-                            onChange: (e) => setNotes(e.target.value),
-                            placeholder: "Add context or checklist details...",
-                            maxLength: 300,
-                            className: "clay-input w-full min-h-[40px] px-3.5 rounded-xl text-xs"
-                          }
-                        )
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: "When" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          ClayDateTimePicker,
-                          {
-                            value: dateTimeLocal,
-                            onChange: (next) => {
-                              setDateTimeLocal(next);
-                              setFormError(null);
-                            },
-                            accent: priority === "urgent" || kind === "alarm" ? "coral" : "teal"
-                          }
-                        )
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: "Type" }),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            ClaySegmentedControl,
-                            {
-                              ariaLabel: "Reminder type",
-                              value: kind,
-                              accent: "coral",
-                              size: "sm",
-                              onChange: (nextKind) => {
-                                setKind(nextKind);
-                                if (nextKind === "alarm") setPriority("urgent");
-                              },
-                              options: [
-                                { value: "reminder", label: "Reminder" },
-                                { value: "alarm", label: "Alarm" },
-                                { value: "timer", label: "Timer" }
-                              ]
-                            }
-                          )
-                        ] }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: "Priority" }),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            ClaySegmentedControl,
-                            {
-                              ariaLabel: "Reminder priority",
-                              value: priority,
-                              accent: priority === "urgent" ? "coral" : "teal",
-                              size: "sm",
-                              onChange: setPriority,
-                              options: [
-                                { value: "normal", label: "Normal" },
-                                { value: "urgent", label: "Urgent" }
-                              ]
-                            }
-                          )
-                        ] }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80] mb-1.5", children: "Repeat" }),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            ClaySelect,
-                            {
-                              ariaLabel: "Recurrence pattern",
-                              value: recurrence,
-                              variant: "inset",
-                              onChange: setRecurrence,
-                              options: RECURRENCE_OPTIONS
-                            }
-                          )
-                        ] })
-                      ] }),
-                      recurrence === "interval" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-surface-soft rounded-2xl p-3 space-y-2", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-[11px] font-semibold uppercase tracking-wider text-[#6B6259] dark:text-[#9A8E80]", children: "Repeat Interval" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          ClayStepper,
-                          {
-                            ariaLabel: "Repeat every minutes",
-                            value: intervalMinutes,
-                            min: 1,
-                            max: 10080,
-                            step: 5,
-                            unitLabel: "minutes",
-                            presets: INTERVAL_PRESETS,
-                            onChange: setIntervalMinutes
-                          }
-                        )
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-3 pt-1", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                          "button",
-                          {
-                            type: "button",
-                            role: "switch",
-                            "aria-checked": speakAloud,
-                            onClick: () => {
-                              haptics.light();
-                              setSpeakAloud((v) => !v);
-                            },
-                            className: "clay-surface-soft min-h-[38px] px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs text-[#4E463E] dark:text-[#D5C9BB]",
-                            children: [
-                              speakAloud ? /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 14, className: "text-[#2C6769] dark:text-[#63BEB9]" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(VolumeX, { size: 14, className: "text-[#8E8275]" }),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Speak aloud when idle" }),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                                "span",
-                                {
-                                  className: `ml-1 w-2 h-2 rounded-full ${speakAloud ? "bg-[#2C6769] dark:bg-[#63BEB9]" : "bg-[#8A8075]/40 dark:bg-[#8E8275]/40"}`
-                                }
-                              )
-                            ]
-                          }
-                        ),
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 ml-auto", children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "button",
-                              onClick: () => {
-                                haptics.light();
-                                setFormOpen(false);
-                                resetForm();
-                              },
-                              className: "clay-btn-soft min-h-[40px] px-4 rounded-xl text-xs font-medium text-[#5C5349] dark:text-[#CFC5B8]",
-                              children: "Cancel"
-                            }
-                          ),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "submit",
-                              disabled: saving,
-                              className: "clay-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold disabled:opacity-60",
-                              children: saving ? "Saving..." : editingId ? "Save Changes" : "Schedule"
-                            }
-                          )
-                        ] })
-                      ] })
-                    ] }),
-                    formError && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#C94B30] dark:text-[#F5A087] font-medium", children: formError })
-                  ]
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 flex-wrap", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  ClaySegmentedControl,
-                  {
-                    ariaLabel: "Filter reminders",
-                    value: activeFilter,
-                    accent: "teal",
-                    size: "sm",
-                    className: "w-full sm:w-auto sm:min-w-[340px]",
-                    onChange: setActiveFilter,
-                    options: filterSegmentOptions
-                  }
-                ),
-                activeFilter === "missed" && counts.missed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => {
-                      haptics.medium();
-                      void handleClearMissedReminders();
-                    },
-                    className: "clay-btn-soft min-h-[36px] px-3.5 rounded-xl text-xs font-semibold text-[#5C5349] dark:text-[#CFC5B8]",
-                    children: "Clear Missed"
-                  }
-                )
-              ] }),
-              visibleReminders.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                ClayEmptyState,
-                {
-                  accent: "coral",
-                  icon: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 22 }),
-                  title: activeFilter === "upcoming" ? "No upcoming reminders" : activeFilter === "missed" ? "No missed reminders" : activeFilter === "completed" ? "No completed reminders yet" : "No reminders scheduled",
-                  description: activeFilter === "missed" ? "Every alert fired on schedule. Any missed alerts while offline appear here." : 'Schedule manually or tell JARVIS in Chat, Voice, or Camera — for example, "Remind me tomorrow at 7 AM".',
-                  actionLabel: !formOpen ? "Schedule Reminder" : void 0,
-                  actionIcon: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus, { size: 14 }),
-                  onAction: !formOpen ? openCreateForm : void 0,
-                  secondaryLabel: activeFilter !== "all" && counts.all > 0 ? "View All" : void 0,
-                  onSecondaryAction: activeFilter !== "all" && counts.all > 0 ? () => setActiveFilter("all") : void 0
-                }
-              ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2.5", children: visibleReminders.map((item) => {
-                const isActive = item.status === "scheduled" || item.status === "snoozed" || item.status === "ringing";
-                const isHighlighted = highlightId === item.id;
-                const isRinging = item.status === "ringing";
-                const isMissed = item.status === "missed";
-                const isCompleted = item.status === "completed";
-                return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                  "div",
-                  {
-                    className: `clay-card rounded-2xl px-4 py-3.5 transition-all ${isRinging || isHighlighted ? "ring-2 ring-[#DC5537]/45 dark:ring-[#F07A5B]/50" : isMissed ? "ring-1 ring-[#DC5537]/28 dark:ring-[#F07A5B]/30" : ""}`,
-                    children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3 min-w-0 flex-1", children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "button",
-                              onClick: () => {
-                                haptics.success();
-                                void handleCompleteReminder(item.id);
-                              },
-                              disabled: isCompleted,
-                              "aria-label": isCompleted ? "Completed" : `Mark ${item.title} done`,
-                              className: `mt-0.5 w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-all ${isCompleted ? "clay-btn-teal" : "clay-inset text-transparent hover:text-[#2C6769] dark:hover:text-[#63BEB9]"}`,
-                              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { size: 13, strokeWidth: 2.5 })
-                            }
-                          ),
-                          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
-                            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
-                              item.kind === "alarm" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                                IconAlarmClock,
-                                {
-                                  size: 14,
-                                  className: "text-[#C94B30] dark:text-[#F5A087] shrink-0"
-                                }
-                              ) : null,
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                                "p",
-                                {
-                                  className: `text-sm font-semibold leading-snug break-words ${isCompleted ? "line-through text-[#8E8275]" : "text-[#1F1B18] dark:text-[#F4EEE6]"}`,
-                                  children: item.title
-                                }
-                              ),
-                              item.priority === "urgent" && !isCompleted && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-mono uppercase tracking-wider text-[#C94B30] dark:text-[#F5A087] font-semibold", children: "· Urgent" })
-                            ] }),
-                            item.notes && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#9A8E80] mt-0.5 break-words", children: item.notes }),
-                            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#9A8E80]", children: [
-                              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1", children: [
-                                /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size: 11 }),
-                                formatReminderLocalTime(item.triggerAtUtc, item.timezone)
-                              ] }),
-                              isActive && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                                "span",
-                                {
-                                  className: isRinging ? "text-[#C94B30] dark:text-[#F5A087] font-semibold" : "text-[#2C6769] dark:text-[#63BEB9] font-medium",
-                                  children: isRinging ? "Ringing now" : formatReminderCountdown(item.triggerAtUtc, nowMs2)
-                                }
-                              ),
-                              isMissed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#C94B30] dark:text-[#F5A087] font-medium", children: "Missed" }),
-                              item.status === "snoozed" && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[#9A6B2F] dark:text-[#E8B165]", children: [
-                                "Snoozed (",
-                                item.snoozeCount,
-                                "×)"
-                              ] }),
-                              item.recurrence !== "none" && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1", children: [
-                                /* @__PURE__ */ jsxRuntimeExports.jsx(IconRepeatCycle, { size: 11 }),
-                                formatRecurrenceLabel(item.recurrence, item.intervalMinutes)
-                              ] })
-                            ] })
-                          ] })
-                        ] }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 shrink-0", children: [
-                          !isCompleted && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "button",
-                              onClick: () => {
-                                haptics.light();
-                                setSnoozeMenuId((cur) => cur === item.id ? null : item.id);
-                              },
-                              "aria-label": "Snooze reminder",
-                              title: "Snooze",
-                              className: "clay-btn-soft min-h-[34px] px-2.5 rounded-xl text-[11px] font-medium text-[#5A5148] dark:text-[#CFC5B8]",
-                              children: "Snooze"
-                            }
-                          ),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "button",
-                              onClick: () => openEditForm(item),
-                              "aria-label": `Edit ${item.title}`,
-                              title: "Edit",
-                              className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#6B6259] dark:text-[#9A8E80] hover:text-[#1F1B18] dark:hover:text-[#F4EEE6]",
-                              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Pencil, { size: 13 })
-                            }
-                          ),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(
-                            "button",
-                            {
-                              type: "button",
-                              onClick: () => {
-                                haptics.medium();
-                                void handleDeleteReminder(item.id);
-                              },
-                              "aria-label": `Delete ${item.title}`,
-                              title: "Delete",
-                              className: "clay-btn-soft w-8 h-8 rounded-xl flex items-center justify-center text-[#6B6259] dark:text-[#9A8E80] hover:text-[#C94B30] dark:hover:text-[#F5A087]",
-                              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 13 })
-                            }
-                          )
-                        ] })
-                      ] }),
-                      snoozeMenuId === item.id && !isCompleted && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "clay-inset mt-3 rounded-xl px-3 py-2 flex items-center justify-between gap-2 flex-wrap", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-[#6B6259] dark:text-[#9A8E80]", children: "Snooze by:" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-1.5", children: [5, 10, 30].map((mins) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                          "button",
-                          {
-                            type: "button",
-                            onClick: () => {
-                              haptics.light();
-                              setSnoozeMenuId(null);
-                              void handleSnoozeReminder(item.id, mins);
-                            },
-                            className: "clay-btn-soft min-h-[30px] px-2.5 rounded-lg text-xs font-mono tabular-nums text-[#1F1B18] dark:text-[#F4EEE6]",
-                            children: [
-                              mins,
-                              "m"
-                            ]
-                          },
-                          mins
-                        )) })
-                      ] })
-                    ]
-                  },
-                  item.id
-                );
-              }) })
-            ] })
-          }
-        )
-      ]
-    }
-  );
-};
 const ReminderAlertOverlay = ({
   onOpenReminders
 }) => {
@@ -45829,18 +43891,26 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-a1NcXPj_.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-BPduVBxw.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-BlWe_kr8.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-CG48R4Y-.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-C_URtaGY.js"), true ? __vite__mapDeps([11,1,3,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-BgK_ZQNU.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-DTBdMEkC.js"), true ? __vite__mapDeps([12,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-BsYprvkn.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-CZw8f_y0.js"), true ? __vite__mapDeps([13,1,3,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BA4WHlVq.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
+  }))
+);
+const LazyRemindersPage = reactExports.lazy(
+  () => __vitePreload(() => import("./RemindersPage-hcXL1QzG.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
+);
+const LazyDesktopTelemetryPanel = reactExports.lazy(
+  () => __vitePreload(() => import("./DesktopTelemetryPanel-5jv8q0Z8.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
+    default: m.DesktopTelemetryPanel
   }))
 );
 const STORAGE_MESSAGES_KEY = "jarvis_messages_v2";
@@ -46901,9 +44971,12 @@ function JarvisShell() {
           setLockedAssistantLanguage(langCmd.language);
         }
         void evaluateVoiceOverrideCommand({ utterance: targetUserMessage.text });
-        const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
-        if (outboundIntent.isOutboundAiCall) {
-          void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+        const resolvedDisambig = await tryResolvePendingCallDisambiguation(targetUserMessage.text);
+        if (!resolvedDisambig) {
+          const outboundIntent = parseOutboundCallCommand(targetUserMessage.text);
+          if (outboundIntent.isOutboundAiCall) {
+            void startOutboundAutonomousAiCall({ command: targetUserMessage.text });
+          }
         }
         while (roundTrips < 3) {
           let pendingToolCalls = [];
@@ -48173,19 +46246,19 @@ function JarvisShell() {
                   )
                 }
               ),
-              viewport.isCommandCenterShell && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              viewport.isCommandCenterShell && activeDesktopStage === "reminders" && /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "section",
                 {
                   "aria-label": "Reminders Workspace",
-                  className: `h-full w-full min-h-0 ${activeDesktopStage === "reminders" ? "block" : "hidden"}`,
-                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    RemindersPage,
+                  className: "h-full w-full min-h-0 block",
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(reactExports.Suspense, { fallback: null, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    LazyRemindersPage,
                     {
                       mode: "desktop",
                       initialFilter: remindersFilter,
                       highlightId: remindersHighlightId
                     }
-                  )
+                  ) })
                 }
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -48308,8 +46381,8 @@ function JarvisShell() {
           }
         )
       ] }),
-      viewport.isCommandCenterShell && /* @__PURE__ */ jsxRuntimeExports.jsx(
-        DesktopTelemetryPanel,
+      viewport.isCommandCenterShell && /* @__PURE__ */ jsxRuntimeExports.jsx(reactExports.Suspense, { fallback: null, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+        LazyDesktopTelemetryPanel,
         {
           isOpen: telemetryOpen,
           isDrawerMode: !viewport.isWideDesktop,
@@ -48328,7 +46401,7 @@ function JarvisShell() {
           activeTimers,
           onDismissTimer: handleDismissTimer
         }
-      )
+      ) })
     ] }),
     !viewport.isCommandCenterShell && !viewport.shouldHideBottomDock && /* @__PURE__ */ jsxRuntimeExports.jsx(
       motion.div,
@@ -48463,15 +46536,15 @@ function JarvisShell() {
         )) })
       }
     ),
-    !viewport.isCommandCenterShell && remindersOpen && /* @__PURE__ */ jsxRuntimeExports.jsx(
-      RemindersPage,
+    !viewport.isCommandCenterShell && remindersOpen && /* @__PURE__ */ jsxRuntimeExports.jsx(reactExports.Suspense, { fallback: null, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+      LazyRemindersPage,
       {
         mode: "mobile",
         initialFilter: remindersFilter,
         highlightId: remindersHighlightId,
         onBack: () => setRemindersOpen(false)
       }
-    ),
+    ) }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       LiveAutonomousCallHud,
       {
@@ -48541,56 +46614,85 @@ export {
   removeCachedPiperVoiceModel as Z,
   EASE_FLUID as _,
   setNativeReplyAudioDucking as a,
-  ClaySelect as a0,
-  MEMORY_CATEGORY_LABELS as a1,
-  setCustomApiKey as a2,
-  clearCustomApiKey as a3,
-  getNativePermissionsStatus as a4,
-  openNativeAccessibilitySettings as a5,
-  openNativeOverlaySettings as a6,
-  openNativeWriteSettingsPermission as a7,
-  requestNativeUnrestrictedBattery as a8,
-  openNativeOemAutoStartSettings as a9,
-  ClaySegmentedControl as aA,
-  openOemPermissionScreen as aB,
-  openNativeAutoPilotSettingsScreen as aC,
-  evaluateVoiceOverrideCommand as aD,
-  controlCallRecordingPlayback as aE,
-  saveAutoPilotConfig as aF,
-  requestNativeContactsPermission as aG,
-  listNativePhonebookContacts as aH,
-  learnContactAlias as aI,
-  findLearnedContactAlias as aJ,
-  searchNativePhonebookContacts as aK,
-  evaluateContactResolution as aL,
-  WebPlugin as aM,
-  setAutoScreenVisionEnabled as aa,
-  isAndroidDevice as ab,
-  getBridgeUrl as ac,
-  getBridgeToken as ad,
-  testLocalBridgeHealth as ae,
-  DEFAULT_LOCAL_BRIDGE_URL as af,
-  __vitePreload as ag,
-  setBridgeUrl as ah,
-  setBridgeToken as ai,
-  normalizeBridgeUrl as aj,
-  getHapticsIntensity as ak,
-  PWAInstallButton as al,
-  ASSISTANT_LANGUAGE_META as am,
-  ALLOWED_ASSISTANT_LANGUAGES as an,
-  getHapticsIntensityLabel as ao,
-  DataBackupRestoreCard as ap,
-  IconJarvisCore as aq,
-  setHapticsIntensity as ar,
-  getStoredContactAliases as as,
-  rankContactsForQuery as at,
-  MobileBottomSheet as au,
-  getAliasesForContact as av,
-  removeContactAlias as aw,
-  loadAutoPilotState as ax,
-  loadContactLanguageMemories as ay,
-  buildPersonalizedCallGreeting as az,
+  createAndScheduleReminder as a$,
+  MEMORY_CATEGORY_LABELS as a0,
+  setCustomApiKey as a1,
+  clearCustomApiKey as a2,
+  getNativePermissionsStatus as a3,
+  openNativeAccessibilitySettings as a4,
+  openNativeOverlaySettings as a5,
+  openNativeWriteSettingsPermission as a6,
+  requestNativeUnrestrictedBattery as a7,
+  openNativeOemAutoStartSettings as a8,
+  setAutoScreenVisionEnabled as a9,
+  openNativeAutoPilotSettingsScreen as aA,
+  evaluateVoiceOverrideCommand as aB,
+  controlCallRecordingPlayback as aC,
+  saveAutoPilotConfig as aD,
+  reactDomExports as aE,
+  SPRING_SMOOTH as aF,
+  IconCalendarGrid as aG,
+  loadReminders as aH,
+  getWebNotificationPermissionState as aI,
+  subscribeReminders as aJ,
+  getNativeNotificationPermissionState as aK,
+  filterReminders as aL,
+  IconReminderBell as aM,
+  getLocalTimezone as aN,
+  handleClearMissedReminders as aO,
+  handleCompleteReminder as aP,
+  IconAlarmClock as aQ,
+  formatReminderLocalTime as aR,
+  formatReminderCountdown as aS,
+  IconRepeatCycle as aT,
+  formatRecurrenceLabel as aU,
+  handleDeleteReminder as aV,
+  handleSnoozeReminder as aW,
+  requestNativeNotificationPermission as aX,
+  requestWebNotificationPermission as aY,
+  parseDateTimeLocalInput as aZ,
+  updateAndScheduleReminder as a_,
+  isAndroidDevice as aa,
+  getBridgeUrl as ab,
+  getBridgeToken as ac,
+  testLocalBridgeHealth as ad,
+  DEFAULT_LOCAL_BRIDGE_URL as ae,
+  __vitePreload as af,
+  setBridgeUrl as ag,
+  setBridgeToken as ah,
+  normalizeBridgeUrl as ai,
+  getHapticsIntensity as aj,
+  PWAInstallButton as ak,
+  ASSISTANT_LANGUAGE_META as al,
+  ALLOWED_ASSISTANT_LANGUAGES as am,
+  getHapticsIntensityLabel as an,
+  DataBackupRestoreCard as ao,
+  IconJarvisCore as ap,
+  setHapticsIntensity as aq,
+  getStoredContactAliases as ar,
+  rankContactsForQuery as as,
+  MobileBottomSheet as at,
+  getAliasesForContact as au,
+  removeContactAlias as av,
+  loadAutoPilotState as aw,
+  loadContactLanguageMemories as ax,
+  buildPersonalizedCallGreeting as ay,
+  openOemPermissionScreen as az,
   buildRichLocalTimeContext as b,
+  IconPanelDrawer as b0,
+  IconDesktopBridge as b1,
+  IconTerminalPrompt as b2,
+  IconAcousticPulse as b3,
+  IconMicMutedMono as b4,
+  IconMicMono as b5,
+  IconHistoryClock as b6,
+  requestNativeContactsPermission as b7,
+  listNativePhonebookContacts as b8,
+  learnContactAlias as b9,
+  findLearnedContactAlias as ba,
+  searchNativePhonebookContacts as bb,
+  evaluateContactResolution as bc,
+  WebPlugin as bd,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,
   isAffirmativeConfirmationUtterance as e,
