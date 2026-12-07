@@ -42,6 +42,17 @@ android {
         compose true
         aidl true
     }
+    testOptions {
+        unitTests.all {
+            testLogging {
+                events "passed", "skipped", "failed"
+                exceptionFormat = "full"
+                showExceptions = true
+                showCauses = true
+                showStackTraces = true
+            }
+        }
+    }
     signingConfigs {
         jarvisPersistent {
             storeFile file("jarvis-signing.keystore")

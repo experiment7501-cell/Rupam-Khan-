@@ -381,12 +381,13 @@ object OutboundCallCommandParser {
     internal fun scorePhonebookNameMatch(needleLower: String, nameLower: String): Int {
         if (needleLower.isEmpty() || nameLower.isEmpty()) return 0
         if (nameLower == needleLower) return 100
-        if (nameLower.startsWith(needleLower)) {
-            val lenRatio = needleLower.length.toFloat() / nameLower.length.toFloat()
-            return if (lenRatio >= 0.55f) 94 else 88
-        }
         val nameTokens = nameLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val needleTokens = needleLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (nameLower.startsWith(needleLower)) {
+            val lenRatio = needleLower.length.toFloat() / nameLower.length.toFloat()
+            val matchesLeadingWholeToken = nameTokens.firstOrNull() == needleLower
+            return if (matchesLeadingWholeToken || lenRatio >= 0.55f) 94 else 88
+        }
         if (needleTokens.size == 1) {
             val tok = needleTokens[0]
             if (nameTokens.any { it == tok }) return 92

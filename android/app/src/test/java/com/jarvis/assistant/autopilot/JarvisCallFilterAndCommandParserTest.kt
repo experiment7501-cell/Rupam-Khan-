@@ -197,11 +197,16 @@ class JarvisCallFilterAndCommandParserTest {
         val exactScore = OutboundCallCommandParser.scorePhonebookNameMatch("rahul", "rahul")
         val prefixScore = OutboundCallCommandParser.scorePhonebookNameMatch("rahul", "rahul sharma")
         val tokenScore = OutboundCallCommandParser.scorePhonebookNameMatch("sharma", "rahul sharma")
+        val partialPrefixScore = OutboundCallCommandParser.scorePhonebookNameMatch("rah", "rahul sharma")
+        val partialTokenScore = OutboundCallCommandParser.scorePhonebookNameMatch("sha", "rahul sharma")
         val unmatchedScore = OutboundCallCommandParser.scorePhonebookNameMatch("vikram", "rahul sharma")
 
+        assertEquals(100, exactScore)
         assertTrue(exactScore > prefixScore)
         assertTrue(prefixScore >= tokenScore)
-        assertTrue(tokenScore > 0)
+        assertTrue(tokenScore > partialPrefixScore)
+        assertTrue(partialPrefixScore > partialTokenScore)
+        assertTrue(partialTokenScore > 0)
         assertEquals(0, unmatchedScore)
     }
 
