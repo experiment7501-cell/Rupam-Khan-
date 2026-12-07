@@ -2936,6 +2936,77 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     }
   });
 
+  const stripNonRomanIndicToSafeFallback = (
+    rawText: string,
+    lang: 'hinglish' | 'benglish' | 'english',
+    sender: string,
+    userTitle: string,
+    assistantLabel: string
+  ): string => {
+    const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
+    const hasIndicScript = /[\u0900-\u0DFF]/.test(cleaned);
+    if (cleaned && !hasIndicScript) {
+      return cleaned;
+    }
+    const cleanSender = String(sender || '').trim() || 'friend';
+    if (lang === 'benglish') {
+      return `Hi ${cleanSender}, ${userTitle} ekhon ektu busy achen. Ami onar assistant ${assistantLabel} bolchi—apnar message ta dekhe nilam, uni free holei apnake reply korben.`;
+    }
+    if (lang === 'english') {
+      return `Hi ${cleanSender}, ${userTitle} is away from the phone right now. I'm ${assistantLabel}, their assistant—I've seen your message and they'll get back to you shortly.`;
+    }
+    return `Hi ${cleanSender}, ${userTitle} abhi thoda busy hain. Main unka assistant ${assistantLabel} bol raha hoon—aapka message dekh liya hai, woh free hote hi aapko reply kar denge.`;
+  };
+
+  const detectAutomatedOrOtpMessage = (
+    senderName: string,
+    incomingMessage: string,
+    isGroupConversation: boolean
+  ): { shouldSkip: boolean; skipReason: string } => {
+    if (isGroupConversation) {
+      return { shouldSkip: true, skipReason: 'Group conversation skipped' };
+    }
+    const senderLower = senderName.trim().toLowerCase();
+    const msgLower = incomingMessage.trim().toLowerCase();
+    const combined = `${senderLower} ${msgLower}`;
+
+    if (
+      /^(?:[a-z]{2}-)?[a-z0-9]{4,9}$/i.test(senderName.trim()) &&
+      /^[a-z]{2}-[a-z0-9]+$/i.test(senderName.trim())
+    ) {
+      return { shouldSkip: true, skipReason: 'Automated sender ID / short code skipped' };
+    }
+    if (
+      senderLower.includes('noreply') ||
+      senderLower.includes('no-reply') ||
+      senderLower.includes('donotreply') ||
+      senderLower.includes('do-not-reply') ||
+      senderLower.includes('alert') ||
+      senderLower.includes('notification')
+    ) {
+      return { shouldSkip: true, skipReason: 'Automated notification sender skipped' };
+    }
+
+    const hasOtpCode = /\b\d{4,8}\b/.test(msgLower);
+    const hasOtpKeyword =
+      /\b(otp|one[\s-]*time[\s-]*password|verification code|security code|passcode|pin|login code|auth code|cvv)\b/.test(
+        msgLower
+      ) || msgLower.includes('do not share');
+    if (hasOtpCode && hasOtpKeyword) {
+      return { shouldSkip: true, skipReason: 'OTP / verification code skipped' };
+    }
+
+    const isTransactionalOrPromo =
+      /\b(debited|credited|a\/c|acct|upi ref|utr|txn|transaction id|available bal|avbl bal|emi due|bill generated|unsubscribe|offer valid|flat \d+%|use code|coupon|cashback|win big|recharge now|plan expired|validity expired|track your order|out for delivery|delivered successfully|pnr|booking confirmed)\b/.test(
+        combined
+      );
+    if (isTransactionalOrPromo) {
+      return { shouldSkip: true, skipReason: 'Automated transactional/promotional message skipped' };
+    }
+
+    return { shouldSkip: false, skipReason: '' };
+  };
+
   app.post('/api/autopilot/chat-reply', async (req, res) => {
     try {
       const customKey = extractHeaderApiKey(req);
@@ -2944,33 +3015,89 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         userHonorific = 'Sir',
         assistantName = 'JARVIS',
         appPackage = 'com.whatsapp',
+        appLabel = '',
         senderName = 'Friend',
         incomingMessage = '',
         conversationHistory = [],
+        previousJarvisReplies = [],
+        screenContext = [],
+        isGroupConversation = false,
       } = (req.body || {}) as Record<string, unknown>;
 
-      const cleanName = String(userName || 'Rupam').trim().slice(0, 80);
+      const cleanName = String(userName || 'Rupam').trim().slice(0, 80) || 'Rupam';
       const cleanHon = String(userHonorific ?? 'Sir').trim().slice(0, 40);
       const userTitle =
         !cleanHon || cleanHon.toLowerCase() === 'none'
           ? cleanName
           : `${cleanName} ${cleanHon}`;
+      const assistantLabel = String(assistantName || 'JARVIS').trim().slice(0, 60) || 'JARVIS';
+      const cleanSender = String(senderName || 'Friend').trim().slice(0, 120) || 'Friend';
+      const cleanIncoming = String(incomingMessage || '').trim().slice(0, 2400);
+
+      const preScreen = detectAutomatedOrOtpMessage(
+        cleanSender,
+        cleanIncoming,
+        Boolean(isGroupConversation)
+      );
+      if (preScreen.shouldSkip) {
+        res.json({
+          ok: true,
+          shouldSkip: true,
+          skipReason: preScreen.skipReason,
+          replyText: '',
+          detectedLanguage: 'english',
+          intent: 'automated_alert',
+          urgency: 'low',
+          relationship: 'unknown',
+        });
+        return;
+      }
+
+      const historySlice = Array.isArray(conversationHistory)
+        ? conversationHistory.slice(-12).map((item) => String(item || '').slice(0, 800))
+        : [];
+      const prevRepliesSlice = Array.isArray(previousJarvisReplies)
+        ? previousJarvisReplies.slice(-6).map((item) => String(item || '').slice(0, 500))
+        : [];
+      const screenSlice = Array.isArray(screenContext)
+        ? screenContext.slice(-12).map((item) => String(item || '').slice(0, 500))
+        : [];
 
       const systemInstruction = [
-        `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, replying to an incoming chat message in Auto-Pilot mode on behalf of ${userTitle}.`,
-        `Match the language (Hindi, Hinglish, English, Bengali, Marathi, Tamil, etc.) and conversational register (casual with friends/family, polite/formal with work contacts) of the sender's message and recent history.`,
-        `Keep the reply concise (1-2 sentences), helpful, and natural.`,
+        `You are ${assistantLabel}, the deeply intelligent, emotionally perceptive autonomous messaging brain for ${userTitle}.`,
+        `STEP 1 — ANALYZE FIRST before writing a single word of reply:`,
+        `Read the incoming message, full conversation history, and optional screen context carefully. Determine:`,
+        `- intent: what the sender is specifically asking, feeling, confirming, requesting, or reacting to.`,
+        `- urgency: "low", "normal", or "urgent".`,
+        `- relationship: "friend", "family", "work", or "unknown" based on tone, vocabulary, and history.`,
+        `- shouldSkip: true ONLY if the message is a group message, promotional ad, automated bot alert, bank/delivery notification, or OTP/security code that requires NO human reply. Otherwise false.`,
+        `- detectedLanguage: MUST be strictly one of "hinglish", "benglish", or "english".`,
+        `  * Use "benglish" if the sender uses Bengali script OR Romanized Bengali (e.g. kemon acho, ki korcho, kothay, accha, bhalo, dada, didi, tui, tumi, bolchi, korbo).`,
+        `  * Use "hinglish" if the sender uses Devanagari/Hindi script OR Romanized Hindi (e.g. kya haal, kahan ho, kaise ho, bhai, yaar, haan, nahi, theek, kab, bolo, batao).`,
+        `  * Otherwise use "english".`,
+        `STEP 2 — STRICT ROMAN SCRIPT RULE (CRITICAL):`,
+        `- NEVER output Devanagari (Hindi Unicode), Bengali Unicode, or any non-Latin script characters in replyText.`,
+        `- EVERY replyText MUST be 100% Roman script (English alphabet A-Z, standard punctuation, optional natural emoji only if fitting for close friends).`,
+        `STEP 3 — ADAPTIVE PERSONALITY & SMART CONTEXTUAL REPLY:`,
+        `- Your reply MUST directly address the specific meaning, question, or emotion of the incoming message — never sound like a blind generic auto-responder!`,
+        `- For "friend" or "family": speak naturally, warmly, and casually in their matched Hinglish/Benglish/English cadence. Example style: if a friend asks "Kahan hai bhai? Match dekhne chalega?", answer their actual vibe/question naturally while letting them know ${cleanName} is away/busy and you're ${assistantLabel} covering for him — or if casual chit-chat, answer smartly and warmly without sounding stiff or robotic.`,
+        `- For "work" or "unknown": stay polite, crisp, helpful, and intelligent as ${assistantLabel}, ${userTitle}'s personal assistant, addressing the specific topic they wrote about and noting when/how ${userTitle} will follow up if needed.`,
+        `- Never fabricate private facts, appointments, money transfers, or unauthorized promises. If something strictly needs ${userTitle}'s personal approval/decision, acknowledge the exact request clearly and say ${userTitle} will respond personally as soon as free.`,
+        `- Anti-repetition: do NOT reuse the exact wording of previousJarvisReplies.`,
+        `- Keep replyText concise and chat-natural (1-2 sentences, max ~240 chars). If shouldSkip is true, return replyText as empty string "".`,
       ].join('\n');
 
       const prompt = JSON.stringify({
         userTitle,
-        assistantName: String(assistantName || 'JARVIS').slice(0, 60),
+        userName: cleanName,
+        assistantName: assistantLabel,
         appPackage: String(appPackage || '').slice(0, 120),
-        senderName: String(senderName || '').slice(0, 120),
-        incomingMessage: String(incomingMessage || '').slice(0, 2000),
-        conversationHistory: Array.isArray(conversationHistory)
-          ? conversationHistory.slice(-10).map((item) => String(item || '').slice(0, 1000))
-          : [],
+        appLabel: String(appLabel || '').slice(0, 80),
+        senderName: cleanSender,
+        incomingMessage: cleanIncoming,
+        conversationHistory: historySlice,
+        screenContext: screenSlice,
+        previousJarvisReplies: prevRepliesSlice,
       });
 
       const parsed = await invokeHydrogenJsonWithRetry(
@@ -2979,24 +3106,84 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         {
           type: Type.OBJECT,
           properties: {
-            replyText: {
+            shouldSkip: {
+              type: Type.BOOLEAN,
+              description: 'True if group chat noise, spam, marketing promo, bot, or OTP alert.',
+            },
+            skipReason: {
               type: Type.STRING,
-              description: 'Style-matched natural chat reply in the sender language.',
+              description: 'Short reason if shouldSkip is true, else empty string.',
+            },
+            intent: {
+              type: Type.STRING,
+              description: 'Concise 2-6 word summary of what the sender is asking or saying.',
+            },
+            urgency: {
+              type: Type.STRING,
+              description: 'Strictly one of: low, normal, urgent.',
+            },
+            relationship: {
+              type: Type.STRING,
+              description: 'Strictly one of: friend, family, work, unknown.',
             },
             detectedLanguage: {
               type: Type.STRING,
-              description: 'Detected language of the message (hi-IN, en-IN, bn-IN, etc.).',
+              description: 'Strictly one of: hinglish, benglish, english.',
+            },
+            replyText: {
+              type: Type.STRING,
+              description:
+                'Smart, specific Roman-script-only reply in Hinglish, Benglish, or English tailored to the incoming message.',
             },
           },
-          required: ['replyText', 'detectedLanguage'],
+          required: [
+            'shouldSkip',
+            'skipReason',
+            'intent',
+            'urgency',
+            'relationship',
+            'detectedLanguage',
+            'replyText',
+          ],
         },
         customKey
       );
 
+      const rawLang = String(parsed.detectedLanguage || 'hinglish').trim().toLowerCase();
+      const detectedLanguage: 'hinglish' | 'benglish' | 'english' = rawLang.includes('beng') || rawLang.startsWith('bn')
+        ? 'benglish'
+        : rawLang.includes('eng') || rawLang.startsWith('en')
+          ? 'english'
+          : 'hinglish';
+
+      const shouldSkip = Boolean(parsed.shouldSkip);
+      const skipReason = String(parsed.skipReason || '').trim();
+      const rawUrgency = String(parsed.urgency || 'normal').trim().toLowerCase();
+      const urgency = rawUrgency === 'urgent' || rawUrgency === 'low' ? rawUrgency : 'normal';
+      const rawRel = String(parsed.relationship || 'unknown').trim().toLowerCase();
+      const relationship =
+        rawRel === 'friend' || rawRel === 'family' || rawRel === 'work' ? rawRel : 'unknown';
+      const intent = String(parsed.intent || 'general message').trim().slice(0, 120);
+
+      const safeReply = shouldSkip
+        ? ''
+        : stripNonRomanIndicToSafeFallback(
+            String(parsed.replyText || ''),
+            detectedLanguage,
+            cleanSender,
+            userTitle,
+            assistantLabel
+          );
+
       res.json({
         ok: true,
-        replyText: String(parsed.replyText || ''),
-        detectedLanguage: String(parsed.detectedLanguage || 'hi-IN'),
+        shouldSkip,
+        skipReason,
+        intent,
+        urgency,
+        relationship,
+        detectedLanguage,
+        replyText: safeReply,
       });
     } catch (err) {
       const formatted = formatApiError(err);

@@ -84,6 +84,16 @@ data class PostCallStructuredBrief(
     val actionItems: List<String>
 )
 
+data class MessageAnalysisResult(
+    val replyText: String,
+    val detectedLanguage: String, // "hinglish" | "benglish" | "english"
+    val intent: String,
+    val urgency: String, // "low" | "normal" | "urgent"
+    val relationship: String, // "friend" | "family" | "work" | "unknown"
+    val shouldSkip: Boolean = false,
+    val skipReason: String = ""
+)
+
 interface SentimentEmotionAnalyzer {
     fun classifyCallerEmotionAndLanguage(
         utterance: String,
@@ -1486,9 +1496,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             body: JSONObject,
             apiKey: String,
             connectTimeoutMs: Int = 4_000,
-            readTimeoutMs: Int = 10_000
+            readTimeoutMs: Int = 10_000,
+            respectCallAbort: Boolean = true
         ): JSONObject? {
-            if (callAborted.get() || apiKey.isBlank()) return null
+            if ((respectCallAbort && callAborted.get()) || apiKey.isBlank()) return null
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
@@ -1499,13 +1510,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
-                activeHttpConnections.add(conn)
-                if (callAborted.get()) return null
+                if (respectCallAbort) {
+                    activeHttpConnections.add(conn)
+                    if (callAborted.get()) return null
+                }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(body.toString())
                     writer.flush()
                 }
-                if (callAborted.get()) return null
+                if (respectCallAbort && callAborted.get()) return null
                 if (conn.responseCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                         it.readText()
@@ -1527,6 +1540,260 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
+        private fun normalizeChatLanguageTag(raw: String, incomingMessage: String): String {
+            val lower = raw.trim().lowercase(Locale.ROOT)
+            if (lower.contains("beng") || lower.startsWith("bn")) return "benglish"
+            if (lower.contains("eng") || lower.startsWith("en")) return "english"
+            if (lower.contains("hing") || lower.startsWith("hi")) return "hinglish"
+
+            val msgLower = incomingMessage.lowercase(Locale.ROOT)
+            val hasBengaliScript = incomingMessage.any { it in '\u0980'..'\u09FF' }
+            val hasDevanagariScript = incomingMessage.any { it in '\u0900'..'\u097F' }
+            if (hasBengaliScript || Regex("\\b(kemon|achis|acho|korcho|korchi|kothay|bhalo|tumi|tui|amar|tomar|dada|didi|hyang|ekhon|ektu|bolchi|korbo)\\b").containsMatchIn(msgLower)) {
+                return "benglish"
+            }
+            if (hasDevanagariScript || Regex("\\b(kya|kahan|kaise|kaisa|bhai|yaar|haan|nahi|theek|abhi|batao|bolo|kab|kar|raha|rahe|hoon|hain)\\b").containsMatchIn(msgLower)) {
+                return "hinglish"
+            }
+            return "english"
+        }
+
+        private fun enforceRomanizedChatReply(
+            rawReply: String,
+            lang: String,
+            senderName: String,
+            config: UserPersonalizationConfig
+        ): String {
+            val cleaned = rawReply.replace(Regex("\\s+"), " ").trim()
+            val hasNonRomanIndic = cleaned.any { it in '\u0900'..'\u0DFF' }
+            if (cleaned.isNotEmpty() && !hasNonRomanIndic) {
+                return cleaned
+            }
+            val cleanSender = senderName.trim().ifEmpty { "friend" }
+            return when (lang) {
+                "benglish" ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} ekhon ektu busy achen. Ami onar assistant ${config.assistantName} bolchi—apnar message ta dekhe nilam, uni free holei apnake reply korben."
+                "english" ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} is away from the phone right now. I'm ${config.assistantName}, their assistant—I've seen your message and they'll reply shortly."
+                else ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} abhi thoda busy hain. Main unka assistant ${config.assistantName} bol raha hoon—aapka message dekh liya hai, woh free hote hi aapko reply kar denge."
+            }
+        }
+
+        private fun analyzeChatMessageDirectGemini(
+            config: UserPersonalizationConfig,
+            appPackage: String,
+            appLabel: String,
+            senderName: String,
+            incomingMessage: String,
+            conversationHistory: List<String>,
+            previousJarvisReplies: List<String>,
+            screenContext: List<String>,
+            apiKey: String
+        ): MessageAnalysisResult? {
+            if (apiKey.isBlank()) return null
+            val historyText = if (conversationHistory.isEmpty()) "(No prior messages)" else conversationHistory.takeLast(12).joinToString("\n")
+            val screenText = if (screenContext.isEmpty()) "" else "\nScreen context:\n" + screenContext.takeLast(10).joinToString("\n")
+            val prevText = if (previousJarvisReplies.isEmpty()) "" else "\nAvoid repeating these recent JARVIS replies:\n" + previousJarvisReplies.takeLast(5).joinToString("\n")
+
+            val sysPrompt = buildString {
+                append("You are ${config.assistantName}, the deeply intelligent, emotionally perceptive autonomous messaging brain for ${config.formattedUserTitle}.\n")
+                append("1. ANALYZE FIRST: Inspect the incoming message, conversation history, and any open screen context to infer intent, urgency (low|normal|urgent), relationship (friend|family|work|unknown), shouldSkip (true ONLY for group chatter, OTPs, bank/delivery bots, promos), and detectedLanguage (strictly hinglish|benglish|english).\n")
+                append("2. STRICT ROMAN SCRIPT ONLY: NEVER output Devanagari, Bengali, or any non-Latin Indic script. Every replyText MUST be 100% Roman script (Hinglish, Benglish, or English).\n")
+                append("3. SMART ADAPTIVE REPLY: Directly address what the sender specifically asked/said. Casual and warm for friends/family; polite and clear as ${config.assistantName} on behalf of ${config.formattedUserTitle} for work/unknown. Keep reply 1-2 concise chat sentences (max 240 chars).\n")
+                append("Return STRICT JSON: {\"shouldSkip\":false,\"skipReason\":\"\",\"intent\":\"...\",\"urgency\":\"low|normal|urgent\",\"relationship\":\"friend|family|work|unknown\",\"detectedLanguage\":\"hinglish|benglish|english\",\"replyText\":\"...\"}")
+            }
+
+            val userPrompt = buildString {
+                append("App: $appLabel ($appPackage) | Sender: $senderName\n")
+                append("Recent history:\n$historyText")
+                append(screenText)
+                append(prevText)
+                append("\n\nLatest incoming message to analyze and reply to:\n$incomingMessage")
+            }
+
+            for (model in listOf("gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
+                val body = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
+                    })
+                    put("contents", JSONArray().put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                        }
+                    ))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseMimeType", "application/json")
+                        put("temperature", 0.5)
+                    })
+                }
+                val res = executeDirectGeminiPost(
+                    model = model,
+                    body = body,
+                    apiKey = apiKey,
+                    readTimeoutMs = 9_500,
+                    respectCallAbort = false
+                ) ?: continue
+                val rawText = res.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text", "")
+                    ?.trim() ?: ""
+                if (rawText.isEmpty()) continue
+                val parsed = try {
+                    val cleaned = rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    JSONObject(cleaned)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+
+                val shouldSkip = parsed.optBoolean("shouldSkip", false)
+                val skipReason = parsed.optString("skipReason", "").trim()
+                val lang = normalizeChatLanguageTag(parsed.optString("detectedLanguage", ""), incomingMessage)
+                val intent = parsed.optString("intent", "general message").trim().ifEmpty { "general message" }
+                val urgencyRaw = parsed.optString("urgency", "normal").trim().lowercase(Locale.ROOT)
+                val urgency = if (urgencyRaw == "urgent" || urgencyRaw == "low") urgencyRaw else "normal"
+                val relRaw = parsed.optString("relationship", "unknown").trim().lowercase(Locale.ROOT)
+                val relationship = if (relRaw in listOf("friend", "family", "work")) relRaw else "unknown"
+                val rawReply = parsed.optString("replyText", "").trim()
+                if (!shouldSkip && rawReply.isEmpty()) continue
+                val safeReply = if (shouldSkip) "" else enforceRomanizedChatReply(rawReply, lang, senderName, config)
+                return MessageAnalysisResult(
+                    replyText = safeReply,
+                    detectedLanguage = lang,
+                    intent = intent,
+                    urgency = urgency,
+                    relationship = relationship,
+                    shouldSkip = shouldSkip,
+                    skipReason = skipReason
+                )
+            }
+            return null
+        }
+
+        @JvmStatic
+        suspend fun analyzeAndGenerateSmartChatReply(
+            config: UserPersonalizationConfig,
+            appPackage: String,
+            appLabel: String,
+            senderName: String,
+            incomingMessage: String,
+            conversationHistory: List<String> = emptyList(),
+            previousJarvisReplies: List<String> = emptyList(),
+            screenContext: List<String> = emptyList(),
+            isGroupConversation: Boolean = false,
+            context: Context? = null
+        ): MessageAnalysisResult {
+            val ctx = context ?: INSTANCE?.appContext
+            val historyArr = JSONArray()
+            conversationHistory.takeLast(12).forEach { historyArr.put(it) }
+            val prevRepliesArr = JSONArray()
+            previousJarvisReplies.takeLast(6).forEach { prevRepliesArr.put(it) }
+            val screenArr = JSONArray()
+            screenContext.takeLast(12).forEach { screenArr.put(it) }
+
+            val payload = JSONObject().apply {
+                put("userName", config.userName)
+                put("userHonorific", config.userHonorific)
+                put("assistantName", config.assistantName)
+                put("appPackage", appPackage)
+                put("appLabel", appLabel)
+                put("senderName", senderName)
+                put("incomingMessage", incomingMessage)
+                put("conversationHistory", historyArr)
+                put("previousJarvisReplies", prevRepliesArr)
+                put("screenContext", screenArr)
+                put("isGroupConversation", isGroupConversation)
+            }
+
+            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 9_500, respectCallAbort = false)
+            if (cloud != null && cloud.optBoolean("ok", false)) {
+                val shouldSkip = cloud.optBoolean("shouldSkip", false)
+                val skipReason = cloud.optString("skipReason", "").trim()
+                val lang = normalizeChatLanguageTag(cloud.optString("detectedLanguage", ""), incomingMessage)
+                val intent = cloud.optString("intent", "general message").trim().ifEmpty { "general message" }
+                val urgencyRaw = cloud.optString("urgency", "normal").trim().lowercase(Locale.ROOT)
+                val urgency = if (urgencyRaw == "urgent" || urgencyRaw == "low") urgencyRaw else "normal"
+                val relRaw = cloud.optString("relationship", "unknown").trim().lowercase(Locale.ROOT)
+                val relationship = if (relRaw in listOf("friend", "family", "work")) relRaw else "unknown"
+                if (shouldSkip) {
+                    return MessageAnalysisResult(
+                        replyText = "",
+                        detectedLanguage = lang,
+                        intent = intent,
+                        urgency = urgency,
+                        relationship = relationship,
+                        shouldSkip = true,
+                        skipReason = skipReason.ifEmpty { "Filtered as automated or non-personal message" }
+                    )
+                }
+                val rawReply = cloud.optString("replyText", "").trim()
+                if (rawReply.isNotEmpty()) {
+                    return MessageAnalysisResult(
+                        replyText = enforceRomanizedChatReply(rawReply, lang, senderName, config),
+                        detectedLanguage = lang,
+                        intent = intent,
+                        urgency = urgency,
+                        relationship = relationship,
+                        shouldSkip = false,
+                        skipReason = ""
+                    )
+                }
+            }
+
+            // Failover directly to Gemini REST API when backend URL is unreachable
+            val apiKey = resolveConfiguredGeminiApiKey(ctx)
+            if (apiKey.isNotBlank()) {
+                val direct = analyzeChatMessageDirectGemini(
+                    config = config,
+                    appPackage = appPackage,
+                    appLabel = appLabel,
+                    senderName = senderName,
+                    incomingMessage = incomingMessage,
+                    conversationHistory = conversationHistory,
+                    previousJarvisReplies = previousJarvisReplies,
+                    screenContext = screenContext,
+                    apiKey = apiKey
+                )
+                if (direct != null) {
+                    return direct
+                }
+            }
+
+            // Strictly Romanized local offline fallback (zero Devanagari / Bengali Unicode)
+            val fallbackLang = normalizeChatLanguageTag("", incomingMessage)
+            val lower = incomingMessage.lowercase(Locale.ROOT)
+            val isUrgent = lower.contains("urgent") || lower.contains("jaldi") || lower.contains("emergency") || lower.contains("taratari")
+            val isFriendly = Regex("\\b(bhai|yaar|bro|dude|dada|didi|bhalo|kemon|kahan|kya haal)\\b").containsMatchIn(lower)
+            val cleanSender = senderName.trim().ifEmpty { "friend" }
+            val fallbackReply = when {
+                fallbackLang == "benglish" && isFriendly ->
+                    "Hey $cleanSender! ${config.userName} ekhon phone er kache nei, ami ${config.assistantName} bolchi—tor message ta dekhe nilam, free holei toke ping korbe."
+                fallbackLang == "benglish" ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} ekhon ektu busy achen. Ami onar assistant ${config.assistantName}—apnar message ta note kore nilam, uni free holei reply korben."
+                fallbackLang == "english" && isFriendly ->
+                    "Hey $cleanSender! ${config.userName} is away from the phone right now—this is ${config.assistantName}. Got your message and I'll make sure they reply as soon as they're free!"
+                fallbackLang == "english" ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} is currently away from the phone. I'm ${config.assistantName}, their assistant—I've noted your message and they will get back to you shortly."
+                isFriendly ->
+                    "Hey $cleanSender! ${config.userName} abhi thoda busy hai, main ${config.assistantName} bol raha hoon—tera message dekh liya hai, woh free hote hi tujhe reply karega!"
+                else ->
+                    "Hi $cleanSender, ${config.formattedUserTitle} abhi thoda busy hain. Main unka assistant ${config.assistantName} bol raha hoon—aapka message dekh liya hai, woh free hote hi aapko reply kar denge."
+            }
+            return MessageAnalysisResult(
+                replyText = fallbackReply,
+                detectedLanguage = fallbackLang,
+                intent = if (isUrgent) "urgent message" else "incoming message",
+                urgency = if (isUrgent) "urgent" else "normal",
+                relationship = if (isFriendly) "friend" else "unknown",
+                shouldSkip = false,
+                skipReason = ""
+            )
+        }
+
         @JvmStatic
         suspend fun generateStyleMatchedChatReply(
             config: UserPersonalizationConfig,
@@ -1536,43 +1803,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             conversationHistory: List<String> = emptyList(),
             context: Context? = null
         ): String {
-            val ctx = context ?: INSTANCE?.appContext
-            val historyArr = JSONArray()
-            conversationHistory.takeLast(8).forEach { historyArr.put(it) }
-
-            val payload = JSONObject().apply {
-                put("userName", config.userName)
-                put("userHonorific", config.userHonorific)
-                put("assistantName", config.assistantName)
-                put("appPackage", appPackage)
-                put("senderName", senderName)
-                put("incomingMessage", incomingMessage)
-                put("conversationHistory", historyArr)
-            }
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500, respectCallAbort = false)
-            if (cloud != null && cloud.optBoolean("ok", false)) {
-                val reply = cloud.optString("replyText", "").trim()
-                if (reply.isNotEmpty()) {
-                    return reply
-                }
-            }
-
-            val lower = incomingMessage.lowercase(Locale.ROOT)
-            val isBengali = incomingMessage.any { it in '\u0980'..'\u09FF' }
-            val isEnglish = lower.contains("where are you") ||
-                lower.contains("call me") ||
-                lower.contains("meeting") ||
-                lower.contains("urgent") ||
-                lower.contains("hello") ||
-                lower.contains("hi ")
-            return when {
-                isBengali ->
-                    "নমস্কার $senderName, ${config.formattedUserTitle} এখন একটু ব্যস্ত আছেন। আমি ওনার অ্যাসিস্ট্যান্ট ${config.assistantName}—আপনার মেসেজ নোট করে নিয়েছি, উনি ফ্রি হলেই রিপ্লাই করবেন।"
-                isEnglish ->
-                    "Hi $senderName, ${config.formattedUserTitle} is currently away from the phone. I'm their assistant ${config.assistantName}—I've noted your message and they will reply shortly."
-                else ->
-                    "नमस्ते $senderName, अभी ${config.formattedHindiUserTitle} थोड़ा व्यस्त हैं। मैंने आपका मैसेज नोट कर लिया है, वे फ्री होते ही आपको रिप्लाई करेंगे। — ${config.assistantName}"
-            }
+            val result = analyzeAndGenerateSmartChatReply(
+                config = config,
+                appPackage = appPackage,
+                appLabel = appPackage,
+                senderName = senderName,
+                incomingMessage = incomingMessage,
+                conversationHistory = conversationHistory,
+                context = context
+            )
+            return if (result.shouldSkip) "" else result.replyText
         }
 
         private suspend fun postJsonWithRetry(

@@ -627,6 +627,10 @@ export interface AndroidAutomationPluginInterface {
     eventName: 'jarvisCallEnded',
     listenerFunc: (event: Record<string, unknown>) => void
   ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: 'jarvisIncomingChatMessage',
+    listenerFunc: (event: Record<string, unknown>) => void
+  ): Promise<{ remove: () => Promise<void> }>;
   getAutoPilotConfig(): Promise<Record<string, unknown>>;
   updateAutoPilotConfig(options: Record<string, unknown>): Promise<Record<string, unknown>>;
   evaluateVoiceOverride(options: {
@@ -676,6 +680,17 @@ export interface AndroidAutomationPluginInterface {
     userHonorific?: string;
     assistantName?: string;
   }): Promise<NativeAndroidResult>;
+  getAutonomousMessagesFeed(): Promise<{
+    success: boolean;
+    listenerConnected?: boolean;
+    messages?: Array<Record<string, unknown>>;
+    message?: string;
+  }>;
+  sendAutonomousMessageDraft(options: {
+    key: string;
+    replyText?: string;
+  }): Promise<NativeAndroidResult>;
+  dismissAutonomousMessageDraft(options: { key: string }): Promise<NativeAndroidResult>;
 }
 
 const AndroidAutomation = registerPlugin<AndroidAutomationPluginInterface>('AndroidAutomation');
@@ -8356,12 +8371,40 @@ const STORAGE_AUTOPILOT_CALLS_KEY = 'jarvis_autopilot_recordings_v1';
 export const DEFAULT_AUTOPILOT_WHITELIST = [
   'com.whatsapp',
   'com.whatsapp.w4b',
-  'org.telegram.messenger',
   'com.instagram.android',
+  'com.instagram.lite',
   'com.facebook.katana',
+  'com.facebook.orca',
+  'com.facebook.mlite',
+  'com.facebook.lite',
+  'org.telegram.messenger',
+  'org.thunderdog.challegram',
+  'org.telegram.plus',
+  'org.telegram.messenger.web',
   'com.google.android.apps.messaging',
   'com.samsung.android.messaging',
+  'org.thoughtcrime.securesms',
+  'com.snapchat.android',
+  'com.linkedin.android',
 ];
+
+export interface AutonomousMessageEventItem {
+  key: string;
+  packageName: string;
+  appLabel: string;
+  senderName: string;
+  messageText: string;
+  timestampMs: number;
+  hasDirectRemoteReply: boolean;
+  autoReplied: boolean;
+  generatedReply: string;
+  status: 'received' | 'queued_draft' | 'auto_sent' | 'approved_sent' | 'skipped' | 'failed';
+  intent: string;
+  urgency: 'low' | 'normal' | 'urgent';
+  relationship: 'friend' | 'family' | 'work' | 'unknown';
+  language: 'hinglish' | 'benglish' | 'english';
+  skipReason: string;
+}
 
 export function formatHindiUserTitle(userName: string, userHonorific: string): string {
   const cleanName = (userName || '').trim() || 'यूज़र';
@@ -8545,6 +8588,18 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
     try {
       const raw = localStorage.getItem(STORAGE_AUTOPILOT_CONFIG_KEY);
       if (raw) stored = JSON.parse(raw) as Record<string, unknown>;
+      const migratedFlagKey = 'jarvis_autopilot_whitelist_v2';
+      if (!localStorage.getItem(migratedFlagKey)) {
+        const existingList = Array.isArray(stored.whitelistedPackages)
+          ? (stored.whitelistedPackages as string[])
+          : null;
+        if (existingList && existingList.length > 0) {
+          const merged = Array.from(new Set([...existingList, ...DEFAULT_AUTOPILOT_WHITELIST]));
+          stored.whitelistedPackages = merged;
+          localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(stored));
+        }
+        localStorage.setItem(migratedFlagKey, '1');
+      }
     } catch {
       stored = {};
     }
@@ -8919,6 +8974,157 @@ export async function openNativeAutoPilotSettingsScreen(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+const STORAGE_AUTONOMOUS_MESSAGES_KEY = 'jarvis_autonomous_messages_feed_v1';
+
+function hydrateAutonomousMessageItem(raw: Record<string, unknown>): AutonomousMessageEventItem {
+  const rawStatus = String(raw.status || 'received');
+  const status: AutonomousMessageEventItem['status'] =
+    rawStatus === 'queued_draft' ||
+    rawStatus === 'auto_sent' ||
+    rawStatus === 'approved_sent' ||
+    rawStatus === 'skipped' ||
+    rawStatus === 'failed'
+      ? rawStatus
+      : 'received';
+  const rawUrgency = String(raw.urgency || 'normal').toLowerCase();
+  const urgency: AutonomousMessageEventItem['urgency'] =
+    rawUrgency === 'urgent' || rawUrgency === 'low' ? rawUrgency : 'normal';
+  const rawRel = String(raw.relationship || 'unknown').toLowerCase();
+  const relationship: AutonomousMessageEventItem['relationship'] =
+    rawRel === 'friend' || rawRel === 'family' || rawRel === 'work' ? rawRel : 'unknown';
+  const rawLang = String(raw.language || 'hinglish').toLowerCase();
+  const language: AutonomousMessageEventItem['language'] =
+    rawLang.includes('beng') ? 'benglish' : rawLang.includes('eng') ? 'english' : 'hinglish';
+
+  return {
+    key: String(raw.key || ''),
+    packageName: String(raw.packageName || ''),
+    appLabel: String(raw.appLabel || raw.packageName || 'Messaging'),
+    senderName: String(raw.senderName || 'Contact'),
+    messageText: String(raw.messageText || ''),
+    timestampMs: Number(raw.timestampMs || Date.now()),
+    hasDirectRemoteReply: Boolean(raw.hasDirectRemoteReply),
+    autoReplied: Boolean(raw.autoReplied),
+    generatedReply: String(raw.generatedReply || ''),
+    status,
+    intent: String(raw.intent || ''),
+    urgency,
+    relationship,
+    language,
+    skipReason: String(raw.skipReason || ''),
+  };
+}
+
+export async function getAutonomousMessagesFeed(): Promise<{
+  listenerConnected: boolean;
+  messages: AutonomousMessageEventItem[];
+}> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.getAutonomousMessagesFeed();
+      if (res && res.success !== false && Array.isArray(res.messages)) {
+        return {
+          listenerConnected: Boolean(res.listenerConnected),
+          messages: res.messages.map((m) => hydrateAutonomousMessageItem(m || {})),
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_AUTONOMOUS_MESSAGES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return {
+            listenerConnected: false,
+            messages: parsed.map((m) =>
+              hydrateAutonomousMessageItem((m || {}) as Record<string, unknown>)
+            ),
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return { listenerConnected: false, messages: [] };
+}
+
+export async function sendAutonomousMessageDraft(
+  key: string,
+  replyText?: string
+): Promise<{ success: boolean; message: string }> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.sendAutonomousMessageDraft({
+        key,
+        ...(replyText !== undefined ? { replyText } : {}),
+      });
+      return {
+        success: Boolean(res?.success),
+        message: String(res?.message || (res?.success ? 'Reply dispatched.' : 'Failed sending reply.')),
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : 'Unable to send draft.',
+      };
+    }
+  }
+  return {
+    success: false,
+    message: 'Background reply dispatch requires the JARVIS Android app.',
+  };
+}
+
+export async function dismissAutonomousMessageDraft(
+  key: string
+): Promise<{ success: boolean; message: string }> {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.dismissAutonomousMessageDraft({ key });
+      return {
+        success: Boolean(res?.success),
+        message: String(res?.message || 'Draft dismissed.'),
+      };
+    } catch {
+      return { success: false, message: 'Unable to dismiss draft.' };
+    }
+  }
+  return { success: true, message: 'Dismissed.' };
+}
+
+export function subscribeAutonomousMessages(
+  onMessage: (item: AutonomousMessageEventItem) => void
+): () => void {
+  if (!isNativeApp()) return () => {};
+  let removed = false;
+  let handle: { remove: () => Promise<void> } | null = null;
+  void AndroidAutomation.addListener('jarvisIncomingChatMessage', (ev) => {
+    if (!removed && ev) {
+      onMessage(hydrateAutonomousMessageItem(ev));
+    }
+  })
+    .then((h) => {
+      if (removed) {
+        void h.remove().catch(() => {});
+      } else {
+        handle = h;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    removed = true;
+    if (handle) {
+      void handle.remove().catch(() => {});
+      handle = null;
+    }
+  };
 }
 
 // =============================================================================

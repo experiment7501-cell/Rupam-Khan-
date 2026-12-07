@@ -16,6 +16,9 @@ import {
   User,
   Smartphone,
   ArrowLeft,
+  MessageSquare,
+  Send,
+  X,
 } from 'lucide-react';
 import {
   loadAutoPilotState,
@@ -28,9 +31,14 @@ import {
   openNativeAutoPilotSettingsScreen,
   buildPersonalizedCallGreeting,
   loadContactLanguageMemories,
+  getAutonomousMessagesFeed,
+  sendAutonomousMessageDraft,
+  dismissAutonomousMessageDraft,
+  subscribeAutonomousMessages,
   type AutoPilotConfigState,
   type CallRecordingBriefingItem,
   type ContactLanguageMemoryItem,
+  type AutonomousMessageEventItem,
 } from '../lib/automationBridge';
 import { isNativeApp } from '../lib/apiConfig';
 import { haptics } from '../lib/haptics';
@@ -47,18 +55,28 @@ export interface AutonomousCommunicationSheetProps {
   onSpeakText?: (text: string) => void;
 }
 
-type SectionTab = 'controls' | 'calls' | 'identity' | 'permissions';
+type SectionTab = 'controls' | 'messages' | 'calls' | 'identity' | 'permissions';
 
 const HONORIFIC_OPTIONS = ['Sir', "Ma'am", 'Bhai', 'Boss', 'None'] as const;
 
 const SUPPORTED_CHAT_APPS = [
   { pkg: 'com.whatsapp', label: 'WhatsApp' },
   { pkg: 'com.whatsapp.w4b', label: 'WhatsApp Business' },
-  { pkg: 'org.telegram.messenger', label: 'Telegram' },
   { pkg: 'com.instagram.android', label: 'Instagram' },
+  { pkg: 'com.instagram.lite', label: 'Instagram Lite' },
   { pkg: 'com.facebook.katana', label: 'Facebook' },
+  { pkg: 'com.facebook.orca', label: 'Messenger' },
+  { pkg: 'com.facebook.mlite', label: 'Messenger Lite' },
+  { pkg: 'com.facebook.lite', label: 'Facebook Lite' },
+  { pkg: 'org.telegram.messenger', label: 'Telegram' },
+  { pkg: 'org.thunderdog.challegram', label: 'Telegram X' },
+  { pkg: 'org.telegram.plus', label: 'Plus Messenger' },
+  { pkg: 'org.telegram.messenger.web', label: 'Telegram Web' },
   { pkg: 'com.google.android.apps.messaging', label: 'Google Messages' },
   { pkg: 'com.samsung.android.messaging', label: 'Samsung Messages' },
+  { pkg: 'org.thoughtcrime.securesms', label: 'Signal' },
+  { pkg: 'com.snapchat.android', label: 'Snapchat' },
+  { pkg: 'com.linkedin.android', label: 'LinkedIn' },
 ] as const;
 
 const GREETING_PREVIEW_LANGUAGES: ReadonlyArray<ClaySelectOption<string>> = [
@@ -143,6 +161,11 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   const [playingRecordingId, setPlayingRecordingId] = useState<number | null>(null);
   const [expandedTranscriptIds, setExpandedTranscriptIds] = useState<Record<number, boolean>>({});
   const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  const [messagesFeed, setMessagesFeed] = useState<AutonomousMessageEventItem[]>([]);
+  const [listenerConnected, setListenerConnected] = useState<boolean>(false);
+  const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
+  const [draftBusyKey, setDraftBusyKey] = useState<string | null>(null);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const inlineAudioRef = useRef<HTMLAudioElement | null>(null);
   const inlineAudioUrlRef = useRef<string | null>(null);
 
@@ -172,8 +195,13 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   }, []);
 
   const refreshState = useCallback(async () => {
-    const loaded = await loadAutoPilotState();
+    const [loaded, feedRes] = await Promise.all([
+      loadAutoPilotState(),
+      getAutonomousMessagesFeed(),
+    ]);
     setState(loaded);
+    setMessagesFeed(feedRes.messages);
+    setListenerConnected(feedRes.listenerConnected);
     if (!identityInitializedRef.current) {
       setNameInput(loaded.userName || '');
       setHonorificInput(loaded.userHonorific || 'None');
@@ -192,6 +220,14 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     const unsubEnded = subscribeNativeCallEnded(() => {
       void refreshState();
     });
+    const unsubMsgs = subscribeAutonomousMessages((incomingItem) => {
+      setMessagesFeed((prev) => {
+        const filtered = prev.filter(
+          (m) => !(m.key === incomingItem.key && m.timestampMs === incomingItem.timestampMs)
+        );
+        return [incomingItem, ...filtered].slice(0, 40);
+      });
+    });
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
@@ -206,6 +242,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       unsubEnded();
+      unsubMsgs();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -335,8 +372,43 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     setExpandedTranscriptIds((prev) => ({ ...prev, [recId]: !prev[recId] }));
   };
 
+  const handleApproveDraft = async (item: AutonomousMessageEventItem) => {
+    haptics.medium();
+    setDraftBusyKey(item.key);
+    setDraftNotice(null);
+    const edited = (draftEdits[item.key] ?? item.generatedReply).trim();
+    const res = await sendAutonomousMessageDraft(item.key, edited);
+    setDraftBusyKey(null);
+    if (!res.success) {
+      setDraftNotice(res.message);
+    } else {
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[item.key];
+        return next;
+      });
+    }
+    await refreshState();
+  };
+
+  const handleDismissDraft = async (item: AutonomousMessageEventItem) => {
+    haptics.light();
+    setDraftBusyKey(item.key);
+    await dismissAutonomousMessageDraft(item.key);
+    setDraftBusyKey(null);
+    await refreshState();
+  };
+
   const unbriefedCount = state?.briefing?.unbriefedCount || 0;
   const recentCalls = state?.briefing?.recentCalls || [];
+  const pendingDrafts = useMemo(
+    () => messagesFeed.filter((m) => m.status === 'queued_draft'),
+    [messagesFeed]
+  );
+  const messageHistory = useMemo(
+    () => messagesFeed.filter((m) => m.status !== 'queued_draft'),
+    [messagesFeed]
+  );
   const isOverrideOn = Boolean(state?.voiceOverrideActive);
   const pickupDelaySeconds = state?.pickupDelaySeconds ?? 12;
   const delaySliderPct = `${((pickupDelaySeconds - 5) / 20) * 100}%`;
@@ -344,17 +416,23 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
   const tabOptions = useMemo<ReadonlyArray<ClaySegmentOption<SectionTab>>>(
     () => [
-      { value: 'controls', label: 'Controls', icon: <Sliders size={12} /> },
+      { value: 'controls', label: 'Rules', icon: <Sliders size={12} /> },
+      {
+        value: 'messages',
+        label: 'Msgs',
+        icon: <MessageSquare size={12} />,
+        badge: pendingDrafts.length > 0 ? String(pendingDrafts.length) : undefined,
+      },
       {
         value: 'calls',
         label: 'Calls',
         icon: <Volume2 size={12} />,
         badge: unbriefedCount > 0 ? String(unbriefedCount) : undefined,
       },
-      { value: 'identity', label: 'Identity', icon: <User size={12} /> },
+      { value: 'identity', label: 'Profile', icon: <User size={12} /> },
       { value: 'permissions', label: 'Device', icon: <ShieldCheck size={12} /> },
     ],
-    [unbriefedCount]
+    [unbriefedCount, pendingDrafts.length]
   );
 
   const liveGreetingPreview = buildPersonalizedCallGreeting(
@@ -451,7 +529,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
           onChange={setActiveTab}
           ariaLabel="Autonomous Communication sections"
           accent="teal"
-          size="md"
+          size="sm"
         />
 
         {/* TAB 1: CONTROLS */}
@@ -602,7 +680,184 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
           </div>
         )}
 
-        {/* TAB 2: CALLS & RECORDINGS */}
+        {/* TAB 2: MESSAGES & DRAFTS */}
+        {activeTab === 'messages' && (
+          <div className="space-y-5">
+            {draftNotice && (
+              <p className="text-xs text-[#C94B30] dark:text-[#F5A087] px-1.5">{draftNotice}</p>
+            )}
+
+            {pendingDrafts.length > 0 && (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-1.5">
+                  <SectionLabel>Pending Drafts ({pendingDrafts.length})</SectionLabel>
+                  <span className="text-[11px] text-[#5E544B] dark:text-[#C9BEB0]">
+                    Roman Hinglish / Benglish / English
+                  </span>
+                </div>
+                <div className="space-y-3">
+                  {pendingDrafts.map((item) => {
+                    const replyValue = draftEdits[item.key] ?? item.generatedReply;
+                    const isBusy = draftBusyKey === item.key;
+                    return (
+                      <div
+                        key={`${item.key}-${item.timestampMs}`}
+                        className="rounded-3xl clay-card p-4 space-y-3 border border-[#2C6769]/20 dark:border-[#63BEB9]/25"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                              {item.senderName}
+                            </span>
+                            <span className="text-[11px] font-medium text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+                              {item.appLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E]">
+                            {item.language} · {item.relationship} · {item.urgency}
+                            {item.intent ? ` · ${item.intent}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="rounded-2xl clay-inset px-3.5 py-2.5">
+                          <p className="text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed whitespace-pre-line">
+                            {item.messageText}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor={`draft-reply-${item.key}`}
+                            className="text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]"
+                          >
+                            JARVIS Analyzed Reply Draft
+                          </label>
+                          <textarea
+                            id={`draft-reply-${item.key}`}
+                            rows={2}
+                            value={replyValue}
+                            onChange={(e) =>
+                              setDraftEdits((prev) => ({ ...prev, [item.key]: e.target.value }))
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm clay-input resize-none leading-relaxed"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy || !replyValue.trim()}
+                            onClick={() => void handleApproveDraft(item)}
+                            className="flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
+                          >
+                            <Send size={13} />
+                            <span>{isBusy ? 'Sending...' : 'Approve & Send'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDismissDraft(item)}
+                            aria-label="Dismiss reply draft"
+                            className="min-h-[44px] px-3.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#5E544B] dark:text-[#C9BEB0] inline-flex items-center justify-center gap-1"
+                          >
+                            <X size={13} />
+                            <span>Dismiss</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between px-1.5">
+                <SectionLabel>Smart Messaging Activity</SectionLabel>
+                {nativeAndroid && (
+                  <span className="text-[11px] text-[#5E544B] dark:text-[#C9BEB0]">
+                    {listenerConnected ? 'Monitor Ready' : 'Grant Notification Access'}
+                  </span>
+                )}
+              </div>
+
+              {messageHistory.length === 0 && pendingDrafts.length === 0 ? (
+                <ClayEmptyState
+                  icon={<MessageSquare size={20} />}
+                  title="No autonomous message activity yet"
+                  description="Incoming messages across WhatsApp, Instagram, Facebook, Messenger, Telegram, and SMS will be analyzed here in Romanized Hinglish, Benglish, or English—with groups, OTPs, and promos automatically skipped."
+                  accent="teal"
+                />
+              ) : messageHistory.length === 0 ? null : (
+                <div className="space-y-3">
+                  {messageHistory.map((item) => {
+                    const statusText =
+                      item.status === 'auto_sent'
+                        ? 'Auto-Replied'
+                        : item.status === 'approved_sent'
+                          ? 'Approved & Sent'
+                          : item.status === 'skipped'
+                            ? 'Skipped'
+                            : 'Received';
+                    return (
+                      <div
+                        key={`${item.key}-${item.timestampMs}`}
+                        className="rounded-3xl clay-card p-4 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                              {item.senderName}
+                            </p>
+                            <p className="text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E]">
+                              {item.appLabel} · {item.language} · {item.relationship} ·{' '}
+                              <span
+                                className={
+                                  item.status === 'auto_sent' || item.status === 'approved_sent'
+                                    ? 'text-[#2C6769] dark:text-[#63BEB9] font-semibold'
+                                    : ''
+                                }
+                              >
+                                {statusText}
+                              </span>
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80] shrink-0">
+                            {new Date(item.timestampMs).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-[#5E544B] dark:text-[#D4C9BC] leading-relaxed whitespace-pre-line">
+                          {item.messageText}
+                        </p>
+
+                        {item.generatedReply ? (
+                          <div className="rounded-2xl clay-inset px-3.5 py-2.5 space-y-0.5">
+                            <p className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
+                              {assistantInput || 'JARVIS'} Reply
+                            </p>
+                            <p className="text-xs text-[#1F1B18] dark:text-[#F4EEE6] leading-relaxed">
+                              {item.generatedReply}
+                            </p>
+                          </div>
+                        ) : item.skipReason ? (
+                          <p className="text-[11px] text-[#7A7066] dark:text-[#9A8E80]">
+                            {item.skipReason}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 3: CALLS & RECORDINGS */}
         {activeTab === 'calls' && (
           <div className="space-y-5">
             {recentCalls.length > 0 && (

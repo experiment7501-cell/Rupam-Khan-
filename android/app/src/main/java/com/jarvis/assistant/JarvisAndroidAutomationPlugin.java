@@ -408,6 +408,16 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 return kotlin.Unit.INSTANCE;
             });
 
+        com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+            .setIncomingChatListener((chatEvent) -> {
+                try {
+                    JSObject payload = jsonObjectToJSObject(chatEvent.toJsonObject());
+                    notifyListeners("jarvisIncomingChatMessage", payload, true);
+                } catch (Exception ignored) {
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+
         initTorchSupportAndCallback();
     }
 
@@ -423,6 +433,10 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         JarvisScreenShareService.setFrameListener(null);
         try {
             com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(getContext()).setRuntimeStateListener(null);
+        } catch (Exception ignored) {
+        }
+        try {
+            com.jarvis.assistant.autopilot.JarvisNotificationListenerService.setIncomingChatListener(null);
         } catch (Exception ignored) {
         }
         JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
@@ -6663,6 +6677,72 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 resolveSuccess(call, "Synced native JARVIS cloud runtime config.");
             } catch (Exception e) {
                 resolveFailure(call, "Failed syncing native cloud runtime config: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getAutonomousMessagesFeed(PluginCall call) {
+        bgExecutor.execute(() -> {
+            try {
+                java.util.List<com.jarvis.assistant.autopilot.IncomingChatNotification> items =
+                    com.jarvis.assistant.autopilot.JarvisNotificationListenerService.getRecentNotifications();
+                JSArray arr = new JSArray();
+                for (com.jarvis.assistant.autopilot.IncomingChatNotification item : items) {
+                    arr.put(jsonObjectToJSObject(item.toJsonObject()));
+                }
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("listenerConnected", com.jarvis.assistant.autopilot.JarvisNotificationListenerService.isConnected());
+                ret.put("messages", arr);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed loading autonomous messages feed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void sendAutonomousMessageDraft(PluginCall call) {
+        final String key = call.getString("key", "").trim();
+        final String customReply = call.getString("replyText", null);
+        if (key.isEmpty()) {
+            resolveFailure(call, "Notification key is required to send draft.");
+            return;
+        }
+        bgExecutor.execute(() -> {
+            try {
+                boolean sent = com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+                    .approveAndSendDraft(key, customReply);
+                JSObject ret = new JSObject();
+                ret.put("success", sent);
+                ret.put("message", sent
+                    ? "Reply dispatched cleanly."
+                    : "Unable to dispatch reply automatically (notification action may have expired).");
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed sending autonomous message draft: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void dismissAutonomousMessageDraft(PluginCall call) {
+        final String key = call.getString("key", "").trim();
+        if (key.isEmpty()) {
+            resolveFailure(call, "Notification key is required to dismiss draft.");
+            return;
+        }
+        bgExecutor.execute(() -> {
+            try {
+                boolean dismissed = com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+                    .dismissDraft(key);
+                JSObject ret = new JSObject();
+                ret.put("success", dismissed);
+                ret.put("message", dismissed ? "Draft dismissed." : "Draft not found.");
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed dismissing draft: " + e.getMessage());
             }
         });
     }

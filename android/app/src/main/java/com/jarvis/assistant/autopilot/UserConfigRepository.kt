@@ -174,14 +174,37 @@ data class UserPersonalizationConfig(
     }
 
     companion object {
+        val NEWLY_ADDED_MESSAGING_PACKAGES_V2: Set<String> = setOf(
+            "com.instagram.lite",
+            "com.facebook.orca",
+            "com.facebook.mlite",
+            "com.facebook.lite",
+            "org.thunderdog.challegram",
+            "org.telegram.plus",
+            "org.telegram.messenger.web",
+            "org.thoughtcrime.securesms",
+            "com.snapchat.android",
+            "com.linkedin.android"
+        )
+
         val DEFAULT_WHITELISTED_PACKAGES: Set<String> = setOf(
             "com.whatsapp",
             "com.whatsapp.w4b",
-            "org.telegram.messenger",
             "com.instagram.android",
+            "com.instagram.lite",
             "com.facebook.katana",
+            "com.facebook.orca",
+            "com.facebook.mlite",
+            "com.facebook.lite",
+            "org.telegram.messenger",
+            "org.thunderdog.challegram",
+            "org.telegram.plus",
+            "org.telegram.messenger.web",
             "com.google.android.apps.messaging",
-            "com.samsung.android.messaging"
+            "com.samsung.android.messaging",
+            "org.thoughtcrime.securesms",
+            "com.snapchat.android",
+            "com.linkedin.android"
         )
     }
 }
@@ -219,6 +242,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 if (!hasDataStoreValues) {
                     return@collectLatest
                 }
+                val rawWhitelist = prefs[Keys.WHITELISTED_PACKAGES]
+                    ?: _configFlow.value.whitelistedPackages
+                val migratedWhitelist = migrateMessagingPackagesIfNeeded(rawWhitelist)
                 val loaded = UserPersonalizationConfig(
                     userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName,
                     userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
@@ -228,8 +254,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         ?: _configFlow.value.messagingMode,
                     callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: _configFlow.value.callAssistantEnabled,
                     pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: _configFlow.value.pickupDelaySeconds).coerceIn(5, 25),
-                    whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES]
-                        ?: _configFlow.value.whitelistedPackages,
+                    whitelistedPackages = migratedWhitelist,
                     voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
                     voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: _configFlow.value.voiceOverrideReason,
                     voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull()
@@ -237,13 +262,33 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 )
                 _configFlow.value = loaded
                 persistSyncSnapshot(loaded)
+                if (migratedWhitelist != rawWhitelist) {
+                    appContext.jarvisAutoPilotDataStore.edit { editPrefs ->
+                        editPrefs[Keys.WHITELISTED_PACKAGES] = migratedWhitelist
+                    }
+                }
             }
         }
+    }
+
+    private fun migrateMessagingPackagesIfNeeded(existing: Set<String>): Set<String> {
+        if (syncPrefs.getBoolean("migrated_messaging_apps_v2", false)) {
+            return existing
+        }
+        val merged = HashSet(existing)
+        merged.addAll(UserPersonalizationConfig.NEWLY_ADDED_MESSAGING_PACKAGES_V2)
+        syncPrefs.edit().putBoolean("migrated_messaging_apps_v2", true).apply()
+        return merged
     }
 
     private fun loadSyncSnapshot(): UserPersonalizationConfig {
         return try {
             val savedPackages = syncPrefs.getStringSet("whitelisted_packages", null)
+            val resolvedPackages = if (savedPackages != null && savedPackages.isNotEmpty()) {
+                migrateMessagingPackagesIfNeeded(HashSet(savedPackages))
+            } else {
+                UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES
+            }
             UserPersonalizationConfig(
                 userName = syncPrefs.getString("user_name", "Rupam")?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
                 userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
@@ -252,11 +297,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 messagingMode = MessagingAutoPilotMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
                 callAssistantEnabled = syncPrefs.getBoolean("call_assistant_enabled", false),
                 pickupDelaySeconds = syncPrefs.getInt("pickup_delay_seconds", 12).coerceIn(5, 25),
-                whitelistedPackages = if (savedPackages != null && savedPackages.isNotEmpty()) {
-                    HashSet(savedPackages)
-                } else {
-                    UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES
-                },
+                whitelistedPackages = resolvedPackages,
                 voiceOverrideActive = syncPrefs.getBoolean("voice_override_active", false),
                 voiceOverrideReason = syncPrefs.getString("voice_override_reason", "") ?: "",
                 voiceOverrideUpdatedAtMs = syncPrefs.getLong("voice_override_updated_at", 0L)

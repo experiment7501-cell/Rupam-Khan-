@@ -91,11 +91,21 @@ fun AutoPilotSettingsScreen(
     val supportedApps = listOf(
         "com.whatsapp" to "WhatsApp",
         "com.whatsapp.w4b" to "WhatsApp Business",
-        "org.telegram.messenger" to "Telegram",
         "com.instagram.android" to "Instagram",
+        "com.instagram.lite" to "Instagram Lite",
         "com.facebook.katana" to "Facebook",
+        "com.facebook.orca" to "Messenger",
+        "com.facebook.mlite" to "Messenger Lite",
+        "com.facebook.lite" to "Facebook Lite",
+        "org.telegram.messenger" to "Telegram",
+        "org.thunderdog.challegram" to "Telegram X",
+        "org.telegram.plus" to "Plus Messenger",
+        "org.telegram.messenger.web" to "Telegram Web",
         "com.google.android.apps.messaging" to "Google Messages",
-        "com.samsung.android.messaging" to "Samsung Messages"
+        "com.samsung.android.messaging" to "Samsung Messages",
+        "org.thoughtcrime.securesms" to "Signal",
+        "com.snapchat.android" to "Snapchat",
+        "com.linkedin.android" to "LinkedIn"
     )
 
     Scaffold(
