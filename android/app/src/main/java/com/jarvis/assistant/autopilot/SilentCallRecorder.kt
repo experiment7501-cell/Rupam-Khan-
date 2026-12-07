@@ -578,8 +578,9 @@ class SilentCallRecorder(private val appContext: Context) {
             if (isExternalHeadsetConnected(audioManager)) {
                 return
             }
-            // Tier 0: OS Telecom HAL speakerphone route when InCallService is bound
-            JarvisInCallService.setSpeakerphoneRoute(true)
+            // Tier 0: Companion JARVIS Phone bridge speakerphone route + MODE_IN_COMMUNICATION
+            com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appContext).setSpeakerphone(true)
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val speakerDev = audioManager.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
@@ -654,7 +655,7 @@ class SilentCallRecorder(private val appContext: Context) {
 
     fun restoreAcousticRoutingAfterCall() {
         try {
-            JarvisInCallService.setSpeakerphoneRoute(false, forceEvenWithHeadset = true)
+            com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appContext).setSpeakerphone(false)
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {

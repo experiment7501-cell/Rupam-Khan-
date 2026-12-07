@@ -43,10 +43,15 @@ data class UserPersonalizationConfig(
     val userName: String = "Rupam",
     val userHonorific: String = "Sir",
     val assistantName: String = "JARVIS",
+    val selfAliases: Set<String> = emptySet(),
     val autoPilotEnabled: Boolean = false,
     val messagingMode: MessagingAutoPilotMode = MessagingAutoPilotMode.FULL_AUTONOMOUS,
     val callAssistantEnabled: Boolean = false,
-    val pickupDelaySeconds: Int = 12,
+    val pickupDelaySeconds: Int = 6,
+    val callFilterMode: String = "all", // "all" | "unknown_only" | "contacts_only" | "vip_exclude"
+    val vipExcludedNumbers: Set<String> = emptySet(),
+    val companionPackage: String = DEFAULT_COMPANION_PACKAGE,
+    val pairingToken: String = DEFAULT_PAIRING_TOKEN,
     val whitelistedPackages: Set<String> = DEFAULT_WHITELISTED_PACKAGES,
     val voiceOverrideActive: Boolean = false,
     val voiceOverrideReason: String = "",
@@ -103,11 +108,16 @@ data class UserPersonalizationConfig(
             put("userName", userName)
             put("userHonorific", userHonorific)
             put("assistantName", assistantName)
+            put("selfAliases", JSONArray(selfAliases.toList()))
             put("formattedUserTitle", formattedUserTitle)
             put("autoPilotEnabled", autoPilotEnabled)
             put("messagingMode", messagingMode.wireValue)
             put("callAssistantEnabled", callAssistantEnabled)
-            put("pickupDelaySeconds", pickupDelaySeconds.coerceIn(5, 25))
+            put("pickupDelaySeconds", pickupDelaySeconds.coerceIn(3, 15))
+            put("callFilterMode", callFilterMode)
+            put("vipExcludedNumbers", JSONArray(vipExcludedNumbers.toList()))
+            put("companionPackage", companionPackage)
+            put("pairingToken", pairingToken)
             put("whitelistedPackages", JSONArray(whitelistedPackages.toList()))
             put("voiceOverrideActive", voiceOverrideActive)
             put("voiceOverrideReason", voiceOverrideReason)
@@ -174,6 +184,21 @@ data class UserPersonalizationConfig(
     }
 
     companion object {
+        const val DEFAULT_COMPANION_PACKAGE = "com.rupam.jarvis.phone"
+        const val DEFAULT_PAIRING_TOKEN = "JARVIS_RUPAM_BRIDGE_2026"
+
+        val VALID_CALL_FILTER_MODES: Set<String> = setOf(
+            "all",
+            "unknown_only",
+            "contacts_only",
+            "vip_exclude"
+        )
+
+        fun normalizeCallFilterMode(raw: String?): String {
+            val clean = raw?.trim()?.lowercase() ?: "all"
+            return if (VALID_CALL_FILTER_MODES.contains(clean)) clean else "all"
+        }
+
         val NEWLY_ADDED_MESSAGING_PACKAGES_V2: Set<String> = setOf(
             "com.instagram.lite",
             "com.facebook.orca",
@@ -217,10 +242,15 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val USER_NAME = stringPreferencesKey("user_name")
         val USER_HONORIFIC = stringPreferencesKey("user_honorific")
         val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
+        val SELF_ALIASES = stringSetPreferencesKey("self_aliases")
         val AUTO_PILOT_ENABLED = booleanPreferencesKey("auto_pilot_enabled")
         val MESSAGING_MODE = stringPreferencesKey("messaging_mode")
         val CALL_ASSISTANT_ENABLED = booleanPreferencesKey("call_assistant_enabled")
         val PICKUP_DELAY_SECONDS = intPreferencesKey("pickup_delay_seconds")
+        val CALL_FILTER_MODE = stringPreferencesKey("call_filter_mode")
+        val VIP_EXCLUDED_NUMBERS = stringSetPreferencesKey("vip_excluded_numbers")
+        val COMPANION_PACKAGE = stringPreferencesKey("companion_package")
+        val PAIRING_TOKEN = stringPreferencesKey("pairing_token")
         val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_packages")
         val VOICE_OVERRIDE_ACTIVE = booleanPreferencesKey("voice_override_active")
         val VOICE_OVERRIDE_REASON = stringPreferencesKey("voice_override_reason")
@@ -249,11 +279,22 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName,
                     userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
                     assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName,
+                    selfAliases = prefs[Keys.SELF_ALIASES] ?: _configFlow.value.selfAliases,
                     autoPilotEnabled = prefs[Keys.AUTO_PILOT_ENABLED] ?: _configFlow.value.autoPilotEnabled,
                     messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoPilotMode.fromWire(it) }
                         ?: _configFlow.value.messagingMode,
                     callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: _configFlow.value.callAssistantEnabled,
-                    pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: _configFlow.value.pickupDelaySeconds).coerceIn(5, 25),
+                    pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: _configFlow.value.pickupDelaySeconds).coerceIn(3, 15),
+                    callFilterMode = UserPersonalizationConfig.normalizeCallFilterMode(
+                        prefs[Keys.CALL_FILTER_MODE] ?: _configFlow.value.callFilterMode
+                    ),
+                    vipExcludedNumbers = prefs[Keys.VIP_EXCLUDED_NUMBERS] ?: _configFlow.value.vipExcludedNumbers,
+                    companionPackage = prefs[Keys.COMPANION_PACKAGE]?.trim()?.ifEmpty {
+                        UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE
+                    } ?: _configFlow.value.companionPackage,
+                    pairingToken = prefs[Keys.PAIRING_TOKEN]?.trim()?.ifEmpty {
+                        UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN
+                    } ?: _configFlow.value.pairingToken,
                     whitelistedPackages = migratedWhitelist,
                     voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
                     voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: _configFlow.value.voiceOverrideReason,
@@ -289,14 +330,31 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             } else {
                 UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES
             }
+            val savedVip = syncPrefs.getStringSet("vip_excluded_numbers", null)
+            val savedAliases = syncPrefs.getStringSet("self_aliases", null)
             UserPersonalizationConfig(
                 userName = syncPrefs.getString("user_name", "Rupam")?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
                 userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
                 assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
+                selfAliases = if (savedAliases != null) HashSet(savedAliases) else emptySet(),
                 autoPilotEnabled = syncPrefs.getBoolean("auto_pilot_enabled", false),
                 messagingMode = MessagingAutoPilotMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
                 callAssistantEnabled = syncPrefs.getBoolean("call_assistant_enabled", false),
-                pickupDelaySeconds = syncPrefs.getInt("pickup_delay_seconds", 12).coerceIn(5, 25),
+                pickupDelaySeconds = syncPrefs.getInt("pickup_delay_seconds", 6).coerceIn(3, 15),
+                callFilterMode = UserPersonalizationConfig.normalizeCallFilterMode(
+                    syncPrefs.getString("call_filter_mode", "all")
+                ),
+                vipExcludedNumbers = if (savedVip != null) HashSet(savedVip) else emptySet(),
+                companionPackage = syncPrefs.getString(
+                    "companion_package",
+                    UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE
+                )?.trim()?.ifEmpty { UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE }
+                    ?: UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE,
+                pairingToken = syncPrefs.getString(
+                    "pairing_token",
+                    UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN
+                )?.trim()?.ifEmpty { UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN }
+                    ?: UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN,
                 whitelistedPackages = resolvedPackages,
                 voiceOverrideActive = syncPrefs.getBoolean("voice_override_active", false),
                 voiceOverrideReason = syncPrefs.getString("voice_override_reason", "") ?: "",
@@ -313,10 +371,15 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putString("user_name", cfg.userName)
                 .putString("user_honorific", cfg.userHonorific)
                 .putString("assistant_name", cfg.assistantName)
+                .putStringSet("self_aliases", HashSet(cfg.selfAliases))
                 .putBoolean("auto_pilot_enabled", cfg.autoPilotEnabled)
                 .putString("messaging_mode", cfg.messagingMode.wireValue)
                 .putBoolean("call_assistant_enabled", cfg.callAssistantEnabled)
-                .putInt("pickup_delay_seconds", cfg.pickupDelaySeconds.coerceIn(5, 25))
+                .putInt("pickup_delay_seconds", cfg.pickupDelaySeconds.coerceIn(3, 15))
+                .putString("call_filter_mode", cfg.callFilterMode)
+                .putStringSet("vip_excluded_numbers", HashSet(cfg.vipExcludedNumbers))
+                .putString("companion_package", cfg.companionPackage)
+                .putString("pairing_token", cfg.pairingToken)
                 .putStringSet("whitelisted_packages", HashSet(cfg.whitelistedPackages))
                 .putBoolean("voice_override_active", cfg.voiceOverrideActive)
                 .putString("voice_override_reason", cfg.voiceOverrideReason)
@@ -346,18 +409,86 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
     }
 
+    fun updateSelfAliases(aliases: Collection<String>) {
+        val cleaned = aliases
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toCollection(LinkedHashSet())
+        val nextCfg = _configFlow.value.copy(selfAliases = cleaned)
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.SELF_ALIASES] = cleaned
+            }
+        }
+    }
+
+    /**
+     * Java-friendly 5-argument overload used by Capacitor plugins (`JarvisAndroidAutomationPlugin`, `JarvisPhoneBridgePlugin`).
+     */
+    fun updateAutoPilotControls(
+        autoPilotEnabled: Boolean?,
+        messagingMode: MessagingAutoPilotMode?,
+        callAssistantEnabled: Boolean?,
+        pickupDelaySeconds: Int?,
+        whitelistedPackages: Set<String>?
+    ) {
+        updateAutoPilotControls(
+            autoPilotEnabled = autoPilotEnabled,
+            messagingMode = messagingMode,
+            callAssistantEnabled = callAssistantEnabled,
+            pickupDelaySeconds = pickupDelaySeconds,
+            callFilterMode = null,
+            vipExcludedNumbers = null,
+            companionPackage = null,
+            pairingToken = null,
+            whitelistedPackages = whitelistedPackages
+        )
+    }
+
+    /**
+     * Updates JARVIS Phone bridge & call auto-answer filter settings (used by Capacitor plugins).
+     */
+    fun updateCallBridgeSettings(
+        callFilterMode: String?,
+        vipExcludedNumbers: Collection<String>?,
+        companionPackage: String?,
+        pairingToken: String?
+    ) {
+        updateAutoPilotControls(
+            callFilterMode = callFilterMode,
+            vipExcludedNumbers = vipExcludedNumbers?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet(),
+            companionPackage = companionPackage,
+            pairingToken = pairingToken
+        )
+    }
+
     fun updateAutoPilotControls(
         autoPilotEnabled: Boolean? = null,
         messagingMode: MessagingAutoPilotMode? = null,
         callAssistantEnabled: Boolean? = null,
         pickupDelaySeconds: Int? = null,
+        callFilterMode: String? = null,
+        vipExcludedNumbers: Set<String>? = null,
+        companionPackage: String? = null,
+        pairingToken: String? = null,
         whitelistedPackages: Set<String>? = null
     ) {
         val cur = _configFlow.value
         val nextAutoPilot = autoPilotEnabled ?: cur.autoPilotEnabled
         val nextMode = messagingMode ?: cur.messagingMode
         val nextCall = callAssistantEnabled ?: cur.callAssistantEnabled
-        val nextDelay = (pickupDelaySeconds ?: cur.pickupDelaySeconds).coerceIn(5, 25)
+        val nextDelay = (pickupDelaySeconds ?: cur.pickupDelaySeconds).coerceIn(3, 15)
+        val nextFilter = callFilterMode?.let { UserPersonalizationConfig.normalizeCallFilterMode(it) }
+            ?: cur.callFilterMode
+        val nextVip = vipExcludedNumbers ?: cur.vipExcludedNumbers
+        val nextCompanionPkg = companionPackage?.trim()?.ifEmpty {
+            UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE
+        } ?: cur.companionPackage
+        val nextToken = pairingToken?.trim()?.ifEmpty {
+            UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN
+        } ?: cur.pairingToken
         val nextWhitelist = whitelistedPackages ?: cur.whitelistedPackages
 
         // If user explicitly toggles both OFF manually in UI, also clear active voice override
@@ -369,6 +500,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             messagingMode = nextMode,
             callAssistantEnabled = nextCall,
             pickupDelaySeconds = nextDelay,
+            callFilterMode = nextFilter,
+            vipExcludedNumbers = nextVip,
+            companionPackage = nextCompanionPkg,
+            pairingToken = nextToken,
             whitelistedPackages = nextWhitelist,
             voiceOverrideActive = nextOverride
         )
@@ -381,6 +516,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 prefs[Keys.MESSAGING_MODE] = nextMode.wireValue
                 prefs[Keys.CALL_ASSISTANT_ENABLED] = nextCall
                 prefs[Keys.PICKUP_DELAY_SECONDS] = nextDelay
+                prefs[Keys.CALL_FILTER_MODE] = nextFilter
+                prefs[Keys.VIP_EXCLUDED_NUMBERS] = nextVip
+                prefs[Keys.COMPANION_PACKAGE] = nextCompanionPkg
+                prefs[Keys.PAIRING_TOKEN] = nextToken
                 prefs[Keys.WHITELISTED_PACKAGES] = nextWhitelist
                 if (shouldClearOverride) {
                     prefs[Keys.VOICE_OVERRIDE_ACTIVE] = false

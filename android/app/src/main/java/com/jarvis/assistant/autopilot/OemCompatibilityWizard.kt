@@ -39,8 +39,7 @@ data class OemCompatibilityReport(
     val oemFamily: String,
     val guidanceSummary: String,
     val allCriticalReady: Boolean,
-    val defaultPhoneRoleHeld: Boolean = false,
-    val callScreeningRoleHeld: Boolean = false,
+    val jarvisPhoneConnected: Boolean = false,
     val checks: List<OemPermissionCheckItem>
 ) {
     fun toJsonObject(): JSONObject {
@@ -52,8 +51,7 @@ data class OemCompatibilityReport(
             put("oemFamily", oemFamily)
             put("guidanceSummary", guidanceSummary)
             put("allCriticalReady", allCriticalReady)
-            put("defaultPhoneRoleHeld", defaultPhoneRoleHeld)
-            put("callScreeningRoleHeld", callScreeningRoleHeld)
+            put("jarvisPhoneConnected", jarvisPhoneConnected)
             val arr = JSONArray()
             checks.forEach { arr.put(it.toJsonObject()) }
             put("checks", arr)
@@ -97,11 +95,10 @@ object OemCompatibilityWizard {
                 "ONEPLUS_OXYGENOS" to "OnePlus OxygenOS detected: Set Battery Optimization to 'Don't optimize' and enable 'Allow background activity'."
 
             else ->
-                "STOCK_MOTOROLA" to "Stock Android / Motorola detected: Set App Battery Usage to 'Unrestricted' and keep Accessibility & Notification Listener enabled."
+                "STOCK_MOTOROLA" to "Stock Android / Motorola detected: Set App Battery Usage to 'Unrestricted' and keep JARVIS Phone Bridge, Accessibility, & Notification Listener enabled."
         }
 
         val phonePermsGranted = hasPermission(appCtx, Manifest.permission.READ_PHONE_STATE) &&
-            hasPermission(appCtx, Manifest.permission.ANSWER_PHONE_CALLS) &&
             hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
             hasPermission(appCtx, Manifest.permission.RECORD_AUDIO)
 
@@ -118,57 +115,51 @@ object OemCompatibilityWizard {
         val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
-        val dialerRoleHeld = JarvisConnectionService.isDialerRoleHeld(appCtx)
-        val screeningRoleHeld = JarvisConnectionService.isCallScreeningRoleHeld(appCtx)
+        val bridgeClient = com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appCtx)
+        val bridgeConnected = bridgeClient.isConnected()
 
         val checks = listOf(
             OemPermissionCheckItem(
-                key = "default_phone_role",
-                title = "Default Phone App (Recommended)",
-                granted = dialerRoleHeld,
-                description = "Unlocks OS-level incoming auto-answer, instant pickup detection, loud speakerphone routing, and guaranteed call disconnect"
-            ),
-            OemPermissionCheckItem(
-                key = "call_screening_role",
-                title = "Caller ID & Call Screening Role",
-                granted = screeningRoleHeld,
-                description = "Pre-resolves caller telecom circle and language before the first ring"
+                key = "jarvis_phone_bridge",
+                title = "JARVIS Phone Companion Bridge",
+                granted = bridgeConnected,
+                description = "Two-way AIDL bridge to JARVIS Phone (com.rupam.jarvis.phone) for call control, audio routing, and recordings vault"
             ),
             OemPermissionCheckItem(
                 key = "phone_and_audio",
-                title = "Phone Calls, Outgoing Dialing & Microphone Recording",
+                title = "Phone Audio & Microphone Recording",
                 granted = phonePermsGranted,
-                description = "Places outgoing calls, answers ringing calls, and captures live call audio"
+                description = "Supports Gemini Live voice sessions and fallback call audio"
             ),
             OemPermissionCheckItem(
                 key = "contacts_and_call_log",
-                title = "Caller Name Lookup & Call Log",
+                title = "Caller Name Lookup & Contacts",
                 granted = contactsGranted,
-                description = "Resolves caller names for personalized return audio briefings"
+                description = "Resolves contact names for voice dialing and VIP filter rules"
             ),
             OemPermissionCheckItem(
                 key = "accessibility_service",
-                title = "JARVIS Accessibility Service (Auto-Scroll & Dialer Fallback)",
+                title = "JARVIS Accessibility Service (Messaging Automation)",
                 granted = accessibilityEnabled,
-                description = "Reads stock dialer timer and controls lockscreen fallback when Default Phone role is off"
+                description = "Automates WhatsApp, Telegram, and Instagram message flows and screen vision"
             ),
             OemPermissionCheckItem(
                 key = "notification_listener",
-                title = "Notification Listener (Messages & Call Alerts)",
+                title = "Notification Listener (Messaging Auto-Pilot)",
                 granted = notificationListenerEnabled,
-                description = "Monitors incoming chats and detects ongoing call chronometer alerts"
+                description = "Monitors incoming chat messages and filters out story likes/emoji reactions"
             ),
             OemPermissionCheckItem(
                 key = "battery_unrestricted",
                 title = "Unrestricted Battery & OEM Auto-Start",
                 granted = batteryUnrestricted,
-                description = "Prevents OEM battery killers from stopping background call monitoring"
+                description = "Prevents OEM battery killers from interrupting background bridge or messaging"
             ),
             OemPermissionCheckItem(
                 key = "overlay_and_notifications",
                 title = "HUD Overlay & Foreground Notifications",
                 granted = overlayGranted && notificationsGranted,
-                description = "Displays live Voice Override & Ring Countdown status"
+                description = "Displays live Voice Override & Call HUD status"
             )
         )
 
@@ -182,8 +173,7 @@ object OemCompatibilityWizard {
             oemFamily = oemFamily,
             guidanceSummary = guidance,
             allCriticalReady = allCritical,
-            defaultPhoneRoleHeld = dialerRoleHeld,
-            callScreeningRoleHeld = screeningRoleHeld,
+            jarvisPhoneConnected = bridgeConnected,
             checks = checks
         )
     }
@@ -191,8 +181,7 @@ object OemCompatibilityWizard {
     @JvmStatic
     fun openOemScreenByKey(context: Context, screenKey: String): Boolean {
         return when (screenKey.trim().lowercase(Locale.ROOT)) {
-            "default_phone_role", "dialer_role", "dialer" -> openDefaultPhoneRoleRequest(context)
-            "call_screening_role", "screening_role", "call_screening" -> openCallScreeningRoleRequest(context)
+            "jarvis_phone_bridge", "bridge" -> com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(context).openCompanionApp()
             "autostart", "oem_autostart" -> openVendorAutoStartSettings(context)
             "notification_listener", "notifications" -> openNotificationListenerSettings(context)
             "accessibility", "accessibility_service" -> openAccessibilitySettings(context)
@@ -200,28 +189,6 @@ object OemCompatibilityWizard {
             "overlay", "overlay_and_notifications" -> openOverlayPermissionSettings(context)
             else -> openAppDetailsSettings(context)
         }
-    }
-
-    @JvmStatic
-    fun openDefaultPhoneRoleRequest(context: Context): Boolean {
-        if (context is Activity) {
-            if (JarvisConnectionService.requestDialerRoleIfNeeded(context)) {
-                return true
-            }
-        }
-        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-        return tryStartIntent(context, intent) || openAppDetailsSettings(context)
-    }
-
-    @JvmStatic
-    fun openCallScreeningRoleRequest(context: Context): Boolean {
-        if (context is Activity) {
-            if (JarvisConnectionService.requestCallScreeningRoleIfNeeded(context)) {
-                return true
-            }
-        }
-        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-        return tryStartIntent(context, intent) || openAppDetailsSettings(context)
     }
 
     @JvmStatic

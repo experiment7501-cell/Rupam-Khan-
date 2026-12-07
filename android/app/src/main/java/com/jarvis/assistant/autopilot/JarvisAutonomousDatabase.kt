@@ -41,18 +41,22 @@ data class ContactLanguageMemoryEntity(
 }
 
 /**
- * Room Entity for Autonomous Bidirectional Call Recordings & Post-Call Structured Briefings.
- * Stores both the encrypted pre-answer audio recording file path (for instant on-demand playback)
- * AND structured action items, call direction, detected telecom circle, and call outcome.
+ * Room Entity for Autonomous Bidirectional Call Recordings & Audio Vault.
+ * Strictly stores audio recording references (JARVIS Phone contentUri + local duplex filePath)
+ * and call metadata without AI text summaries.
  */
 @Entity(tableName = "autonomous_call_recordings")
 data class CallRecordingEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
+    val bridgeId: String = "",
     val direction: String = "INBOUND", // "INBOUND" | "OUTBOUND"
+    val callType: String = "INCOMING", // "INCOMING" | "OUTGOING"
+    val aiHandled: Boolean = true,
     val callerName: String,
     val phoneNumber: String,
     val filePath: String,
+    val contentUri: String = "",
     val timestampMs: Long,
     val durationSeconds: Int,
     val telecomCircle: String = "India",
@@ -62,21 +66,25 @@ data class CallRecordingEntity(
     val simSlot: Int,
     val recordingMode: String,
     val conversationGoal: String = "",
-    val summaryText: String = "",
-    val actionItemsJson: String = "[]",
     val transcriptJson: String = "[]",
-    val callOutcome: String = "COMPLETED", // "COMPLETED" | "NO_ANSWER_35S" | "BUSY" | "REJECTED"
+    val callOutcome: String = "COMPLETED",
     val isBriefed: Boolean = false
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
             put("id", id)
+            put("bridgeId", bridgeId.ifEmpty { id.toString() })
             put("direction", direction)
+            put("callType", callType)
+            put("aiHandled", aiHandled)
             put("callerName", callerName)
             put("phoneNumber", phoneNumber)
             put("filePath", filePath)
+            put("contentUri", contentUri)
             put("timestampMs", timestampMs)
+            put("timestamp", timestampMs)
             put("durationSeconds", durationSeconds)
+            put("durationSec", durationSeconds)
             put("telecomCircle", telecomCircle)
             put("preResolvedLanguage", preResolvedLanguage)
             put("detectedLanguage", detectedLanguage)
@@ -84,15 +92,8 @@ data class CallRecordingEntity(
             put("simSlot", simSlot)
             put("recordingMode", recordingMode)
             put("conversationGoal", conversationGoal)
-            put("summaryText", summaryText)
             put("callOutcome", callOutcome)
             put("isBriefed", isBriefed)
-            val parsedActions = try {
-                JSONArray(actionItemsJson.ifEmpty { "[]" })
-            } catch (_: Exception) {
-                JSONArray()
-            }
-            put("actionItems", parsedActions)
             val parsedTranscript = try {
                 JSONArray(transcriptJson.ifEmpty { "[]" })
             } catch (_: Exception) {
@@ -131,10 +132,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_CALLS (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bridge_id TEXT NOT NULL DEFAULT '',
                 direction TEXT NOT NULL DEFAULT 'INBOUND',
+                call_type TEXT NOT NULL DEFAULT 'INCOMING',
+                ai_handled INTEGER NOT NULL DEFAULT 1,
                 caller_name_enc TEXT NOT NULL,
                 phone_number_enc TEXT NOT NULL,
                 file_path_enc TEXT NOT NULL,
+                content_uri_enc TEXT NOT NULL DEFAULT '',
                 timestamp_ms INTEGER NOT NULL,
                 duration_seconds INTEGER NOT NULL,
                 telecom_circle TEXT NOT NULL DEFAULT 'India',
@@ -190,6 +195,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             try {
                 db.execSQL("ALTER TABLE $TABLE_CALLS ADD COLUMN transcript_json_enc TEXT NOT NULL DEFAULT '[]'")
             } catch (_: Exception) {
+            }
+        }
+        if (oldVersion < 4) {
+            val v4Columns = listOf(
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN bridge_id TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN call_type TEXT NOT NULL DEFAULT 'INCOMING'",
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN ai_handled INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN content_uri_enc TEXT NOT NULL DEFAULT ''"
+            )
+            for (sql in v4Columns) {
+                try {
+                    db.execSQL(sql)
+                } catch (_: Exception) {
+                }
             }
         }
         onCreate(db)
@@ -279,10 +298,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun insertCallRecording(entity: CallRecordingEntity): Long {
         val values = ContentValues().apply {
+            put("bridge_id", entity.bridgeId)
             put("direction", entity.direction)
+            put("call_type", entity.callType)
+            put("ai_handled", if (entity.aiHandled) 1 else 0)
             put("caller_name_enc", encryptField(entity.callerName))
             put("phone_number_enc", encryptField(entity.phoneNumber))
             put("file_path_enc", encryptField(entity.filePath))
+            put("content_uri_enc", encryptField(entity.contentUri))
             put("timestamp_ms", entity.timestampMs)
             put("duration_seconds", entity.durationSeconds)
             put("telecom_circle", entity.telecomCircle)
@@ -292,13 +315,91 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("sim_slot", entity.simSlot)
             put("recording_mode", entity.recordingMode)
             put("conversation_goal_enc", encryptField(entity.conversationGoal))
-            put("summary_text_enc", encryptField(entity.summaryText))
-            put("action_items_enc", encryptField(entity.actionItemsJson))
+            put("summary_text_enc", "")
+            put("action_items_enc", "[]")
             put("transcript_json_enc", encryptField(entity.transcriptJson))
             put("call_outcome", entity.callOutcome)
             put("is_briefed", if (entity.isBriefed) 1 else 0)
         }
         return writableDatabase.insert(TABLE_CALLS, null, values)
+    }
+
+    /**
+     * Upserts a recording received from the JARVIS Phone companion app (`getRecordingsJson()` or `onRecordingSaved`).
+     * Merges cleanly with any existing local AI duplex recording from the same call window.
+     */
+    @Synchronized
+    fun upsertRecordingFromBridge(
+        bridgeId: String,
+        callerName: String,
+        phoneNumber: String,
+        timestampMs: Long,
+        durationSeconds: Int,
+        callType: String,
+        aiHandled: Boolean,
+        contentUri: String
+    ): Long {
+        val cleanBridgeId = bridgeId.trim()
+        val recent = getRecentCalls(60)
+        val normPhone = PreCallGeoLanguageResolver.normalizePhoneNumber(phoneNumber)
+
+        val matched = recent.firstOrNull { row ->
+            (cleanBridgeId.isNotEmpty() && row.bridgeId == cleanBridgeId) ||
+                (contentUri.isNotEmpty() && row.contentUri == contentUri) ||
+                (row.contentUri.isEmpty() &&
+                    kotlin.math.abs(row.timestampMs - timestampMs) <= 45_000L &&
+                    (normPhone.isEmpty() ||
+                        PreCallGeoLanguageResolver.normalizePhoneNumber(row.phoneNumber) == normPhone))
+        }
+
+        val normalizedCallType = if (callType.uppercase().contains("OUT")) "OUTGOING" else "INCOMING"
+        val direction = if (normalizedCallType == "OUTGOING") "OUTBOUND" else "INBOUND"
+
+        if (matched != null) {
+            val values = ContentValues().apply {
+                if (cleanBridgeId.isNotEmpty()) put("bridge_id", cleanBridgeId)
+                if (contentUri.isNotEmpty()) put("content_uri_enc", encryptField(contentUri))
+                if (callerName.isNotBlank() && (matched.callerName.isBlank() || matched.callerName == "Caller")) {
+                    put("caller_name_enc", encryptField(callerName))
+                }
+                if (phoneNumber.isNotBlank() && matched.phoneNumber.isBlank()) {
+                    put("phone_number_enc", encryptField(phoneNumber))
+                }
+                if (durationSeconds > matched.durationSeconds) {
+                    put("duration_seconds", durationSeconds)
+                }
+                put("call_type", normalizedCallType)
+                put("ai_handled", if (aiHandled || matched.aiHandled) 1 else 0)
+            }
+            writableDatabase.update(TABLE_CALLS, values, "id = ?", arrayOf(matched.id.toString()))
+            return matched.id
+        }
+
+        val geo = PreCallGeoLanguageResolver.resolvePreCallProfile(appContext, phoneNumber, callerName, 1)
+        return insertCallRecording(
+            CallRecordingEntity(
+                bridgeId = cleanBridgeId,
+                direction = direction,
+                callType = normalizedCallType,
+                aiHandled = aiHandled,
+                callerName = callerName.ifBlank { geo.contactDisplayName },
+                phoneNumber = phoneNumber,
+                filePath = "",
+                contentUri = contentUri,
+                timestampMs = timestampMs,
+                durationSeconds = durationSeconds.coerceAtLeast(1),
+                telecomCircle = geo.telecomCircle,
+                preResolvedLanguage = geo.languageCode,
+                detectedLanguage = geo.languageCode,
+                detectedEmotion = CallerEmotionCategory.CASUAL_FRIENDLY.name,
+                simSlot = 1,
+                recordingMode = "JARVIS_PHONE_BRIDGE",
+                conversationGoal = "",
+                transcriptJson = "[]",
+                callOutcome = "COMPLETED",
+                isBriefed = false
+            )
+        )
     }
 
     @Synchronized
@@ -375,52 +476,57 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
-    fun updateCallBriefing(id: Long, summaryText: String, actionItemsJson: String) {
-        if (id <= 0L) return
-        val values = ContentValues().apply {
-            if (summaryText.isNotBlank()) {
-                put("summary_text_enc", encryptField(summaryText))
-            }
-            if (actionItemsJson.isNotBlank()) {
-                put("action_items_enc", encryptField(actionItemsJson))
-            }
-        }
-        if (values.size() > 0) {
-            writableDatabase.update(TABLE_CALLS, values, "id = ?", arrayOf(id.toString()))
-        }
-    }
-
-    @Synchronized
     override fun deleteRecordingById(id: Long) {
         val existing = getRecordingById(id)
-        if (existing != null && existing.filePath.isNotBlank()) {
-            try {
-                val f = File(existing.filePath)
-                if (f.exists()) {
-                    f.delete()
+        if (existing != null) {
+            if (existing.filePath.isNotBlank()) {
+                try {
+                    val f = File(existing.filePath)
+                    if (f.exists()) {
+                        f.delete()
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
+            }
+            if (existing.contentUri.isNotBlank()) {
+                try {
+                    appContext.contentResolver.delete(android.net.Uri.parse(existing.contentUri), null, null)
+                } catch (_: Exception) {
+                }
             }
         }
         writableDatabase.delete(TABLE_CALLS, "id = ?", arrayOf(id.toString()))
     }
 
     private fun readEntity(c: Cursor): CallRecordingEntity {
+        val colBridgeId = c.getColumnIndex("bridge_id")
         val colDirection = c.getColumnIndex("direction")
+        val colCallType = c.getColumnIndex("call_type")
+        val colAiHandled = c.getColumnIndex("ai_handled")
+        val colContentUri = c.getColumnIndex("content_uri_enc")
         val colCircle = c.getColumnIndex("telecom_circle")
         val colPreLang = c.getColumnIndex("pre_resolved_language")
         val colGoal = c.getColumnIndex("conversation_goal_enc")
-        val colSummary = c.getColumnIndex("summary_text_enc")
-        val colActions = c.getColumnIndex("action_items_enc")
         val colTranscript = c.getColumnIndex("transcript_json_enc")
         val colOutcome = c.getColumnIndex("call_outcome")
 
+        val direction = if (colDirection >= 0) c.getString(colDirection) ?: "INBOUND" else "INBOUND"
+        val callType = if (colCallType >= 0) {
+            c.getString(colCallType) ?: if (direction == "OUTBOUND") "OUTGOING" else "INCOMING"
+        } else {
+            if (direction == "OUTBOUND") "OUTGOING" else "INCOMING"
+        }
+
         return CallRecordingEntity(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
-            direction = if (colDirection >= 0) c.getString(colDirection) ?: "INBOUND" else "INBOUND",
+            bridgeId = if (colBridgeId >= 0) c.getString(colBridgeId) ?: "" else "",
+            direction = direction,
+            callType = callType,
+            aiHandled = if (colAiHandled >= 0) c.getInt(colAiHandled) != 0 else true,
             callerName = decryptField(c.getString(c.getColumnIndexOrThrow("caller_name_enc"))),
             phoneNumber = decryptField(c.getString(c.getColumnIndexOrThrow("phone_number_enc"))),
             filePath = decryptField(c.getString(c.getColumnIndexOrThrow("file_path_enc"))),
+            contentUri = if (colContentUri >= 0) decryptField(c.getString(colContentUri) ?: "") else "",
             timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
             durationSeconds = c.getInt(c.getColumnIndexOrThrow("duration_seconds")),
             telecomCircle = if (colCircle >= 0) c.getString(colCircle) ?: "India" else "India",
@@ -430,8 +536,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             simSlot = c.getInt(c.getColumnIndexOrThrow("sim_slot")),
             recordingMode = c.getString(c.getColumnIndexOrThrow("recording_mode")),
             conversationGoal = if (colGoal >= 0) decryptField(c.getString(colGoal) ?: "") else "",
-            summaryText = if (colSummary >= 0) decryptField(c.getString(colSummary) ?: "") else "",
-            actionItemsJson = if (colActions >= 0) decryptField(c.getString(colActions) ?: "[]") else "[]",
             transcriptJson = if (colTranscript >= 0) decryptField(c.getString(colTranscript) ?: "[]") else "[]",
             callOutcome = if (colOutcome >= 0) c.getString(colOutcome) ?: "COMPLETED" else "COMPLETED",
             isBriefed = c.getInt(c.getColumnIndexOrThrow("is_briefed")) != 0
@@ -487,7 +591,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE_CALLS = "autonomous_call_recordings"
         private const val TABLE_CONTACT_LANGUAGE = "contact_language_memory"
 

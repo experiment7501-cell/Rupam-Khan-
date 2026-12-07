@@ -79,11 +79,6 @@ data class CallerTurnAnalysisResult(
     val shouldWrapUpCall: Boolean
 )
 
-data class PostCallStructuredBrief(
-    val summaryText: String,
-    val actionItems: List<String>
-)
-
 data class MessageAnalysisResult(
     val replyText: String,
     val detectedLanguage: String, // "hinglish" | "benglish" | "english"
@@ -657,76 +652,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         )
     }
 
-    suspend fun generatePostCallStructuredBriefing(
-        config: UserPersonalizationConfig,
-        direction: String,
-        callerName: String,
-        phoneNumber: String,
-        telecomCircle: String,
-        languageUsed: String,
-        conversationGoal: String,
-        transcriptTurns: List<CallTranscriptTurn>,
-        callOutcome: String
-    ): PostCallStructuredBrief {
-        if (callOutcome != "COMPLETED") {
-            val outcomeNote = when (callOutcome) {
-                "NO_ANSWER_35S" -> "Outgoing AI call to $callerName ($telecomCircle) rang for 35s with no answer; auto-dismissed."
-                "BUSY" -> "Line was busy for $callerName ($telecomCircle)."
-                "REJECTED" -> "Call was declined/rejected by $callerName."
-                else -> "Call ended ($callOutcome)."
-            }
-            return PostCallStructuredBrief(
-                summaryText = outcomeNote,
-                actionItems = listOf("Follow up with $callerName later regarding: ${conversationGoal.ifEmpty { "missed call" }}")
-            )
-        }
-
-        val turnsArr = JSONArray()
-        transcriptTurns.forEach { turnsArr.put(it.toJsonObject()) }
-        val payload = JSONObject().apply {
-            put("direction", direction)
-            put("userName", config.userName)
-            put("userHonorific", config.userHonorific)
-            put("callerName", callerName)
-            put("phoneNumber", phoneNumber)
-            put("telecomCircle", telecomCircle)
-            put("languageUsed", languageUsed)
-            put("finalLanguage", languageUsed)
-            put("conversationGoal", conversationGoal)
-            put("transcriptTurns", turnsArr)
-            put("transcript", turnsArr)
-        }
-
-        val cloud = postJsonWithRetry("/api/autopilot/post-call-brief", payload, appContext, respectCallAbort = false)
-        if (cloud != null && cloud.optBoolean("ok", false)) {
-            val summary = cloud.optString("summaryText", "").trim()
-            val itemsJson = cloud.optJSONArray("actionItems")
-            val actions = mutableListOf<String>()
-            if (itemsJson != null) {
-                for (i in 0 until itemsJson.length()) {
-                    val item = itemsJson.optString(i, "").trim()
-                    if (item.isNotEmpty()) actions.add(item)
-                }
-            }
-            if (summary.isNotEmpty()) {
-                return PostCallStructuredBrief(summaryText = summary, actionItems = actions)
-            }
-        }
-
-        val callerStatements = transcriptTurns.filter { it.speaker == "CALLER" }.joinToString(" | ") { it.text }
-        val fallbackSummary = if (direction.equals("OUTBOUND", ignoreCase = true)) {
-            "Completed outgoing AI call to $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)} regarding: ${conversationGoal.ifEmpty { "user request" }}."
-        } else {
-            "Handled incoming call from $callerName ($telecomCircle) in ${PreCallGeoLanguageResolver.languageLabelForCode(languageUsed)}.${if (callerStatements.isNotEmpty()) " Caller message: $callerStatements" else ""}"
-        }
-        val fallbackActions = if (callerStatements.isNotEmpty()) {
-            listOf("Review recorded audio & return call to $callerName ($phoneNumber)", "Caller note: $callerStatements")
-        } else {
-            listOf("Play recorded call audio from $callerName ($phoneNumber)")
-        }
-        return PostCallStructuredBrief(summaryText = fallbackSummary, actionItems = fallbackActions)
-    }
-
     /**
      * Speaks text strictly in JARVIS's real Gemini AI voice (backend /api/tts or direct Gemini TTS REST -> AudioTrack)
      * with instant <60ms barge-in support and dual-track WAV teeing.
@@ -877,7 +802,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             val recorder = if (forSelfTest) null else silentRecorderRef.get()?.get()
             if (!forSelfTest) {
-                JarvisInCallService.setSpeakerphoneRoute(true)
+                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appContext).setSpeakerphone(true)
                 recorder?.reassertCallSpeakerRouting()
             } else if (audioManager != null) {
                 try {
@@ -1197,14 +1122,40 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
+        private const val HTTP_429_COOLDOWN_MS = 60_000L
+        @Volatile
+        private var lastHttp429AtMs: Long = 0L
+
+        @JvmStatic
+        fun isInHttp429Cooldown(): Boolean {
+            val last429 = lastHttp429AtMs
+            if (last429 <= 0L) return false
+            return (System.currentTimeMillis() - last429) < HTTP_429_COOLDOWN_MS
+        }
+
+        @JvmStatic
+        fun getHttp429CooldownRemainingSeconds(): Int {
+            val last429 = lastHttp429AtMs
+            if (last429 <= 0L) return 0
+            val remMs = HTTP_429_COOLDOWN_MS - (System.currentTimeMillis() - last429)
+            return if (remMs > 0L) ((remMs + 999L) / 1000L).toInt() else 0
+        }
+
+        @JvmStatic
+        fun hasValidGeminiKeyOrAuth(context: Context): Boolean {
+            val key = resolveConfiguredGeminiApiKey(context).trim()
+            if (key.length >= 20) return true
+            val baseUrl = resolveConfiguredServerBaseUrl(context).trim()
+            return baseUrl.startsWith("https://") || baseUrl.startsWith("http://")
+        }
+
         @JvmStatic
         fun runLiveCallVoiceSelfTest(context: Context): JSONObject {
             val appCtx = context.applicationContext
             val voiceName = resolveConfiguredVoiceName(appCtx)
             val baseUrl = resolveConfiguredServerBaseUrl(appCtx)
             val hasKey = resolveConfiguredGeminiApiKey(appCtx).isNotEmpty()
-            val dialerHeld = JarvisConnectionService.isDialerRoleHeld(appCtx)
-            val screeningHeld = JarvisConnectionService.isCallScreeningRoleHeld(appCtx)
+            val bridgeConnected = com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appCtx).isBoundAndRegistered()
 
             lastVoiceDiagnosticMessage = ""
             lastTtsSourceLabel = ""
@@ -1234,8 +1185,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("voiceName", voiceName)
                 put("hasCustomApiKey", hasKey)
                 put("serverBaseUrl", baseUrl)
-                put("dialerRoleHeld", dialerHeld)
-                put("callScreeningRoleHeld", screeningHeld)
+                put("bridgeConnected", bridgeConnected)
                 put("message", message)
             }
         }
@@ -1322,7 +1272,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
-        private fun isNetworkAvailable(context: Context): Boolean {
+        @JvmStatic
+        fun isNetworkAvailable(context: Context): Boolean {
             return try {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                     ?: return true
@@ -1654,6 +1605,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 if (respectCallAbort && callAborted.get()) return null
                 val statusCode = conn.responseCode
                 lastDirectHttpStatus = statusCode
+                if (statusCode == 429) {
+                    lastHttp429AtMs = System.currentTimeMillis()
+                }
                 if (statusCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                         it.readText()
@@ -2029,6 +1983,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 if (respectCallAbort && callAborted.get()) return null
                 val statusCode = conn.responseCode
                 lastBackendHttpStatus = statusCode
+                if (statusCode == 429) {
+                    lastHttp429AtMs = System.currentTimeMillis()
+                }
                 if (statusCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                         it.readText()

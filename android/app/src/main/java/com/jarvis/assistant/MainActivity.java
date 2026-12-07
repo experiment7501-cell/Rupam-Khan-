@@ -80,7 +80,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(JarvisAndroidAutomationPlugin.class);
+        registerPlugin(com.jarvis.assistant.bridge.JarvisPhoneBridgePlugin.class);
         super.onCreate(savedInstanceState);
+        com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(this).ensureBound();
 
         try {
             getWindow().setFlags(

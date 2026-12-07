@@ -1,7 +1,6 @@
 package com.jarvis.assistant.autopilot
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,12 +12,10 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.telephony.PhoneStateListener
-import android.telephony.TelephonyCallback
-import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainActivity
+import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,27 +25,19 @@ import kotlinx.coroutines.launch
 
 /**
  * Persistent Android 10–16+ Foreground Service for JARVIS Autonomous Call & Auto-Pilot Engine.
- * Dynamically computes Android 14/15/16 ForegroundServiceType flags based on currently granted
- * runtime permissions (SPECIAL_USE + MICROPHONE / PHONE_CALL when granted) to prevent
- * SecurityException crashes before onboarding completes.
+ * Maintains the Two-Way AIDL Bridge to JARVIS Phone (`com.rupam.jarvis.phone`) and dynamically computes
+ * ForegroundServiceType flags based on currently granted runtime permissions.
  */
 class JarvisAutonomousCallService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var telephonyManager: TelephonyManager? = null
-    private var modernCallback: Any? = null
-    @Suppress("DEPRECATION")
-    private var legacyListener: PhoneStateListener? = null
-
-    @Volatile
-    private var telephonyMonitorRegistered: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
         createNotificationChannel()
         promoteToForeground(buildStatusNotification())
-        registerTelephonyStateMonitor()
+        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         scope.launch {
@@ -61,9 +50,7 @@ class JarvisAutonomousCallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isRunning = true
         promoteToForeground(buildStatusNotification())
-        if (!telephonyMonitorRegistered) {
-            registerTelephonyStateMonitor()
-        }
+        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
         return START_STICKY
     }
 
@@ -71,7 +58,6 @@ class JarvisAutonomousCallService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        unregisterTelephonyStateMonitor()
         scope.cancel()
         super.onDestroy()
     }
@@ -127,6 +113,7 @@ class JarvisAutonomousCallService : Service() {
 
     private fun buildStatusNotification(): Notification {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
+        val bridgeConnected = JarvisPhoneBridgeClient.getInstance(applicationContext).isConnected()
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -156,6 +143,8 @@ class JarvisAutonomousCallService : Service() {
             append(if (cfg.effectiveAutoPilotActive) "ON (${cfg.effectiveMessagingMode.wireValue})" else "Standby")
             append(" • Calls: ")
             append(if (cfg.effectiveCallAssistantActive) "ON (${cfg.pickupDelaySeconds}s delay)" else "Standby")
+            append(" • Bridge: ")
+            append(if (bridgeConnected) "Connected" else "Standby")
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -183,69 +172,10 @@ class JarvisAutonomousCallService : Service() {
                 "JARVIS Autonomous Communication Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Monitors incoming calls and messages for JARVIS Auto-Pilot"
+                description = "Monitors incoming calls via JARVIS Phone Bridge and messages for JARVIS Auto-Pilot"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun registerTelephonyStateMonitor() {
-        if (telephonyMonitorRegistered) return
-        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
-        telephonyManager = tm
-        val callManager = JarvisCallManager.getInstance(applicationContext)
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
-                    override fun onCallStateChanged(state: Int) {
-                        callManager.onCallStateChanged(state, null)
-                    }
-                }
-                tm.registerTelephonyCallback(mainExecutor, cb)
-                modernCallback = cb
-                telephonyMonitorRegistered = true
-            } else {
-                @Suppress("DEPRECATION")
-                val listener = object : PhoneStateListener() {
-                    @Deprecated("Deprecated in Java")
-                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                        callManager.onCallStateChanged(state, phoneNumber)
-                    }
-                }
-                @Suppress("DEPRECATION")
-                tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
-                legacyListener = listener
-                telephonyMonitorRegistered = true
-            }
-        } catch (_: Exception) {
-            telephonyMonitorRegistered = false
-        }
-    }
-
-    private fun unregisterTelephonyStateMonitor() {
-        val tm = telephonyManager
-        telephonyMonitorRegistered = false
-        if (tm == null) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val cb = modernCallback as? TelephonyCallback
-                if (cb != null) {
-                    tm.unregisterTelephonyCallback(cb)
-                }
-                modernCallback = null
-            } else {
-                @Suppress("DEPRECATION")
-                val listener = legacyListener
-                if (listener != null) {
-                    @Suppress("DEPRECATION")
-                    tm.listen(listener, PhoneStateListener.LISTEN_NONE)
-                }
-                legacyListener = null
-            }
-        } catch (_: Exception) {
         }
     }
 

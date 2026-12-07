@@ -22,7 +22,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 data class IncomingChatNotification(
     val key: String,
@@ -87,6 +89,21 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         var job: Job? = null
     )
 
+    internal data class SentReplyEchoEntry(
+        val normalizedText: String,
+        val sentAtMs: Long,
+        val token: String
+    )
+
+    internal data class PostReplyCooldownRecord(
+        val sentAtMs: Long,
+        val packageName: String,
+        val repliedToSenderNormalized: String,
+        val repliedToMessageNormalized: String,
+        val lastSentReplyNormalized: String,
+        val token: String
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onListenerConnected() {
@@ -115,12 +132,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (pkg == packageName) return
 
         val notification = notificationSbn.notification ?: return
-
-        // 1) Observe native Phone/Dialer call notifications
-        if (isNativeCallNotification(pkg, notification)) {
-            observeNativePhoneCallNotification(pkg, notification)
-            return
-        }
+        val sbnKey = notificationSbn.key ?: return
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
@@ -128,6 +140,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
+        val now = System.currentTimeMillis()
+        val extras = notification.extras
+        val remoteInputHistory = extractRemoteInputHistory(extras)
+
+        // SAFEGUARD 2: Strict MessagingStyle & fallback self-sender extraction (returns null on self-sent messages)
         val extracted = extractMessagingStyleOrFallback(notification, cfg) ?: return
         val senderName = extracted.senderName
         val messageText = extracted.latestMessage
@@ -135,6 +152,49 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         if (senderName.isEmpty() || messageText.isEmpty()) return
         if (isIgnoredSystemOrOngoingBanner(senderName, messageText)) return
+
+        val convKey = "$pkg|$senderName"
+
+        // SAFEGUARD 1: Ignore RemoteInput Echoes (Notification.EXTRA_REMOTE_INPUT_HISTORY)
+        if (isRemoteInputEchoUpdate(
+                remoteInputHistory = remoteInputHistory,
+                latestMessage = messageText,
+                senderName = senderName,
+                rawText = extracted.rawText,
+                rawBigText = extracted.rawBigText,
+                sbnKey = sbnKey,
+                convKey = convKey,
+                packageName = pkg,
+                nowMs = now
+            )
+        ) {
+            return
+        }
+
+        // SAFEGUARD 3: Recently Sent Reply Cache (2-minute TTL Echo Filter across sbn.key, convKey, and package)
+        if (isRecentlySentReplyEcho(
+                sbnKey = sbnKey,
+                convKey = convKey,
+                packageName = pkg,
+                senderName = senderName,
+                incomingText = messageText,
+                nowMs = now
+            )
+        ) {
+            return
+        }
+
+        // SAFEGUARD 4: 5-Second Post-Reply Cooldown per sbn.key (ignores duplicate updates unless a genuinely new
+        // message from a different non-self sender arrives)
+        if (shouldDropDueToPostReplyCooldown(
+                sbnKey = sbnKey,
+                senderName = senderName,
+                messageText = messageText,
+                nowMs = now
+            )
+        ) {
+            return
+        }
 
         // Smart skip groups, promos, bots, OTPs, and pure story/status likes or message emoji reactions
         // BEFORE thread history, inbox feed, or AI invocation (preserves real text replies to stories/statuses)
@@ -151,20 +211,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Ignore echo notifications triggered by our own auto-reply within 16 seconds
-        val now = System.currentTimeMillis()
-        val convKey = "$pkg|$senderName"
-        val lastSent = recentAutoSentReplies[convKey]
-        if (lastSent != null && now - lastSent.second < 16_000L) {
-            if (messageText.equals(lastSent.first, ignoreCase = true) ||
-                messageText.contains(lastSent.first, ignoreCase = true)
-            ) {
-                return
-            }
-        }
-
         // Dedup identical notification bursts within 6 seconds
-        val signature = "$pkg|$senderName|$messageText"
+        val signature = "$pkg|$senderName|${normalizeEchoText(messageText)}"
         val prevTime = recentSignatures[signature] ?: 0L
         if (now - prevTime < 6_000L) return
         recentSignatures[signature] = now
@@ -173,7 +221,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             recentSignatures.entries.removeIf { it.value < cutoff }
         }
 
-        val sbnKey = notificationSbn.key ?: return
         val replyAction = findRemoteInputAction(notification)
         val remoteInputs = replyAction?.remoteInputs
         val actionIntent = replyAction?.actionIntent
@@ -244,6 +291,27 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
         val mergedIncoming = burst.messages.joinToString("\n").trim()
         if (mergedIncoming.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        // Defense-in-depth re-check before generating any reply or logging to inbox
+        if (isSelfSender(
+                senderName = burst.senderName,
+                senderKey = null,
+                styleUserKey = null,
+                extraSelfDisplayName = null,
+                styleUserName = null,
+                cfg = cfg
+            ) || isRecentlySentReplyEcho(
+                sbnKey = burst.latestSbnKey,
+                convKey = burst.convKey,
+                packageName = burst.packageName,
+                senderName = burst.senderName,
+                incomingText = mergedIncoming,
+                nowMs = now
+            )
+        ) {
+            return
+        }
 
         val baseEvent = IncomingChatNotification(
             key = burst.latestSbnKey,
@@ -330,6 +398,19 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
+        // CRITICAL RACE-CONDITION GUARD:
+        // Pre-register the reply in the 2-minute echo cache AND activate the 5-second sbn.key cooldown
+        // BEFORE dispatching RemoteInput, because Android/Instagram/WhatsApp can re-post the echo
+        // notification on another binder thread before PendingIntent.send() even returns.
+        val dispatchToken = preRegisterOutgoingReplyEchoGuard(
+            sbnKey = burst.latestSbnKey,
+            convKey = burst.convKey,
+            packageName = burst.packageName,
+            senderName = burst.senderName,
+            repliedToMessage = mergedIncoming,
+            replyText = analysis.replyText
+        )
+
         // FULL_AUTONOMOUS: Dispatch reply via silent RemoteInput first, then Accessibility fallback
         var sent = false
         if (burst.hasDirectRemoteReply) {
@@ -340,7 +421,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (sent) {
-            recordSentReply(burst.convKey, cfg.assistantName, analysis.replyText)
+            recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText)
             val sentEvent = baseEvent.copy(
                 autoReplied = true,
                 generatedReply = analysis.replyText,
@@ -353,6 +434,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             upsertRecentMessage(sentEvent)
             emitIncomingEvent(sentEvent)
         } else {
+            rollbackPreRegisteredReplyEchoGuard(
+                sbnKey = burst.latestSbnKey,
+                convKey = burst.convKey,
+                packageName = burst.packageName,
+                token = dispatchToken
+            )
             // Surface as draft so user can tap Send Reply manually if app blocked background dispatch
             val fallbackDraft = baseEvent.copy(
                 autoReplied = false,
@@ -370,154 +457,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        val notificationSbn = sbn ?: return
-        val pkg = notificationSbn.packageName ?: return
-        if (pkg == packageName) return
-        val notification = notificationSbn.notification ?: return
-        if (isNativeCallNotification(pkg, notification)) {
-            cachedIncomingAnswerAction = null
-            cachedCallEndAction = null
-            JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationRemoved(pkg)
-        }
-    }
-
-    private fun isNativeCallNotification(pkg: String, notification: Notification): Boolean {
-        if (notification.category == Notification.CATEGORY_CALL) return true
-        val lowerPkg = pkg.lowercase(Locale.ROOT)
-        return NATIVE_DIALER_PACKAGES.any { lowerPkg == it || lowerPkg.contains("incallui") || lowerPkg.contains("dialer") }
-    }
-
-    private fun extractPendingIntentExtra(extras: Bundle, key: String): PendingIntent? {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                extras.getParcelable(key, PendingIntent::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                extras.getParcelable(key) as? PendingIntent
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun extractCallPersonName(extras: Bundle): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return ""
-        return try {
-            val person: android.app.Person? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                extras.getParcelable("android.callPerson", android.app.Person::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                extras.getParcelable("android.callPerson") as? android.app.Person
-            }
-            person?.name?.toString()?.trim() ?: ""
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    private fun observeNativePhoneCallNotification(pkg: String, notification: Notification) {
-        try {
-            val extras = notification.extras ?: return
-            val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-            val personName = extractCallPersonName(extras)
-            val title = if (rawTitle.isEmpty() ||
-                rawTitle.equals("Incoming call", ignoreCase = true) ||
-                rawTitle.equals("Incoming voice call", ignoreCase = true) ||
-                rawTitle.equals("Phone", ignoreCase = true)
-            ) {
-                personName.ifEmpty { rawTitle }
-            } else {
-                rawTitle
-            }
-            val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-                ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
-            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
-            val combinedRaw = "$title $text $subText".lowercase(Locale.ROOT)
-            val combinedNoCarrier = combinedRaw
-                .replace(CARRIER_CALLING_BADGE_REGEX, " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-
-            val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
-            val hasIncomingOrMissedText = combinedNoCarrier.contains("incoming call") ||
-                combinedNoCarrier.contains("incoming voice call") ||
-                combinedNoCarrier.contains("missed call")
-            val isExplicitDialingOrRinging = combinedNoCarrier.contains("dialing") ||
-                combinedNoCarrier.contains("dialling") ||
-                combinedNoCarrier.contains("ringing") ||
-                combinedNoCarrier.contains("connecting") ||
-                hasIncomingOrMissedText
-
-            val hasTimerPattern = CALL_TIMER_REGEX.containsMatchIn("$text $subText")
-            val isOngoingCall = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
-            val now = System.currentTimeMillis()
-
-            // Support Android 12+ Notification.CallStyle PendingIntents directly
-            val styleAnswerIntent = extractPendingIntentExtra(extras, "android.answerIntent")
-            val styleDeclineIntent = extractPendingIntentExtra(extras, "android.declineIntent")
-            val styleHangUpIntent = extractPendingIntentExtra(extras, "android.hangUpIntent")
-
-            var detectedAnswerAction: PendingIntent? = styleAnswerIntent
-            var detectedEndAction: PendingIntent? = styleHangUpIntent ?: styleDeclineIntent
-
-            val actions = notification.actions
-            if (actions != null) {
-                for (action in actions) {
-                    val intent = action.actionIntent ?: continue
-                    val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
-                    if (label.isEmpty()) continue
-                    val isAudioControl = label.contains("mute") || label.contains("speaker") ||
-                        label.contains("bluetooth") || label.contains("hold") || label.contains("keypad")
-                    if (isAudioControl) continue
-
-                    val isEndOrReject = label.contains("hang") || label.contains("end") ||
-                        label.contains("decline") || label.contains("reject") ||
-                        label.contains("dismiss") || label.contains("disconnect") ||
-                        label.contains("कॉल काट") || label.contains("কল কাট")
-                    val isAnswer = label.contains("answer") || label.contains("accept") ||
-                        label.contains("pick up") || label.contains("receive") ||
-                        label.contains("उत्तर") || label.contains("उठा") ||
-                        label.contains("রিসিভ") || label == "ok"
-
-                    if (isEndOrReject) {
-                        detectedEndAction = intent
-                    }
-                    if (!isEndOrReject && isAnswer && detectedAnswerAction == null) {
-                        detectedAnswerAction = intent
-                    }
-                }
-            }
-
-            if (detectedEndAction != null) {
-                cachedCallEndAction = detectedEndAction to now
-            }
-
-            val hasAnswerControl = detectedAnswerAction != null
-            val hasRunningChronometer = (showChronometer && notification.`when` > 0L) || hasTimerPattern
-            val chronometerActive = isOngoingCall &&
-                !isExplicitDialingOrRinging &&
-                !hasAnswerControl &&
-                hasRunningChronometer
-            val isDialingOrRingingText = isExplicitDialingOrRinging ||
-                (!chronometerActive && combinedNoCarrier.contains("calling"))
-
-            if (chronometerActive) {
-                lastCallConnectedSignalAtMs = now
-                cachedIncomingAnswerAction = null
-            } else if (detectedAnswerAction != null) {
-                cachedIncomingAnswerAction = detectedAnswerAction to now
-            }
-
-            JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationObserved(
-                packageName = pkg,
-                title = title,
-                text = text,
-                isConnectedChronometer = chronometerActive,
-                isDialingOrRinging = isDialingOrRingingText,
-                hasAnswerAction = !chronometerActive && (hasAnswerControl || combinedNoCarrier.contains("incoming call") || combinedNoCarrier.contains("incoming voice call"))
-            )
-        } catch (_: Exception) {
-        }
+        // NotificationListenerService is dedicated strictly to WhatsApp & messaging automation.
     }
 
     private data class ExtractedChatPayload(
@@ -526,7 +466,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val historyLines: List<String>,
         val isGroupConversation: Boolean,
         val subText: String = "",
-        val summaryText: String = ""
+        val summaryText: String = "",
+        val rawText: String = "",
+        val rawBigText: String = ""
     )
 
     private fun extractMessagingStyleOrFallback(
@@ -534,18 +476,18 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         cfg: UserPersonalizationConfig
     ): ExtractedChatPayload? {
         val extras = notification.extras ?: return null
-        val userSelfLower = cfg.userName.trim().lowercase(Locale.ROOT)
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
         val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim() ?: ""
+        val extraSelfDisplayName = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim() ?: ""
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+        val rawBigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
 
         try {
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
             if (style != null && style.messages.isNotEmpty()) {
                 val convTitle = style.conversationTitle?.toString()?.trim() ?: ""
-                val isGroupConv = style.isGroupConversation ||
-                    (convTitle.isNotEmpty() && style.messages.lastOrNull()?.person?.name?.toString()?.trim()?.let {
-                        it.isNotEmpty() && !it.equals(convTitle, ignoreCase = true)
-                    } == true)
+                val styleUserName = style.user.name?.toString()?.trim() ?: ""
+                val styleUserKey = style.user.key?.trim() ?: ""
 
                 val validMsgs = style.messages.filter { msg ->
                     val txt = msg.text?.toString()?.trim() ?: ""
@@ -553,29 +495,54 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
                 if (validMsgs.isNotEmpty()) {
                     val lastMsg = validMsgs.last()
-                    val lastSender = lastMsg.person?.name?.toString()?.trim() ?: ""
-                    val lastSenderLower = lastSender.lowercase(Locale.ROOT)
+                    val lastPerson = lastMsg.person
+                    val lastSender = lastPerson?.name?.toString()?.trim() ?: ""
+                    val lastSenderKey = lastPerson?.key?.trim() ?: ""
 
-                    if (lastSenderLower == "you" ||
-                        lastSenderLower == "me" ||
-                        (userSelfLower.isNotEmpty() && lastSenderLower == userSelfLower)
+                    // SAFEGUARD 2 (Strict MessagingStyle Self-Sender Check):
+                    // Per Android MessagingStyle contract, person == null (or blank name) explicitly denotes the
+                    // local user's own message. Also drop if sender matches "You", EXTRA_SELF_DISPLAY_NAME,
+                    // MessagingStyle.user, configured userName, assistantName, or user's Self Aliases (e.g. MR.RUPAM).
+                    if (lastPerson == null ||
+                        lastSender.isEmpty() ||
+                        isSelfSender(
+                            senderName = lastSender,
+                            senderKey = lastSenderKey,
+                            styleUserKey = styleUserKey,
+                            extraSelfDisplayName = extraSelfDisplayName,
+                            styleUserName = styleUserName,
+                            cfg = cfg
+                        )
                     ) {
                         return null
                     }
 
-                    val effectiveSender = when {
-                        lastSender.isNotEmpty() -> lastSender
-                        convTitle.isNotEmpty() -> convTitle
-                        else -> extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+                    val lastText = lastMsg.text?.toString()?.trim() ?: ""
+                    if (hasSelfPrefixedMessageBody(lastText, extraSelfDisplayName, styleUserName, cfg)) {
+                        return null
                     }
-                    val cleanedSender = cleanSenderTitle(effectiveSender)
+
+                    val isGroupConv = style.isGroupConversation ||
+                        (convTitle.isNotEmpty() && !lastSender.equals(convTitle, ignoreCase = true))
+
+                    val cleanedSender = cleanSenderTitle(lastSender)
                     val history = validMsgs.takeLast(10).mapNotNull { m ->
                         val t = m.text?.toString()?.trim() ?: ""
                         if (t.isEmpty()) {
                             null
                         } else {
-                            val who = m.person?.name?.toString()?.trim()?.ifEmpty { cleanedSender } ?: cleanedSender
-                            if (isSingleLineStoryLikeOrMessageReaction(who, t)) {
+                            val mPerson = m.person
+                            val mSenderRaw = mPerson?.name?.toString()?.trim() ?: ""
+                            val mIsSelf = mPerson == null || mSenderRaw.isEmpty() || isSelfSender(
+                                senderName = mSenderRaw,
+                                senderKey = mPerson.key?.trim(),
+                                styleUserKey = styleUserKey,
+                                extraSelfDisplayName = extraSelfDisplayName,
+                                styleUserName = styleUserName,
+                                cfg = cfg
+                            )
+                            val who = if (mIsSelf) cfg.assistantName else mSenderRaw
+                            if (!mIsSelf && isSingleLineStoryLikeOrMessageReaction(who, t)) {
                                 null
                             } else {
                                 "$who: $t"
@@ -584,31 +551,49 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     }
                     return ExtractedChatPayload(
                         senderName = cleanedSender,
-                        latestMessage = lastMsg.text?.toString()?.trim() ?: "",
+                        latestMessage = lastText,
                         historyLines = history,
                         isGroupConversation = isGroupConv,
                         subText = subText,
-                        summaryText = summaryText
+                        summaryText = summaryText,
+                        rawText = rawText,
+                        rawBigText = rawBigText
                     )
                 }
             }
         } catch (_: Exception) {
         }
 
+        // Fallback extraction for apps posting BigText / Inbox / standard notifications
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
+        val text = rawBigText.ifEmpty { rawText }
 
         if (rawTitle.isEmpty() || text.isEmpty()) return null
-        val isGroupTitle = rawTitle.contains(":") && rawTitle.contains("@").not() && !rawTitle.startsWith("+")
         val cleanedSender = cleanSenderTitle(rawTitle)
+
+        // Apply strict self-sender check to fallback notification title AND "<Self>: <msg>" body prefix
+        if (isSelfSender(
+                senderName = cleanedSender,
+                senderKey = null,
+                styleUserKey = null,
+                extraSelfDisplayName = extraSelfDisplayName,
+                styleUserName = null,
+                cfg = cfg
+            ) || hasSelfPrefixedMessageBody(text, extraSelfDisplayName, null, cfg)
+        ) {
+            return null
+        }
+
+        val isGroupTitle = rawTitle.contains(":") && rawTitle.contains("@").not() && !rawTitle.startsWith("+")
         return ExtractedChatPayload(
             senderName = cleanedSender,
             latestMessage = text,
             historyLines = listOf("$cleanedSender: $text"),
             isGroupConversation = isGroupTitle,
             subText = subText,
-            summaryText = summaryText
+            summaryText = summaryText,
+            rawText = rawText,
+            rawBigText = rawBigText
         )
     }
 
@@ -685,27 +670,486 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     }
 
     companion object {
-        private val CALL_TIMER_REGEX = Regex("\\b\\d{1,2}:\\d{2}\\b")
-        private val CARRIER_CALLING_BADGE_REGEX = Regex(
-            "(video|voice|audio|wi-?fi|hd|volte|vo-?lte|4g|5g|clear|rtt)\\s+calling|calling\\s+via\\s+[^\\n,;]+",
-            RegexOption.IGNORE_CASE
+        const val SENT_REPLY_ECHO_TTL_MS: Long = 120_000L // 2 minutes
+        const val POST_REPLY_COOLDOWN_MS: Long = 5_000L   // 5 seconds per sbn.key
+
+        private val BUILTIN_SELF_LABELS: Set<String> = setOf(
+            "you",
+            "me",
+            "self",
+            "myself",
+            "आप",
+            "मैं",
+            "আপনি",
+            "আমি"
         )
-        private val NATIVE_DIALER_PACKAGES = setOf(
-            "com.google.android.dialer",
-            "com.samsung.android.incallui",
-            "com.samsung.android.dialer",
-            "com.android.incallui",
-            "com.android.dialer",
-            "com.android.server.telecom",
-            "com.oplus.incallui",
-            "com.miui.incallui",
-            "com.vivo.incallui",
-            "com.oneplus.dialer",
-            "com.motorola.dialer"
+
+        private val COMMON_HANDLE_PREFIXES: Set<String> = setOf(
+            "mr",
+            "mrs",
+            "ms",
+            "miss",
+            "dr",
+            "er",
+            "prof",
+            "its",
+            "iam",
+            "im",
+            "the",
+            "real",
+            "official",
+            "king",
+            "queen",
+            "bhai",
+            "sir"
         )
 
         @Volatile
         private var instance: JarvisNotificationListenerService? = null
+
+        private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
+        private val recentSignatures = ConcurrentHashMap<String, Long>()
+        private val sentReplyEchoCache = ConcurrentHashMap<String, CopyOnWriteArrayList<SentReplyEchoEntry>>()
+        private val postReplyCooldownBySbnKey = ConcurrentHashMap<String, PostReplyCooldownRecord>()
+        private val perContactHistory = ConcurrentHashMap<String, MutableList<String>>()
+        private val perContactJarvisReplies = ConcurrentHashMap<String, MutableList<String>>()
+        private val pendingBursts = HashMap<String, PendingConversationBurst>()
+        private val recentMessages = java.util.Collections.synchronizedList(mutableListOf<IncomingChatNotification>())
+
+        private val _incomingFlow = MutableSharedFlow<IncomingChatNotification>(extraBufferCapacity = 48)
+        val incomingFlow: SharedFlow<IncomingChatNotification> = _incomingFlow.asSharedFlow()
+
+        @Volatile
+        private var incomingChatListener: ((IncomingChatNotification) -> Unit)? = null
+
+        // =====================================================================
+        // SAFEGUARD 1: RemoteInput History Echo Detection
+        // =====================================================================
+
+        @JvmStatic
+        fun extractRemoteInputHistory(extras: Bundle?): List<String> {
+            if (extras == null) return emptyList()
+            return try {
+                val rawArr = extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY)
+                    ?: return emptyList()
+                rawArr.mapNotNull { cs ->
+                    cs?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun isRemoteInputEchoUpdate(
+            remoteInputHistory: List<String>,
+            latestMessage: String,
+            senderName: String,
+            rawText: String = "",
+            rawBigText: String = "",
+            sbnKey: String = "",
+            convKey: String = "",
+            packageName: String = "",
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (remoteInputHistory.isEmpty()) return false
+
+            val normalizedHistory = remoteInputHistory.map { normalizeEchoText(it) }.filter { it.isNotEmpty() }
+            if (normalizedHistory.isEmpty()) return false
+
+            val messageCandidates = buildNormalizedEchoCandidates(latestMessage, senderName) +
+                buildNormalizedEchoCandidates(rawText, senderName) +
+                buildNormalizedEchoCandidates(rawBigText, senderName)
+
+            // 1) If the notification's latest text directly reflects any RemoteInput history entry, drop it.
+            for (cand in messageCandidates) {
+                if (normalizedHistory.any { hist -> echoTextsMatch(cand, hist) }) {
+                    return true
+                }
+            }
+
+            // 2) On WhatsApp/Instagram, after RemoteInput is dispatched, Android immediately re-posts the
+            //    notification with EXTRA_REMOTE_INPUT_HISTORY populated while keeping the previous incoming
+            //    message as the visible latest message. If the latest RemoteInput entry is one we recently
+            //    sent (or we are in cooldown for this sbnKey) and the message text is NOT a brand new message
+            //    (matches the message we just replied to), drop this echo update.
+            val cooldown = if (sbnKey.isNotEmpty()) postReplyCooldownBySbnKey[sbnKey] else null
+            val latestMsgNorm = normalizeEchoText(latestMessage)
+            if (cooldown != null && latestMsgNorm.isNotEmpty() && latestMsgNorm == cooldown.repliedToMessageNormalized) {
+                return true
+            }
+
+            val historyMatchesOurRecentReply = normalizedHistory.any { hist ->
+                isRecentlySentReplyEcho(
+                    sbnKey = sbnKey,
+                    convKey = convKey,
+                    packageName = packageName,
+                    senderName = senderName,
+                    incomingText = hist,
+                    nowMs = nowMs
+                )
+            }
+            if (historyMatchesOurRecentReply && cooldown != null && nowMs - cooldown.sentAtMs < SENT_REPLY_ECHO_TTL_MS) {
+                if (latestMsgNorm.isEmpty() || latestMsgNorm == cooldown.repliedToMessageNormalized) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // =====================================================================
+        // SAFEGUARD 2: Strict MessagingStyle & Profile Self-Sender Matching
+        // =====================================================================
+
+        @JvmStatic
+        fun isSelfSender(
+            senderName: String?,
+            senderKey: String?,
+            styleUserKey: String?,
+            extraSelfDisplayName: String?,
+            styleUserName: String?,
+            cfg: UserPersonalizationConfig
+        ): Boolean {
+            if (!senderKey.isNullOrBlank() &&
+                !styleUserKey.isNullOrBlank() &&
+                senderKey.trim().equals(styleUserKey.trim(), ignoreCase = true)
+            ) {
+                return true
+            }
+
+            val rawSender = senderName?.trim() ?: ""
+            if (rawSender.isEmpty()) return true
+
+            val senderNorm = normalizeIdentityToken(rawSender)
+            val senderCompact = compactIdentityToken(rawSender)
+            if (senderNorm.isEmpty()) return true
+
+            if (BUILTIN_SELF_LABELS.contains(senderNorm)) {
+                return true
+            }
+
+            val knownSelfNames = LinkedHashSet<String>()
+            if (!extraSelfDisplayName.isNullOrBlank()) knownSelfNames.add(extraSelfDisplayName)
+            if (!styleUserName.isNullOrBlank()) knownSelfNames.add(styleUserName)
+            if (cfg.userName.isNotBlank()) knownSelfNames.add(cfg.userName)
+            if (cfg.formattedUserTitle.isNotBlank()) knownSelfNames.add(cfg.formattedUserTitle)
+            if (cfg.assistantName.isNotBlank()) knownSelfNames.add(cfg.assistantName)
+            cfg.selfAliases.forEach { alias ->
+                if (alias.isNotBlank()) knownSelfNames.add(alias)
+            }
+
+            for (known in knownSelfNames) {
+                val knownNorm = normalizeIdentityToken(known)
+                val knownCompact = compactIdentityToken(known)
+                if (knownNorm.isNotEmpty() && senderNorm == knownNorm) {
+                    return true
+                }
+                if (knownCompact.length >= 3 && senderCompact == knownCompact) {
+                    return true
+                }
+            }
+
+            // Automatic title-prefixed handle matching (e.g., "MR.RUPAM", "Mr Rupam", "@official_rupam")
+            // even before the user manually enters the alias in Profile, while avoiding false positives
+            // on unrelated contacts who share a first name (e.g., "Rupam Sharma").
+            val userBaseNorm = normalizeIdentityToken(cfg.userName)
+            if (userBaseNorm.length >= 3) {
+                val senderParts = senderNorm
+                    .split(Regex("[.\\s_\\-]+"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                if (senderParts.size == 2) {
+                    val first = senderParts[0]
+                    val second = senderParts[1]
+                    if ((COMMON_HANDLE_PREFIXES.contains(first) && second == userBaseNorm) ||
+                        (first == userBaseNorm && COMMON_HANDLE_PREFIXES.contains(second))
+                    ) {
+                        return true
+                    }
+                }
+            }
+
+            return false
+        }
+
+        private fun hasSelfPrefixedMessageBody(
+            messageText: String,
+            extraSelfDisplayName: String?,
+            styleUserName: String?,
+            cfg: UserPersonalizationConfig
+        ): Boolean {
+            val colonIdx = messageText.indexOf(':')
+            if (colonIdx <= 0 || colonIdx > 48) return false
+            val prefix = messageText.substring(0, colonIdx).trim()
+            if (prefix.isEmpty()) return false
+            return isSelfSender(
+                senderName = prefix,
+                senderKey = null,
+                styleUserKey = null,
+                extraSelfDisplayName = extraSelfDisplayName,
+                styleUserName = styleUserName,
+                cfg = cfg
+            )
+        }
+
+        // =====================================================================
+        // SAFEGUARD 3: Recently Sent Reply Cache (2-Minute TTL Echo Filter)
+        // =====================================================================
+
+        @JvmStatic
+        @JvmOverloads
+        fun preRegisterOutgoingReplyEchoGuard(
+            sbnKey: String,
+            convKey: String,
+            packageName: String,
+            senderName: String,
+            repliedToMessage: String,
+            replyText: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): String {
+            val token = UUID.randomUUID().toString()
+            val normReply = normalizeEchoText(replyText)
+            val normRepliedMsg = normalizeEchoText(repliedToMessage)
+            val normSender = normalizeIdentityToken(senderName)
+
+            if (normReply.isNotEmpty()) {
+                val entry = SentReplyEchoEntry(
+                    normalizedText = normReply,
+                    sentAtMs = nowMs,
+                    token = token
+                )
+                val cacheKeys = buildEchoCacheKeys(sbnKey, convKey, packageName)
+                for (key in cacheKeys) {
+                    val list = sentReplyEchoCache.getOrPut(key) { CopyOnWriteArrayList() }
+                    pruneExpiredEchoEntries(list, nowMs)
+                    list.add(entry)
+                    while (list.size > 24) {
+                        list.removeAt(0)
+                    }
+                }
+                if (sentReplyEchoCache.size > 180) {
+                    sentReplyEchoCache.entries.removeIf { (_, entries) ->
+                        pruneExpiredEchoEntries(entries, nowMs)
+                        entries.isEmpty()
+                    }
+                }
+            }
+
+            if (sbnKey.isNotEmpty()) {
+                postReplyCooldownBySbnKey[sbnKey] = PostReplyCooldownRecord(
+                    sentAtMs = nowMs,
+                    packageName = packageName,
+                    repliedToSenderNormalized = normSender,
+                    repliedToMessageNormalized = normRepliedMsg,
+                    lastSentReplyNormalized = normReply,
+                    token = token
+                )
+                if (postReplyCooldownBySbnKey.size > 160) {
+                    val cutoff = nowMs - SENT_REPLY_ECHO_TTL_MS
+                    postReplyCooldownBySbnKey.entries.removeIf { it.value.sentAtMs < cutoff }
+                }
+            }
+
+            // Cancel any stale queued burst for this conversation/key so it cannot re-fire after dispatch
+            synchronized(pendingBursts) {
+                pendingBursts.remove(convKey)?.job?.cancel()
+                if (sbnKey.isNotEmpty()) {
+                    val iter = pendingBursts.entries.iterator()
+                    while (iter.hasNext()) {
+                        val e = iter.next()
+                        if (e.value.latestSbnKey == sbnKey) {
+                            e.value.job?.cancel()
+                            iter.remove()
+                        }
+                    }
+                }
+            }
+
+            return token
+        }
+
+        @JvmStatic
+        fun rollbackPreRegisteredReplyEchoGuard(
+            sbnKey: String,
+            convKey: String,
+            packageName: String,
+            token: String
+        ) {
+            if (token.isEmpty()) return
+            for (key in buildEchoCacheKeys(sbnKey, convKey, packageName)) {
+                val list = sentReplyEchoCache[key] ?: continue
+                list.removeIf { it.token == token }
+            }
+            if (sbnKey.isNotEmpty()) {
+                val cur = postReplyCooldownBySbnKey[sbnKey]
+                if (cur != null && cur.token == token) {
+                    postReplyCooldownBySbnKey.remove(sbnKey, cur)
+                }
+            }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun isRecentlySentReplyEcho(
+            sbnKey: String,
+            convKey: String,
+            packageName: String,
+            senderName: String,
+            incomingText: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val candidates = buildNormalizedEchoCandidates(incomingText, senderName)
+            if (candidates.isEmpty()) return false
+
+            val cacheKeys = buildEchoCacheKeys(sbnKey, convKey, packageName)
+            for (key in cacheKeys) {
+                val entries = sentReplyEchoCache[key] ?: continue
+                pruneExpiredEchoEntries(entries, nowMs)
+                for (entry in entries) {
+                    if (nowMs - entry.sentAtMs >= SENT_REPLY_ECHO_TTL_MS) continue
+                    for (cand in candidates) {
+                        if (echoTextsMatch(cand, entry.normalizedText)) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        // =====================================================================
+        // SAFEGUARD 4: 5-Second Post-Reply Cooldown per sbn.key
+        // =====================================================================
+
+        @JvmStatic
+        @JvmOverloads
+        fun shouldDropDueToPostReplyCooldown(
+            sbnKey: String,
+            senderName: String,
+            messageText: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (sbnKey.isEmpty()) return false
+            val record = postReplyCooldownBySbnKey[sbnKey] ?: return false
+            val elapsed = nowMs - record.sentAtMs
+            if (elapsed < 0L || elapsed >= POST_REPLY_COOLDOWN_MS) {
+                return false
+            }
+
+            val incomingSenderNorm = normalizeIdentityToken(senderName)
+            val incomingMsgNorm = normalizeEchoText(messageText)
+
+            // Always drop if the re-posted notification repeats either our sent reply or the message we just replied to
+            if (incomingMsgNorm.isEmpty() ||
+                (record.lastSentReplyNormalized.isNotEmpty() && echoTextsMatch(incomingMsgNorm, record.lastSentReplyNormalized)) ||
+                (record.repliedToMessageNormalized.isNotEmpty() && echoTextsMatch(incomingMsgNorm, record.repliedToMessageNormalized))
+            ) {
+                return true
+            }
+
+            // Allow through during the 5-second cooldown ONLY if a genuinely new message arrives from a DIFFERENT sender
+            val isDifferentSender = incomingSenderNorm.isNotEmpty() &&
+                record.repliedToSenderNormalized.isNotEmpty() &&
+                incomingSenderNorm != record.repliedToSenderNormalized
+            if (isDifferentSender) {
+                return false
+            }
+
+            // Same sbn.key and same sender within the 5-second post-reply cooldown -> drop duplicate update
+            return true
+        }
+
+        @JvmStatic
+        internal fun clearEchoGuardsForTesting() {
+            sentReplyEchoCache.clear()
+            postReplyCooldownBySbnKey.clear()
+            recentSignatures.clear()
+            synchronized(pendingBursts) {
+                pendingBursts.values.forEach { it.job?.cancel() }
+                pendingBursts.clear()
+            }
+        }
+
+        private fun buildEchoCacheKeys(sbnKey: String, convKey: String, packageName: String): List<String> {
+            val keys = ArrayList<String>(3)
+            if (sbnKey.isNotEmpty()) keys.add("sbn:$sbnKey")
+            if (convKey.isNotEmpty()) keys.add("conv:$convKey")
+            if (packageName.isNotEmpty()) keys.add("pkg:$packageName")
+            return keys
+        }
+
+        private fun pruneExpiredEchoEntries(list: CopyOnWriteArrayList<SentReplyEchoEntry>, nowMs: Long) {
+            list.removeIf { nowMs - it.sentAtMs >= SENT_REPLY_ECHO_TTL_MS }
+        }
+
+        private fun buildNormalizedEchoCandidates(rawText: String, senderName: String): List<String> {
+            val full = normalizeEchoText(rawText)
+            if (full.isEmpty()) return emptyList()
+            val out = LinkedHashSet<String>()
+            out.add(full)
+
+            val colonIdx = rawText.indexOf(':')
+            if (colonIdx in 1..48) {
+                val afterColon = normalizeEchoText(rawText.substring(colonIdx + 1))
+                if (afterColon.isNotEmpty()) out.add(afterColon)
+            }
+
+            val cleanSender = normalizeEchoText(senderName)
+            if (cleanSender.isNotEmpty() && full.startsWith("$cleanSender ")) {
+                val tail = full.substring(cleanSender.length).trim()
+                if (tail.isNotEmpty()) out.add(tail)
+            }
+            return out.toList()
+        }
+
+        private fun echoTextsMatch(incomingNorm: String, sentNorm: String): Boolean {
+            if (incomingNorm.isEmpty() || sentNorm.isEmpty()) return false
+            if (incomingNorm == sentNorm) return true
+
+            // Handle truncated notification previews ending with "..." or "…"
+            val trimmedIncoming = incomingNorm.removeSuffix("...").removeSuffix("…").trim()
+            if (trimmedIncoming.length >= 8 &&
+                (incomingNorm.endsWith("...") || incomingNorm.endsWith("…")) &&
+                sentNorm.startsWith(trimmedIncoming)
+            ) {
+                return true
+            }
+            if (sentNorm.length >= 8 && incomingNorm.contains(sentNorm)) {
+                return true
+            }
+            return false
+        }
+
+        @JvmStatic
+        fun normalizeEchoText(raw: String): String {
+            if (raw.isEmpty()) return ""
+            return raw
+                .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFE0E\\uFE0F\\uFEFF]"), "")
+                .replace('“', '"')
+                .replace('”', '"')
+                .replace('„', '"')
+                .replace('‘', '\'')
+                .replace('’', '\'')
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .lowercase(Locale.ROOT)
+        }
+
+        private fun normalizeIdentityToken(raw: String): String {
+            return normalizeEchoText(raw)
+                .removePrefix("@")
+                .trim()
+        }
+
+        private fun compactIdentityToken(raw: String): String {
+            return normalizeIdentityToken(raw)
+                .replace(Regex("[^\\p{L}\\p{N}]"), "")
+        }
+
+        // =====================================================================
+        // Existing Story / Status Like & Message Emoji Reaction Filter
+        // =====================================================================
 
         @JvmStatic
         @JvmOverloads
@@ -844,19 +1288,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return false
         }
 
-        private fun normalizeReactionText(raw: String): String {
-            if (raw.isEmpty()) return ""
-            return raw
-                .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFE0E\\uFE0F\\uFEFF]"), "")
-                .replace('“', '"')
-                .replace('”', '"')
-                .replace('„', '"')
-                .replace('‘', '\'')
-                .replace('’', '\'')
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .lowercase(Locale.ROOT)
-        }
+        private fun normalizeReactionText(raw: String): String = normalizeEchoText(raw)
 
         private fun hasMeaningfulWordText(raw: String): Boolean {
             val cleaned = raw
@@ -865,30 +1297,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             if (cleaned.isEmpty()) return false
             return cleaned.any { ch -> Character.isLetter(ch) || Character.isDigit(ch) }
         }
-
-        @Volatile
-        private var cachedIncomingAnswerAction: Pair<PendingIntent, Long>? = null
-
-        @Volatile
-        private var cachedCallEndAction: Pair<PendingIntent, Long>? = null
-
-        @Volatile
-        var lastCallConnectedSignalAtMs: Long = 0L
-            private set
-
-        private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
-        private val recentSignatures = ConcurrentHashMap<String, Long>()
-        private val recentAutoSentReplies = ConcurrentHashMap<String, Pair<String, Long>>()
-        private val perContactHistory = ConcurrentHashMap<String, MutableList<String>>()
-        private val perContactJarvisReplies = ConcurrentHashMap<String, MutableList<String>>()
-        private val pendingBursts = HashMap<String, PendingConversationBurst>()
-        private val recentMessages = java.util.Collections.synchronizedList(mutableListOf<IncomingChatNotification>())
-
-        private val _incomingFlow = MutableSharedFlow<IncomingChatNotification>(extraBufferCapacity = 48)
-        val incomingFlow: SharedFlow<IncomingChatNotification> = _incomingFlow.asSharedFlow()
-
-        @Volatile
-        private var incomingChatListener: ((IncomingChatNotification) -> Unit)? = null
 
         @JvmStatic
         fun setIncomingChatListener(listener: ((IncomingChatNotification) -> Unit)?) {
@@ -949,8 +1357,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return synchronized(list) { ArrayList(list) }
         }
 
-        private fun recordSentReply(convKey: String, assistantName: String, replyText: String) {
-            recentAutoSentReplies[convKey] = replyText to System.currentTimeMillis()
+        private fun recordSentReplyHistory(convKey: String, assistantName: String, replyText: String) {
             appendContactHistoryLine(convKey, "$assistantName: $replyText")
             val rList = perContactJarvisReplies.getOrPut(convKey) { mutableListOf() }
             synchronized(rList) {
@@ -978,94 +1385,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun isConnected(): Boolean = instance != null
-
-        @JvmStatic
-        fun triggerIncomingCallAnswerAction(): Boolean {
-            val svc = instance ?: return false
-            val cached = cachedIncomingAnswerAction ?: return false
-            if (System.currentTimeMillis() - cached.second > 45_000L) {
-                cachedIncomingAnswerAction = null
-                return false
-            }
-            return try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    val opts = ActivityOptions.makeBasic()
-                    opts.setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                    )
-                    cached.first.send(
-                        svc.applicationContext,
-                        0,
-                        null,
-                        null,
-                        null,
-                        null,
-                        opts.toBundle()
-                    )
-                } else {
-                    cached.first.send()
-                }
-                cachedIncomingAnswerAction = null
-                true
-            } catch (_: Exception) {
-                try {
-                    cached.first.send()
-                    cachedIncomingAnswerAction = null
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
-        }
-
-        @JvmStatic
-        fun triggerIncomingOrOngoingCallEndAction(): Boolean {
-            val svc = instance ?: return false
-            val cached = cachedCallEndAction ?: return false
-            if (System.currentTimeMillis() - cached.second > 60 * 60_000L) {
-                cachedCallEndAction = null
-                return false
-            }
-            return try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    val opts = ActivityOptions.makeBasic()
-                    opts.setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                    )
-                    cached.first.send(
-                        svc.applicationContext,
-                        0,
-                        null,
-                        null,
-                        null,
-                        null,
-                        opts.toBundle()
-                    )
-                } else {
-                    cached.first.send()
-                }
-                cachedCallEndAction = null
-                true
-            } catch (_: Exception) {
-                try {
-                    cached.first.send()
-                    cachedCallEndAction = null
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
-        }
-
-        @JvmStatic
-        fun resetCallConnectedSignal() {
-            lastCallConnectedSignalAtMs = 0L
-        }
-
-        @JvmStatic
-        fun hasRecentCallConnectedSignal(sinceMs: Long): Boolean {
-            return lastCallConnectedSignalAtMs >= sinceMs && lastCallConnectedSignalAtMs > 0L
-        }
 
         @JvmStatic
         fun getRecentNotifications(): List<IncomingChatNotification> =
@@ -1160,6 +1479,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val finalReply = if (cleanCustom.isNotEmpty()) cleanCustom else existing.generatedReply.trim()
             if (finalReply.isEmpty()) return false
 
+            val convKey = "${existing.packageName}|${existing.senderName}"
+            val dispatchToken = preRegisterOutgoingReplyEchoGuard(
+                sbnKey = notificationKey,
+                convKey = convKey,
+                packageName = existing.packageName,
+                senderName = existing.senderName,
+                repliedToMessage = existing.messageText,
+                replyText = finalReply
+            )
+
             var sent = sendDirectRemoteReply(notificationKey, finalReply)
             if (!sent) {
                 sent = tryAccessibilityReplyFallback(notificationKey, finalReply)
@@ -1171,7 +1500,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 } else {
                     "JARVIS"
                 }
-                recordSentReply("${existing.packageName}|${existing.senderName}", assistantName, finalReply)
+                recordSentReplyHistory(convKey, assistantName, finalReply)
                 val updated = existing.copy(
                     autoReplied = true,
                     generatedReply = finalReply,
@@ -1182,6 +1511,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 instance?.scope?.launch {
                     emitIncomingEvent(updated)
                 }
+            } else {
+                rollbackPreRegisteredReplyEchoGuard(
+                    sbnKey = notificationKey,
+                    convKey = convKey,
+                    packageName = existing.packageName,
+                    token = dispatchToken
+                )
             }
             return sent
         }

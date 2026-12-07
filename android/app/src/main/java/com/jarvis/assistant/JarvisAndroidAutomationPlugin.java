@@ -3766,6 +3766,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         }
 
         if (Boolean.TRUE.equals(directCall)) {
+            com.jarvis.assistant.bridge.JarvisPhoneBridgeClient bridgeClient =
+                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(getContext());
+            if (bridgeClient.isCompanionAppInstalled()) {
+                int simSlot = call.getInt("simSlot", -1);
+                if (bridgeClient.placeCall(phone, simSlot)) {
+                    resolveSuccess(call, "Calling " + phone + " via JARVIS Phone bridge");
+                    return;
+                }
+            }
             if (getPermissionState("callPhone") != PermissionState.GRANTED) {
                 call.getData().put("resolvedPhone", phone);
                 requestPermissionForAlias("callPhone", call, "callPhonePermsCallback");
@@ -3785,6 +3794,14 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
 
     private void executePhoneCallIntent(PluginCall call, String phone, boolean useDirectActionCall) {
         try {
+            if (useDirectActionCall && !phone.isEmpty()) {
+                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient bridgeClient =
+                    com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(getContext());
+                if (bridgeClient.isCompanionAppInstalled() && bridgeClient.placeCall(phone, -1)) {
+                    resolveSuccess(call, "Calling " + phone + " via JARVIS Phone bridge");
+                    return;
+                }
+            }
             String action = useDirectActionCall ? Intent.ACTION_CALL : Intent.ACTION_DIAL;
             Intent intent = new Intent(action);
             if (!phone.isEmpty()) {
@@ -6245,11 +6262,16 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         final String userName = call.getString("userName", null);
         final String userHonorific = call.getString("userHonorific", null);
         final String assistantName = call.getString("assistantName", null);
+        final JSArray selfAliasesArr = call.getArray("selfAliases");
         final Boolean autoPilotEnabled = call.hasOption("autoPilotEnabled") ? call.getBoolean("autoPilotEnabled") : null;
         final String messagingModeStr = call.getString("messagingMode", null);
         final Boolean callAssistantEnabled = call.hasOption("callAssistantEnabled") ? call.getBoolean("callAssistantEnabled") : null;
         final Integer pickupDelaySeconds = call.hasOption("pickupDelaySeconds") ? call.getInt("pickupDelaySeconds") : null;
         final JSArray whitelistedArr = call.getArray("whitelistedPackages");
+        final String callFilterMode = call.getString("callFilterMode", null);
+        final JSArray vipArr = call.getArray("vipExcludedNumbers");
+        final String companionPackage = call.getString("companionPackage", null);
+        final String pairingToken = call.getString("pairingToken", null);
 
         bgExecutor.execute(() -> {
             try {
@@ -6258,6 +6280,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
 
                 if (userName != null || userHonorific != null || assistantName != null) {
                     repo.updateIdentity(userName, userHonorific, assistantName);
+                }
+
+                if (selfAliasesArr != null) {
+                    List<String> aliasList = new ArrayList<>();
+                    for (int i = 0; i < selfAliasesArr.length(); i++) {
+                        String alias = selfAliasesArr.optString(i, "").trim();
+                        if (!alias.isEmpty()) aliasList.add(alias);
+                    }
+                    repo.updateSelfAliases(aliasList);
                 }
 
                 Set<String> whitelistSet = null;
@@ -6283,6 +6314,27 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                         pickupDelaySeconds,
                         whitelistSet
                     );
+                }
+
+                List<String> vipList = null;
+                if (vipArr != null) {
+                    vipList = new ArrayList<>();
+                    for (int i = 0; i < vipArr.length(); i++) {
+                        String item = vipArr.optString(i, "").trim();
+                        if (!item.isEmpty()) vipList.add(item);
+                    }
+                }
+
+                if (callFilterMode != null || vipList != null || companionPackage != null || pairingToken != null) {
+                    repo.updateCallBridgeSettings(
+                        callFilterMode,
+                        vipList,
+                        companionPackage,
+                        pairingToken
+                    );
+                    if (companionPackage != null || pairingToken != null) {
+                        com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(ctx).reconnectBridge();
+                    }
                 }
 
                 com.jarvis.assistant.autopilot.UserPersonalizationConfig updated = repo.getCurrentConfig();
@@ -6360,12 +6412,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         final Long recordingId = call.hasOption("recordingId")
             ? Long.valueOf(call.getInt("recordingId", 0).longValue())
             : null;
+        final Integer seekSec = call.hasOption("seekSec") ? call.getInt("seekSec") : null;
+        final Float speed = call.hasOption("speed") ? call.getFloat("speed") : null;
+        final Boolean useSpeaker = call.hasOption("useSpeaker") ? call.getBoolean("useSpeaker") : null;
 
         bgExecutor.execute(() -> {
             try {
                 com.jarvis.assistant.autopilot.CallBriefingPlaybackState state =
                     com.jarvis.assistant.autopilot.PostCallBriefingManager.getInstance(ctx)
-                        .handlePlaybackAction(action, recordingId);
+                        .handlePlaybackAction(action, recordingId, seekSec, speed, useSpeaker);
                 JSObject ret = jsonObjectToJSObject(state.toJsonObject());
                 ret.put("success", true);
                 call.resolve(ret);
@@ -6400,21 +6455,6 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         ret.put("success", opened);
         ret.put("screenKey", screenKey);
         ret.put("message", opened ? "Opened OEM settings screen: " + screenKey : "Unable to open OEM settings screen");
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void requestHybridTelecomRole(PluginCall call) {
-        final Context ctx = getActivity() != null ? getActivity() : getContext();
-        final String role = call.getString("role", "dialer").trim().toLowerCase(java.util.Locale.ROOT);
-        final String screenKey = "call_screening".equals(role) ? "call_screening_role" : "default_phone_role";
-        boolean opened = com.jarvis.assistant.autopilot.OemCompatibilityWizard.openOemScreenByKey(ctx, screenKey);
-        JSObject ret = new JSObject();
-        ret.put("success", opened);
-        ret.put("role", role);
-        ret.put("defaultPhoneRoleHeld", com.jarvis.assistant.autopilot.JarvisConnectionService.isDialerRoleHeld(getContext()));
-        ret.put("callScreeningRoleHeld", com.jarvis.assistant.autopilot.JarvisConnectionService.isCallScreeningRoleHeld(getContext()));
-        ret.put("message", opened ? "Opened system role prompt for " + role : "Role prompt unavailable on this Android version.");
         call.resolve(ret);
     }
 
@@ -6633,22 +6673,44 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
             ? call.getInt("recordingId", 0).longValue()
             : 0L;
         final String requestedPath = call.getString("filePath", "").trim();
+        final String requestedContentUri = call.getString("contentUri", "").trim();
 
         bgExecutor.execute(() -> {
             try {
                 String resolvedPath = requestedPath;
+                String resolvedContentUri = requestedContentUri;
                 int durationSeconds = 0;
                 if (recordingId > 0L) {
                     com.jarvis.assistant.autopilot.CallRecordingEntity rec =
                         com.jarvis.assistant.autopilot.JarvisAutonomousDatabase.getInstance(ctx)
                             .getRecordingById(recordingId);
-                    if (rec != null && !rec.getFilePath().trim().isEmpty()) {
-                        resolvedPath = rec.getFilePath().trim();
+                    if (rec != null) {
+                        if (resolvedPath.isEmpty() && !rec.getFilePath().trim().isEmpty()) {
+                            resolvedPath = rec.getFilePath().trim();
+                        }
+                        if (resolvedContentUri.isEmpty() && !rec.getContentUri().trim().isEmpty()) {
+                            resolvedContentUri = rec.getContentUri().trim();
+                        }
                         durationSeconds = rec.getDurationSeconds();
                     }
                 }
+                if (!resolvedContentUri.isEmpty()) {
+                    JSONObject fromUri = com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
+                        .getInstance(ctx)
+                        .readRecordingBase64FromContentUri(resolvedContentUri);
+                    if (fromUri.optBoolean("ok", false)) {
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        ret.put("audioBase64", fromUri.optString("audioBase64", ""));
+                        ret.put("mimeType", fromUri.optString("mimeType", "audio/mp4"));
+                        ret.put("fileName", "call_recording_" + recordingId + ".m4a");
+                        ret.put("durationSeconds", durationSeconds);
+                        call.resolve(ret);
+                        return;
+                    }
+                }
                 if (resolvedPath.isEmpty()) {
-                    resolveFailure(call, "No call recording file path found.");
+                    resolveFailure(call, "No call recording file path or contentUri found.");
                     return;
                 }
                 java.io.File file = new java.io.File(resolvedPath);

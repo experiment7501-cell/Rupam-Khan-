@@ -642,10 +642,14 @@ export interface AndroidAutomationPluginInterface {
   controlCallRecordingPlayback(options: {
     action: string;
     recordingId?: number;
+    seekSec?: number;
+    speed?: number;
+    useSpeaker?: boolean;
   }): Promise<Record<string, unknown>>;
   getCallRecordingAudioData(options: {
     recordingId?: number;
     filePath?: string;
+    contentUri?: string;
   }): Promise<{
     success: boolean;
     audioBase64?: string;
@@ -654,13 +658,6 @@ export interface AndroidAutomationPluginInterface {
   }>;
   getOemCompatibilityStatus(): Promise<Record<string, unknown>>;
   openOemPermissionScreen(options: { screenKey: string }): Promise<NativeAndroidResult>;
-  requestHybridTelecomRole(options: { role: 'dialer' | 'call_screening' }): Promise<
-    NativeAndroidResult & {
-      role?: string;
-      defaultPhoneRoleHeld?: boolean;
-      callScreeningRoleHeld?: boolean;
-    }
-  >;
   runCallVoiceSelfTest(): Promise<{
     success?: boolean;
     ok?: boolean;
@@ -669,8 +666,7 @@ export interface AndroidAutomationPluginInterface {
     voiceName?: string;
     hasCustomApiKey?: boolean;
     serverBaseUrl?: string;
-    dialerRoleHeld?: boolean;
-    callScreeningRoleHeld?: boolean;
+    bridgeConnected?: boolean;
     message?: string;
   }>;
   openNativeAutoPilotSettings(): Promise<NativeAndroidResult>;
@@ -712,7 +708,55 @@ export interface AndroidAutomationPluginInterface {
   dismissAutonomousMessageDraft(options: { key: string }): Promise<NativeAndroidResult>;
 }
 
+interface JarvisPhoneBridgePluginInterface {
+  addListener(
+    eventName: string,
+    listenerFunc: (event: Record<string, unknown>) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  getBridgeStatus(): Promise<Record<string, unknown>>;
+  reconnectBridge(): Promise<Record<string, unknown>>;
+  openJarvisPhoneApp(): Promise<NativeAndroidResult>;
+  verifyVoiceAndSpeakerphone(): Promise<Record<string, unknown>>;
+  updateBridgeSettings(options: {
+    companionPackage?: string;
+    pairingToken?: string;
+    callFilterMode?: string;
+    vipExcludedNumbers?: string[];
+    callAssistantEnabled?: boolean;
+    pickupDelaySeconds?: number;
+  }): Promise<Record<string, unknown>>;
+  placeCall(options: { phoneNumber: string; simSlot?: number }): Promise<Record<string, unknown>>;
+  answerCall(options: { callId: string; enableSpeaker?: boolean }): Promise<Record<string, unknown>>;
+  rejectCall(options: { callId: string }): Promise<Record<string, unknown>>;
+  disconnectCall(options: { callId: string }): Promise<Record<string, unknown>>;
+  setSpeakerphone(options: { enabled: boolean }): Promise<Record<string, unknown>>;
+  setMuted(options: { muted: boolean }): Promise<Record<string, unknown>>;
+  startRecording(options: { callId: string }): Promise<Record<string, unknown>>;
+  stopRecording(options: { callId: string }): Promise<Record<string, unknown>>;
+  getActiveCallState(): Promise<Record<string, unknown>>;
+  getRecordings(): Promise<Record<string, unknown>>;
+  controlVaultPlayback(options: {
+    action: string;
+    recordingId?: number;
+    seekSec?: number;
+    speed?: number;
+    useSpeaker?: boolean;
+  }): Promise<Record<string, unknown>>;
+  getRecordingAudioBase64(options: {
+    recordingId?: number;
+    contentUri?: string;
+    filePath?: string;
+  }): Promise<{
+    success: boolean;
+    audioBase64?: string;
+    mimeType?: string;
+    durationSeconds?: number;
+  }>;
+  shareRecording(options: { recordingId: number }): Promise<NativeAndroidResult>;
+}
+
 const AndroidAutomation = registerPlugin<AndroidAutomationPluginInterface>('AndroidAutomation');
+const JarvisPhoneBridge = registerPlugin<JarvisPhoneBridgePluginInterface>('JarvisPhoneBridge');
 
 export async function syncNativeCloudRuntimeConfig(voiceName?: string): Promise<void> {
   if (!isNativeApp()) return;
@@ -8223,23 +8267,47 @@ registerReminderBridgeTransport(async (action, params) => {
 // JARVIS Universal Autonomous Communication Engine — Cross-Platform Bridge API
 // =============================================================================
 
+export type CallAutoAnswerFilterMode = 'all' | 'unknown_only' | 'contacts_only' | 'vip_exclude';
+
+export interface JarvisPhoneBridgeStatus {
+  status: 'CONNECTED' | 'DISCONNECTED' | 'APP_NOT_INSTALLED';
+  installed: boolean;
+  connected: boolean;
+  companionPackage: string;
+  pairingToken: string;
+  lastError: string;
+  aiReadiness?: {
+    isAiReady: boolean;
+    autonomousCallModeEnabled: boolean;
+    hasInternet: boolean;
+    hasValidGeminiKey: boolean;
+    inHttp429Cooldown: boolean;
+    cooldownRemainingSec: number;
+    reason: string;
+  };
+}
+
 export interface CallRecordingBriefingItem {
   id: number;
+  bridgeId?: string;
   direction?: 'INBOUND' | 'OUTBOUND';
+  callType?: 'INCOMING' | 'OUTGOING';
+  aiHandled?: boolean;
   callerName: string;
   phoneNumber: string;
   telecomCircle?: string;
   preResolvedLanguage?: string;
   filePath: string;
+  contentUri?: string;
   timestampMs: number;
+  timestamp?: number;
   durationSeconds: number;
+  durationSec?: number;
   detectedLanguage: string;
   detectedEmotion: string;
   simSlot: number;
   recordingMode: string;
   conversationGoal?: string;
-  summaryText?: string;
-  actionItems?: string[];
   callOutcome?: string;
   isBriefed: boolean;
   transcript?: CallTranscriptTurnItem[];
@@ -8252,6 +8320,8 @@ export interface CallBriefingQueueState {
   isPaused: boolean;
   currentPositionSec: number;
   totalDurationSec: number;
+  playbackSpeed?: number;
+  outputRouteSpeaker?: boolean;
   proactivePromptText: string;
   unbriefedCalls: CallRecordingBriefingItem[];
   recentCalls: CallRecordingBriefingItem[];
@@ -8272,8 +8342,8 @@ export interface OemCompatibilityStatus {
   oemFamily: string;
   guidanceSummary: string;
   allCriticalReady: boolean;
-  defaultPhoneRoleHeld?: boolean;
-  callScreeningRoleHeld?: boolean;
+  jarvisPhoneInstalled?: boolean;
+  jarvisPhoneConnected?: boolean;
   checks: OemPermissionCheck[];
 }
 
@@ -8284,8 +8354,9 @@ export interface CallVoiceSelfTestResult {
   voiceName: string;
   hasCustomApiKey: boolean;
   serverBaseUrl: string;
-  dialerRoleHeld: boolean;
-  callScreeningRoleHeld: boolean;
+  bridgeConnected: boolean;
+  speakerphoneActive?: boolean;
+  audioModeInCommunication?: boolean;
   message: string;
 }
 
@@ -8372,8 +8443,6 @@ export interface AutonomousCallRuntimeSnapshot {
   lastSpokenAssistantLine: string;
   lastCallerUtterance?: string;
   lastRecordingPath: string;
-  summaryText?: string;
-  actionItems?: string[];
   transcript?: CallTranscriptTurnItem[];
 }
 
@@ -8381,11 +8450,16 @@ export interface AutoPilotConfigState {
   userName: string;
   userHonorific: string;
   assistantName: string;
+  selfAliases: string[];
   formattedUserTitle: string;
   autoPilotEnabled: boolean;
   messagingMode: 'ask_before_replying' | 'full_autonomous';
   callAssistantEnabled: boolean;
   pickupDelaySeconds: number;
+  callFilterMode: CallAutoAnswerFilterMode;
+  vipExcludedNumbers: string[];
+  companionPackage: string;
+  pairingToken: string;
   whitelistedPackages: string[];
   voiceOverrideActive: boolean;
   voiceOverrideReason: string;
@@ -8530,14 +8604,37 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
     typeof raw.assistantName === 'string' && raw.assistantName.trim()
       ? raw.assistantName.trim()
       : 'JARVIS';
+  const selfAliases = Array.isArray(raw.selfAliases)
+    ? Array.from(
+        new Set(
+          (raw.selfAliases as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+        )
+      )
+    : [];
   const autoPilotEnabled = Boolean(raw.autoPilotEnabled);
   const messagingMode =
     raw.messagingMode === 'ask_before_replying' ? 'ask_before_replying' : 'full_autonomous';
   const callAssistantEnabled = Boolean(raw.callAssistantEnabled);
   const pickupDelaySeconds = Math.max(
-    5,
-    Math.min(25, Number(raw.pickupDelaySeconds || 12) || 12)
+    3,
+    Math.min(15, Number(raw.pickupDelaySeconds || 6) || 6)
   );
+  const rawFilter = String(raw.callFilterMode || 'all').trim().toLowerCase();
+  const callFilterMode: CallAutoAnswerFilterMode =
+    rawFilter === 'unknown_only' || rawFilter === 'contacts_only' || rawFilter === 'vip_exclude'
+      ? rawFilter
+      : 'all';
+  const vipExcludedNumbers = Array.isArray(raw.vipExcludedNumbers)
+    ? (raw.vipExcludedNumbers as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const companionPackage =
+    typeof raw.companionPackage === 'string' && raw.companionPackage.trim()
+      ? raw.companionPackage.trim()
+      : 'com.rupam.jarvis.phone';
+  const pairingToken =
+    typeof raw.pairingToken === 'string' && raw.pairingToken.trim()
+      ? raw.pairingToken.trim()
+      : 'JARVIS_RUPAM_BRIDGE_2026';
   const whitelistedPackages = Array.isArray(raw.whitelistedPackages)
     ? (raw.whitelistedPackages as string[])
     : DEFAULT_AUTOPILOT_WHITELIST;
@@ -8557,11 +8654,16 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
     userName,
     userHonorific,
     assistantName,
+    selfAliases,
     formattedUserTitle,
     autoPilotEnabled,
     messagingMode,
     callAssistantEnabled,
     pickupDelaySeconds,
+    callFilterMode,
+    vipExcludedNumbers,
+    companionPackage,
+    pairingToken,
     whitelistedPackages,
     voiceOverrideActive,
     voiceOverrideReason,
@@ -8685,10 +8787,15 @@ export async function saveAutoPilotConfig(
     userName: string;
     userHonorific: string;
     assistantName: string;
+    selfAliases: string[];
     autoPilotEnabled: boolean;
     messagingMode: 'ask_before_replying' | 'full_autonomous';
     callAssistantEnabled: boolean;
     pickupDelaySeconds: number;
+    callFilterMode: CallAutoAnswerFilterMode;
+    vipExcludedNumbers: string[];
+    companionPackage: string;
+    pairingToken: string;
     whitelistedPackages: string[];
   }>
 ): Promise<AutoPilotConfigState> {
@@ -8699,6 +8806,7 @@ export async function saveAutoPilotConfig(
       if (updates.userName !== undefined) payload.userName = updates.userName;
       if (updates.userHonorific !== undefined) payload.userHonorific = updates.userHonorific;
       if (updates.assistantName !== undefined) payload.assistantName = updates.assistantName;
+      if (updates.selfAliases !== undefined) payload.selfAliases = updates.selfAliases;
       if (updates.autoPilotEnabled !== undefined)
         payload.autoPilotEnabled = updates.autoPilotEnabled;
       if (updates.messagingMode !== undefined) payload.messagingMode = updates.messagingMode;
@@ -8706,6 +8814,12 @@ export async function saveAutoPilotConfig(
         payload.callAssistantEnabled = updates.callAssistantEnabled;
       if (updates.pickupDelaySeconds !== undefined)
         payload.pickupDelaySeconds = updates.pickupDelaySeconds;
+      if (updates.callFilterMode !== undefined) payload.callFilterMode = updates.callFilterMode;
+      if (updates.vipExcludedNumbers !== undefined)
+        payload.vipExcludedNumbers = updates.vipExcludedNumbers;
+      if (updates.companionPackage !== undefined)
+        payload.companionPackage = updates.companionPackage;
+      if (updates.pairingToken !== undefined) payload.pairingToken = updates.pairingToken;
       if (updates.whitelistedPackages !== undefined)
         payload.whitelistedPackages = updates.whitelistedPackages;
 
@@ -8897,20 +9011,42 @@ export async function evaluateVoiceOverrideCommand(options: {
 
 export async function controlCallRecordingPlayback(
   action: string,
-  recordingId?: number
+  recordingId?: number,
+  options?: {
+    seekSec?: number;
+    speed?: number;
+    useSpeaker?: boolean;
+  }
 ): Promise<CallBriefingQueueState> {
   if (isNativeApp()) {
     try {
-      const res = await AndroidAutomation.controlCallRecordingPlayback({
+      const res = await JarvisPhoneBridge.controlVaultPlayback({
         action,
-        recordingId,
+        ...(recordingId ? { recordingId } : {}),
+        ...(typeof options?.seekSec === 'number' ? { seekSec: options.seekSec } : {}),
+        ...(typeof options?.speed === 'number' ? { speed: options.speed } : {}),
+        ...(typeof options?.useSpeaker === 'boolean' ? { useSpeaker: options.useSpeaker } : {}),
       });
       if (res && res.success !== false) {
         const refreshed = await loadAutoPilotState();
         if (refreshed.briefing) return refreshed.briefing;
       }
     } catch {
-      // fall through
+      try {
+        const fallbackRes = await AndroidAutomation.controlCallRecordingPlayback({
+          action,
+          recordingId,
+          ...(typeof options?.seekSec === 'number' ? { seekSec: options.seekSec } : {}),
+          ...(typeof options?.speed === 'number' ? { speed: options.speed } : {}),
+          ...(typeof options?.useSpeaker === 'boolean' ? { useSpeaker: options.useSpeaker } : {}),
+        });
+        if (fallbackRes && fallbackRes.success !== false) {
+          const refreshed = await loadAutoPilotState();
+          if (refreshed.briefing) return refreshed.briefing;
+        }
+      } catch {
+        // fall through
+      }
     }
   }
 
@@ -8944,6 +9080,8 @@ export async function controlCallRecordingPlayback(
       isPaused: cleanAction === 'pause',
       currentPositionSec: 0,
       totalDurationSec: 0,
+      playbackSpeed: options?.speed || 1,
+      outputRouteSpeaker: options?.useSpeaker ?? true,
       proactivePromptText: '',
       unbriefedCalls: [],
       recentCalls: calls,
@@ -8953,15 +9091,33 @@ export async function controlCallRecordingPlayback(
 
 export async function fetchCallRecordingAudioData(
   recordingId?: number,
-  filePath?: string
+  filePath?: string,
+  contentUri?: string
 ): Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; message?: string }> {
   if (!isNativeApp()) {
     return { ok: false, message: 'Audio data lookup is available on Android device.' };
   }
   try {
+    const bridgeRes = await JarvisPhoneBridge.getRecordingAudioBase64({
+      ...(recordingId ? { recordingId } : {}),
+      ...(contentUri ? { contentUri } : {}),
+      ...(filePath ? { filePath } : {}),
+    });
+    if (bridgeRes && bridgeRes.success && bridgeRes.audioBase64) {
+      return {
+        ok: true,
+        audioBase64: bridgeRes.audioBase64,
+        mimeType: bridgeRes.mimeType || 'audio/wav',
+      };
+    }
+  } catch {
+    // fall through to AndroidAutomation.getCallRecordingAudioData
+  }
+  try {
     const res = await AndroidAutomation.getCallRecordingAudioData({
       ...(recordingId ? { recordingId } : {}),
       ...(filePath ? { filePath } : {}),
+      ...(contentUri ? { contentUri } : {}),
     });
     if (res && res.success && res.audioBase64) {
       return {
@@ -8977,6 +9133,123 @@ export async function fetchCallRecordingAudioData(
       message: err instanceof Error ? err.message : 'Unable to read call recording audio.',
     };
   }
+}
+
+export async function shareCallRecording(recordingId: number): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await JarvisPhoneBridge.shareRecording({ recordingId });
+    return Boolean(res?.success);
+  } catch {
+    return false;
+  }
+}
+
+export async function getJarvisPhoneBridgeStatus(): Promise<JarvisPhoneBridgeStatus> {
+  const cfg = await loadAutoPilotState();
+  if (!isNativeApp()) {
+    return {
+      status: 'DISCONNECTED',
+      installed: false,
+      connected: false,
+      companionPackage: cfg.companionPackage || 'com.rupam.jarvis.phone',
+      pairingToken: cfg.pairingToken || 'JARVIS_RUPAM_BRIDGE_2026',
+      lastError: 'Native Android APK required for AIDL IPC binding.',
+      aiReadiness: {
+        isAiReady: cfg.effectiveCallAssistantActive,
+        autonomousCallModeEnabled: cfg.effectiveCallAssistantActive,
+        hasInternet: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        hasValidGeminiKey: Boolean(getCustomApiKey()),
+        inHttp429Cooldown: false,
+        cooldownRemainingSec: 0,
+        reason: cfg.effectiveCallAssistantActive ? 'ready' : 'autonomous_call_mode_disabled',
+      },
+    };
+  }
+  try {
+    const raw = await JarvisPhoneBridge.getBridgeStatus();
+    const statusRaw = String(raw.status || 'DISCONNECTED');
+    const status: JarvisPhoneBridgeStatus['status'] =
+      statusRaw === 'CONNECTED' || statusRaw === 'APP_NOT_INSTALLED'
+        ? statusRaw
+        : 'DISCONNECTED';
+    const aiReadinessRaw = (raw.aiReadiness || {}) as Record<string, unknown>;
+    return {
+      status,
+      installed: Boolean(raw.installed),
+      connected: Boolean(raw.connected),
+      companionPackage: String(raw.companionPackage || cfg.companionPackage || 'com.rupam.jarvis.phone'),
+      pairingToken: String(raw.pairingToken || cfg.pairingToken || 'JARVIS_RUPAM_BRIDGE_2026'),
+      lastError: String(raw.lastError || ''),
+      aiReadiness: {
+        isAiReady: Boolean(aiReadinessRaw.isAiReady),
+        autonomousCallModeEnabled: Boolean(aiReadinessRaw.autonomousCallModeEnabled),
+        hasInternet: Boolean(aiReadinessRaw.hasInternet ?? true),
+        hasValidGeminiKey: Boolean(aiReadinessRaw.hasValidGeminiKey),
+        inHttp429Cooldown: Boolean(aiReadinessRaw.inHttp429Cooldown),
+        cooldownRemainingSec: Number(aiReadinessRaw.cooldownRemainingSec || 0),
+        reason: String(aiReadinessRaw.reason || 'ready'),
+      },
+    };
+  } catch (err) {
+    return {
+      status: 'DISCONNECTED',
+      installed: false,
+      connected: false,
+      companionPackage: cfg.companionPackage || 'com.rupam.jarvis.phone',
+      pairingToken: cfg.pairingToken || 'JARVIS_RUPAM_BRIDGE_2026',
+      lastError: err instanceof Error ? err.message : 'Bridge status unavailable.',
+    };
+  }
+}
+
+export async function reconnectJarvisPhoneBridge(): Promise<JarvisPhoneBridgeStatus> {
+  if (isNativeApp()) {
+    try {
+      await JarvisPhoneBridge.reconnectBridge();
+    } catch {
+      // fall through
+    }
+  }
+  return getJarvisPhoneBridgeStatus();
+}
+
+export async function openJarvisPhoneCompanionApp(): Promise<{
+  success: boolean;
+  message: string;
+}> {
+  if (!isNativeApp()) {
+    return {
+      success: false,
+      message: 'JARVIS Phone companion app runs on your Android device.',
+    };
+  }
+  try {
+    const res = await JarvisPhoneBridge.openJarvisPhoneApp();
+    return {
+      success: Boolean(res?.success),
+      message: String(res?.message || (res?.success ? 'Opened JARVIS Phone.' : 'JARVIS Phone is not installed.')),
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Unable to open JARVIS Phone.',
+    };
+  }
+}
+
+export async function syncCallRecordingsFromBridge(): Promise<CallBriefingQueueState | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const res = await JarvisPhoneBridge.getRecordings();
+    if (res && res.success !== false) {
+      const refreshed = await loadAutoPilotState();
+      return refreshed.briefing || null;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export function recordSimulatedAutonomousCallForTesting(
@@ -9001,18 +9274,6 @@ export async function openOemPermissionScreen(screenKey: string): Promise<boolea
   }
 }
 
-export async function requestHybridTelecomRole(
-  role: 'dialer' | 'call_screening'
-): Promise<boolean> {
-  if (!isNativeApp()) return false;
-  try {
-    const res = await AndroidAutomation.requestHybridTelecomRole({ role });
-    return Boolean(res?.success);
-  } catch {
-    return openOemPermissionScreen(role === 'call_screening' ? 'call_screening_role' : 'default_phone_role');
-  }
-}
-
 export async function runCallVoiceSelfTest(): Promise<CallVoiceSelfTestResult> {
   if (!isNativeApp()) {
     return {
@@ -9022,14 +9283,13 @@ export async function runCallVoiceSelfTest(): Promise<CallVoiceSelfTestResult> {
       voiceName: 'Puck',
       hasCustomApiKey: Boolean(getCustomApiKey()),
       serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
-      dialerRoleHeld: false,
-      callScreeningRoleHeld: false,
-      message: 'Live call voice & speaker self-test runs on the Android app.',
+      bridgeConnected: false,
+      message: 'Live call voice & speakerphone test runs on the Android app.',
     };
   }
   await syncNativeCloudRuntimeConfig();
   try {
-    const res = await AndroidAutomation.runCallVoiceSelfTest();
+    const res = await JarvisPhoneBridge.verifyVoiceAndSpeakerphone();
     return {
       ok: Boolean(res?.ok ?? res?.success),
       playedAudio: Boolean(res?.playedAudio),
@@ -9037,22 +9297,36 @@ export async function runCallVoiceSelfTest(): Promise<CallVoiceSelfTestResult> {
       voiceName: String(res?.voiceName || 'Puck'),
       hasCustomApiKey: Boolean(res?.hasCustomApiKey),
       serverBaseUrl: String(res?.serverBaseUrl || DEFAULT_NATIVE_BACKEND_URL),
-      dialerRoleHeld: Boolean(res?.dialerRoleHeld),
-      callScreeningRoleHeld: Boolean(res?.callScreeningRoleHeld),
-      message: String(res?.message || 'Voice check completed.'),
+      bridgeConnected: Boolean(res?.bridgeConnected),
+      speakerphoneActive: Boolean(res?.speakerphoneActive),
+      audioModeInCommunication: Boolean(res?.audioModeInCommunication),
+      message: String(res?.message || 'Voice & speakerphone check completed.'),
     };
-  } catch (err) {
-    return {
-      ok: false,
-      playedAudio: false,
-      source: '',
-      voiceName: 'Puck',
-      hasCustomApiKey: Boolean(getCustomApiKey()),
-      serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
-      dialerRoleHeld: false,
-      callScreeningRoleHeld: false,
-      message: err instanceof Error ? err.message : 'Unable to run native voice check.',
-    };
+  } catch {
+    try {
+      const res = await AndroidAutomation.runCallVoiceSelfTest();
+      return {
+        ok: Boolean(res?.ok ?? res?.success),
+        playedAudio: Boolean(res?.playedAudio),
+        source: String(res?.source || ''),
+        voiceName: String(res?.voiceName || 'Puck'),
+        hasCustomApiKey: Boolean(res?.hasCustomApiKey),
+        serverBaseUrl: String(res?.serverBaseUrl || DEFAULT_NATIVE_BACKEND_URL),
+        bridgeConnected: Boolean(res?.bridgeConnected),
+        message: String(res?.message || 'Voice check completed.'),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        playedAudio: false,
+        source: '',
+        voiceName: 'Puck',
+        hasCustomApiKey: Boolean(getCustomApiKey()),
+        serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
+        bridgeConnected: false,
+        message: err instanceof Error ? err.message : 'Unable to run native voice check.',
+      };
+    }
   }
 }
 
@@ -9939,8 +10213,6 @@ function getDefaultIdleCallRuntime(): AutonomousCallRuntimeSnapshot {
     lastSpokenAssistantLine: '',
     lastCallerUtterance: '',
     lastRecordingPath: '',
-    summaryText: '',
-    actionItems: [],
     transcript: [],
   };
 }
@@ -9974,7 +10246,6 @@ export function hydrateNativeCallRuntime(raw: Record<string, unknown>): Autonomo
     };
   });
 
-  const rawActions = Array.isArray(raw.actionItems) ? raw.actionItems : [];
   const rawCandidates = Array.isArray(raw.disambiguationCandidates)
     ? raw.disambiguationCandidates
     : [];
@@ -10030,8 +10301,6 @@ export function hydrateNativeCallRuntime(raw: Record<string, unknown>): Autonomo
     lastSpokenAssistantLine: String(raw.lastSpokenAssistantLine || ''),
     lastCallerUtterance: String(raw.lastCallerUtterance || ''),
     lastRecordingPath: String(raw.lastRecordingPath || ''),
-    summaryText: String(raw.summaryText || ''),
-    actionItems: rawActions.map((x) => String(x)),
     transcript,
   };
 }
@@ -10525,8 +10794,6 @@ export async function startOutboundAutonomousAiCall(options: {
     lastSpokenAssistantLine: '',
     lastCallerUtterance: '',
     lastRecordingPath: '',
-    summaryText: '',
-    actionItems: [],
     transcript: [],
   };
   persistAndBroadcastCallRuntime(ringingState);
@@ -10540,9 +10807,10 @@ export async function startOutboundAutonomousAiCall(options: {
         inMemoryCallRuntime.stage === 'RINGING' ||
         inMemoryCallRuntime.stage === 'PRE_RESOLVE_REGION')
     ) {
-      const missedSummary = `Outbound AI call to ${contactName} (${geo.telecomCircle}) was not answered within 35 seconds.`;
       recordSimulatedAutonomousCallForTesting({
         direction: 'OUTBOUND',
+        callType: 'OUTGOING',
+        aiHandled: true,
         callerName: contactName,
         phoneNumber: phone,
         telecomCircle: geo.telecomCircle,
@@ -10555,8 +10823,6 @@ export async function startOutboundAutonomousAiCall(options: {
         simSlot,
         recordingMode: 'OUTBOUND_NO_ANSWER_TIMEOUT',
         conversationGoal: goal,
-        summaryText: missedSummary,
-        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`],
         callOutcome: 'NO_ANSWER_TIMEOUT',
         isBriefed: false,
       });
@@ -10566,8 +10832,6 @@ export async function startOutboundAutonomousAiCall(options: {
         stage: 'FINALIZED_UNBRIEFED',
         aiVoiceState: 'NO_ANSWER_TIMEOUT',
         countdownRemainingSec: 0,
-        summaryText: missedSummary,
-        actionItems: [`Retry outbound AI call to ${contactName} regarding: ${goal}`],
       });
     }
   }, timeoutMs);
@@ -10619,8 +10883,6 @@ export async function simulateIncomingAiCall(options: {
     lastSpokenAssistantLine: '',
     lastCallerUtterance: '',
     lastRecordingPath: '',
-    summaryText: '',
-    actionItems: [],
     transcript: [],
   };
   persistAndBroadcastCallRuntime(ringingState);
@@ -10928,59 +11190,14 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
     ? Math.max(8, Math.round((Date.now() - cur.callStartedAtMs) / 1000))
     : 24;
 
-  let summaryText =
-    cur.direction === 'OUTBOUND'
-      ? `Outbound AI call to ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) completed in ${cur.languageLabel}. Goal discussed: "${cur.conversationGoal}".`
-      : `Inbound AI call from ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle}) handled in ${cur.languageLabel}.`;
-
-  let actionItems: string[] = [];
-  if (cur.conversationGoal) {
-    actionItems.push(`Goal covered: ${cur.conversationGoal}`);
-  }
-  if (cur.lastCallerUtterance) {
-    actionItems.push(`Caller response: "${cur.lastCallerUtterance}"`);
-  }
-  actionItems.push(
-    `Follow up with ${cur.callerName || cur.phoneNumber} (${cur.telecomCircle} • ${cur.languageLabel})`
-  );
-
-  // Try Cloud AI `/api/autopilot/post-call-brief` when transcript turns exist
-  if (Array.isArray(cur.transcript) && cur.transcript.length > 0) {
-    try {
-      const resp = await fetch(resolveApiUrl('/api/autopilot/post-call-brief'), {
-        method: 'POST',
-        headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          direction: cur.direction || 'INBOUND',
-          callerName: cur.callerName || 'Caller',
-          phoneNumber: cur.phoneNumber || '',
-          telecomCircle: cur.telecomCircle || 'India',
-          preResolvedLanguage: cur.preResolvedLanguage || 'hi-IN',
-          finalLanguage: cur.detectedLanguage || 'hi-IN',
-          conversationGoal: cur.conversationGoal || '',
-          transcript: cur.transcript,
-        }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as Record<string, unknown>;
-        if (data.ok && typeof data.summaryText === 'string' && data.summaryText.trim()) {
-          summaryText = data.summaryText.trim();
-        }
-        if (data.ok && Array.isArray(data.actionItems) && data.actionItems.length > 0) {
-          actionItems = data.actionItems.map((x) => String(x)).filter(Boolean);
-        }
-      }
-    } catch {
-      // keep deterministic offline summary & action items
-    }
-  }
-
   const recordingPath =
     cur.lastRecordingPath ||
     `/data/user/0/com.jarvis.assistant/files/call_recordings/JARVIS_CALL_${Date.now()}.wav`;
 
   recordSimulatedAutonomousCallForTesting({
     direction: cur.direction || 'INBOUND',
+    callType: cur.direction === 'OUTBOUND' ? 'OUTGOING' : 'INCOMING',
+    aiHandled: !cur.isUserTakenOver,
     callerName: cur.callerName || 'Caller',
     phoneNumber: cur.phoneNumber || '',
     telecomCircle: cur.telecomCircle || 'India',
@@ -10991,10 +11208,8 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
     detectedLanguage: cur.detectedLanguage || 'hi-IN',
     detectedEmotion: cur.detectedEmotion || 'CASUAL_FRIENDLY',
     simSlot: cur.simSlot || 1,
-    recordingMode: 'PRE_ANSWER_INTERNAL_MIC_AEC',
+    recordingMode: 'JARVIS_PHONE_BRIDGE',
     conversationGoal: cur.conversationGoal || '',
-    summaryText,
-    actionItems,
     callOutcome: cur.isUserTakenOver ? 'USER_TAKEN_OVER' : 'COMPLETED',
     isBriefed: false,
     transcript: cur.transcript,
@@ -11006,8 +11221,6 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
     aiVoiceState: 'IDLE',
     isSilentRecordingActive: false,
     lastRecordingPath: recordingPath,
-    summaryText,
-    actionItems,
   });
 }
 

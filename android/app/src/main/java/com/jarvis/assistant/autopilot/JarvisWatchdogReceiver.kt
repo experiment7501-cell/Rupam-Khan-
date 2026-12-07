@@ -3,11 +3,11 @@ package com.jarvis.assistant.autopilot
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.telephony.TelephonyManager
+import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 
 /**
- * Boot & Telephony Watchdog Receiver registered in AndroidManifest.xml.
- * Ensures JARVIS Autonomous Engine resumes after device reboot, app update, or incoming ring broadcast.
+ * Boot & Watchdog Receiver registered in AndroidManifest.xml.
+ * Ensures JARVIS Autonomous Engine and JARVIS Phone Bridge Client resume after device reboot or app update.
  */
 class JarvisWatchdogReceiver : BroadcastReceiver() {
 
@@ -22,24 +22,6 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
             context = appCtx,
             allowImmediateFgsStart = !isBootOrReplace
         )
-
-        if (action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
-            val stateStr = safeIntent.getStringExtra(TelephonyManager.EXTRA_STATE)
-            @Suppress("DEPRECATION")
-            val incomingNumber = safeIntent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
-            val callManager = JarvisCallManager.getInstance(appCtx)
-            when (stateStr) {
-                TelephonyManager.EXTRA_STATE_RINGING -> {
-                    JarvisAutonomousCallService.ensureRunning(appCtx)
-                    callManager.onCallStateChanged(TelephonyManager.CALL_STATE_RINGING, incomingNumber)
-                }
-                TelephonyManager.EXTRA_STATE_OFFHOOK -> {
-                    callManager.onCallStateChanged(TelephonyManager.CALL_STATE_OFFHOOK, incomingNumber)
-                }
-                TelephonyManager.EXTRA_STATE_IDLE -> {
-                    callManager.onCallStateChanged(TelephonyManager.CALL_STATE_IDLE, incomingNumber)
-                }
-            }
-        }
+        JarvisPhoneBridgeClient.getInstance(appCtx).ensureBound()
     }
 }
