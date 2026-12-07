@@ -10240,13 +10240,39 @@ export async function startOutboundAutonomousAiCall(options: {
 }): Promise<AutonomousCallRuntimeSnapshot> {
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
   let contactName =
-    (options.targetContact || parsed?.targetContact || options.phoneNumber || '').trim();
+    (options.targetContact || parsed?.targetContact || '').trim();
   let phone = (options.phoneNumber || parsed?.phoneNumber || '').trim();
   const goal = (options.conversationGoal || parsed?.conversationGoal || '').trim();
   const explicitOverride =
     options.explicitLanguageOverride || parsed?.explicitLanguageOverride || undefined;
 
-  // Resolve spoken contact name against synced local contacts when no explicit phone number was provided
+  // If caller provided a phone number directly without a clean name, resolve displayName strictly by phone digits
+  if (phone && (!contactName || contactName.replace(/[^\d]/g, '').length >= 7)) {
+    try {
+      const { getLocalContacts, searchAllAvailableContacts } = await import('./googleContacts');
+      const target10 = normalizePhoneDigitsLast10(phone);
+      if (target10.length >= 6) {
+        const localHit = getLocalContacts().find((c) =>
+          (c.phones || []).some((p) => normalizePhoneDigitsLast10(p.value) === target10)
+        );
+        if (localHit?.displayName?.trim()) {
+          contactName = localHit.displayName.trim();
+        } else {
+          const remoteHits = await searchAllAvailableContacts(target10).catch(() => []);
+          const exactPhoneHit = remoteHits.find((c) =>
+            (c.phones || []).some((p) => normalizePhoneDigitsLast10(p.value) === target10)
+          );
+          if (exactPhoneHit?.displayName?.trim()) {
+            contactName = exactPhoneHit.displayName.trim();
+          }
+        }
+      }
+    } catch {
+      // fall through to native PhoneLookup
+    }
+  }
+
+  // Resolve spoken contact name against synced + native phonebook when no explicit phone number was provided
   if (!phone && contactName) {
     // If we already entered DISAMBIGUATING for this exact contact query within the last 8 seconds, return it idempotently
     const disambigSig = `${contactName.toLowerCase()}|DISAMBIGUATE`;
@@ -10261,8 +10287,11 @@ export async function startOutboundAutonomousAiCall(options: {
     }
 
     try {
-      const { getLocalContacts } = await import('./googleContacts');
-      const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      const { getLocalContacts, searchAllAvailableContacts } = await import('./googleContacts');
+      let ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      if (ranked.length === 0) {
+        ranked = await searchAllAvailableContacts(contactName).catch(() => []);
+      }
       const decision = evaluateContactResolution(ranked, { requirePhone: true });
 
       const candidateItems: OutboundCallContactCandidate[] = [];
@@ -10322,8 +10351,9 @@ export async function startOutboundAutonomousAiCall(options: {
     }
   }
 
-  // Idempotent Deduplication Guard: If an outbound call to the same contact/number is already ringing or active within 8s, reuse it!
-  const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
+  // Idempotent Deduplication Guard: If an outbound call to the same number/contact is already ringing or active within 8s, reuse it!
+  const canonicalPhoneKey = normalizeCanonicalPhone(phone);
+  const launchSig = canonicalPhoneKey || contactName.toLowerCase();
   const nowMs = Date.now();
   if (
     !options.autoConnectForSimulation &&
@@ -10331,7 +10361,9 @@ export async function startOutboundAutonomousAiCall(options: {
     inMemoryCallRuntime.stage !== 'IDLE' &&
     inMemoryCallRuntime.stage !== 'DISAMBIGUATING' &&
     inMemoryCallRuntime.stage !== 'FINALIZED_UNBRIEFED' &&
-    launchSig === lastOutboundLaunchSignature &&
+    launchSig &&
+    (launchSig === lastOutboundLaunchSignature ||
+      (canonicalPhoneKey && normalizeCanonicalPhone(inMemoryCallRuntime.phoneNumber) === canonicalPhoneKey)) &&
     nowMs - lastOutboundLaunchTimestampMs < 8000
   ) {
     return inMemoryCallRuntime;

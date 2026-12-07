@@ -40,6 +40,9 @@ class JarvisAutonomousCallService : Service() {
     @Suppress("DEPRECATION")
     private var legacyListener: PhoneStateListener? = null
 
+    @Volatile
+    private var telephonyMonitorRegistered: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
         isRunning = true
@@ -58,6 +61,9 @@ class JarvisAutonomousCallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isRunning = true
         promoteToForeground(buildStatusNotification())
+        if (!telephonyMonitorRegistered) {
+            registerTelephonyStateMonitor()
+        }
         return START_STICKY
     }
 
@@ -175,6 +181,7 @@ class JarvisAutonomousCallService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun registerTelephonyStateMonitor() {
+        if (telephonyMonitorRegistered) return
         val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
         telephonyManager = tm
         val callManager = JarvisCallManager.getInstance(applicationContext)
@@ -188,6 +195,7 @@ class JarvisAutonomousCallService : Service() {
                 }
                 tm.registerTelephonyCallback(mainExecutor, cb)
                 modernCallback = cb
+                telephonyMonitorRegistered = true
             } else {
                 @Suppress("DEPRECATION")
                 val listener = object : PhoneStateListener() {
@@ -199,19 +207,24 @@ class JarvisAutonomousCallService : Service() {
                 @Suppress("DEPRECATION")
                 tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
                 legacyListener = listener
+                telephonyMonitorRegistered = true
             }
         } catch (_: Exception) {
+            telephonyMonitorRegistered = false
         }
     }
 
     private fun unregisterTelephonyStateMonitor() {
-        val tm = telephonyManager ?: return
+        val tm = telephonyManager
+        telephonyMonitorRegistered = false
+        if (tm == null) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val cb = modernCallback as? TelephonyCallback
                 if (cb != null) {
                     tm.unregisterTelephonyCallback(cb)
                 }
+                modernCallback = null
             } else {
                 @Suppress("DEPRECATION")
                 val listener = legacyListener
@@ -219,6 +232,7 @@ class JarvisAutonomousCallService : Service() {
                     @Suppress("DEPRECATION")
                     tm.listen(listener, PhoneStateListener.LISTEN_NONE)
                 }
+                legacyListener = null
             }
         } catch (_: Exception) {
         }

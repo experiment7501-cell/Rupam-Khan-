@@ -363,9 +363,33 @@ function persistContactAliases(aliases: ContactSpokenAlias[]): void {
   }
 }
 
+const BLOCKED_GENERIC_ALIAS_WORDS = new Set([
+  'call',
+  'dial',
+  'phone',
+  'karo',
+  'lagao',
+  'koro',
+  'friend',
+  'dost',
+  'bhai',
+  'bhaiya',
+  'bro',
+  'yaar',
+  'someone',
+  'anyone',
+  'number',
+  'contact',
+  'him',
+  'her',
+  'them',
+  'jarvis',
+]);
+
 export function findLearnedContactAlias(rawSpokenQuery: string): ContactSpokenAlias | null {
   const key = normalizeContactText(rawSpokenQuery);
-  if (!key || /^\d+$/.test(key)) return null;
+  if (!key || key.length < 3 || /^\d+$/.test(key)) return null;
+  if (BLOCKED_GENERIC_ALIAS_WORDS.has(key)) return null;
   const all = getStoredContactAliases();
   return all.find((a) => a.aliasKey === key) || null;
 }
@@ -378,8 +402,12 @@ export function learnContactAlias(
   const aliasKey = normalizeContactText(spokenLabel);
   const targetNorm = normalizeContactText(contact.displayName);
 
-  // Skip pure numbers, single-character strings, or identical spellings
-  if (aliasKey.length < 2 || /^\d+$/.test(aliasKey)) return null;
+  // Skip pure numbers, short strings, generic call words, or multi-word command sentences
+  const aliasTokens = aliasKey.split(' ').filter(Boolean);
+  if (aliasKey.length < 3 || /^\d+$/.test(aliasKey)) return null;
+  if (aliasTokens.length > 3 || aliasTokens.some((t) => BLOCKED_GENERIC_ALIAS_WORDS.has(t))) {
+    return null;
+  }
   if (!targetNorm || aliasKey === targetNorm) return null;
 
   const primaryDigits = contact.phones[0]?.value

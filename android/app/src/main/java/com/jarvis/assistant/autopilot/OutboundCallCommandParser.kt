@@ -59,7 +59,8 @@ object OutboundCallCommandParser {
         rawCommand: String,
         explicitTarget: String? = null,
         explicitGoal: String? = null,
-        explicitLang: String? = null
+        explicitLang: String? = null,
+        explicitPhone: String? = null
     ): ParsedOutboundCallIntent {
         val text = rawCommand.trim()
         val detectedLangOverride = PreCallGeoLanguageResolver.normalizeLanguageInput(
@@ -75,6 +76,42 @@ object OutboundCallCommandParser {
             if (goalText.isEmpty()) goalText = extracted.second
         }
 
+        val cleanExplicitPhone = explicitPhone?.trim() ?: ""
+        val cleanExplicitDigits = cleanExplicitPhone.replace(Regex("[^0-9+]"), "")
+
+        // Authoritative path: if caller phone number is already resolved, NEVER run a wildcard
+        // name scan that could resolve to a completely different contact (such as "Suman").
+        if (cleanExplicitDigits.replace(Regex("[^0-9]"), "").length >= 4) {
+            val verifiedNameForPhone = resolveContactDisplayNameForPhone(context, cleanExplicitPhone)
+            val queryLooksNumeric = contactQuery.replace(Regex("[^0-9]"), "").length >= 4
+            val finalName = when {
+                contactQuery.isNotEmpty() && !queryLooksNumeric -> {
+                    // Prefer the verified phonebook display name only if it actually matches the phone;
+                    // if explicitTarget already exists and PhoneLookup returned nothing, keep explicitTarget.
+                    if (verifiedNameForPhone.isNotEmpty() &&
+                        isSamePersonOrExactMatch(contactQuery, verifiedNameForPhone)
+                    ) {
+                        verifiedNameForPhone
+                    } else if (verifiedNameForPhone.isNotEmpty() && contactQuery.length < 2) {
+                        verifiedNameForPhone
+                    } else {
+                        contactQuery
+                    }
+                }
+                verifiedNameForPhone.isNotEmpty() -> verifiedNameForPhone
+                else -> cleanExplicitPhone
+            }
+            return ParsedOutboundCallIntent(
+                targetContactQuery = contactQuery,
+                resolvedContactName = finalName,
+                resolvedPhoneNumber = cleanExplicitPhone,
+                conversationGoal = goalText,
+                explicitLanguageOverride = detectedLangOverride,
+                multipleNumbersFound = listOf(cleanExplicitPhone),
+                matchedCandidates = emptyList()
+            )
+        }
+
         val candidates = resolveContactCandidatesFromPhonebook(context, contactQuery)
         val primary = candidates.firstOrNull()
         return ParsedOutboundCallIntent(
@@ -86,6 +123,61 @@ object OutboundCallCommandParser {
             multipleNumbersFound = candidates.map { it.phoneNumber },
             matchedCandidates = candidates
         )
+    }
+
+    @JvmStatic
+    fun resolveContactDisplayNameForPhone(context: Context, phoneNumberRaw: String): String {
+        val cleanPhone = phoneNumberRaw.trim()
+        val targetDigits = normalizeTrailingDigits(cleanPhone)
+        if (targetDigits.length < 4) return ""
+
+        var cursor: Cursor? = null
+        return try {
+            val uri = android.net.Uri.withAppendedPath(
+                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                android.net.Uri.encode(cleanPhone)
+            )
+            cursor = context.contentResolver.query(
+                uri,
+                arrayOf(
+                    ContactsContract.PhoneLookup.DISPLAY_NAME,
+                    ContactsContract.PhoneLookup.NUMBER
+                ),
+                null,
+                null,
+                null
+            )
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0)?.trim() ?: ""
+                    val rowNumber = cursor.getString(1)?.trim() ?: ""
+                    val rowDigits = normalizeTrailingDigits(rowNumber)
+                    if (name.isNotEmpty() && (rowDigits.isEmpty() || rowDigits == targetDigits)) {
+                        return name
+                    }
+                }
+            }
+            ""
+        } catch (_: Exception) {
+            ""
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun normalizeTrailingDigits(raw: String): String {
+        val digits = raw.replace(Regex("[^0-9]"), "")
+        return if (digits.length > 10) digits.takeLast(10) else digits
+    }
+
+    private fun isSamePersonOrExactMatch(a: String, b: String): Boolean {
+        val na = a.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+        val nb = b.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+        if (na.isEmpty() || nb.isEmpty()) return false
+        return na == nb || nb.startsWith(na) || na.startsWith(nb)
     }
 
     private fun extractExplicitLanguageFromCommand(text: String): String {
@@ -189,7 +281,8 @@ object OutboundCallCommandParser {
             return simpleCall.groupValues[1].trim() to ""
         }
 
-        return withoutWake to ""
+        // Never treat an unmatched conversational sentence as a phonebook search query
+        return "" to ""
     }
 
     private fun resolveContactCandidatesFromPhonebook(
@@ -201,21 +294,28 @@ object OutboundCallCommandParser {
 
         // If query is already a phone number
         val digits = trimmed.replace(Regex("[^0-9+]"), "")
-        if (digits.length >= 10) {
+        if (digits.replace(Regex("[^0-9]"), "").length >= 10) {
             val normalized = PreCallGeoLanguageResolver.normalizePhoneNumber(digits)
+            val resolvedName = resolveContactDisplayNameForPhone(context, normalized)
             return listOf(
                 OutboundContactCandidate(
                     id = "direct-$normalized",
-                    displayName = trimmed,
+                    displayName = resolvedName.ifEmpty { normalized },
                     phoneNumber = normalized,
                     phoneLabel = ""
                 )
             )
         }
 
+        // Reject tiny 1-character queries that would match unrelated contacts arbitrarily
+        if (trimmed.length < 2) return emptyList()
+
         var cursor: Cursor? = null
         val seenNormalized = LinkedHashSet<String>()
-        val candidates = mutableListOf<OutboundContactCandidate>()
+        val scoredCandidates = mutableListOf<Pair<Int, OutboundContactCandidate>>()
+        val needleLower = trimmed.lowercase(Locale.ROOT)
+        val firstToken = needleLower.split(Regex("\\s+")).firstOrNull { it.length >= 2 } ?: needleLower
+
         return try {
             cursor = context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -227,7 +327,7 @@ object OutboundCallCommandParser {
                     ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY
                 ),
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$trimmed%"),
+                arrayOf("%$firstToken%"),
                 "${ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY} DESC"
             )
             if (cursor != null) {
@@ -236,30 +336,35 @@ object OutboundCallCommandParser {
                     val num = cursor.getString(1)?.trim() ?: ""
                     val typeInt = cursor.getInt(2)
                     val customLabel = cursor.getString(3)?.trim() ?: ""
-                    if (num.isNotEmpty()) {
-                        val norm = PreCallGeoLanguageResolver.normalizePhoneNumber(num)
-                        if (norm.isNotEmpty() && seenNormalized.add(norm)) {
-                            val labelStr = try {
-                                ContactsContract.CommonDataKinds.Phone
-                                    .getTypeLabel(context.resources, typeInt, customLabel)
-                                    ?.toString()
-                                    ?.trim() ?: ""
-                            } catch (_: Exception) {
-                                ""
-                            }
-                            candidates.add(
-                                OutboundContactCandidate(
-                                    id = "${name.ifEmpty { trimmed }}-$norm",
-                                    displayName = name.ifEmpty { trimmed },
-                                    phoneNumber = norm,
-                                    phoneLabel = labelStr
-                                )
-                            )
+                    if (name.isEmpty() || num.isEmpty()) continue
+
+                    val score = scorePhonebookNameMatch(needleLower, name.lowercase(Locale.ROOT))
+                    if (score < 68) continue
+
+                    val norm = PreCallGeoLanguageResolver.normalizePhoneNumber(num)
+                    if (norm.isNotEmpty() && seenNormalized.add(norm)) {
+                        val labelStr = try {
+                            ContactsContract.CommonDataKinds.Phone
+                                .getTypeLabel(context.resources, typeInt, customLabel)
+                                ?.toString()
+                                ?.trim() ?: ""
+                        } catch (_: Exception) {
+                            ""
                         }
+                        scoredCandidates.add(
+                            score to OutboundContactCandidate(
+                                id = "$name-$norm",
+                                displayName = name,
+                                phoneNumber = norm,
+                                phoneLabel = labelStr
+                            )
+                        )
                     }
                 }
             }
-            candidates
+            scoredCandidates
+                .sortedByDescending { it.first }
+                .map { it.second }
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -268,5 +373,31 @@ object OutboundCallCommandParser {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun scorePhonebookNameMatch(needleLower: String, nameLower: String): Int {
+        if (needleLower.isEmpty() || nameLower.isEmpty()) return 0
+        if (nameLower == needleLower) return 100
+        if (nameLower.startsWith(needleLower)) {
+            val lenRatio = needleLower.length.toFloat() / nameLower.length.toFloat()
+            return if (lenRatio >= 0.55f) 94 else 88
+        }
+        val nameTokens = nameLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val needleTokens = needleLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (needleTokens.size == 1) {
+            val tok = needleTokens[0]
+            if (nameTokens.any { it == tok }) return 92
+            if (tok.length >= 3 && nameTokens.any { it.startsWith(tok) }) return 82
+            return 0
+        }
+        var matched = 0
+        for (nt in needleTokens) {
+            if (nameTokens.any { it == nt || (nt.length >= 3 && it.startsWith(nt)) }) {
+                matched++
+            }
+        }
+        if (matched == 0) return 0
+        val coverage = (matched * 100) / needleTokens.size
+        return if (coverage >= 60) (70 + (coverage * 22) / 100) else 0
     }
 }

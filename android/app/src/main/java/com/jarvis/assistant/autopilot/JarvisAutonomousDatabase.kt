@@ -375,6 +375,22 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
+    fun updateCallBriefing(id: Long, summaryText: String, actionItemsJson: String) {
+        if (id <= 0L) return
+        val values = ContentValues().apply {
+            if (summaryText.isNotBlank()) {
+                put("summary_text_enc", encryptField(summaryText))
+            }
+            if (actionItemsJson.isNotBlank()) {
+                put("action_items_enc", encryptField(actionItemsJson))
+            }
+        }
+        if (values.size() > 0) {
+            writableDatabase.update(TABLE_CALLS, values, "id = ?", arrayOf(id.toString()))
+        }
+    }
+
+    @Synchronized
     override fun deleteRecordingById(id: Long) {
         val existing = getRecordingById(id)
         if (existing != null && existing.filePath.isNotBlank()) {

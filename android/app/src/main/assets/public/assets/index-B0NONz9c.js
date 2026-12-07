@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-C9gLe0f1.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-gne75OZr.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-DWVIyoQw.js","assets/googleContacts-CBEeQaPI.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CF6dB2cl.js","assets/LiveVoiceMode-Duztq6u2.js","assets/LiveVisionMode-D1AfwShL.js","assets/SettingsSheetContent-CMDv17AD.js","assets/ClaySelect-7RgCkH4J.js","assets/GoogleContactsSheet-ConBT2dF.js","assets/AutonomousCommunicationSheet-BFqL7fhK.js","assets/ClayControls-C50BqmUm.js","assets/RemindersPage-dUhC3vhb.js","assets/DesktopTelemetryPanel-BQmO4uQy.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-CE_lM3Z4.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-gne75OZr.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-r4UFFxev.js","assets/googleContacts-F2RGyu9U.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CaWKKyGD.js","assets/LiveVoiceMode-C2Y9Vteh.js","assets/LiveVisionMode-QmXYm19U.js","assets/SettingsSheetContent-BMP9Qsfs.js","assets/ClaySelect-C8ATXJc7.js","assets/GoogleContactsSheet-DujMjO_j.js","assets/AutonomousCommunicationSheet-BILCZDDl.js","assets/ClayControls-CfQOFSlD.js","assets/RemindersPage-D89CiP-6.js","assets/DesktopTelemetryPanel-BA_3YmbJ.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
@@ -16780,9 +16780,32 @@ function persistContactAliases(aliases) {
   } catch {
   }
 }
+const BLOCKED_GENERIC_ALIAS_WORDS = /* @__PURE__ */ new Set([
+  "call",
+  "dial",
+  "phone",
+  "karo",
+  "lagao",
+  "koro",
+  "friend",
+  "dost",
+  "bhai",
+  "bhaiya",
+  "bro",
+  "yaar",
+  "someone",
+  "anyone",
+  "number",
+  "contact",
+  "him",
+  "her",
+  "them",
+  "jarvis"
+]);
 function findLearnedContactAlias(rawSpokenQuery) {
   const key = normalizeContactText(rawSpokenQuery);
-  if (!key || /^\d+$/.test(key)) return null;
+  if (!key || key.length < 3 || /^\d+$/.test(key)) return null;
+  if (BLOCKED_GENERIC_ALIAS_WORDS.has(key)) return null;
   const all = getStoredContactAliases();
   return all.find((a) => a.aliasKey === key) || null;
 }
@@ -16791,7 +16814,11 @@ function learnContactAlias(rawSpokenQuery, contact) {
   const spokenLabel = String(rawSpokenQuery || "").trim();
   const aliasKey = normalizeContactText(spokenLabel);
   const targetNorm = normalizeContactText(contact.displayName);
-  if (aliasKey.length < 2 || /^\d+$/.test(aliasKey)) return null;
+  const aliasTokens = aliasKey.split(" ").filter(Boolean);
+  if (aliasKey.length < 3 || /^\d+$/.test(aliasKey)) return null;
+  if (aliasTokens.length > 3 || aliasTokens.some((t) => BLOCKED_GENERIC_ALIAS_WORDS.has(t))) {
+    return null;
+  }
   if (!targetNorm || aliasKey === targetNorm) return null;
   const primaryDigits = ((_a2 = contact.phones[0]) == null ? void 0 : _a2.value) ? normalizePhoneDigitsLast10(contact.phones[0].value) : void 0;
   const existing = getStoredContactAliases();
@@ -23874,7 +23901,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-C9gLe0f1.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-CE_lM3Z4.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23887,7 +23914,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-DWVIyoQw.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-r4UFFxev.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -27429,7 +27456,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-F2RGyu9U.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27990,7 +28017,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-F2RGyu9U.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28194,7 +28221,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-F2RGyu9U.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28321,7 +28348,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-F2RGyu9U.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28871,7 +28898,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-F2RGyu9U.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28975,7 +29002,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-F2RGyu9U.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -30031,7 +30058,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-CBEeQaPI.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-F2RGyu9U.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -30110,7 +30137,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-CBEeQaPI.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-F2RGyu9U.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30175,7 +30202,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-CBEeQaPI.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-F2RGyu9U.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30241,7 +30268,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-CBEeQaPI.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-F2RGyu9U.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30977,11 +31004,21 @@ const STORAGE_AUTOPILOT_CALLS_KEY = "jarvis_autopilot_recordings_v1";
 const DEFAULT_AUTOPILOT_WHITELIST = [
   "com.whatsapp",
   "com.whatsapp.w4b",
-  "org.telegram.messenger",
   "com.instagram.android",
+  "com.instagram.lite",
   "com.facebook.katana",
+  "com.facebook.orca",
+  "com.facebook.mlite",
+  "com.facebook.lite",
+  "org.telegram.messenger",
+  "org.thunderdog.challegram",
+  "org.telegram.plus",
+  "org.telegram.messenger.web",
   "com.google.android.apps.messaging",
-  "com.samsung.android.messaging"
+  "com.samsung.android.messaging",
+  "org.thoughtcrime.securesms",
+  "com.snapchat.android",
+  "com.linkedin.android"
 ];
 function formatHindiUserTitle(userName, userHonorific) {
   const cleanName = (userName || "").trim() || "यूज़र";
@@ -31116,6 +31153,16 @@ async function loadAutoPilotState() {
     try {
       const raw = localStorage.getItem(STORAGE_AUTOPILOT_CONFIG_KEY);
       if (raw) stored = JSON.parse(raw);
+      const migratedFlagKey = "jarvis_autopilot_whitelist_v2";
+      if (!localStorage.getItem(migratedFlagKey)) {
+        const existingList = Array.isArray(stored.whitelistedPackages) ? stored.whitelistedPackages : null;
+        if (existingList && existingList.length > 0) {
+          const merged = Array.from(/* @__PURE__ */ new Set([...existingList, ...DEFAULT_AUTOPILOT_WHITELIST]));
+          stored.whitelistedPackages = merged;
+          localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(stored));
+        }
+        localStorage.setItem(migratedFlagKey, "1");
+      }
     } catch {
       stored = {};
     }
@@ -31400,6 +31447,130 @@ async function openNativeAutoPilotSettingsScreen() {
   } catch {
     return false;
   }
+}
+const STORAGE_AUTONOMOUS_MESSAGES_KEY = "jarvis_autonomous_messages_feed_v1";
+function hydrateAutonomousMessageItem(raw) {
+  const rawStatus = String(raw.status || "received");
+  const status = rawStatus === "queued_draft" || rawStatus === "auto_sent" || rawStatus === "approved_sent" || rawStatus === "skipped" || rawStatus === "failed" ? rawStatus : "received";
+  const rawUrgency = String(raw.urgency || "normal").toLowerCase();
+  const urgency = rawUrgency === "urgent" || rawUrgency === "low" ? rawUrgency : "normal";
+  const rawRel = String(raw.relationship || "unknown").toLowerCase();
+  const relationship = rawRel === "friend" || rawRel === "family" || rawRel === "work" ? rawRel : "unknown";
+  const rawLang = String(raw.language || "hinglish").toLowerCase();
+  const language = rawLang.includes("beng") ? "benglish" : rawLang.includes("eng") ? "english" : "hinglish";
+  return {
+    key: String(raw.key || ""),
+    packageName: String(raw.packageName || ""),
+    appLabel: String(raw.appLabel || raw.packageName || "Messaging"),
+    senderName: String(raw.senderName || "Contact"),
+    messageText: String(raw.messageText || ""),
+    timestampMs: Number(raw.timestampMs || Date.now()),
+    hasDirectRemoteReply: Boolean(raw.hasDirectRemoteReply),
+    autoReplied: Boolean(raw.autoReplied),
+    generatedReply: String(raw.generatedReply || ""),
+    status,
+    intent: String(raw.intent || ""),
+    urgency,
+    relationship,
+    language,
+    skipReason: String(raw.skipReason || "")
+  };
+}
+async function getAutonomousMessagesFeed() {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.getAutonomousMessagesFeed();
+      if (res && res.success !== false && Array.isArray(res.messages)) {
+        return {
+          listenerConnected: Boolean(res.listenerConnected),
+          messages: res.messages.map((m) => hydrateAutonomousMessageItem(m || {}))
+        };
+      }
+    } catch {
+    }
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(STORAGE_AUTONOMOUS_MESSAGES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return {
+            listenerConnected: false,
+            messages: parsed.map(
+              (m) => hydrateAutonomousMessageItem(m || {})
+            )
+          };
+        }
+      }
+    } catch {
+    }
+  }
+  return { listenerConnected: false, messages: [] };
+}
+async function sendAutonomousMessageDraft(key, replyText) {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.sendAutonomousMessageDraft({
+        key,
+        ...replyText !== void 0 ? { replyText } : {}
+      });
+      return {
+        success: Boolean(res == null ? void 0 : res.success),
+        message: String((res == null ? void 0 : res.message) || ((res == null ? void 0 : res.success) ? "Reply dispatched." : "Failed sending reply."))
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : "Unable to send draft."
+      };
+    }
+  }
+  return {
+    success: false,
+    message: "Background reply dispatch requires the JARVIS Android app."
+  };
+}
+async function dismissAutonomousMessageDraft(key) {
+  if (isNativeApp()) {
+    try {
+      const res = await AndroidAutomation.dismissAutonomousMessageDraft({ key });
+      return {
+        success: Boolean(res == null ? void 0 : res.success),
+        message: String((res == null ? void 0 : res.message) || "Draft dismissed.")
+      };
+    } catch {
+      return { success: false, message: "Unable to dismiss draft." };
+    }
+  }
+  return { success: true, message: "Dismissed." };
+}
+function subscribeAutonomousMessages(onMessage) {
+  if (!isNativeApp()) return () => {
+  };
+  let removed = false;
+  let handle = null;
+  void AndroidAutomation.addListener("jarvisIncomingChatMessage", (ev) => {
+    if (!removed && ev) {
+      onMessage(hydrateAutonomousMessageItem(ev));
+    }
+  }).then((h) => {
+    if (removed) {
+      void h.remove().catch(() => {
+      });
+    } else {
+      handle = h;
+    }
+  }).catch(() => {
+  });
+  return () => {
+    removed = true;
+    if (handle) {
+      void handle.remove().catch(() => {
+      });
+      handle = null;
+    }
+  };
 }
 const STORAGE_CONTACT_LANG_MEMORY_KEY = "jarvis_contact_language_memory_v2";
 const STORAGE_LIVE_CALL_RUNTIME_KEY = "jarvis_live_call_runtime_v2";
@@ -32145,23 +32316,52 @@ async function tryResolvePendingCallDisambiguation(rawUtterance) {
   return null;
 }
 async function startOutboundAutonomousAiCall(options) {
-  var _a2, _b, _c, _d, _e, _f;
+  var _a2, _b, _c, _d, _e, _f, _g, _h;
   const parsed = options.command ? parseOutboundCallCommand(options.command) : null;
-  let contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || options.phoneNumber || "").trim();
+  let contactName = (options.targetContact || (parsed == null ? void 0 : parsed.targetContact) || "").trim();
   let phone = (options.phoneNumber || (parsed == null ? void 0 : parsed.phoneNumber) || "").trim();
   const goal = (options.conversationGoal || (parsed == null ? void 0 : parsed.conversationGoal) || "").trim();
   const explicitOverride = options.explicitLanguageOverride || (parsed == null ? void 0 : parsed.explicitLanguageOverride) || void 0;
+  if (phone && (!contactName || contactName.replace(/[^\d]/g, "").length >= 7)) {
+    try {
+      const { getLocalContacts, searchAllAvailableContacts } = await __vitePreload(async () => {
+        const { getLocalContacts: getLocalContacts2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-F2RGyu9U.js");
+        return { getLocalContacts: getLocalContacts2, searchAllAvailableContacts: searchAllAvailableContacts2 };
+      }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
+      const target10 = normalizePhoneDigitsLast10(phone);
+      if (target10.length >= 6) {
+        const localHit = getLocalContacts().find(
+          (c) => (c.phones || []).some((p) => normalizePhoneDigitsLast10(p.value) === target10)
+        );
+        if ((_a2 = localHit == null ? void 0 : localHit.displayName) == null ? void 0 : _a2.trim()) {
+          contactName = localHit.displayName.trim();
+        } else {
+          const remoteHits = await searchAllAvailableContacts(target10).catch(() => []);
+          const exactPhoneHit = remoteHits.find(
+            (c) => (c.phones || []).some((p) => normalizePhoneDigitsLast10(p.value) === target10)
+          );
+          if ((_b = exactPhoneHit == null ? void 0 : exactPhoneHit.displayName) == null ? void 0 : _b.trim()) {
+            contactName = exactPhoneHit.displayName.trim();
+          }
+        }
+      }
+    } catch {
+    }
+  }
   if (!phone && contactName) {
     const disambigSig = `${contactName.toLowerCase()}|DISAMBIGUATE`;
     if (!options.skipDisambiguation && !options.autoConnectForSimulation && inMemoryCallRuntime.stage === "DISAMBIGUATING" && lastOutboundLaunchSignature === disambigSig && Date.now() - lastOutboundLaunchTimestampMs < 8e3) {
       return inMemoryCallRuntime;
     }
     try {
-      const { getLocalContacts } = await __vitePreload(async () => {
-        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
-        return { getLocalContacts: getLocalContacts2 };
+      const { getLocalContacts, searchAllAvailableContacts } = await __vitePreload(async () => {
+        const { getLocalContacts: getLocalContacts2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-F2RGyu9U.js");
+        return { getLocalContacts: getLocalContacts2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
-      const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      let ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
+      if (ranked.length === 0) {
+        ranked = await searchAllAvailableContacts(contactName).catch(() => []);
+      }
       const decision = evaluateContactResolution(ranked, { requirePhone: true });
       const candidateItems = [];
       for (const matchedContact of decision.candidates) {
@@ -32173,9 +32373,9 @@ async function startOutboundAutonomousAiCall(options) {
           seenPhones.add(norm10);
           candidateItems.push({
             id: `${matchedContact.resourceName || matchedContact.displayName}-${norm10}`,
-            displayName: ((_a2 = matchedContact.displayName) == null ? void 0 : _a2.trim()) || contactName,
+            displayName: ((_c = matchedContact.displayName) == null ? void 0 : _c.trim()) || contactName,
             phoneNumber: rawVal,
-            phoneLabel: ((_b = p.type) == null ? void 0 : _b.trim()) || void 0
+            phoneLabel: ((_d = p.type) == null ? void 0 : _d.trim()) || void 0
           });
         }
       }
@@ -32204,16 +32404,17 @@ async function startOutboundAutonomousAiCall(options) {
         var _a3, _b2, _c2;
         return Boolean((_c2 = (_b2 = (_a3 = item.phones) == null ? void 0 : _a3[0]) == null ? void 0 : _b2.value) == null ? void 0 : _c2.trim());
       });
-      if (topMatch && ((_e = (_d = (_c = topMatch.phones) == null ? void 0 : _c[0]) == null ? void 0 : _d.value) == null ? void 0 : _e.trim())) {
+      if (topMatch && ((_g = (_f = (_e = topMatch.phones) == null ? void 0 : _e[0]) == null ? void 0 : _f.value) == null ? void 0 : _g.trim())) {
         phone = topMatch.phones[0].value.trim();
-        contactName = ((_f = topMatch.displayName) == null ? void 0 : _f.trim()) || contactName;
+        contactName = ((_h = topMatch.displayName) == null ? void 0 : _h.trim()) || contactName;
       }
     } catch {
     }
   }
-  const launchSig = `${contactName.toLowerCase()}|${normalizeCanonicalPhone(phone)}`;
+  const canonicalPhoneKey = normalizeCanonicalPhone(phone);
+  const launchSig = canonicalPhoneKey || contactName.toLowerCase();
   const nowMs2 = Date.now();
-  if (!options.autoConnectForSimulation && inMemoryCallRuntime.direction === "OUTBOUND" && inMemoryCallRuntime.stage !== "IDLE" && inMemoryCallRuntime.stage !== "DISAMBIGUATING" && inMemoryCallRuntime.stage !== "FINALIZED_UNBRIEFED" && launchSig === lastOutboundLaunchSignature && nowMs2 - lastOutboundLaunchTimestampMs < 8e3) {
+  if (!options.autoConnectForSimulation && inMemoryCallRuntime.direction === "OUTBOUND" && inMemoryCallRuntime.stage !== "IDLE" && inMemoryCallRuntime.stage !== "DISAMBIGUATING" && inMemoryCallRuntime.stage !== "FINALIZED_UNBRIEFED" && launchSig && (launchSig === lastOutboundLaunchSignature || canonicalPhoneKey && normalizeCanonicalPhone(inMemoryCallRuntime.phoneNumber) === canonicalPhoneKey) && nowMs2 - lastOutboundLaunchTimestampMs < 8e3) {
     return inMemoryCallRuntime;
   }
   lastOutboundLaunchSignature = launchSig;
@@ -32477,7 +32678,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
   const [elapsedSec, setElapsedSec] = reactExports.useState(0);
   const transcriptEndRef = reactExports.useRef(null);
   const stageStr = runtime ? String(runtime.stage) : "IDLE";
-  const isTerminalStage = !runtime || stageStr === "IDLE" || stageStr === "FINALIZED_UNBRIEFED" || stageStr === "DISCONNECTED" || stageStr === "NO_ANSWER_TIMEOUT";
+  const isTerminalStage = !runtime || stageStr === "IDLE" || stageStr === "FINALIZED_UNBRIEFED" || stageStr === "POLITE_WRAP_UP" || stageStr === "DISCONNECTED" || stageStr === "NO_ANSWER_TIMEOUT";
   const syncHud = reactExports.useCallback(() => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
       return;
@@ -38997,7 +39198,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-CF6dB2cl.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-CaWKKyGD.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -44252,25 +44453,25 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-Duztq6u2.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-C2Y9Vteh.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-D1AfwShL.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-QmXYm19U.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-CMDv17AD.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-BMP9Qsfs.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-ConBT2dF.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-DujMjO_j.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BFqL7fhK.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BILCZDDl.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
   }))
 );
 const LazyRemindersPage = reactExports.lazy(
-  () => __vitePreload(() => import("./RemindersPage-dUhC3vhb.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
+  () => __vitePreload(() => import("./RemindersPage-D89CiP-6.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
 );
 const LazyDesktopTelemetryPanel = reactExports.lazy(
-  () => __vitePreload(() => import("./DesktopTelemetryPanel-BQmO4uQy.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./DesktopTelemetryPanel-BA_3YmbJ.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
     default: m.DesktopTelemetryPanel
   }))
 );
@@ -47002,7 +47203,7 @@ export {
   removeCachedPiperVoiceModel as Z,
   EASE_FLUID as _,
   setNativeReplyAudioDucking as a,
-  requestWebNotificationPermission as a$,
+  formatRecurrenceLabel as a$,
   MEMORY_CATEGORY_LABELS as a0,
   setCustomApiKey as a1,
   syncNativeCloudRuntimeConfig as a2,
@@ -47013,33 +47214,33 @@ export {
   openNativeWriteSettingsPermission as a7,
   requestNativeUnrestrictedBattery as a8,
   openNativeOemAutoStartSettings as a9,
-  buildPersonalizedCallGreeting as aA,
-  openOemPermissionScreen as aB,
-  openNativeAutoPilotSettingsScreen as aC,
-  evaluateVoiceOverrideCommand as aD,
-  controlCallRecordingPlayback as aE,
-  saveAutoPilotConfig as aF,
-  fetchCallRecordingAudioData as aG,
-  reactDomExports as aH,
-  SPRING_SMOOTH as aI,
-  IconCalendarGrid as aJ,
-  loadReminders as aK,
-  getWebNotificationPermissionState as aL,
-  subscribeReminders as aM,
-  getNativeNotificationPermissionState as aN,
-  filterReminders as aO,
-  IconReminderBell as aP,
-  getLocalTimezone as aQ,
-  handleClearMissedReminders as aR,
-  handleCompleteReminder as aS,
-  IconAlarmClock as aT,
-  formatReminderLocalTime as aU,
-  formatReminderCountdown as aV,
-  IconRepeatCycle as aW,
-  formatRecurrenceLabel as aX,
-  handleDeleteReminder as aY,
-  handleSnoozeReminder as aZ,
-  requestNativeNotificationPermission as a_,
+  subscribeNativeCallEnded as aA,
+  subscribeAutonomousMessages as aB,
+  buildPersonalizedCallGreeting as aC,
+  openOemPermissionScreen as aD,
+  openNativeAutoPilotSettingsScreen as aE,
+  evaluateVoiceOverrideCommand as aF,
+  controlCallRecordingPlayback as aG,
+  saveAutoPilotConfig as aH,
+  sendAutonomousMessageDraft as aI,
+  dismissAutonomousMessageDraft as aJ,
+  fetchCallRecordingAudioData as aK,
+  reactDomExports as aL,
+  SPRING_SMOOTH as aM,
+  IconCalendarGrid as aN,
+  loadReminders as aO,
+  getWebNotificationPermissionState as aP,
+  subscribeReminders as aQ,
+  getNativeNotificationPermissionState as aR,
+  filterReminders as aS,
+  IconReminderBell as aT,
+  getLocalTimezone as aU,
+  handleClearMissedReminders as aV,
+  handleCompleteReminder as aW,
+  IconAlarmClock as aX,
+  formatReminderLocalTime as aY,
+  formatReminderCountdown as aZ,
+  IconRepeatCycle as a_,
   setAutoScreenVisionEnabled as aa,
   isAndroidDevice as ab,
   getBridgeUrl as ac,
@@ -47064,26 +47265,30 @@ export {
   getAliasesForContact as av,
   removeContactAlias as aw,
   loadAutoPilotState as ax,
-  loadContactLanguageMemories as ay,
-  subscribeNativeCallEnded as az,
+  getAutonomousMessagesFeed as ay,
+  loadContactLanguageMemories as az,
   buildRichLocalTimeContext as b,
-  parseDateTimeLocalInput as b0,
-  updateAndScheduleReminder as b1,
-  createAndScheduleReminder as b2,
-  IconPanelDrawer as b3,
-  IconDesktopBridge as b4,
-  IconTerminalPrompt as b5,
-  IconAcousticPulse as b6,
-  IconMicMutedMono as b7,
-  IconMicMono as b8,
-  IconHistoryClock as b9,
-  requestNativeContactsPermission as ba,
-  listNativePhonebookContacts as bb,
-  learnContactAlias as bc,
-  findLearnedContactAlias as bd,
-  searchNativePhonebookContacts as be,
-  evaluateContactResolution as bf,
-  WebPlugin as bg,
+  handleDeleteReminder as b0,
+  handleSnoozeReminder as b1,
+  requestNativeNotificationPermission as b2,
+  requestWebNotificationPermission as b3,
+  parseDateTimeLocalInput as b4,
+  updateAndScheduleReminder as b5,
+  createAndScheduleReminder as b6,
+  IconPanelDrawer as b7,
+  IconDesktopBridge as b8,
+  IconTerminalPrompt as b9,
+  IconAcousticPulse as ba,
+  IconMicMutedMono as bb,
+  IconMicMono as bc,
+  IconHistoryClock as bd,
+  requestNativeContactsPermission as be,
+  listNativePhonebookContacts as bf,
+  learnContactAlias as bg,
+  findLearnedContactAlias as bh,
+  searchNativePhonebookContacts as bi,
+  evaluateContactResolution as bj,
+  WebPlugin as bk,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,
   isAffirmativeConfirmationUtterance as e,

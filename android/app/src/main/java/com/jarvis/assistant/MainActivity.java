@@ -108,6 +108,19 @@ public class MainActivity extends BridgeActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             permissionsNeeded.add(Manifest.permission.CALL_PHONE);
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissionsNeeded.add(Manifest.permission.READ_PHONE_STATE);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            permissionsNeeded.add(Manifest.permission.ANSWER_PHONE_CALLS);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissionsNeeded.add(Manifest.permission.READ_CALL_LOG);
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
                 != PackageManager.PERMISSION_GRANTED) {
             permissionsNeeded.add(Manifest.permission.READ_CONTACTS);
@@ -134,12 +147,20 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         boolean micGranted = false;
+        boolean phonePermGranted = false;
         for (int i = 0; i < permissions.length && i < grantResults.length; i++) {
-            if (Manifest.permission.RECORD_AUDIO.equals(permissions[i])
-                    && grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+            if (grantResults[i] != PackageManager.PERMISSION_GRANTED) continue;
+            if (Manifest.permission.RECORD_AUDIO.equals(permissions[i])) {
                 micGranted = true;
-                break;
             }
+            if (Manifest.permission.READ_PHONE_STATE.equals(permissions[i])
+                    || Manifest.permission.ANSWER_PHONE_CALLS.equals(permissions[i])
+                    || Manifest.permission.READ_CALL_LOG.equals(permissions[i])) {
+                phonePermGranted = true;
+            }
+        }
+        if (micGranted || phonePermGranted) {
+            com.jarvis.assistant.autopilot.JarvisAutonomousCallService.ensureRunning(this);
         }
         if (micGranted && JarvisVoiceService.isKeepAliveRequested() && !JarvisVoiceService.isServiceRunning()) {
             try {

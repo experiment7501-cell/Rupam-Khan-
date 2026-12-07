@@ -11804,40 +11804,92 @@ private long screenshotStartedAtMs = 0L;
         String lower = pkg.toLowerCase(Locale.ROOT);
         return lower.contains("dialer")
             || lower.contains("incallui")
-            || lower.equals("com.android.server.telecom")
+            || lower.contains("telecom")
             || lower.equals("com.samsung.android.incallui")
-            || lower.equals("com.google.android.dialer");
+            || lower.equals("com.google.android.dialer")
+            || lower.equals("com.motorola.dialer");
+    }
+
+    private List<AccessibilityNodeInfo> collectCandidateCallWindowRoots(boolean includeSystemUi) {
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo win : windows) {
+                    if (win == null) continue;
+                    AccessibilityNodeInfo wRoot = win.getRoot();
+                    if (wRoot == null) continue;
+                    String pkg = wRoot.getPackageName() != null ? wRoot.getPackageName().toString() : "";
+                    boolean isDialer = isNativePhoneDialerPackage(pkg);
+                    boolean isSysUi = includeSystemUi && "com.android.systemui".equals(pkg);
+                    if (isDialer || isSysUi) {
+                        roots.add(wRoot);
+                    } else {
+                        safeRecycle(wRoot);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (roots.isEmpty()) {
+            AccessibilityNodeInfo active = getRootInActiveWindow();
+            if (active != null) {
+                String pkg = active.getPackageName() != null ? active.getPackageName().toString() : "";
+                if (isNativePhoneDialerPackage(pkg) || (includeSystemUi && "com.android.systemui".equals(pkg))) {
+                    roots.add(active);
+                } else {
+                    safeRecycle(active);
+                }
+            }
+        }
+        return roots;
+    }
+
+    private void recycleWindowRoots(List<AccessibilityNodeInfo> roots) {
+        for (AccessibilityNodeInfo r : roots) {
+            safeRecycle(r);
+        }
+    }
+
+    private String stripCarrierCallingLabels(String lower) {
+        return lower
+            .replaceAll("(wi-?fi|hd|volte|vo-?lte|4g|5g|clear)\\s+calling", " ")
+            .replaceAll("calling\\s+via\\s+sim\\s*\\d*", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
     }
 
     /**
-     * Signal #1 of True Call-Connect Detection (works with the mobile's real native Phone app):
-     * Inspects the active native dialer window to distinguish dialing/ringing from a live ticking MM:SS call timer.
+     * Signal #1 of True Call-Connect Detection (works with Motorola / Google / OEM native Phone apps):
+     * Inspects ALL visible native dialer windows to distinguish dialing/ringing from a live ticking MM:SS call timer.
      */
     @Nullable
     public NativeDialerCallState inspectNativeDialerCallState() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return null;
+        List<AccessibilityNodeInfo> roots = collectCandidateCallWindowRoots(false);
+        if (roots.isEmpty()) return null;
         try {
-            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
-            if (!isNativePhoneDialerPackage(pkg)) {
-                return null;
+            String fallbackDialingState = null;
+            for (AccessibilityNodeInfo root : roots) {
+                String[] found = new String[]{null, null, null}; // [dialingOrRinging, timerText, ended]
+                scanNativeDialerStateRecursive(root, found, 0);
+                if (found[2] != null) {
+                    return new NativeDialerCallState("ENDED", null);
+                }
+                if (found[1] != null && found[0] == null) {
+                    return new NativeDialerCallState("CONNECTED_TIMER", found[1]);
+                }
+                if (found[0] != null && fallbackDialingState == null) {
+                    fallbackDialingState = found[0];
+                }
             }
-            String[] found = new String[]{null, null, null}; // [dialingOrRinging, timerText, ended]
-            scanNativeDialerStateRecursive(root, found, 0);
-            if (found[2] != null) {
-                return new NativeDialerCallState("ENDED", null);
-            }
-            if (found[0] != null) {
-                return new NativeDialerCallState(found[0], null);
-            }
-            if (found[1] != null) {
-                return new NativeDialerCallState("CONNECTED_TIMER", found[1]);
+            if (fallbackDialingState != null) {
+                return new NativeDialerCallState(fallbackDialingState, null);
             }
             return new NativeDialerCallState("UNKNOWN", null);
         } catch (Exception ignored) {
             return null;
         } finally {
-            safeRecycle(root);
+            recycleWindowRoots(roots);
         }
     }
 
@@ -11845,9 +11897,10 @@ private long screenshotStartedAtMs = 0L;
         if (node == null || depth > 22) return;
         String txt = node.getText() != null ? node.getText().toString().trim() : "";
         String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
+        String resId = node.getViewIdResourceName() != null ? node.getViewIdResourceName().toLowerCase(Locale.ROOT) : "";
         String combined = (txt + " " + desc).trim();
         if (!combined.isEmpty()) {
-            String lower = combined.toLowerCase(Locale.ROOT);
+            String lower = stripCarrierCallingLabels(combined.toLowerCase(Locale.ROOT));
             if (lower.contains("call ended") || lower.contains("ended") || lower.contains("line busy")
                     || lower.contains("user busy") || lower.contains("declined") || lower.contains("unreachable")
                     || lower.contains("not answered")) {
@@ -11860,13 +11913,16 @@ private long screenshotStartedAtMs = 0L;
             } else if (lower.contains("ringing") || lower.contains("alerting")) {
                 found[0] = "RINGING";
             }
-            if (found[1] == null) {
+            if (found[1] == null && !resId.contains("clock") && !resId.contains("status_bar")) {
                 java.util.regex.Matcher m = NATIVE_CALL_TIMER_PATTERN.matcher(txt.isEmpty() ? desc : txt);
                 if (m.find()) {
-                    // Exclude system clock at top status bar by checking node bounds Y > 80px
+                    boolean looksLikeTimerId = resId.contains("time")
+                        || resId.contains("elapsed")
+                        || resId.contains("chronometer")
+                        || resId.contains("duration");
                     Rect r = new Rect();
                     node.getBoundsInScreen(r);
-                    if (r.top >= 80) {
+                    if (looksLikeTimerId || r.top >= 110) {
                         found[1] = m.group();
                     }
                 }
@@ -11883,57 +11939,209 @@ private long screenshotStartedAtMs = 0L;
         }
     }
 
-    public boolean tapNativeIncomingAnswerButton() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return false;
-        try {
-            AccessibilityNodeInfo btn = findNodeByExactOrDesc(
-                root,
-                new String[]{"answer", "accept", "pick up", "receive", "उत्तर दें", "कॉल उठाएं"}
-            );
-            if (btn != null) {
-                Rect r = new Rect();
-                btn.getBoundsInScreen(r);
-                boolean ok = performClickOnNodeOrParent(btn);
-                safeRecycleIfNotRoot(btn, root);
-                if (!ok && !r.isEmpty()) {
-                    ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+    @Nullable
+    private AccessibilityNodeInfo findCallControlButtonRecursive(
+        AccessibilityNodeInfo node,
+        String[] idSuffixes,
+        String[] includeKeywords,
+        String[] excludeKeywords,
+        int depth
+    ) {
+        if (node == null || depth > 22) return null;
+        if (node.isVisibleToUser()) {
+            String resId = node.getViewIdResourceName() != null
+                ? node.getViewIdResourceName().toLowerCase(Locale.ROOT)
+                : "";
+            String txt = node.getText() != null ? node.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+            String desc = node.getContentDescription() != null
+                ? node.getContentDescription().toString().trim().toLowerCase(Locale.ROOT)
+                : "";
+            String merged = (txt + " " + desc + " " + resId).trim();
+
+            boolean excluded = false;
+            for (String ex : excludeKeywords) {
+                if (merged.contains(ex)) {
+                    excluded = true;
+                    break;
                 }
-                return ok;
+            }
+
+            if (!excluded) {
+                for (String suffix : idSuffixes) {
+                    if (resId.endsWith(suffix)) {
+                        return node;
+                    }
+                }
+                for (String kw : includeKeywords) {
+                    if (txt.equals(kw) || desc.equals(kw) || txt.contains(kw) || desc.contains(kw)) {
+                        return node;
+                    }
+                }
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo match = findCallControlButtonRecursive(
+                    child, idSuffixes, includeKeywords, excludeKeywords, depth + 1
+                );
+                if (match != null) {
+                    if (match != child) safeRecycle(child);
+                    return match;
+                }
+                safeRecycle(child);
+            }
+        }
+        return null;
+    }
+
+    public boolean tapNativeIncomingAnswerButton() {
+        List<AccessibilityNodeInfo> roots = collectCandidateCallWindowRoots(true);
+        if (roots.isEmpty()) return false;
+        String[] idSuffixes = new String[]{
+            "incall_answer",
+            "incoming_call_puck_answer",
+            "answer_button",
+            "call_answer_button",
+            "button_answer",
+            "btn_answer",
+            "accept_button",
+            "incoming_answer"
+        };
+        String[] includeKeywords = new String[]{
+            "answer",
+            "accept",
+            "pick up",
+            "receive",
+            "उत्तर",
+            "कॉल उठा",
+            "রিসিভ"
+        };
+        String[] excludeKeywords = new String[]{
+            "decline", "reject", "dismiss", "hang", "end call",
+            "spam", "screen", "reply", "message", "speaker", "mute", "bluetooth"
+        };
+        try {
+            for (AccessibilityNodeInfo root : roots) {
+                AccessibilityNodeInfo btn = findCallControlButtonRecursive(
+                    root, idSuffixes, includeKeywords, excludeKeywords, 0
+                );
+                if (btn != null) {
+                    Rect r = new Rect();
+                    btn.getBoundsInScreen(r);
+                    boolean ok = performClickOnNodeOrParent(btn);
+                    safeRecycleIfNotRoot(btn, root);
+                    if (!ok && !r.isEmpty()) {
+                        ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+                    }
+                    if (ok) return true;
+                }
             }
             return false;
         } catch (Exception ignored) {
             return false;
         } finally {
-            safeRecycle(root);
+            recycleWindowRoots(roots);
+        }
+    }
+
+    public boolean swipeUpToAnswerIncomingCall() {
+        List<AccessibilityNodeInfo> roots = collectCandidateCallWindowRoots(false);
+        try {
+            if (!roots.isEmpty()) {
+                String[] puckIds = new String[]{
+                    "incoming_call_puck_bg",
+                    "incoming_call_puck_container",
+                    "incoming_call_puck_icon",
+                    "incall_incoming_call_puck",
+                    "swipe_up_to_answer"
+                };
+                String[] puckWords = new String[]{
+                    "swipe up to answer",
+                    "slide up to answer",
+                    "swipe to answer"
+                };
+                String[] emptyExcludes = new String[]{"decline", "reject"};
+                for (AccessibilityNodeInfo root : roots) {
+                    AccessibilityNodeInfo puck = findCallControlButtonRecursive(
+                        root, puckIds, puckWords, emptyExcludes, 0
+                    );
+                    if (puck != null) {
+                        Rect r = new Rect();
+                        puck.getBoundsInScreen(r);
+                        safeRecycleIfNotRoot(puck, root);
+                        if (!r.isEmpty() && r.centerY() > 260) {
+                            float startX = r.centerX();
+                            float startY = r.centerY();
+                            float endY = Math.max(140f, startY - 520f);
+                            return dispatchBlockingSwipe(startX, startY, startX, endY, 260L);
+                        }
+                    }
+                }
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                    float sw = dm.widthPixels;
+                    float sh = dm.heightPixels;
+                    return dispatchBlockingSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.42f, 280L);
+                }
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            recycleWindowRoots(roots);
         }
     }
 
     public boolean tapNativeCallEndButton() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return false;
+        List<AccessibilityNodeInfo> roots = collectCandidateCallWindowRoots(true);
+        if (roots.isEmpty()) return false;
+        String[] idSuffixes = new String[]{
+            "incall_end_call",
+            "end_call_button",
+            "floating_end_call_action_button",
+            "incoming_call_puck_decline",
+            "decline_button",
+            "button_end",
+            "btn_end",
+            "hangup_button",
+            "end_button"
+        };
+        String[] includeKeywords = new String[]{
+            "end call",
+            "hang up",
+            "decline",
+            "reject",
+            "disconnect",
+            "कॉल काट",
+            "কল কাট",
+            "end"
+        };
+        String[] excludeKeywords = new String[]{
+            "answer", "accept", "pick up", "add call", "send", "message", "record", "attend"
+        };
         try {
-            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
-            if (!isNativePhoneDialerPackage(pkg)) return false;
-            AccessibilityNodeInfo btn = findNodeByExactOrDesc(
-                root,
-                new String[]{"end call", "end", "hang up", "disconnect", "decline", "कॉल काटें"}
-            );
-            if (btn != null) {
-                Rect r = new Rect();
-                btn.getBoundsInScreen(r);
-                boolean ok = performClickOnNodeOrParent(btn);
-                safeRecycleIfNotRoot(btn, root);
-                if (!ok && !r.isEmpty()) {
-                    ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+            for (AccessibilityNodeInfo root : roots) {
+                AccessibilityNodeInfo btn = findCallControlButtonRecursive(
+                    root, idSuffixes, includeKeywords, excludeKeywords, 0
+                );
+                if (btn != null) {
+                    Rect r = new Rect();
+                    btn.getBoundsInScreen(r);
+                    boolean ok = performClickOnNodeOrParent(btn);
+                    safeRecycleIfNotRoot(btn, root);
+                    if (!ok && !r.isEmpty()) {
+                        ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+                    }
+                    if (ok) return true;
                 }
-                return ok;
             }
             return false;
         } catch (Exception ignored) {
             return false;
         } finally {
-            safeRecycle(root);
+            recycleWindowRoots(roots);
         }
     }
 

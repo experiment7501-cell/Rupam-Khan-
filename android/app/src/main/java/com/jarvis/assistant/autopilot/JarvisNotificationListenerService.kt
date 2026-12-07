@@ -369,6 +369,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val notification = notificationSbn.notification ?: return
         if (isNativeCallNotification(pkg, notification)) {
             cachedIncomingAnswerAction = null
+            cachedCallEndAction = null
             JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationRemoved(pkg)
         }
     }
@@ -379,22 +380,66 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         return NATIVE_DIALER_PACKAGES.any { lowerPkg == it || lowerPkg.contains("incallui") || lowerPkg.contains("dialer") }
     }
 
+    private fun extractPendingIntentExtra(extras: Bundle, key: String): PendingIntent? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(key, PendingIntent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable(key) as? PendingIntent
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractCallPersonName(extras: Bundle): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return ""
+        return try {
+            val person: android.app.Person? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable("android.callPerson", android.app.Person::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable("android.callPerson") as? android.app.Person
+            }
+            person?.name?.toString()?.trim() ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     private fun observeNativePhoneCallNotification(pkg: String, notification: Notification) {
         try {
             val extras = notification.extras ?: return
-            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+            val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+            val personName = extractCallPersonName(extras)
+            val title = if (rawTitle.isEmpty() ||
+                rawTitle.equals("Incoming call", ignoreCase = true) ||
+                rawTitle.equals("Incoming voice call", ignoreCase = true) ||
+                rawTitle.equals("Phone", ignoreCase = true)
+            ) {
+                personName.ifEmpty { rawTitle }
+            } else {
+                rawTitle
+            }
+            val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
             val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
-            val combined = "$title $text $subText".lowercase(Locale.ROOT)
+            val combinedRaw = "$title $text $subText".lowercase(Locale.ROOT)
+            val combinedNoCarrier = combinedRaw
+                .replace(CARRIER_CALLING_BADGE_REGEX, " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
 
             val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
-            val isDialingOrRingingText = combined.contains("dialing") ||
-                combined.contains("dialling") ||
-                combined.contains("calling") ||
-                combined.contains("ringing") ||
-                combined.contains("connecting") ||
-                combined.contains("incoming call") ||
-                combined.contains("missed call")
+            val isDialingOrRingingText = combinedNoCarrier.contains("dialing") ||
+                combinedNoCarrier.contains("dialling") ||
+                combinedNoCarrier.contains("calling") ||
+                combinedNoCarrier.contains("ringing") ||
+                combinedNoCarrier.contains("connecting") ||
+                combinedNoCarrier.contains("incoming call") ||
+                combinedNoCarrier.contains("incoming voice call") ||
+                combinedNoCarrier.contains("missed call")
 
             val hasTimerPattern = CALL_TIMER_REGEX.containsMatchIn("$text $subText")
             val isOngoingCall = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
@@ -402,26 +447,53 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 !isDialingOrRingingText &&
                 ((showChronometer && notification.`when` > 0L) || hasTimerPattern)
 
+            val now = System.currentTimeMillis()
+
+            // Support Android 12+ Notification.CallStyle PendingIntents directly
+            val styleAnswerIntent = extractPendingIntentExtra(extras, "android.answerIntent")
+            val styleDeclineIntent = extractPendingIntentExtra(extras, "android.declineIntent")
+            val styleHangUpIntent = extractPendingIntentExtra(extras, "android.hangUpIntent")
+
+            var hasAnswerControl = styleAnswerIntent != null
+            if (!chronometerActive && styleAnswerIntent != null) {
+                cachedIncomingAnswerAction = styleAnswerIntent to now
+            }
+            val endStyleIntent = styleHangUpIntent ?: styleDeclineIntent
+            if (endStyleIntent != null) {
+                cachedCallEndAction = endStyleIntent to now
+            }
+
             if (chronometerActive) {
-                lastCallConnectedSignalAtMs = System.currentTimeMillis()
+                lastCallConnectedSignalAtMs = now
                 cachedIncomingAnswerAction = null
-            } else {
-                val actions = notification.actions
-                if (actions != null) {
-                    for (action in actions) {
-                        val intent = action.actionIntent ?: continue
-                        val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
-                        if (label.isEmpty()) continue
-                        val isReject = label.contains("reject") || label.contains("decline") ||
-                            label.contains("dismiss") || label.contains("end") ||
-                            label.contains("hang") || label.contains("mute") || label.contains("speaker")
-                        val isAnswer = label.contains("answer") || label.contains("accept") ||
-                            label.contains("pick up") || label.contains("receive") ||
-                            label.contains("उत्तर") || label == "ok"
-                        if (!isReject && isAnswer) {
-                            cachedIncomingAnswerAction = intent to System.currentTimeMillis()
-                            break
-                        }
+                hasAnswerControl = false
+            }
+
+            val actions = notification.actions
+            if (actions != null) {
+                for (action in actions) {
+                    val intent = action.actionIntent ?: continue
+                    val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+                    if (label.isEmpty()) continue
+                    val isAudioControl = label.contains("mute") || label.contains("speaker") ||
+                        label.contains("bluetooth") || label.contains("hold") || label.contains("keypad")
+                    if (isAudioControl) continue
+
+                    val isEndOrReject = label.contains("hang") || label.contains("end") ||
+                        label.contains("decline") || label.contains("reject") ||
+                        label.contains("dismiss") || label.contains("disconnect") ||
+                        label.contains("कॉल काट") || label.contains("কল কাট")
+                    val isAnswer = label.contains("answer") || label.contains("accept") ||
+                        label.contains("pick up") || label.contains("receive") ||
+                        label.contains("उत्तर") || label.contains("उठा") ||
+                        label.contains("রিসিভ") || label == "ok"
+
+                    if (isEndOrReject) {
+                        cachedCallEndAction = intent to now
+                    }
+                    if (!chronometerActive && !isEndOrReject && isAnswer) {
+                        cachedIncomingAnswerAction = intent to now
+                        hasAnswerControl = true
                     }
                 }
             }
@@ -431,7 +503,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 title = title,
                 text = text,
                 isConnectedChronometer = chronometerActive,
-                isDialingOrRinging = isDialingOrRingingText
+                isDialingOrRinging = isDialingOrRingingText,
+                hasAnswerAction = !chronometerActive && (hasAnswerControl || combinedNoCarrier.contains("incoming call") || combinedNoCarrier.contains("incoming voice call"))
             )
         } catch (_: Exception) {
         }
@@ -588,6 +661,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private val CALL_TIMER_REGEX = Regex("\\b\\d{1,2}:\\d{2}\\b")
+        private val CARRIER_CALLING_BADGE_REGEX = Regex(
+            "(wi-?fi|hd|volte|vo-?lte|4g|5g|clear)\\s+calling|calling\\s+via\\s+sim\\s*\\d*",
+            RegexOption.IGNORE_CASE
+        )
         private val NATIVE_DIALER_PACKAGES = setOf(
             "com.google.android.dialer",
             "com.samsung.android.incallui",
@@ -607,6 +684,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @Volatile
         private var cachedIncomingAnswerAction: Pair<PendingIntent, Long>? = null
+
+        @Volatile
+        private var cachedCallEndAction: Pair<PendingIntent, Long>? = null
 
         @Volatile
         var lastCallConnectedSignalAtMs: Long = 0L
@@ -747,6 +827,45 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 try {
                     cached.first.send()
                     cachedIncomingAnswerAction = null
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+
+        @JvmStatic
+        fun triggerIncomingOrOngoingCallEndAction(): Boolean {
+            val svc = instance ?: return false
+            val cached = cachedCallEndAction ?: return false
+            if (System.currentTimeMillis() - cached.second > 60 * 60_000L) {
+                cachedCallEndAction = null
+                return false
+            }
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                    opts.setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    cached.first.send(
+                        svc.applicationContext,
+                        0,
+                        null,
+                        null,
+                        null,
+                        null,
+                        opts.toBundle()
+                    )
+                } else {
+                    cached.first.send()
+                }
+                cachedCallEndAction = null
+                true
+            } catch (_: Exception) {
+                try {
+                    cached.first.send()
+                    cachedCallEndAction = null
                     true
                 } catch (_: Exception) {
                     false

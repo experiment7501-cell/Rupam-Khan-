@@ -1,19 +1,29 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion, R as React } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as subscribeNativeCallEnded, aA as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aB as openOemPermissionScreen, aC as openNativeAutoPilotSettingsScreen, aD as evaluateVoiceOverrideCommand, aE as controlCallRecordingPlayback, aF as saveAutoPilotConfig, aG as fetchCallRecordingAudioData } from "./index-DXM0gEnr.js";
-import { C as ClaySegmentedControl } from "./ClayControls-C50BqmUm.js";
-import { C as ClaySelect } from "./ClaySelect-7RgCkH4J.js";
-import { az as SlidersVertical, V as Volume2, aA as User, S as ShieldCheck, aB as Play, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-gne75OZr.js";
+import { i as isNativeApp, ax as loadAutoPilotState, ay as getAutonomousMessagesFeed, az as loadContactLanguageMemories, aA as subscribeNativeCallEnded, aB as subscribeAutonomousMessages, aC as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aD as openOemPermissionScreen, aE as openNativeAutoPilotSettingsScreen, aF as evaluateVoiceOverrideCommand, aG as controlCallRecordingPlayback, aH as saveAutoPilotConfig, aI as sendAutonomousMessageDraft, aJ as dismissAutonomousMessageDraft, aK as fetchCallRecordingAudioData } from "./index-B0NONz9c.js";
+import { C as ClaySegmentedControl } from "./ClayControls-CfQOFSlD.js";
+import { C as ClaySelect } from "./ClaySelect-C8ATXJc7.js";
+import { az as SlidersVertical, q as MessageSquare, V as Volume2, aA as User, S as ShieldCheck, aB as Play, n as Send, X, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-gne75OZr.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const HONORIFIC_OPTIONS = ["Sir", "Ma'am", "Bhai", "Boss", "None"];
 const SUPPORTED_CHAT_APPS = [
   { pkg: "com.whatsapp", label: "WhatsApp" },
   { pkg: "com.whatsapp.w4b", label: "WhatsApp Business" },
-  { pkg: "org.telegram.messenger", label: "Telegram" },
   { pkg: "com.instagram.android", label: "Instagram" },
+  { pkg: "com.instagram.lite", label: "Instagram Lite" },
   { pkg: "com.facebook.katana", label: "Facebook" },
+  { pkg: "com.facebook.orca", label: "Messenger" },
+  { pkg: "com.facebook.mlite", label: "Messenger Lite" },
+  { pkg: "com.facebook.lite", label: "Facebook Lite" },
+  { pkg: "org.telegram.messenger", label: "Telegram" },
+  { pkg: "org.thunderdog.challegram", label: "Telegram X" },
+  { pkg: "org.telegram.plus", label: "Plus Messenger" },
+  { pkg: "org.telegram.messenger.web", label: "Telegram Web" },
   { pkg: "com.google.android.apps.messaging", label: "Google Messages" },
-  { pkg: "com.samsung.android.messaging", label: "Samsung Messages" }
+  { pkg: "com.samsung.android.messaging", label: "Samsung Messages" },
+  { pkg: "org.thoughtcrime.securesms", label: "Signal" },
+  { pkg: "com.snapchat.android", label: "Snapchat" },
+  { pkg: "com.linkedin.android", label: "LinkedIn" }
 ];
 const GREETING_PREVIEW_LANGUAGES = [
   { value: "hi-IN", label: "Hindi" },
@@ -86,6 +96,11 @@ const AutonomousCommunicationSheet = ({
   const [playingRecordingId, setPlayingRecordingId] = reactExports.useState(null);
   const [expandedTranscriptIds, setExpandedTranscriptIds] = reactExports.useState({});
   const [playbackNotice, setPlaybackNotice] = reactExports.useState(null);
+  const [messagesFeed, setMessagesFeed] = reactExports.useState([]);
+  const [listenerConnected, setListenerConnected] = reactExports.useState(false);
+  const [draftEdits, setDraftEdits] = reactExports.useState({});
+  const [draftBusyKey, setDraftBusyKey] = reactExports.useState(null);
+  const [draftNotice, setDraftNotice] = reactExports.useState(null);
   const inlineAudioRef = reactExports.useRef(null);
   const inlineAudioUrlRef = reactExports.useRef(null);
   const nativeAndroid = isNativeApp();
@@ -110,8 +125,13 @@ const AutonomousCommunicationSheet = ({
     setPlayingRecordingId(null);
   }, []);
   const refreshState = reactExports.useCallback(async () => {
-    const loaded = await loadAutoPilotState();
+    const [loaded, feedRes] = await Promise.all([
+      loadAutoPilotState(),
+      getAutonomousMessagesFeed()
+    ]);
     setState(loaded);
+    setMessagesFeed(feedRes.messages);
+    setListenerConnected(feedRes.listenerConnected);
     if (!identityInitializedRef.current) {
       setNameInput(loaded.userName || "");
       setHonorificInput(loaded.userHonorific || "None");
@@ -129,6 +149,14 @@ const AutonomousCommunicationSheet = ({
     const unsubEnded = subscribeNativeCallEnded(() => {
       void refreshState();
     });
+    const unsubMsgs = subscribeAutonomousMessages((incomingItem) => {
+      setMessagesFeed((prev) => {
+        const filtered = prev.filter(
+          (m) => !(m.key === incomingItem.key && m.timestampMs === incomingItem.timestampMs)
+        );
+        return [incomingItem, ...filtered].slice(0, 40);
+      });
+    });
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         return;
@@ -143,6 +171,7 @@ const AutonomousCommunicationSheet = ({
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       unsubEnded();
+      unsubMsgs();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -248,25 +277,64 @@ const AutonomousCommunicationSheet = ({
     haptics.light();
     setExpandedTranscriptIds((prev) => ({ ...prev, [recId]: !prev[recId] }));
   };
+  const handleApproveDraft = async (item) => {
+    haptics.medium();
+    setDraftBusyKey(item.key);
+    setDraftNotice(null);
+    const edited = (draftEdits[item.key] ?? item.generatedReply).trim();
+    const res = await sendAutonomousMessageDraft(item.key, edited);
+    setDraftBusyKey(null);
+    if (!res.success) {
+      setDraftNotice(res.message);
+    } else {
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[item.key];
+        return next;
+      });
+    }
+    await refreshState();
+  };
+  const handleDismissDraft = async (item) => {
+    haptics.light();
+    setDraftBusyKey(item.key);
+    await dismissAutonomousMessageDraft(item.key);
+    setDraftBusyKey(null);
+    await refreshState();
+  };
   const unbriefedCount = ((_a = state == null ? void 0 : state.briefing) == null ? void 0 : _a.unbriefedCount) || 0;
   const recentCalls = ((_b = state == null ? void 0 : state.briefing) == null ? void 0 : _b.recentCalls) || [];
+  const pendingDrafts = reactExports.useMemo(
+    () => messagesFeed.filter((m) => m.status === "queued_draft"),
+    [messagesFeed]
+  );
+  const messageHistory = reactExports.useMemo(
+    () => messagesFeed.filter((m) => m.status !== "queued_draft"),
+    [messagesFeed]
+  );
   const isOverrideOn = Boolean(state == null ? void 0 : state.voiceOverrideActive);
   const pickupDelaySeconds = (state == null ? void 0 : state.pickupDelaySeconds) ?? 12;
   const delaySliderPct = `${(pickupDelaySeconds - 5) / 20 * 100}%`;
   const enabledAppCount = ((_c = state == null ? void 0 : state.whitelistedPackages) == null ? void 0 : _c.length) ?? 0;
   const tabOptions = reactExports.useMemo(
     () => [
-      { value: "controls", label: "Controls", icon: /* @__PURE__ */ jsxRuntimeExports.jsx(SlidersVertical, { size: 12 }) },
+      { value: "controls", label: "Rules", icon: /* @__PURE__ */ jsxRuntimeExports.jsx(SlidersVertical, { size: 12 }) },
+      {
+        value: "messages",
+        label: "Msgs",
+        icon: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 12 }),
+        badge: pendingDrafts.length > 0 ? String(pendingDrafts.length) : void 0
+      },
       {
         value: "calls",
         label: "Calls",
         icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 12 }),
         badge: unbriefedCount > 0 ? String(unbriefedCount) : void 0
       },
-      { value: "identity", label: "Identity", icon: /* @__PURE__ */ jsxRuntimeExports.jsx(User, { size: 12 }) },
+      { value: "identity", label: "Profile", icon: /* @__PURE__ */ jsxRuntimeExports.jsx(User, { size: 12 }) },
       { value: "permissions", label: "Device", icon: /* @__PURE__ */ jsxRuntimeExports.jsx(ShieldCheck, { size: 12 }) }
     ],
-    [unbriefedCount]
+    [unbriefedCount, pendingDrafts.length]
   );
   const liveGreetingPreview = buildPersonalizedCallGreeting(
     nameInput.trim() || "User",
@@ -358,7 +426,7 @@ const AutonomousCommunicationSheet = ({
             onChange: setActiveTab,
             ariaLabel: "Autonomous Communication sections",
             accent: "teal",
-            size: "md"
+            size: "sm"
           }
         ),
         activeTab === "controls" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-5", children: [
@@ -494,6 +562,155 @@ const AutonomousCommunicationSheet = ({
                   ]
                 },
                 app.pkg
+              );
+            }) })
+          ] })
+        ] }),
+        activeTab === "messages" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-5", children: [
+          draftNotice && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#C94B30] dark:text-[#F5A087] px-1.5", children: draftNotice }),
+          pendingDrafts.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs(SectionLabel, { children: [
+                "Pending Drafts (",
+                pendingDrafts.length,
+                ")"
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] text-[#5E544B] dark:text-[#C9BEB0]", children: "Roman Hinglish / Benglish / English" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: pendingDrafts.map((item) => {
+              const replyValue = draftEdits[item.key] ?? item.generatedReply;
+              const isBusy = draftBusyKey === item.key;
+              return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "div",
+                {
+                  className: "rounded-3xl clay-card p-4 space-y-3 border border-[#2C6769]/20 dark:border-[#63BEB9]/25",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: item.senderName }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: item.appLabel })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E]", children: [
+                        item.language,
+                        " · ",
+                        item.relationship,
+                        " · ",
+                        item.urgency,
+                        item.intent ? ` · ${item.intent}` : ""
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset px-3.5 py-2.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed whitespace-pre-line", children: item.messageText }) }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "label",
+                        {
+                          htmlFor: `draft-reply-${item.key}`,
+                          className: "text-[11px] font-semibold text-[#5E544B] dark:text-[#C9BEB0]",
+                          children: "JARVIS Analyzed Reply Draft"
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "textarea",
+                        {
+                          id: `draft-reply-${item.key}`,
+                          rows: 2,
+                          value: replyValue,
+                          onChange: (e) => setDraftEdits((prev) => ({ ...prev, [item.key]: e.target.value })),
+                          className: "w-full px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm clay-input resize-none leading-relaxed"
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          disabled: isBusy || !replyValue.trim(),
+                          onClick: () => void handleApproveDraft(item),
+                          className: "flex-1 min-h-[44px] px-3.5 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-45",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { size: 13 }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isBusy ? "Sending..." : "Approve & Send" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          disabled: isBusy,
+                          onClick: () => void handleDismissDraft(item),
+                          "aria-label": "Dismiss reply draft",
+                          className: "min-h-[44px] px-3.5 rounded-2xl clay-btn-soft text-xs font-semibold text-[#5E544B] dark:text-[#C9BEB0] inline-flex items-center justify-center gap-1",
+                          children: [
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 13 }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Dismiss" })
+                          ]
+                        }
+                      )
+                    ] })
+                  ]
+                },
+                `${item.key}-${item.timestampMs}`
+              );
+            }) })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Smart Messaging Activity" }),
+              nativeAndroid && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] text-[#5E544B] dark:text-[#C9BEB0]", children: listenerConnected ? "Monitor Ready" : "Grant Notification Access" })
+            ] }),
+            messageHistory.length === 0 && pendingDrafts.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+              ClayEmptyState,
+              {
+                icon: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 20 }),
+                title: "No autonomous message activity yet",
+                description: "Incoming messages across WhatsApp, Instagram, Facebook, Messenger, Telegram, and SMS will be analyzed here in Romanized Hinglish, Benglish, or English—with groups, OTPs, and promos automatically skipped.",
+                accent: "teal"
+              }
+            ) : messageHistory.length === 0 ? null : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: messageHistory.map((item) => {
+              const statusText = item.status === "auto_sent" ? "Auto-Replied" : item.status === "approved_sent" ? "Approved & Sent" : item.status === "skipped" ? "Skipped" : "Received";
+              return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "div",
+                {
+                  className: "rounded-3xl clay-card p-4 space-y-2",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-2", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: item.senderName }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E]", children: [
+                          item.appLabel,
+                          " · ",
+                          item.language,
+                          " · ",
+                          item.relationship,
+                          " ·",
+                          " ",
+                          /* @__PURE__ */ jsxRuntimeExports.jsx(
+                            "span",
+                            {
+                              className: item.status === "auto_sent" || item.status === "approved_sent" ? "text-[#2C6769] dark:text-[#63BEB9] font-semibold" : "",
+                              children: statusText
+                            }
+                          )
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-mono tabular-nums text-[#7A7066] dark:text-[#9A8E80] shrink-0", children: new Date(item.timestampMs).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit"
+                      }) })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#5E544B] dark:text-[#D4C9BC] leading-relaxed whitespace-pre-line", children: item.messageText }),
+                    item.generatedReply ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl clay-inset px-3.5 py-2.5 space-y-0.5", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: [
+                        assistantInput || "JARVIS",
+                        " Reply"
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#1F1B18] dark:text-[#F4EEE6] leading-relaxed", children: item.generatedReply })
+                    ] }) : item.skipReason ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#7A7066] dark:text-[#9A8E80]", children: item.skipReason }) : null
+                  ]
+                },
+                `${item.key}-${item.timestampMs}`
               );
             }) })
           ] })

@@ -2713,6 +2713,10 @@
     border-color: oklab(49.2467% -.0693264 -.000776053 / .15);
   }
 
+  .border-\[\#2C6769\]\/20 {
+    border-color: oklab(47.5884% -.0579084 -.0191783 / .2);
+  }
+
   .border-\[\#2C6769\]\/22 {
     border-color: oklab(47.5884% -.0579084 -.0191783 / .22);
   }
@@ -3860,6 +3864,10 @@
 
   .whitespace-nowrap {
     white-space: nowrap;
+  }
+
+  .whitespace-pre-line {
+    white-space: pre-line;
   }
 
   .whitespace-pre-wrap {
@@ -5253,6 +5261,10 @@
 
   .dark\:border-\[\#6B4230\]:where(.dark, .dark *) {
     border-color: #6b4230;
+  }
+
+  .dark\:border-\[\#63BEB9\]\/25:where(.dark, .dark *) {
+    border-color: oklab(74.4094% -.0860994 -.01634 / .25);
   }
 
   .dark\:border-\[\#63BEB9\]\/26:where(.dark, .dark *) {

@@ -854,13 +854,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 return true
             }
 
+            val recorder = silentRecorderRef.get()?.get()
+            recorder?.reassertCallSpeakerRouting()
             activeAudioTrackRef.set(track)
             track.play()
 
             var offset = dataOffset
             val end = dataOffset + dataLength
             val chunkBytes = 4096
-            val recorder = silentRecorderRef.get()?.get()
 
             while (offset < end && !bargeInTriggered.get() && !callAborted.get() && currentlySpeaking.get()) {
                 val toWrite = minOf(chunkBytes, end - offset)
@@ -1233,22 +1234,24 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (callAborted.get()) return null
             val baseUrl = resolveConfiguredServerBaseUrl(context)
             val voiceName = resolveConfiguredVoiceName(context)
+            val apiKey = resolveConfiguredGeminiApiKey(context)
+            val hasCustomKey = apiKey.isNotEmpty()
             val payload = JSONObject().apply {
                 put("text", text)
                 put("voiceName", voiceName)
                 put("language", languageCode)
                 put("styleMode", "call")
             }
-            // Retry once on transient network hiccup
-            for (attempt in 0..1) {
+            val maxBackendAttempts = if (hasCustomKey) 0 else 1
+            for (attempt in 0..maxBackendAttempts) {
                 if (callAborted.get()) return null
                 val res = executeHttpPost(
                     baseUrl = baseUrl,
                     path = "/api/tts",
                     body = payload,
                     context = context,
-                    connectTimeoutMs = 4_000,
-                    readTimeoutMs = 12_000
+                    connectTimeoutMs = if (hasCustomKey) 3_000 else 4_000,
+                    readTimeoutMs = if (hasCustomKey) 6_500 else 11_000
                 )
                 val audioB64 = res?.optString("audio", "")?.trim() ?: ""
                 if (audioB64.length > 64) {
@@ -1258,7 +1261,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         null
                     }
                 }
-                if (attempt == 0 && !callAborted.get()) {
+                if (attempt < maxBackendAttempts && !callAborted.get()) {
                     try {
                         Thread.sleep(220L)
                     } catch (_: InterruptedException) {
@@ -1268,30 +1271,27 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
 
             // Direct Gemini REST TTS failover using synced custom Gemini API key
-            val apiKey = resolveConfiguredGeminiApiKey(context)
-            if (!callAborted.get() && apiKey.isNotEmpty()) {
-                return fetchGeminiTtsDirectRest(text, languageCode, voiceName, apiKey)
+            if (!callAborted.get() && hasCustomKey) {
+                return fetchGeminiTtsDirectRest(text, voiceName, apiKey)
             }
             return null
         }
 
         private fun fetchGeminiTtsDirectRest(
             text: String,
-            languageCode: String,
             voiceName: String,
             apiKey: String
         ): ByteArray? {
             val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
-            val styledPrompt =
-                "Speak naturally, warmly, and clearly like a helpful personal phone assistant on an active voice call ($languageCode). " +
-                    "Read only the exact spoken words below with natural human cadence:\n\n$text"
+            val cleanSpokenText = text.trim()
+            if (cleanSpokenText.isEmpty()) return null
 
             for (model in models) {
                 if (callAborted.get()) return null
                 val body = JSONObject().apply {
                     put("contents", JSONArray().put(
                         JSONObject().apply {
-                            put("parts", JSONArray().put(JSONObject().put("text", styledPrompt)))
+                            put("parts", JSONArray().put(JSONObject().put("text", cleanSpokenText)))
                         }
                     ))
                     put("generationConfig", JSONObject().apply {
@@ -1306,7 +1306,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     })
                 }
 
-                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 12_500)
+                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 11_000)
                 val candidates = res?.optJSONArray("candidates") ?: continue
                 if (candidates.length() == 0) continue
                 val parts = candidates.optJSONObject(0)

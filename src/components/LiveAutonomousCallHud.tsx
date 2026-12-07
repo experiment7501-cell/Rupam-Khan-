@@ -41,6 +41,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
     !runtime ||
     stageStr === 'IDLE' ||
     stageStr === 'FINALIZED_UNBRIEFED' ||
+    stageStr === 'POLITE_WRAP_UP' ||
     stageStr === 'DISCONNECTED' ||
     stageStr === 'NO_ANSWER_TIMEOUT';
 
