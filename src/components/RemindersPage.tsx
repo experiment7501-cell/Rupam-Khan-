@@ -351,7 +351,7 @@ export const RemindersPage: React.FC<RemindersPageProps> = ({
   return (
     <div
       className={`flex flex-col h-full w-full overflow-hidden bg-[#F7F2E9] dark:bg-[#171310] text-[#1F1B18] dark:text-[#F4EEE6] ${
-        isMobile ? 'fixed inset-0 z-50' : 'relative'
+        isMobile ? 'fixed inset-0 z-[60]' : 'relative'
       }`}
     >
       {/* Top Header */}

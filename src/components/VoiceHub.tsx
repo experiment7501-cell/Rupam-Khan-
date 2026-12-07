@@ -68,6 +68,153 @@ interface VoiceHubProps {
   onRemoveAttachment?: (id: string) => void;
 }
 
+interface MobileHomeActionsProps {
+  suggestions: SuggestionItem[];
+  onOpenLiveVoice: () => void;
+  onOpenLiveVision: () => void;
+  onOpenReminders?: () => void;
+  upcomingRemindersCount: number;
+  missedRemindersCount: number;
+  nextReminderLabel: string | null;
+  onSelectSuggestion: (prompt: string) => void;
+  onOpenChat: () => void;
+}
+
+const MobileHomeActions: React.FC<MobileHomeActionsProps> = React.memo(
+  ({
+    suggestions,
+    onOpenLiveVoice,
+    onOpenLiveVision,
+    onOpenReminders,
+    upcomingRemindersCount,
+    missedRemindersCount,
+    nextReminderLabel,
+    onSelectSuggestion,
+    onOpenChat,
+  }) => (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.965 }}
+          transition={SPRING_SNAPPY}
+          onClick={() => {
+            haptics.medium();
+            onOpenLiveVoice();
+          }}
+          className="min-h-[62px] px-4 py-3 rounded-2xl clay-btn-teal flex items-center gap-3 text-left"
+        >
+          <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+            <Phone size={17} strokeWidth={2} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold truncate text-white">Voice Call</p>
+            <p className="text-[11px] text-white/80 truncate">Live audio</p>
+          </div>
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.965 }}
+          transition={SPRING_SNAPPY}
+          onClick={() => {
+            haptics.medium();
+            onOpenLiveVision();
+          }}
+          className="min-h-[62px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center gap-3 text-left"
+        >
+          <div className="w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F07A5B]">
+            <Camera size={17} strokeWidth={2} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">Live Camera</p>
+            <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate">Visual assist</p>
+          </div>
+        </motion.button>
+      </div>
+
+      {/* Dedicated Reminders Button directly below Voice Call & Live Camera */}
+      {onOpenReminders && (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.975 }}
+          transition={SPRING_SNAPPY}
+          onClick={() => {
+            haptics.medium();
+            onOpenReminders();
+          }}
+          className="w-full min-h-[58px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#E07855]">
+              <IconReminderBell size={17} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
+                  Reminders
+                </p>
+                {missedRemindersCount > 0 ? (
+                  <span className="font-mono text-[10px] tabular-nums font-semibold text-[#C94B30] dark:text-[#FF7E52]">
+                    {missedRemindersCount} missed
+                  </span>
+                ) : upcomingRemindersCount > 0 ? (
+                  <span className="font-mono text-[10px] tabular-nums text-[#2C6769] dark:text-[#63BEB9]">
+                    {upcomingRemindersCount} active
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate">
+                {nextReminderLabel || 'Scheduled alerts & alarms'}
+              </p>
+            </div>
+          </div>
+          <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
+        </motion.button>
+      )}
+
+      {/* Sculpted Starter Prompts List */}
+      <div className="rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden">
+        {suggestions.map((item, idx) => (
+          <motion.button
+            key={idx}
+            type="button"
+            whileTap={{ scale: 0.99 }}
+            transition={SPRING_SNAPPY}
+            onClick={() => {
+              haptics.light();
+              onSelectSuggestion(item.prompt);
+            }}
+            className="group w-full min-h-[48px] px-4 py-3 hover:bg-[#1F1B18]/[0.03] active:bg-[#1F1B18]/[0.06] dark:hover:bg-[#F4EEE6]/[0.05] dark:active:bg-[#F4EEE6]/[0.08] flex items-center justify-between gap-3 text-left transition-colors"
+          >
+            <span className="text-sm font-medium text-[#2A2420] dark:text-[#EAE2D7] truncate">{item.label}</span>
+            <ChevronRight
+              size={15}
+              className="text-[#8A8075] dark:text-[#8E8275] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
+            />
+          </motion.button>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          haptics.light();
+          onOpenChat();
+        }}
+        className="lg:hidden w-full min-h-[44px] rounded-xl px-3 flex items-center justify-between text-xs font-medium text-[#6B6259] hover:text-[#1F1B18] dark:text-[#A89C8E] dark:hover:text-[#F4EEE6] transition-colors"
+      >
+        <span className="flex items-center gap-2">
+          <MessageSquare size={15} />
+          Open full conversation
+        </span>
+        <ChevronRight size={15} />
+      </button>
+    </>
+  )
+);
+MobileHomeActions.displayName = 'MobileHomeActions';
+
 export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
   userName = null,
   introPhase = 'done',
@@ -192,7 +339,13 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
   const isActivelySpeaking = !isIntroActive && (isSpeakingTts || bgSpeaking);
 
   return (
-    <div className="h-full w-full flex flex-col justify-between px-4 sm:px-6 pt-4 pb-4 overflow-y-auto custom-scrollbar">
+    <div
+      className={`h-full w-full flex flex-col justify-between px-4 sm:px-6 pt-4 overflow-y-auto custom-scrollbar ${
+        isDesktopCommandCenter
+          ? 'pb-4'
+          : 'pb-[calc(80px+env(safe-area-inset-bottom,0px))]'
+      }`}
+    >
       {/* Top Quick-Toggle Background Live Voice Control + Offline Voice Download Progress Bar */}
       <motion.div
         initial={false}
@@ -201,12 +354,12 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
           y: showSecondaryDockUi ? 0 : -6,
         }}
         transition={{ duration: 0.36, ease: EASE_OUT_EXPO }}
-        className={`flex flex-col items-center gap-2 ${
+        className={`flex flex-col items-center gap-2 shrink-0 ${
           showSecondaryDockUi ? '' : 'pointer-events-none'
         }`}
       >
         {onToggleWakeWord && (
-          <div className="flex items-center justify-center gap-2 flex-wrap">
+          <div className="min-h-[40px] max-w-full flex items-center justify-center gap-2 flex-nowrap">
             <motion.button
               type="button"
               whileTap={{ scale: 0.95 }}
@@ -880,125 +1033,17 @@ export const VoiceHub: React.FC<VoiceHubProps> = React.memo(({
             )}
           </>
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3">
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.965 }}
-                transition={SPRING_SNAPPY}
-                onClick={() => {
-                  haptics.medium();
-                  onOpenLiveVoice();
-                }}
-                className="min-h-[62px] px-4 py-3 rounded-2xl clay-btn-teal flex items-center gap-3 text-left"
-              >
-                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                  <Phone size={17} strokeWidth={2} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate text-white">Voice Call</p>
-                  <p className="text-[11px] text-white/80 truncate">Live audio</p>
-                </div>
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.965 }}
-                transition={SPRING_SNAPPY}
-                onClick={() => {
-                  haptics.medium();
-                  onOpenLiveVision();
-                }}
-                className="min-h-[62px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center gap-3 text-left"
-              >
-                <div className="w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F07A5B]">
-                  <Camera size={17} strokeWidth={2} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">Live Camera</p>
-                  <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate">Visual assist</p>
-                </div>
-              </motion.button>
-            </div>
-
-            {/* Dedicated Reminders Button directly below Voice Call & Live Camera */}
-            {onOpenReminders && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.975 }}
-                transition={SPRING_SNAPPY}
-                onClick={() => {
-                  haptics.medium();
-                  onOpenReminders();
-                }}
-                className="w-full min-h-[58px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#E07855]">
-                    <IconReminderBell size={17} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]">
-                        Reminders
-                      </p>
-                      {missedRemindersCount > 0 ? (
-                        <span className="font-mono text-[10px] tabular-nums font-semibold text-[#C94B30] dark:text-[#FF7E52]">
-                          {missedRemindersCount} missed
-                        </span>
-                      ) : upcomingRemindersCount > 0 ? (
-                        <span className="font-mono text-[10px] tabular-nums text-[#2C6769] dark:text-[#63BEB9]">
-                          {upcomingRemindersCount} active
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate">
-                      {nextReminderLabel || 'Scheduled alerts & alarms'}
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight size={16} className="text-[#8A8075] dark:text-[#8E8275] shrink-0" />
-              </motion.button>
-            )}
-
-            {/* Sculpted Starter Prompts List */}
-            <div className="rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden">
-              {suggestions.map((item, idx) => (
-                <motion.button
-                  key={idx}
-                  type="button"
-                  whileTap={{ scale: 0.99 }}
-                  transition={SPRING_SNAPPY}
-                  onClick={() => {
-                    haptics.light();
-                    onSelectSuggestion(item.prompt);
-                  }}
-                  className="group w-full min-h-[48px] px-4 py-3 hover:bg-[#1F1B18]/[0.03] active:bg-[#1F1B18]/[0.06] dark:hover:bg-[#F4EEE6]/[0.05] dark:active:bg-[#F4EEE6]/[0.08] flex items-center justify-between gap-3 text-left transition-colors"
-                >
-                  <span className="text-sm font-medium text-[#2A2420] dark:text-[#EAE2D7] truncate">{item.label}</span>
-                  <ChevronRight
-                    size={15}
-                    className="text-[#8A8075] dark:text-[#8E8275] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
-                  />
-                </motion.button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                onOpenChat();
-              }}
-              className="lg:hidden w-full min-h-[44px] rounded-xl px-3 flex items-center justify-between text-xs font-medium text-[#6B6259] hover:text-[#1F1B18] dark:text-[#A89C8E] dark:hover:text-[#F4EEE6] transition-colors"
-            >
-              <span className="flex items-center gap-2">
-                <MessageSquare size={15} />
-                Open full conversation
-              </span>
-              <ChevronRight size={15} />
-            </button>
-          </>
+          <MobileHomeActions
+            suggestions={suggestions}
+            onOpenLiveVoice={onOpenLiveVoice}
+            onOpenLiveVision={onOpenLiveVision}
+            onOpenReminders={onOpenReminders}
+            upcomingRemindersCount={upcomingRemindersCount}
+            missedRemindersCount={missedRemindersCount}
+            nextReminderLabel={nextReminderLabel}
+            onSelectSuggestion={onSelectSuggestion}
+            onOpenChat={onOpenChat}
+          />
         )}
       </motion.div>
     </div>

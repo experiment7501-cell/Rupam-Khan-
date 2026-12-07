@@ -621,6 +621,10 @@
     right: calc(var(--spacing) * -1.5);
   }
 
+  .right-0 {
+    right: calc(var(--spacing) * 0);
+  }
+
   .right-1\.5 {
     right: calc(var(--spacing) * 1.5);
   }
@@ -663,6 +667,10 @@
 
   .bottom-24 {
     bottom: calc(var(--spacing) * 24);
+  }
+
+  .bottom-44 {
+    bottom: calc(var(--spacing) * 44);
   }
 
   .left-0 {
@@ -709,8 +717,16 @@
     z-index: 30;
   }
 
+  .z-40 {
+    z-index: 40;
+  }
+
   .z-50 {
     z-index: 50;
+  }
+
+  .z-\[60\] {
+    z-index: 60;
   }
 
   .z-\[80\] {
@@ -1741,12 +1757,12 @@
     height: 58px;
   }
 
-  .h-\[76px\] {
-    height: 76px;
+  .h-\[72px\] {
+    height: 72px;
   }
 
-  .h-\[80px\] {
-    height: 80px;
+  .h-\[76px\] {
+    height: 76px;
   }
 
   .h-\[140px\] {
@@ -2207,6 +2223,21 @@
     translate: var(--tw-translate-x) var(--tw-translate-y);
   }
 
+  .translate-y-0 {
+    --tw-translate-y: calc(var(--spacing) * 0);
+    translate: var(--tw-translate-x) var(--tw-translate-y);
+  }
+
+  .translate-y-3 {
+    --tw-translate-y: calc(var(--spacing) * 3);
+    translate: var(--tw-translate-x) var(--tw-translate-y);
+  }
+
+  .translate-y-full {
+    --tw-translate-y: 100%;
+    translate: var(--tw-translate-x) var(--tw-translate-y);
+  }
+
   .scale-100 {
     --tw-scale-x: 100%;
     --tw-scale-y: 100%;
@@ -2343,6 +2374,10 @@
 
   .flex-col {
     flex-direction: column;
+  }
+
+  .flex-nowrap {
+    flex-wrap: nowrap;
   }
 
   .flex-wrap {
@@ -2548,8 +2583,8 @@
     border-radius: var(--radius-3xl);
   }
 
-  .rounded-\[14px\] {
-    border-radius: 14px;
+  .rounded-\[13px\] {
+    border-radius: 13px;
   }
 
   .rounded-\[20px\] {
@@ -2558,10 +2593,6 @@
 
   .rounded-\[24px\] {
     border-radius: 24px;
-  }
-
-  .rounded-\[26px\] {
-    border-radius: 26px;
   }
 
   .rounded-\[28px\] {
@@ -3622,6 +3653,18 @@
 
   .pb-\[calc\(1rem\+env\(safe-area-inset-bottom\,0px\)\)\] {
     padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pb-\[calc\(4px\+env\(safe-area-inset-bottom\,0px\)\)\] {
+    padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pb-\[calc\(80px\+env\(safe-area-inset-bottom\,0px\)\)\] {
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pb-\[calc\(88px\+env\(safe-area-inset-bottom\,0px\)\)\] {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 
   .pb-\[max\(1\.5rem\,env\(safe-area-inset-bottom\)\)\] {

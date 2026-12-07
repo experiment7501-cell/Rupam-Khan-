@@ -3790,7 +3790,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 intent = new Intent(AlarmClock.ACTION_SET_TIMER);
                 intent.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
                 intent.putExtra(AlarmClock.EXTRA_MESSAGE, title);
-                intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+                intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
             } else {
                 int hour = call.getInt("hour", 7);
                 int minute = call.getInt("minute", 0);
@@ -3798,10 +3798,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 intent.putExtra(AlarmClock.EXTRA_HOUR, hour);
                 intent.putExtra(AlarmClock.EXTRA_MINUTES, minute);
                 intent.putExtra(AlarmClock.EXTRA_MESSAGE, title);
-                intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+                intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+            try {
+                getContext().startActivity(intent);
+            } catch (Exception skipUiErr) {
+                intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+                getContext().startActivity(intent);
+            }
             resolveSuccess(call, "Configured native Android " + type + " (" + title + ")");
         } catch (Exception e) {
             resolveFailure(call, "Alarm/Timer failed: " + e.getMessage());
@@ -3844,6 +3849,55 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     public void mediaControl(PluginCall call) {
         String command = call.getString("command", "play_pause").toLowerCase(Locale.ROOT);
         try {
+            // 1) Prefer direct MediaSessionManager transport controls (works reliably for Spotify & YouTube in background)
+            boolean handledBySession = false;
+            try {
+                android.media.session.MediaSessionManager msm =
+                    (android.media.session.MediaSessionManager) getContext().getSystemService(Context.MEDIA_SESSION_SERVICE);
+                if (msm != null && com.jarvis.assistant.autopilot.JarvisNotificationListenerService.isConnected()) {
+                    android.content.ComponentName listenerComp = new android.content.ComponentName(
+                        getContext(),
+                        com.jarvis.assistant.autopilot.JarvisNotificationListenerService.class
+                    );
+                    List<android.media.session.MediaController> controllers = msm.getActiveSessions(listenerComp);
+                    if (controllers != null && !controllers.isEmpty()) {
+                        android.media.session.MediaController target = controllers.get(0);
+                        android.media.session.MediaController.TransportControls tc = target.getTransportControls();
+                        if ("play".equals(command)) {
+                            tc.play();
+                            handledBySession = true;
+                        } else if ("pause".equals(command)) {
+                            tc.pause();
+                            handledBySession = true;
+                        } else if ("play_pause".equals(command) || "toggle".equals(command)) {
+                            android.media.session.PlaybackState pb = target.getPlaybackState();
+                            if (pb != null && pb.getState() == android.media.session.PlaybackState.STATE_PLAYING) {
+                                tc.pause();
+                            } else {
+                                tc.play();
+                            }
+                            handledBySession = true;
+                        } else if ("next".equals(command) || "next_track".equals(command)) {
+                            tc.skipToNext();
+                            handledBySession = true;
+                        } else if ("previous".equals(command) || "prev".equals(command) || "prev_track".equals(command)) {
+                            tc.skipToPrevious();
+                            handledBySession = true;
+                        } else if ("stop".equals(command)) {
+                            tc.stop();
+                            handledBySession = true;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (handledBySession) {
+                resolveSuccess(call, "Executed Android media session command: " + command);
+                return;
+            }
+
+            // 2) Fallback: AudioManager hardware media key dispatch
             AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (audio == null) {
                 resolveFailure(call, "AudioManager unavailable");
@@ -6465,6 +6519,27 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception e) {
                 resolveFailure(call, "Failed fetching live call HUD state: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void syncRuntimeCloudConfig(PluginCall call) {
+        final Context ctx = getContext();
+        final String serverBaseUrl = call.getString("serverBaseUrl", null);
+        final String geminiApiKey = call.hasOption("geminiApiKey") ? call.getString("geminiApiKey", "") : null;
+        final String voiceName = call.getString("voiceName", null);
+        bgExecutor.execute(() -> {
+            try {
+                com.jarvis.assistant.autopilot.CallerIntelligencePipeline.syncRuntimeCloudConfig(
+                    ctx,
+                    serverBaseUrl,
+                    geminiApiKey,
+                    voiceName
+                );
+                resolveSuccess(call, "Synced native JARVIS cloud runtime config.");
+            } catch (Exception e) {
+                resolveFailure(call, "Failed syncing native cloud runtime config: " + e.getMessage());
             }
         });
     }

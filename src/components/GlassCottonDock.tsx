@@ -8,6 +8,8 @@ export type DockTabId = 'hub' | 'chat' | 'voice' | 'camera';
 interface GlassCottonDockProps {
   activeTab: DockTabId;
   onSelectTab: (tab: DockTabId) => void;
+  isHiddenForIntro?: boolean;
+  isTuckedForKeyboard?: boolean;
 }
 
 const DOCK_ITEMS: Array<{
@@ -48,7 +50,7 @@ const DOCK_ITEMS: Array<{
 ];
 
 export const GlassCottonDock: React.FC<GlassCottonDockProps> = React.memo(
-  ({ activeTab, onSelectTab }) => {
+  ({ activeTab, onSelectTab, isHiddenForIntro = false, isTuckedForKeyboard = false }) => {
     const trackRef = useRef<HTMLDivElement | null>(null);
     const trackRectRef = useRef<{ left: number; width: number } | null>(null);
     const pointerActiveRef = useRef(false);
@@ -204,7 +206,14 @@ export const GlassCottonDock: React.FC<GlassCottonDockProps> = React.memo(
     return (
       <nav
         aria-label="Primary navigation"
-        className="md:hidden shrink-0 px-3 pt-1.5 pb-2 pb-safe z-30 bg-[#F6F2EA] dark:bg-[#191512]"
+        aria-hidden={isTuckedForKeyboard || isHiddenForIntro || undefined}
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-1 pb-[calc(4px+env(safe-area-inset-bottom,0px))] bg-[#F6F2EA] dark:bg-[#191512] transform-gpu transition-[transform,opacity] duration-200 ease-out will-change-transform ${
+          isTuckedForKeyboard
+            ? 'translate-y-full opacity-0 pointer-events-none'
+            : isHiddenForIntro
+              ? 'translate-y-3 opacity-0 pointer-events-none'
+              : 'translate-y-0 opacity-100'
+        }`}
       >
         <div
           ref={trackRef}
@@ -212,7 +221,7 @@ export const GlassCottonDock: React.FC<GlassCottonDockProps> = React.memo(
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishScrub(e.pointerId, true, e.clientX, e.currentTarget)}
           onPointerCancel={(e) => finishScrub(e.pointerId, false, undefined, e.currentTarget)}
-          className="relative max-w-md mx-auto h-[80px] rounded-[26px] cotton-glass-dock p-1.5 grid grid-cols-4 items-center touch-pan-y select-none overflow-hidden"
+          className="relative max-w-md mx-auto h-[72px] rounded-[24px] cotton-glass-dock p-1.5 grid grid-cols-4 items-center touch-pan-y select-none overflow-hidden"
         >
           {/* Pure GPU MotionValue Sliding Lens (0 React re-renders while scrubbing) */}
           <motion.div
@@ -267,14 +276,14 @@ export const GlassCottonDock: React.FC<GlassCottonDockProps> = React.memo(
                   onSelectTab(item.id);
                 }}
                 aria-current={activeTab === item.id ? 'page' : undefined}
-                className="relative z-10 h-full min-h-[44px] flex flex-col items-center justify-center gap-1.5 pb-0.5 focus:outline-none active:scale-95 transition-transform duration-100"
+                className="relative z-10 h-full min-h-[44px] flex flex-col items-center justify-center gap-1 focus:outline-none active:scale-95 transition-transform duration-100"
               >
                 <span
-                  className={`w-10 h-10 rounded-[14px] flex items-center justify-center transition-transform duration-150 ease-out ${iconClass} ${
+                  className={`w-9 h-9 rounded-[13px] flex items-center justify-center transition-transform duration-150 ease-out ${iconClass} ${
                     isHighlighted ? 'scale-[1.03]' : 'scale-100'
                   }`}
                 >
-                  <Icon size={18} strokeWidth={2.15} className="cotton-icon-glyph" />
+                  <Icon size={17} strokeWidth={2.15} className="cotton-icon-glyph" />
                 </span>
                 <span
                   className={`text-[11px] leading-none font-semibold tracking-tight transition-colors duration-150 whitespace-nowrap ${labelClass}`}

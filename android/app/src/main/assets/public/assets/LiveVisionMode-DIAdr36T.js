@@ -1,6 +1,6 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, i as isNativeApp, n as executeAutomationAction, F as getCustomApiKey, G as connectDirectLiveSession, E as recordDiagnosticEvent, h as haptics, H as resolveWsUrl, L as LiveAudioEngine, Q as EASE_OUT_EXPO, S as SPRING_SNAPPY, w as detectLanguageSwitchCommand, x as setLockedAssistantLanguage } from "./index-BVz0rL1K.js";
-import { X, a8 as EyeOff, a9 as Flashlight, aa as FlashlightOff, t as SwitchCamera, u as RotateCcw, k as MicOff, l as Mic, c as PhoneOff, ab as Aperture } from "./vendor-icons-DqtQw1S6.js";
+import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, i as isNativeApp, n as executeAutomationAction, F as getCustomApiKey, G as connectDirectLiveSession, E as recordDiagnosticEvent, h as haptics, H as resolveWsUrl, L as LiveAudioEngine, Q as EASE_OUT_EXPO, S as SPRING_SNAPPY, w as detectLanguageSwitchCommand, x as setLockedAssistantLanguage } from "./index-WyklwXBN.js";
+import { X, a8 as EyeOff, a9 as Flashlight, aa as FlashlightOff, t as SwitchCamera, u as RotateCcw, k as MicOff, l as Mic, c as PhoneOff, ab as Aperture } from "./vendor-icons-Dns2hfMy.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const MAX_RECONNECT_ATTEMPTS = 3;

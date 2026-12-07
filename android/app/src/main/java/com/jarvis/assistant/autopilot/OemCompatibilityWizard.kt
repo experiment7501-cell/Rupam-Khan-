@@ -113,20 +113,13 @@ object OemCompatibilityWizard {
         val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
-        val telecomRoleGranted = isDialerOrCallScreeningRoleHeld(appCtx)
 
         val checks = listOf(
             OemPermissionCheckItem(
                 key = "phone_and_audio",
-                title = "Phone Calls, Outgoing Dialing & Pre-Answer Audio Capture",
+                title = "Phone Calls, Outgoing Dialing & Microphone Recording",
                 granted = phonePermsGranted,
-                description = "Required to place outgoing AI calls, answer ringing calls, and record call audio internally"
-            ),
-            OemPermissionCheckItem(
-                key = "telecom_roles",
-                title = "Android Telecom Dialer / Call Screening Role",
-                granted = telecomRoleGranted || phonePermsGranted,
-                description = "Enables InCallService & CallScreeningService pre-call regional language resolution"
+                description = "Works alongside your native Phone app to place outgoing calls, answer ringing calls, and record call audio"
             ),
             OemPermissionCheckItem(
                 key = "contacts_and_call_log",
@@ -338,14 +331,4 @@ object OemCompatibilityWizard {
         }
     }
 
-    private fun isDialerOrCallScreeningRoleHeld(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
-        return try {
-            val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return false
-            rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) ||
-                rm.isRoleHeld(android.app.role.RoleManager.ROLE_DIALER)
-        } catch (_: Exception) {
-            false
-        }
-    }
 }

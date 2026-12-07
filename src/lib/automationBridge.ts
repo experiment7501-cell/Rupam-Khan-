@@ -1,6 +1,12 @@
 import { registerPlugin } from '@capacitor/core';
 import type { AutomationLaunchAction, AutomationTier, VerificationReport } from '../types';
-import { getApiRequestHeaders, isNativeApp, resolveApiUrl } from './apiConfig';
+import {
+  DEFAULT_NATIVE_BACKEND_URL,
+  getApiRequestHeaders,
+  getCustomApiKey,
+  isNativeApp,
+  resolveApiUrl,
+} from './apiConfig';
 import { registerNativeHapticDriver } from './haptics';
 import {
   ASSISTANT_LANGUAGE_META,
@@ -641,9 +647,31 @@ export interface AndroidAutomationPluginInterface {
   endActiveCall(): Promise<Record<string, unknown>>;
   triggerCallBargeIn(options?: { utterance?: string }): Promise<Record<string, unknown>>;
   getLiveCallHudState(): Promise<Record<string, unknown>>;
+  syncRuntimeCloudConfig(options: {
+    serverBaseUrl?: string;
+    geminiApiKey?: string;
+    voiceName?: string;
+  }): Promise<NativeAndroidResult>;
 }
 
 const AndroidAutomation = registerPlugin<AndroidAutomationPluginInterface>('AndroidAutomation');
+
+export async function syncNativeCloudRuntimeConfig(voiceName?: string): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    await AndroidAutomation.syncRuntimeCloudConfig({
+      serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
+      geminiApiKey: getCustomApiKey(),
+      ...(voiceName ? { voiceName } : {}),
+    });
+  } catch {
+    // Ignore on older native plugin binaries
+  }
+}
+
+if (typeof window !== 'undefined' && isNativeApp()) {
+  void syncNativeCloudRuntimeConfig();
+}
 
 export async function saveNativePersistentBackup(
   json: string
@@ -8428,6 +8456,7 @@ function saveFallbackLocalRecordings(items: CallRecordingBriefingItem[]): void {
 
 export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
   if (isNativeApp()) {
+    void syncNativeCloudRuntimeConfig();
     try {
       const nativeRes = await AndroidAutomation.getAutoPilotConfig();
       if (nativeRes && nativeRes.success !== false) {
@@ -8501,6 +8530,7 @@ export async function saveAutoPilotConfig(
   }>
 ): Promise<AutoPilotConfigState> {
   if (isNativeApp()) {
+    void syncNativeCloudRuntimeConfig();
     try {
       const payload: Record<string, unknown> = {};
       if (updates.userName !== undefined) payload.userName = updates.userName;
@@ -9545,6 +9575,23 @@ export function hydrateNativeCallRuntime(raw: Record<string, unknown>): Autonomo
   });
 
   const rawActions = Array.isArray(raw.actionItems) ? raw.actionItems : [];
+  const rawCandidates = Array.isArray(raw.disambiguationCandidates)
+    ? raw.disambiguationCandidates
+    : [];
+  const disambiguationCandidates: OutboundCallContactCandidate[] = rawCandidates
+    .map((c, idx): OutboundCallContactCandidate | null => {
+      const item = (c || {}) as Record<string, unknown>;
+      const phoneNumber = String(item.phoneNumber || '').trim();
+      const displayName = String(item.displayName || '').trim();
+      if (!phoneNumber) return null;
+      return {
+        id: String(item.id || `${displayName}-${phoneNumber}-${idx}`),
+        displayName: displayName || phoneNumber,
+        phoneNumber,
+        phoneLabel: item.phoneLabel ? String(item.phoneLabel) : undefined,
+      };
+    })
+    .filter((item): item is OutboundCallContactCandidate => item !== null);
 
   return {
     stage,
@@ -9557,6 +9604,11 @@ export function hydrateNativeCallRuntime(raw: Record<string, unknown>): Autonomo
     resolutionSource: String(raw.resolutionSource || 'TELECOM_CIRCLE_GEO'),
     languageSwitchedMidCall: switched,
     conversationGoal: String(raw.conversationGoal || ''),
+    explicitLanguageOverride: raw.explicitLanguageOverride
+      ? String(raw.explicitLanguageOverride)
+      : undefined,
+    disambiguationQuery: raw.disambiguationQuery ? String(raw.disambiguationQuery) : undefined,
+    disambiguationCandidates: disambiguationCandidates.length > 0 ? disambiguationCandidates : undefined,
     aiVoiceState: String(
       raw.aiVoiceState || raw.aiActivityState || raw.voiceState || 'IDLE'
     ) as AutonomousCallRuntimeSnapshot['aiVoiceState'],
@@ -9704,6 +9756,13 @@ export async function cancelDisambiguatedOutboundCall(): Promise<AutonomousCallR
   clearOutboundRingTimeout();
   clearInboundCountdownInterval();
   lastOutboundLaunchSignature = '';
+  if (isNativeApp()) {
+    try {
+      await AndroidAutomation.endActiveCall();
+    } catch {
+      // ignore native cleanup errors
+    }
+  }
   return persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
 }
 
@@ -9924,6 +9983,7 @@ export async function startOutboundAutonomousAiCall(options: {
   clearInboundCountdownInterval();
 
   if (isNativeApp()) {
+    await syncNativeCloudRuntimeConfig();
     try {
       const nativeRes = (await AndroidAutomation.startOutboundAiCall({
         command: options.command || '',

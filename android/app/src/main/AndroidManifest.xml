@@ -159,17 +159,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
-            <!-- Required by Android 10-16 RoleManager.ROLE_DIALER for native InCallService control -->
-            <intent-filter>
-                <action android:name="android.intent.action.DIAL" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.DIAL" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="tel" />
-            </intent-filter>
-
         </activity>
 
         <!-- Native Jetpack Compose Auto-Pilot & Call Handler Settings Activity -->
@@ -193,18 +182,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Android 14/15/16 Compliant Autonomous Call Handler & Silent Recording Foreground Service -->
+        <!-- Android 14/15/16 Compliant Autonomous Call Handler & Silent Recording Foreground Service (Native Dialer Compatible) -->
         <service
             android:name=".autopilot.JarvisAutonomousCallService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="phoneCall|microphone|specialUse">
+            android:foregroundServiceType="microphone|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Autonomous AI call answering, real-time duplex voice conversation, and message auto-pilot." />
+                android:value="Autonomous AI call answering, real-time duplex voice conversation, and message auto-pilot alongside the native Phone app." />
         </service>
 
-        <!-- Native NotificationListenerService for Continuous Message Auto-Pilot & RemoteInput Replies -->
+        <!-- Native NotificationListenerService for Continuous Message Auto-Pilot, RemoteInput Replies & Call Chronometer Detection -->
         <service
             android:name=".autopilot.JarvisNotificationListenerService"
             android:label="JARVIS Auto-Pilot Message Monitor"
@@ -212,42 +201,6 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <!-- Native InCallService for Bidirectional Call State, Outbound Pickup Detection & Answering -->
-        <service
-            android:name=".autopilot.JarvisInCallService"
-            android:permission="android.permission.BIND_INCALL_SERVICE"
-            android:exported="true">
-            <meta-data
-                android:name="android.telecom.IN_CALL_SERVICE_UI"
-                android:value="true" />
-            <meta-data
-                android:name="android.telecom.IN_CALL_SERVICE_CAR_MODE_UI"
-                android:value="false" />
-            <intent-filter>
-                <action android:name="android.telecom.InCallService" />
-            </intent-filter>
-        </service>
-
-        <!-- Native CallScreeningService for Pre-Call Geo-Location Resolution & VIP/Inbound Screening -->
-        <service
-            android:name=".autopilot.JarvisCallScreeningService"
-            android:permission="android.permission.BIND_SCREENING_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.telecom.CallScreeningService" />
-            </intent-filter>
-        </service>
-
-        <!-- Native ConnectionService for Self-Managed / Standalone Telecom Call Control -->
-        <service
-            android:name=".autopilot.JarvisConnectionService"
-            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.telecom.ConnectionService" />
             </intent-filter>
         </service>
 

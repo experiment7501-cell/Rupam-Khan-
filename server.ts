@@ -2054,8 +2054,13 @@ async function startServer() {
         return;
       }
 
-      const normalizedLang = normalizeAssistantLanguage(language) ?? 'hinglish';
-      const ttsStylePrompt = buildJarvisTtsStylePrompt(normalizedLang);
+      const rawLangStr = typeof language === 'string' ? language.trim() : '';
+      const normalizedLang = normalizeAssistantLanguage(rawLangStr) ?? 'hinglish';
+      const regionalCallHint =
+        /^[a-z]{2}-[A-Z]{2}$/i.test(rawLangStr) && !rawLangStr.toLowerCase().startsWith('hi') && !rawLangStr.toLowerCase().startsWith('en')
+          ? ` Speak naturally in the exact language of the text (${rawLangStr}) with clear, warm, composed assistant articulation.`
+          : '';
+      const ttsStylePrompt = `${buildJarvisTtsStylePrompt(normalizedLang)}${regionalCallHint}`;
 
       const cleaned = text
         .replace(/```[\s\S]*?```/g, ' code snippet ')
@@ -2636,9 +2641,95 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     throw lastError || new Error('Autonomous AI pipeline failed after retries');
   };
 
+  app.post('/api/autopilot/transcribe', async (req, res) => {
+    try {
+      const customKey = extractHeaderApiKey(req);
+      const {
+        audioBase64 = '',
+        mimeType = 'audio/wav',
+        languageHint = 'hi-IN',
+      } = (req.body || {}) as Record<string, unknown>;
+
+      const cleanAudio = String(audioBase64 || '').trim();
+      if (!cleanAudio || cleanAudio.length < 120) {
+        res.json({ ok: true, transcript: '' });
+        return;
+      }
+      if (cleanAudio.length > 6 * 1024 * 1024) {
+        res.status(413).json({ ok: false, error: 'Audio clip too large for live call transcription.' });
+        return;
+      }
+
+      const safeMime = String(mimeType || 'audio/wav').trim().slice(0, 64);
+      const safeHint = String(languageHint || 'hi-IN').trim().slice(0, 32);
+
+      const clientsToTry: GoogleGenAI[] = [];
+      if (customKey) clientsToTry.push(createGeminiClient(customKey));
+      if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim() !== customKey) {
+        clientsToTry.push(createGeminiClient());
+      }
+      if (clientsToTry.length === 0) {
+        clientsToTry.push(createGeminiClient());
+      }
+
+      const audioPart = {
+        inlineData: {
+          mimeType: safeMime,
+          data: cleanAudio,
+        },
+      };
+
+      const transcribePrompt = [
+        `Transcribe ONLY the human caller speech from this phone call audio clip.`,
+        `Expected language hint: ${safeHint} (may be Hindi, Hinglish, English, Bengali, Marathi, Tamil, Telugu, Gujarati, Punjabi, Kannada, Malayalam, Odia, or Assamese).`,
+        `Return ONLY the exact spoken words in their natural script or Latin Hinglish. If the clip contains only silence, dial tone, ringback tone, or background static with no speech, return an empty string.`,
+      ].join(' ');
+
+      let transcript = '';
+      let lastErr: unknown = null;
+      const modelsToTry = ['gemini-3.5-transcribe', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+
+      outerTranscribe: for (const client of clientsToTry) {
+        for (const model of modelsToTry) {
+          try {
+            const response = await client.models.generateContent({
+              model,
+              contents: { parts: [audioPart, { text: transcribePrompt }] },
+            });
+            const rawText = (response.text || '').trim();
+            transcript = rawText
+              .replace(/^["'`]+|["'`]+$/g, '')
+              .replace(/^\(?(silence|no speech|background noise|ringing|static)\)?\.?$/i, '')
+              .trim();
+            break outerTranscribe;
+          } catch (err) {
+            lastErr = err;
+            if (isQuotaError(err)) {
+              markModelCooldown(model, 20_000);
+              continue;
+            }
+            if (isTransientDemandError(err) || isModelNotFoundError(err)) {
+              continue;
+            }
+            continue outerTranscribe;
+          }
+        }
+      }
+
+      if (!transcript && lastErr && !clientsToTry.length) {
+        throw lastErr;
+      }
+
+      res.json({ ok: true, transcript });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ ok: false, transcript: '', error: formatted.message });
+    }
+  });
+
   app.post('/api/autopilot/call-turn', async (req, res) => {
     try {
-      const customKey = req.header('X-Gemini-Api-Key');
+      const customKey = extractHeaderApiKey(req);
       const {
         userName = 'Rupam',
         userHonorific = 'Sir',
@@ -2736,7 +2827,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
 
   app.post('/api/autopilot/post-call-brief', async (req, res) => {
     try {
-      const customKey = req.header('X-Gemini-Api-Key');
+      const customKey = extractHeaderApiKey(req);
       const body = (req.body || {}) as Record<string, unknown>;
       const direction = String(body.direction || 'INBOUND').slice(0, 20);
       const callerName = String(body.callerName || 'Caller').slice(0, 120);
@@ -2821,7 +2912,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
 
   app.post('/api/autopilot/chat-reply', async (req, res) => {
     try {
-      const customKey = req.header('X-Gemini-Api-Key');
+      const customKey = extractHeaderApiKey(req);
       const {
         userName = 'Rupam',
         userHonorific = 'Sir',

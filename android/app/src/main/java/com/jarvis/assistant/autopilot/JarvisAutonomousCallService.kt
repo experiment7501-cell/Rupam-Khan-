@@ -81,23 +81,8 @@ class JarvisAutonomousCallService : Service() {
 
         val hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        val hasPhonePerm = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
-            PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS) ==
-            PackageManager.PERMISSION_GRANTED
-        val canUsePhoneCallType = hasPhonePerm && (
-            JarvisConnectionService.isDialerRoleHeld(this) ||
-                JarvisInCallService.hasActiveOrRingingCall()
-            )
 
         val candidateTypes = mutableListOf<Int>()
-        if (hasMicPerm && canUsePhoneCallType) {
-            candidateTypes.add(
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-            )
-        }
         if (hasMicPerm) {
             candidateTypes.add(
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or

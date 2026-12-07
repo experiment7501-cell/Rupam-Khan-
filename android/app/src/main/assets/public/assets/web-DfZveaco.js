@@ -1,7 +1,7 @@
-import { bd as WebPlugin } from "./index-BVz0rL1K.js";
+import { be as WebPlugin } from "./index-WyklwXBN.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
-import "./vendor-icons-DqtQw1S6.js";
+import "./vendor-icons-Dns2hfMy.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 class SplashScreenWeb extends WebPlugin {
   async show(_options) {

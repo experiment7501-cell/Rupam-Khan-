@@ -5,6 +5,7 @@ import {
   getCustomApiKey,
   setCustomApiKey,
 } from '../lib/apiConfig';
+import { syncNativeCloudRuntimeConfig } from '../lib/automationBridge';
 import { haptics } from '../lib/haptics';
 
 export const GeminiApiKeyCard: React.FC = () => {
@@ -26,6 +27,7 @@ export const GeminiApiKeyCard: React.FC = () => {
     }
     setApiKeyInput(result.value);
     setSavedApiKey(result.value);
+    void syncNativeCloudRuntimeConfig();
     setApiKeyNotice(result.value ? 'API key saved.' : 'API key cleared.');
     haptics.success();
     window.setTimeout(() => setApiKeyNotice(null), 2400);
@@ -34,6 +36,7 @@ export const GeminiApiKeyCard: React.FC = () => {
   const handleClearApiKey = () => {
     haptics.light();
     clearCustomApiKey();
+    void syncNativeCloudRuntimeConfig();
     setApiKeyInput('');
     setSavedApiKey('');
     setShowApiKey(false);

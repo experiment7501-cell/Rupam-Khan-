@@ -204,7 +204,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val VOICE_OVERRIDE_UPDATED_AT = stringPreferencesKey("voice_override_updated_at")
     }
 
-    private val _configFlow = MutableStateFlow(UserPersonalizationConfig())
+    private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _configFlow = MutableStateFlow(loadSyncSnapshot())
     val configFlow: StateFlow<UserPersonalizationConfig> = _configFlow.asStateFlow()
 
     val currentConfig: UserPersonalizationConfig
@@ -213,22 +215,73 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     init {
         scope.launch {
             appContext.jarvisAutoPilotDataStore.data.collectLatest { prefs ->
+                val hasDataStoreValues = prefs.asMap().isNotEmpty()
+                if (!hasDataStoreValues) {
+                    return@collectLatest
+                }
                 val loaded = UserPersonalizationConfig(
-                    userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
-                    userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: "Sir",
-                    assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
-                    autoPilotEnabled = prefs[Keys.AUTO_PILOT_ENABLED] ?: false,
-                    messagingMode = MessagingAutoPilotMode.fromWire(prefs[Keys.MESSAGING_MODE]),
-                    callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: false,
-                    pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: 12).coerceIn(5, 25),
+                    userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName,
+                    userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
+                    assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName,
+                    autoPilotEnabled = prefs[Keys.AUTO_PILOT_ENABLED] ?: _configFlow.value.autoPilotEnabled,
+                    messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoPilotMode.fromWire(it) }
+                        ?: _configFlow.value.messagingMode,
+                    callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: _configFlow.value.callAssistantEnabled,
+                    pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: _configFlow.value.pickupDelaySeconds).coerceIn(5, 25),
                     whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES]
-                        ?: UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES,
-                    voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: false,
-                    voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: "",
-                    voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull() ?: 0L
+                        ?: _configFlow.value.whitelistedPackages,
+                    voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
+                    voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: _configFlow.value.voiceOverrideReason,
+                    voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull()
+                        ?: _configFlow.value.voiceOverrideUpdatedAtMs
                 )
                 _configFlow.value = loaded
+                persistSyncSnapshot(loaded)
             }
+        }
+    }
+
+    private fun loadSyncSnapshot(): UserPersonalizationConfig {
+        return try {
+            val savedPackages = syncPrefs.getStringSet("whitelisted_packages", null)
+            UserPersonalizationConfig(
+                userName = syncPrefs.getString("user_name", "Rupam")?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
+                userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
+                assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
+                autoPilotEnabled = syncPrefs.getBoolean("auto_pilot_enabled", false),
+                messagingMode = MessagingAutoPilotMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
+                callAssistantEnabled = syncPrefs.getBoolean("call_assistant_enabled", false),
+                pickupDelaySeconds = syncPrefs.getInt("pickup_delay_seconds", 12).coerceIn(5, 25),
+                whitelistedPackages = if (savedPackages != null && savedPackages.isNotEmpty()) {
+                    HashSet(savedPackages)
+                } else {
+                    UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES
+                },
+                voiceOverrideActive = syncPrefs.getBoolean("voice_override_active", false),
+                voiceOverrideReason = syncPrefs.getString("voice_override_reason", "") ?: "",
+                voiceOverrideUpdatedAtMs = syncPrefs.getLong("voice_override_updated_at", 0L)
+            )
+        } catch (_: Exception) {
+            UserPersonalizationConfig()
+        }
+    }
+
+    private fun persistSyncSnapshot(cfg: UserPersonalizationConfig) {
+        try {
+            syncPrefs.edit()
+                .putString("user_name", cfg.userName)
+                .putString("user_honorific", cfg.userHonorific)
+                .putString("assistant_name", cfg.assistantName)
+                .putBoolean("auto_pilot_enabled", cfg.autoPilotEnabled)
+                .putString("messaging_mode", cfg.messagingMode.wireValue)
+                .putBoolean("call_assistant_enabled", cfg.callAssistantEnabled)
+                .putInt("pickup_delay_seconds", cfg.pickupDelaySeconds.coerceIn(5, 25))
+                .putStringSet("whitelisted_packages", HashSet(cfg.whitelistedPackages))
+                .putBoolean("voice_override_active", cfg.voiceOverrideActive)
+                .putString("voice_override_reason", cfg.voiceOverrideReason)
+                .putLong("voice_override_updated_at", cfg.voiceOverrideUpdatedAtMs)
+                .apply()
+        } catch (_: Exception) {
         }
     }
 
@@ -236,11 +289,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val nextName = userName?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName
         val nextHon = userHonorific?.trim() ?: _configFlow.value.userHonorific
         val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName
-        _configFlow.value = _configFlow.value.copy(
+        val nextCfg = _configFlow.value.copy(
             userName = nextName,
             userHonorific = nextHon,
             assistantName = nextAssistant
         )
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
         scope.launch {
             appContext.jarvisAutoPilotDataStore.edit { prefs ->
                 prefs[Keys.USER_NAME] = nextName
@@ -268,7 +323,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val shouldClearOverride = (autoPilotEnabled == false && callAssistantEnabled == false)
         val nextOverride = if (shouldClearOverride) false else cur.voiceOverrideActive
 
-        _configFlow.value = cur.copy(
+        val nextCfg = cur.copy(
             autoPilotEnabled = nextAutoPilot,
             messagingMode = nextMode,
             callAssistantEnabled = nextCall,
@@ -276,6 +331,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             whitelistedPackages = nextWhitelist,
             voiceOverrideActive = nextOverride
         )
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
 
         scope.launch {
             appContext.jarvisAutoPilotDataStore.edit { prefs ->
@@ -295,11 +352,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     fun setVoiceOverride(active: Boolean, reason: String = "") {
         val now = System.currentTimeMillis()
         val cur = _configFlow.value
-        _configFlow.value = cur.copy(
+        val nextCfg = cur.copy(
             voiceOverrideActive = active,
             voiceOverrideReason = if (active) reason else "",
             voiceOverrideUpdatedAtMs = now
         )
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
         scope.launch {
             appContext.jarvisAutoPilotDataStore.edit { prefs ->
                 prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
@@ -310,6 +369,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     }
 
     companion object {
+        private const val SYNC_PREFS_NAME = "jarvis_autopilot_sync_prefs_v1"
         @Volatile
         private var INSTANCE: UserConfigRepository? = null
 

@@ -7797,28 +7797,61 @@ private long screenshotStartedAtMs = 0L;
         }
         if (treeRegionContainsKeyword(
             root,
-            new String[]{"my status", "channels", "find channels", "viewed updates", "recent updates"},
+            new String[]{"my status", "add status", "channels", "find channels", "viewed updates", "recent updates"},
             0,
             sh
         )) {
             return false;
         }
-        AccessibilityNodeInfo progressNode = findNodeByViewIdSuffix(root, ":id/status_progress");
-        if (progressNode != null) {
-            safeRecycleIfNotRoot(progressNode, root);
-            return true;
+        // Reject if we accidentally entered a normal chat conversation instead of status viewer
+        AccessibilityNodeInfo chatEntry = findNodeByViewIdSuffix(root, ":id/entry");
+        if (chatEntry != null) {
+            safeRecycleIfNotRoot(chatEntry, root);
+            return false;
         }
-        AccessibilityNodeInfo playbackNode = findNodeByViewIdSuffix(root, ":id/playback_controls");
-        if (playbackNode != null) {
-            safeRecycleIfNotRoot(playbackNode, root);
-            return true;
+        String[] viewerIds = new String[]{
+            ":id/status_progress",
+            ":id/playback_controls",
+            ":id/status_playback",
+            ":id/status_reply",
+            ":id/reply_btn",
+            ":id/status_like",
+            ":id/status_header",
+            ":id/status_container"
+        };
+        for (String idSuffix : viewerIds) {
+            AccessibilityNodeInfo matched = findNodeByViewIdSuffix(root, idSuffix);
+            if (matched != null) {
+                safeRecycleIfNotRoot(matched, root);
+                return true;
+            }
         }
-        AccessibilityNodeInfo replyBtn = findNodeByExactOrDesc(root, new String[]{"reply", "type a reply", "answer"});
+        AccessibilityNodeInfo replyBtn = findNodeByExactOrDesc(
+            root,
+            new String[]{"reply", "type a reply", "send a reply", "answer", "like", "heart"}
+        );
         if (replyBtn != null) {
             Rect rr = new Rect();
             replyBtn.getBoundsInScreen(rr);
             safeRecycleIfNotRoot(replyBtn, root);
-            if (rr.centerY() >= sh * 0.75f) return true;
+            if (rr.centerY() >= sh * 0.72f) return true;
+        }
+        AccessibilityNodeInfo topNav = findNodeByExactOrDesc(
+            root,
+            new String[]{"navigate up", "back", "more options", "mute", "pause"}
+        );
+        if (topNav != null) {
+            Rect tr = new Rect();
+            topNav.getBoundsInScreen(tr);
+            safeRecycleIfNotRoot(topNav, root);
+            if (tr.centerY() <= sh * 0.18f && !treeRegionContainsKeyword(
+                root,
+                new String[]{"chats", "communities", "calls", "type a message", "message"},
+                (int) (sh * 0.78f),
+                sh
+            )) {
+                return true;
+            }
         }
         return false;
     }
@@ -8084,30 +8117,28 @@ private long screenshotStartedAtMs = 0L;
                 }
             }
 
-            StoryItemCandidate picked = null;
+            List<StoryItemCandidate> orderedPicks = new ArrayList<>();
             if (!targetQuery.isEmpty()) {
                 for (StoryItemCandidate c : candidates) {
                     if (matchesPersonQuery(c, targetQuery)) {
-                        picked = c;
-                        break;
+                        orderedPicks.add(c);
                     }
                 }
             } else if (!candidates.isEmpty()) {
-                // Play unseen first, otherwise play viewed
+                // Confirmed preference: open first unseen friend status, or viewed status if all are seen
                 for (StoryItemCandidate c : candidates) {
-                    if (c.unseen) {
-                        picked = c;
-                        break;
-                    }
+                    if (c.unseen) orderedPicks.add(c);
                 }
-                if (picked == null) {
-                    picked = candidates.get(0);
+                for (StoryItemCandidate c : candidates) {
+                    if (!c.unseen) orderedPicks.add(c);
                 }
             }
 
-            if (picked != null) {
-                boolean tapped = clickBoundsOrMatchingNode(picked.bounds, picked.label);
-                sleepQuietly(480L);
+            int maxTapTries = Math.min(orderedPicks.size(), 3);
+            for (int tryIdx = 0; tryIdx < maxTapTries; tryIdx++) {
+                StoryItemCandidate picked = orderedPicks.get(tryIdx);
+                clickBoundsOrMatchingNode(picked.bounds, picked.label);
+                sleepQuietly(560L);
                 AccessibilityNodeInfo verifyRoot = getTargetPackageRootWindow(waPkgs);
                 boolean enteredViewer = false;
                 if (verifyRoot != null) {
@@ -8118,9 +8149,10 @@ private long screenshotStartedAtMs = 0L;
                     }
                 }
                 if (!enteredViewer) {
-                    // Retry once with direct screen coordinate tap on center of card
-                    tapped = dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 65L);
-                    sleepQuietly(480L);
+                    // Direct coordinate tap in upper-center of card (avoids overlapping text badges)
+                    int tapY = picked.bounds.top + Math.max(24, (int) (picked.bounds.height() * 0.44f));
+                    dispatchBlockingTap(picked.bounds.centerX(), tapY, 70L);
+                    sleepQuietly(580L);
                     AccessibilityNodeInfo verifyRoot2 = getTargetPackageRootWindow(waPkgs);
                     if (verifyRoot2 != null) {
                         try {
@@ -8130,14 +8162,14 @@ private long screenshotStartedAtMs = 0L;
                         }
                     }
                 }
-                if (enteredViewer || tapped) {
+                if (enteredViewer) {
                     String cleanName = cleanSnippet(picked.label, 40);
                     return new ActionOutcome(
                         true,
                         cleanName.isEmpty()
                             ? "Opened WhatsApp status."
                             : "Opened " + cleanName + "'s WhatsApp status.",
-                        enteredViewer ? "viewer_open" : "tapped_story",
+                        "viewer_open",
                         cleanName,
                         picked.unseen ? "unseen_status" : "viewed_status",
                         null
@@ -8243,9 +8275,11 @@ private long screenshotStartedAtMs = 0L;
     ) {
         // Locate "Channels" section Y boundary so we NEVER click WhatsApp Channels instead of Statuses
         int channelsTopY = findSectionHeaderTopY(root, new String[]{"channels", "find channels", "चैनल", "চ্যানেল"}, sh);
+        int viewedTopY = findSectionHeaderTopY(root, new String[]{"viewed updates", "seen updates", "देखे गए अपडेट", "দেখা আপডেট"}, sh);
         int maxAllowedCenterY = channelsTopY > (int) (sh * 0.22f) ? channelsTopY - 4 : (int) (sh * 0.85f);
 
-        collectWhatsAppStatusNodesRecursive(root, sw, sh, maxAllowedCenterY, out, trayMeta, 0);
+        collectWhatsAppStatusNodesRecursive(root, sw, sh, maxAllowedCenterY, viewedTopY, out, trayMeta, 0);
+
         // Sort nicely: top band left-to-right (horizontal cards), else top-to-bottom
         Collections.sort(out, (a, b) -> {
             if (Math.abs(a.bounds.centerY() - b.bounds.centerY()) < sh * 0.08f) {
@@ -8283,11 +8317,38 @@ private long screenshotStartedAtMs = 0L;
         return bestY;
     }
 
+    private boolean hasHorizontallyLaidOutChildren(AccessibilityNodeInfo node, int sw) {
+        if (node == null) return false;
+        int count = node.getChildCount();
+        if (count < 2) return false;
+        int firstLeft = Integer.MAX_VALUE;
+        int secondRight = 0;
+        int distinctColumns = 0;
+        int prevCenterX = -1;
+        for (int i = 0; i < Math.min(count, 6); i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            Rect cr = new Rect();
+            c.getBoundsInScreen(cr);
+            safeRecycle(c);
+            if (!cr.isEmpty() && cr.width() >= sw * 0.12f && cr.width() <= sw * 0.48f) {
+                if (cr.left < firstLeft) firstLeft = cr.left;
+                if (cr.right > secondRight) secondRight = cr.right;
+                if (prevCenterX < 0 || Math.abs(cr.centerX() - prevCenterX) >= sw * 0.14f) {
+                    distinctColumns++;
+                    prevCenterX = cr.centerX();
+                }
+            }
+        }
+        return distinctColumns >= 2 && (secondRight - firstLeft) >= sw * 0.35f;
+    }
+
     private void collectWhatsAppStatusNodesRecursive(
         AccessibilityNodeInfo node,
         int sw,
         int sh,
         int maxAllowedCenterY,
+        int viewedSectionTopY,
         List<StoryItemCandidate> out,
         int[] trayMeta,
         int depth
@@ -8304,25 +8365,80 @@ private long screenshotStartedAtMs = 0L;
         CharSequence clsSeq = node.getClassName();
         String clsName = clsSeq != null ? clsSeq.toString() : "";
 
+        boolean isCarouselContainer = clsName.contains("RecyclerView")
+            || clsName.contains("HorizontalScrollView")
+            || clsName.contains("ListView")
+            || resId.contains("status_list")
+            || resId.contains("updates_list")
+            || resId.contains("status_tray");
+
         // Detect horizontal status tray RecyclerView / LazyRow to know swipe Y coordinate
         if (validBounds
-                && (resId.contains("status_list") || resId.contains("updates_list") || resId.contains("status_tray")
-                    || resId.contains("recycler") || clsName.contains("RecyclerView") || clsName.contains("HorizontalScrollView"))
+                && (isCarouselContainer || resId.contains("recycler"))
                 && r.top >= sh * 0.10f && r.centerY() < maxAllowedCenterY
-                && r.width() >= sw * 0.75f && r.height() >= sh * 0.08f && r.height() <= sh * 0.38f) {
+                && r.width() >= sw * 0.72f && r.height() >= sh * 0.08f && r.height() <= sh * 0.42f) {
             trayMeta[0] = 1;
             trayMeta[1] = r.centerY();
+
+            // Modern WhatsApp portrait-card carousel support (including Compose/obfuscated nodes):
+            // Inspect direct children of the horizontal status carousel if they are portrait/square cards
+            int childCount = node.getChildCount();
+            if (childCount >= 2 && hasHorizontallyLaidOutChildren(node, sw)) {
+                for (int i = 0; i < childCount; i++) {
+                    AccessibilityNodeInfo card = node.getChild(i);
+                    if (card == null) continue;
+                    try {
+                        Rect cr = new Rect();
+                        card.getBoundsInScreen(cr);
+                        if (!cr.isEmpty() && cr.width() >= sw * 0.14f && cr.width() <= sw * 0.46f
+                                && cr.height() >= sh * 0.07f && cr.height() <= sh * 0.40f
+                                && cr.centerY() < maxAllowedCenterY && cr.right > 16 && cr.left < sw - 16) {
+                            String cardResId = card.getViewIdResourceName() != null
+                                ? card.getViewIdResourceName().toLowerCase(Locale.ROOT)
+                                : "";
+                            String cardLabel = collectNodeCombinedLabel(card);
+                            boolean isFirstLeftSelfSlot = (i == 0 && cr.left < sw * 0.12f
+                                && (cardLabel.isEmpty() || isExcludedWhatsAppStatusLabel(cardLabel, cardResId)));
+                            if (!isFirstLeftSelfSlot && !isExcludedWhatsAppStatusLabel(cardLabel, cardResId)) {
+                                if (!hasOverlappingCandidate(out, cr)) {
+                                    String lower = cardLabel.toLowerCase(Locale.ROOT);
+                                    boolean unseen = !lower.contains("viewed")
+                                        && !lower.contains("seen")
+                                        && !lower.contains("देखे गए")
+                                        && !lower.contains("দেখা")
+                                        && cr.centerY() < viewedSectionTopY;
+                                    out.add(new StoryItemCandidate(cardLabel, new Rect(cr), unseen));
+                                }
+                            } else if (i >= 1 && cardLabel.isEmpty()
+                                    && !cardResId.contains("my_status")
+                                    && !cardResId.contains("add_status")
+                                    && (card.isClickable() || hasClickableDescendant(card, 2))) {
+                                // Compose portrait status card with sparse accessibility label
+                                if (!hasOverlappingCandidate(out, cr)) {
+                                    out.add(new StoryItemCandidate("Friend status " + i, new Rect(cr), true));
+                                }
+                            }
+                        }
+                    } finally {
+                        safeRecycle(card);
+                    }
+                }
+                if (!out.isEmpty()) {
+                    return;
+                }
+            }
         }
 
-        if (validBounds && r.top < maxAllowedCenterY) {
+        if (validBounds && r.top < maxAllowedCenterY && !isCarouselContainer) {
             boolean inValidBand = r.top >= (int) (sh * 0.08f) && r.centerY() < maxAllowedCenterY && r.bottom <= (int) (sh * 0.88f);
-            boolean isHorizontalCard = r.width() >= (int) (sw * 0.11f)
+            boolean isHorizontalCard = r.width() >= (int) (sw * 0.12f)
                 && r.width() <= (int) (sw * 0.48f)
-                && r.height() >= (int) (sh * 0.042f)
+                && r.height() >= (int) (sh * 0.055f)
                 && r.height() <= (int) (sh * 0.40f);
             boolean isVerticalStatusRow = r.width() >= (int) (sw * 0.50f)
-                && r.height() >= (int) (sh * 0.040f)
-                && r.height() <= (int) (sh * 0.19f);
+                && r.height() >= (int) (sh * 0.045f)
+                && r.height() <= (int) (sh * 0.17f)
+                && !hasHorizontallyLaidOutChildren(node, sw);
 
             boolean interactiveOrLabeled = node.isClickable()
                 || hasClickableAncestorWithin(node, 2)
@@ -8334,13 +8450,17 @@ private long screenshotStartedAtMs = 0L;
                 if (!isExcludedWhatsAppStatusLabel(label, resId)) {
                     if (!hasOverlappingCandidate(out, r)) {
                         String lower = label.toLowerCase(Locale.ROOT);
-                        boolean unseen = !lower.contains("viewed") && !lower.contains("देखे गए") && !lower.contains("দেখা");
+                        boolean unseen = !lower.contains("viewed")
+                            && !lower.contains("seen")
+                            && !lower.contains("देखे गए")
+                            && !lower.contains("দেখা")
+                            && r.centerY() < viewedSectionTopY;
                         out.add(new StoryItemCandidate(label, new Rect(r), unseen));
                         if (isHorizontalCard && trayMeta[0] == 0) {
                             trayMeta[0] = 1;
                             trayMeta[1] = r.centerY();
                         }
-                        return; // Don't also add child sub-views of this status card
+                        return;
                     }
                 }
             }
@@ -8350,10 +8470,26 @@ private long screenshotStartedAtMs = 0L;
         for (int i = 0; i < count; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null) {
-                collectWhatsAppStatusNodesRecursive(child, sw, sh, maxAllowedCenterY, out, trayMeta, depth + 1);
+                collectWhatsAppStatusNodesRecursive(child, sw, sh, maxAllowedCenterY, viewedSectionTopY, out, trayMeta, depth + 1);
                 safeRecycle(child);
             }
         }
+    }
+
+    private boolean hasClickableDescendant(AccessibilityNodeInfo node, int maxDepth) {
+        if (node == null || maxDepth < 0) return false;
+        if (node.isClickable()) return true;
+        if (maxDepth == 0) return false;
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                boolean found = hasClickableDescendant(child, maxDepth - 1);
+                safeRecycle(child);
+                if (found) return true;
+            }
+        }
+        return false;
     }
 
     private boolean isExcludedWhatsAppStatusLabel(String rawLabel, String resId) {
@@ -8554,8 +8690,8 @@ private long screenshotStartedAtMs = 0L;
             }
 
             if (picked != null) {
-                boolean tapped = clickBoundsOrMatchingNode(picked.bounds, picked.label);
-                sleepQuietly(480L);
+                clickBoundsOrMatchingNode(picked.bounds, picked.label);
+                sleepQuietly(540L);
                 AccessibilityNodeInfo verifyRoot = getTargetPackageRootWindow(igPkgs);
                 boolean enteredViewer = false;
                 if (verifyRoot != null) {
@@ -8566,8 +8702,8 @@ private long screenshotStartedAtMs = 0L;
                     }
                 }
                 if (!enteredViewer) {
-                    tapped = dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 65L);
-                    sleepQuietly(480L);
+                    dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 70L);
+                    sleepQuietly(540L);
                     AccessibilityNodeInfo verifyRoot2 = getTargetPackageRootWindow(igPkgs);
                     if (verifyRoot2 != null) {
                         try {
@@ -8577,14 +8713,14 @@ private long screenshotStartedAtMs = 0L;
                         }
                     }
                 }
-                if (enteredViewer || tapped) {
+                if (enteredViewer) {
                     String cleanName = cleanInstagramStoryDisplayName(picked.label);
                     return new ActionOutcome(
                         true,
                         cleanName.isEmpty()
                             ? "Opened Instagram story."
                             : "Opened " + cleanName + "'s Instagram story.",
-                        enteredViewer ? "viewer_open" : "tapped_story",
+                        "viewer_open",
                         cleanName,
                         picked.unseen ? "unseen_story" : "viewed_story",
                         null
@@ -9070,8 +9206,8 @@ private long screenshotStartedAtMs = 0L;
             }
 
             if (picked != null) {
-                boolean tapped = clickBoundsOrMatchingNode(picked.bounds, picked.label);
-                sleepQuietly(520L);
+                clickBoundsOrMatchingNode(picked.bounds, picked.label);
+                sleepQuietly(560L);
                 boolean enteredViewer = false;
                 AccessibilityNodeInfo verifyRoot = getTargetPackageRootWindow(FACEBOOK_PACKAGES);
                 if (verifyRoot != null) {
@@ -9082,8 +9218,8 @@ private long screenshotStartedAtMs = 0L;
                     }
                 }
                 if (!enteredViewer) {
-                    tapped = dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 70L);
-                    sleepQuietly(520L);
+                    dispatchBlockingTap(picked.bounds.centerX(), picked.bounds.centerY(), 70L);
+                    sleepQuietly(560L);
                     AccessibilityNodeInfo verifyRoot2 = getTargetPackageRootWindow(FACEBOOK_PACKAGES);
                     if (verifyRoot2 != null) {
                         try {
@@ -9093,14 +9229,14 @@ private long screenshotStartedAtMs = 0L;
                         }
                     }
                 }
-                if (enteredViewer || tapped) {
+                if (enteredViewer) {
                     String cleanName = cleanFacebookStoryDisplayName(picked.label);
                     return new ActionOutcome(
                         true,
                         cleanName.isEmpty()
                             ? "Opened Facebook story."
                             : "Opened " + cleanName + "'s Facebook story.",
-                        enteredViewer ? "viewer_open" : "tapped_story",
+                        "viewer_open",
                         cleanName,
                         picked.unseen ? "unseen_story" : "viewed_story",
                         null
@@ -11373,6 +11509,158 @@ private long screenshotStartedAtMs = 0L;
                 } catch (Exception ignored) {
                 }
             }
+        }
+    }
+
+    public static class NativeDialerCallState {
+        public final String state; // "DIALING" | "RINGING" | "CONNECTED_TIMER" | "ENDED" | "UNKNOWN"
+        @Nullable
+        public final String timerText;
+
+        public NativeDialerCallState(String state, @Nullable String timerText) {
+            this.state = state;
+            this.timerText = timerText;
+        }
+    }
+
+    private static final java.util.regex.Pattern NATIVE_CALL_TIMER_PATTERN =
+        java.util.regex.Pattern.compile("\\b\\d{1,2}:\\d{2}\\b");
+
+    private boolean isNativePhoneDialerPackage(@Nullable String pkg) {
+        if (pkg == null) return false;
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        return lower.contains("dialer")
+            || lower.contains("incallui")
+            || lower.equals("com.android.server.telecom")
+            || lower.equals("com.samsung.android.incallui")
+            || lower.equals("com.google.android.dialer");
+    }
+
+    /**
+     * Signal #1 of True Call-Connect Detection (works with the mobile's real native Phone app):
+     * Inspects the active native dialer window to distinguish dialing/ringing from a live ticking MM:SS call timer.
+     */
+    @Nullable
+    public NativeDialerCallState inspectNativeDialerCallState() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        try {
+            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+            if (!isNativePhoneDialerPackage(pkg)) {
+                return null;
+            }
+            String[] found = new String[]{null, null, null}; // [dialingOrRinging, timerText, ended]
+            scanNativeDialerStateRecursive(root, found, 0);
+            if (found[2] != null) {
+                return new NativeDialerCallState("ENDED", null);
+            }
+            if (found[0] != null) {
+                return new NativeDialerCallState(found[0], null);
+            }
+            if (found[1] != null) {
+                return new NativeDialerCallState("CONNECTED_TIMER", found[1]);
+            }
+            return new NativeDialerCallState("UNKNOWN", null);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    private void scanNativeDialerStateRecursive(AccessibilityNodeInfo node, String[] found, int depth) {
+        if (node == null || depth > 22) return;
+        String txt = node.getText() != null ? node.getText().toString().trim() : "";
+        String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
+        String combined = (txt + " " + desc).trim();
+        if (!combined.isEmpty()) {
+            String lower = combined.toLowerCase(Locale.ROOT);
+            if (lower.contains("call ended") || lower.contains("ended") || lower.contains("line busy")
+                    || lower.contains("user busy") || lower.contains("declined") || lower.contains("unreachable")
+                    || lower.contains("not answered")) {
+                found[2] = "ENDED";
+                return;
+            }
+            if (lower.contains("dialing") || lower.contains("dialling") || lower.contains("calling")
+                    || lower.contains("connecting") || lower.contains("outgoing call")) {
+                found[0] = "DIALING";
+            } else if (lower.contains("ringing") || lower.contains("alerting")) {
+                found[0] = "RINGING";
+            }
+            if (found[1] == null) {
+                java.util.regex.Matcher m = NATIVE_CALL_TIMER_PATTERN.matcher(txt.isEmpty() ? desc : txt);
+                if (m.find()) {
+                    // Exclude system clock at top status bar by checking node bounds Y > 80px
+                    Rect r = new Rect();
+                    node.getBoundsInScreen(r);
+                    if (r.top >= 80) {
+                        found[1] = m.group();
+                    }
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                scanNativeDialerStateRecursive(child, found, depth + 1);
+                safeRecycle(child);
+                if (found[2] != null) return;
+            }
+        }
+    }
+
+    public boolean tapNativeIncomingAnswerButton() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            AccessibilityNodeInfo btn = findNodeByExactOrDesc(
+                root,
+                new String[]{"answer", "accept", "pick up", "receive", "उत्तर दें", "कॉल उठाएं"}
+            );
+            if (btn != null) {
+                Rect r = new Rect();
+                btn.getBoundsInScreen(r);
+                boolean ok = performClickOnNodeOrParent(btn);
+                safeRecycleIfNotRoot(btn, root);
+                if (!ok && !r.isEmpty()) {
+                    ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+                }
+                return ok;
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    public boolean tapNativeCallEndButton() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+            if (!isNativePhoneDialerPackage(pkg)) return false;
+            AccessibilityNodeInfo btn = findNodeByExactOrDesc(
+                root,
+                new String[]{"end call", "end", "hang up", "disconnect", "decline", "कॉल काटें"}
+            );
+            if (btn != null) {
+                Rect r = new Rect();
+                btn.getBoundsInScreen(r);
+                boolean ok = performClickOnNodeOrParent(btn);
+                safeRecycleIfNotRoot(btn, root);
+                if (!ok && !r.isEmpty()) {
+                    ok = dispatchBlockingTap(r.centerX(), r.centerY(), 70L);
+                }
+                return ok;
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            safeRecycle(root);
         }
     }
 

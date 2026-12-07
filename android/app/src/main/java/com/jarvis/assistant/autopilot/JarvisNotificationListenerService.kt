@@ -1,12 +1,15 @@
 package com.jarvis.assistant.autopilot
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class IncomingChatNotification(
@@ -78,26 +82,45 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val pkg = notificationSbn.packageName ?: return
         if (pkg == packageName) return
 
+        val notification = notificationSbn.notification ?: return
+
+        // 1) Observe native Phone/Dialer call notifications for:
+        //    (a) Incoming caller name/number resolution on Android 12+ (where TelephonyCallback omits number)
+        //    (b) True outgoing call-connected chronometer detection WITHOUT needing Default Phone App!
+        if (isNativeCallNotification(pkg, notification)) {
+            observeNativePhoneCallNotification(pkg, notification)
+            return
+        }
+
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
         if (!cfg.whitelistedPackages.contains(pkg)) return
 
-        val notification = notificationSbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
+        val extracted = extractMessagingStyleOrFallback(notification, cfg) ?: return
+        val senderName = extracted.senderName
+        val messageText = extracted.latestMessage
+        val historyLines = extracted.historyLines
 
-        if (title.isEmpty() || text.isEmpty()) return
-        if (isIgnoredSystemOrOngoingBanner(title, text)) return
+        if (senderName.isEmpty() || messageText.isEmpty()) return
+        if (isIgnoredSystemOrOngoingBanner(senderName, messageText)) return
 
-        // Dedup identical notification bursts within 4 seconds and evict stale entries
-        val signature = "$pkg|$title|$text"
+        // Ignore echo notifications triggered by our own auto-reply within 12 seconds
         val now = System.currentTimeMillis()
+        val lastSent = recentAutoSentReplies["$pkg|$senderName"]
+        if (lastSent != null && now - lastSent.second < 12_000L) {
+            if (messageText.equals(lastSent.first, ignoreCase = true) ||
+                messageText.contains(lastSent.first, ignoreCase = true)
+            ) {
+                return
+            }
+        }
+
+        // Dedup identical notification bursts within 6 seconds
+        val signature = "$pkg|$senderName|$messageText"
         val prevTime = recentSignatures[signature] ?: 0L
-        if (now - prevTime < 4_000L) return
+        if (now - prevTime < 6_000L) return
         recentSignatures[signature] = now
         if (recentSignatures.size > 200) {
             val cutoff = now - 60_000L
@@ -113,7 +136,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 cachedReplyActions[sbnKey] = CachedRemoteReplyAction(
                     actionIntent = actionIntent,
                     remoteInputs = remoteInputs,
-                    senderName = title,
+                    senderName = senderName,
                     packageName = pkg,
                     capturedAtMs = now
                 )
@@ -127,8 +150,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val event = IncomingChatNotification(
             key = sbnKey,
             packageName = pkg,
-            senderName = title,
-            messageText = text,
+            senderName = senderName,
+            messageText = messageText,
             timestampMs = now,
             hasDirectRemoteReply = replyAction != null
         )
@@ -141,7 +164,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         scope.launch {
             _incomingFlow.emit(event)
-            // Edge Case: If an incoming phone call is ringing or active, prioritize call handling over chat auto-reply
             if (JarvisCallManager.isCallActiveOrRingingStatic()) {
                 return@launch
             }
@@ -152,13 +174,22 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 val replyText = CallerIntelligencePipeline.generateStyleMatchedChatReply(
                     config = cfg,
                     appPackage = pkg,
-                    senderName = title,
-                    incomingMessage = text
+                    senderName = senderName,
+                    incomingMessage = messageText,
+                    conversationHistory = historyLines,
+                    context = applicationContext
                 )
                 if (replyText.isNotBlank()) {
                     val sent = sendDirectRemoteReply(sbnKey, replyText)
                     if (sent) {
+                        recentAutoSentReplies["$pkg|$senderName"] = replyText to System.currentTimeMillis()
                         val updated = event.copy(autoReplied = true, generatedReply = replyText)
+                        synchronized(recentMessages) {
+                            val idx = recentMessages.indexOfFirst { it.key == sbnKey && it.timestampMs == now }
+                            if (idx >= 0) {
+                                recentMessages[idx] = updated
+                            }
+                        }
                         _incomingFlow.emit(updated)
                     }
                 }
@@ -166,13 +197,138 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun isNativeCallNotification(pkg: String, notification: Notification): Boolean {
+        if (notification.category == Notification.CATEGORY_CALL) return true
+        val lowerPkg = pkg.lowercase(Locale.ROOT)
+        return NATIVE_DIALER_PACKAGES.any { lowerPkg == it || lowerPkg.contains("incallui") || lowerPkg.contains("dialer") }
+    }
+
+    private fun observeNativePhoneCallNotification(pkg: String, notification: Notification) {
+        try {
+            val extras = notification.extras ?: return
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
+            val combined = "$title $text $subText".lowercase(Locale.ROOT)
+
+            val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+            val isDialingOrRingingText = combined.contains("dialing") ||
+                combined.contains("dialling") ||
+                combined.contains("calling") ||
+                combined.contains("ringing") ||
+                combined.contains("connecting") ||
+                combined.contains("incoming call") ||
+                combined.contains("missed call")
+
+            val hasTimerPattern = CALL_TIMER_REGEX.containsMatchIn("$text $subText")
+            val isOngoingCall = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+            val chronometerActive = isOngoingCall &&
+                !isDialingOrRingingText &&
+                ((showChronometer && notification.`when` > 0L) || hasTimerPattern)
+
+            if (chronometerActive) {
+                lastCallConnectedSignalAtMs = System.currentTimeMillis()
+            }
+
+            JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationObserved(
+                packageName = pkg,
+                title = title,
+                text = text,
+                isConnectedChronometer = chronometerActive,
+                isDialingOrRinging = isDialingOrRingingText
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private data class ExtractedChatPayload(
+        val senderName: String,
+        val latestMessage: String,
+        val historyLines: List<String>
+    )
+
+    private fun extractMessagingStyleOrFallback(
+        notification: Notification,
+        cfg: UserPersonalizationConfig
+    ): ExtractedChatPayload? {
+        val extras = notification.extras ?: return null
+        val userSelfLower = cfg.userName.trim().lowercase(Locale.ROOT)
+
+        try {
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+            if (style != null && style.messages.isNotEmpty()) {
+                val convTitle = style.conversationTitle?.toString()?.trim() ?: ""
+                val validMsgs = style.messages.filter { msg ->
+                    val txt = msg.text?.toString()?.trim() ?: ""
+                    txt.isNotEmpty()
+                }
+                if (validMsgs.isNotEmpty()) {
+                    val lastMsg = validMsgs.last()
+                    val lastSender = lastMsg.person?.name?.toString()?.trim() ?: ""
+                    val lastSenderLower = lastSender.lowercase(Locale.ROOT)
+
+                    // Skip if the latest message in the notification was sent by the user / JARVIS itself
+                    if (lastSenderLower == "you" ||
+                        lastSenderLower == "me" ||
+                        (userSelfLower.isNotEmpty() && lastSenderLower == userSelfLower)
+                    ) {
+                        return null
+                    }
+
+                    val effectiveSender = when {
+                        lastSender.isNotEmpty() -> lastSender
+                        convTitle.isNotEmpty() -> convTitle
+                        else -> extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+                    }
+                    val history = validMsgs.takeLast(8).mapNotNull { m ->
+                        val t = m.text?.toString()?.trim() ?: ""
+                        if (t.isEmpty()) null else {
+                            val who = m.person?.name?.toString()?.trim()?.ifEmpty { effectiveSender } ?: effectiveSender
+                            "$who: $t"
+                        }
+                    }
+                    return ExtractedChatPayload(
+                        senderName = cleanSenderTitle(effectiveSender),
+                        latestMessage = lastMsg.text?.toString()?.trim() ?: "",
+                        historyLines = history
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
+
+        if (rawTitle.isEmpty() || text.isEmpty()) return null
+        return ExtractedChatPayload(
+            senderName = cleanSenderTitle(rawTitle),
+            latestMessage = text,
+            historyLines = listOf("${cleanSenderTitle(rawTitle)}: $text")
+        )
+    }
+
+    private fun cleanSenderTitle(raw: String): String {
+        // Strip unread count badges like "Rahul (3 messages)" -> "Rahul"
+        return raw.replace(Regex("\\s*\\(\\d+\\s+(?:new\\s+)?messages?\\)$", RegexOption.IGNORE_CASE), "").trim()
+    }
+
     private fun isIgnoredSystemOrOngoingBanner(title: String, text: String): Boolean {
-        val lowerTitle = title.lowercase()
-        val lowerText = text.lowercase()
+        val lowerTitle = title.lowercase(Locale.ROOT)
+        val lowerText = text.lowercase(Locale.ROOT)
         return lowerText.contains("checking for new messages") ||
             lowerText.contains("whatsapp web is currently active") ||
             lowerText.contains("backup in progress") ||
-            lowerTitle == "whatsapp" && lowerText.contains("new messages")
+            lowerText.contains("backing up messages") ||
+            lowerText.contains("typing…") ||
+            lowerText.contains("typing...") ||
+            lowerText.contains("is typing") ||
+            lowerText.contains("sending ") ||
+            lowerText.contains("uploading ") ||
+            (lowerTitle == "whatsapp" && lowerText.contains("new messages")) ||
+            (lowerTitle == "telegram" && lowerText.contains("new messages")) ||
+            (lowerTitle == "instagram" && lowerText.contains("new messages"))
     }
 
     private fun findRemoteInputAction(notification: Notification): Notification.Action? {
@@ -183,15 +339,46 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 return action
             }
         }
+        // Check Android WearableExtender actions (used by some messaging apps like Telegram/Instagram/Messenger)
+        try {
+            val wearable = Notification.WearableExtender(notification)
+            for (action in wearable.actions) {
+                val inputs = action.remoteInputs ?: continue
+                if (inputs.isNotEmpty() && action.actionIntent != null) {
+                    return action
+                }
+            }
+        } catch (_: Exception) {
+        }
         return null
     }
 
     companion object {
+        private val CALL_TIMER_REGEX = Regex("\\b\\d{1,2}:\\d{2}\\b")
+        private val NATIVE_DIALER_PACKAGES = setOf(
+            "com.google.android.dialer",
+            "com.samsung.android.incallui",
+            "com.samsung.android.dialer",
+            "com.android.incallui",
+            "com.android.dialer",
+            "com.android.server.telecom",
+            "com.oplus.incallui",
+            "com.miui.incallui",
+            "com.vivo.incallui",
+            "com.oneplus.dialer",
+            "com.motorola.dialer"
+        )
+
         @Volatile
         private var instance: JarvisNotificationListenerService? = null
 
+        @Volatile
+        var lastCallConnectedSignalAtMs: Long = 0L
+            private set
+
         private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
         private val recentSignatures = ConcurrentHashMap<String, Long>()
+        private val recentAutoSentReplies = ConcurrentHashMap<String, Pair<String, Long>>()
         private val recentMessages = java.util.Collections.synchronizedList(mutableListOf<IncomingChatNotification>())
 
         private val _incomingFlow = MutableSharedFlow<IncomingChatNotification>(extraBufferCapacity = 32)
@@ -199,6 +386,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun isConnected(): Boolean = instance != null
+
+        @JvmStatic
+        fun resetCallConnectedSignal() {
+            lastCallConnectedSignalAtMs = 0L
+        }
+
+        @JvmStatic
+        fun hasRecentCallConnectedSignal(sinceMs: Long): Boolean {
+            return lastCallConnectedSignalAtMs >= sinceMs && lastCallConnectedSignalAtMs > 0L
+        }
 
         @JvmStatic
         fun getRecentNotifications(): List<IncomingChatNotification> =
@@ -215,10 +412,39 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     bundle.putCharSequence(input.resultKey, replyText)
                 }
                 RemoteInput.addResultsToIntent(cached.remoteInputs, fillIntent, bundle)
-                cached.actionIntent.send(svc.applicationContext, 0, fillIntent)
+
+                // Android 14/15/16 Background Activity Launch (BAL) safe PendingIntent dispatch
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                    opts.setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    cached.actionIntent.send(
+                        svc.applicationContext,
+                        0,
+                        fillIntent,
+                        null,
+                        null,
+                        null,
+                        opts.toBundle()
+                    )
+                } else {
+                    cached.actionIntent.send(svc.applicationContext, 0, fillIntent)
+                }
                 true
             } catch (_: Exception) {
-                false
+                try {
+                    val fillIntent = Intent()
+                    val bundle = Bundle()
+                    for (input in cached.remoteInputs) {
+                        bundle.putCharSequence(input.resultKey, replyText)
+                    }
+                    RemoteInput.addResultsToIntent(cached.remoteInputs, fillIntent, bundle)
+                    cached.actionIntent.send(svc.applicationContext, 0, fillIntent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
         }
     }

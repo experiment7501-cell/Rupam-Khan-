@@ -1989,6 +1989,10 @@ function JarvisShell() {
     },
     [closeOverlay]
   );
+  const handleOpenRemindersUpcoming = useCallback(
+    () => handleOpenReminders('upcoming'),
+    [handleOpenReminders]
+  );
 
   const handleSelectDockTab = useCallback(
     (tab: DockTabId) => {
@@ -3087,7 +3091,7 @@ function JarvisShell() {
                 onStopSpeaking={handleStopSpeaking}
                 onOpenLiveVoice={handleOpenLiveVoice}
                 onOpenLiveVision={handleOpenLiveVision}
-                onOpenReminders={() => handleOpenReminders('upcoming')}
+                onOpenReminders={handleOpenRemindersUpcoming}
                 upcomingRemindersCount={upcomingReminders.length}
                 missedRemindersCount={missedRemindersCount}
                 nextReminderLabel={nextReminderLabel}
@@ -3208,6 +3212,8 @@ function JarvisShell() {
                   onRetryAiMessage={handleRetryAiMessage}
                   onConfirmAutomation={handleConfirmAutomation}
                   onCancelAutomation={handleCancelAutomation}
+                  isMobileLayout={!viewport.isCommandCenterShell}
+                  isMobileKeyboardOpen={!viewport.isCommandCenterShell && viewport.isKeyboardOpen}
                 />
               </div>
             </section>
@@ -3287,30 +3293,25 @@ function JarvisShell() {
         )}
       </div>
 
-      {/* Smooth GPU-Driven Mobile Dock with Zero React Re-Renders During Scrub (Hidden on >= 768px & immediately when typing) */}
-      {!viewport.isCommandCenterShell && !viewport.shouldHideBottomDock && (
-        <motion.div
-          initial={false}
-          animate={{
-            opacity: introPhase === 'ready' || introPhase === 'done' ? 1 : 0,
-            y: introPhase === 'ready' || introPhase === 'done' ? 0 : 12,
-          }}
-          transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-          className={
-            introPhase === 'ready' || introPhase === 'done' ? '' : 'pointer-events-none'
+      {/* Permanently Mounted Fixed Mobile Dock (z-40) — Never Unmounted by Modals or Voice State */}
+      {!viewport.isCommandCenterShell && (
+        <GlassCottonDock
+          activeTab={
+            overlay === 'voice'
+              ? 'voice'
+              : overlay === 'camera'
+                ? 'camera'
+                : activePane
           }
-        >
-          <GlassCottonDock
-            activeTab={
-              overlay === 'voice'
-                ? 'voice'
-                : overlay === 'camera'
-                  ? 'camera'
-                  : activePane
-            }
-            onSelectTab={handleSelectDockTab}
-          />
-        </motion.div>
+          onSelectTab={handleSelectDockTab}
+          isHiddenForIntro={introPhase !== 'ready' && introPhase !== 'done'}
+          isTuckedForKeyboard={
+            activePane === 'chat' &&
+            overlay === 'none' &&
+            !remindersOpen &&
+            viewport.isKeyboardOpen
+          }
+        />
       )}
 
       {/* Fast GPU-Composited Settings Sheet with Lazy-Loaded Cards */}

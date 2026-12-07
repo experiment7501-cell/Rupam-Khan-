@@ -1,6 +1,6 @@
 import { R as React, r as reactExports, j as jsxRuntimeExports } from "./vendor-motion-DP5w9-55.js";
-import { aH as loadReminders, aJ as subscribeReminders, b0 as IconPanelDrawer, h as haptics, b1 as IconDesktopBridge, b2 as IconTerminalPrompt, b3 as IconAcousticPulse, b4 as IconMicMutedMono, b5 as IconMicMono, b6 as IconHistoryClock, $ as ClayEmptyState, aM as IconReminderBell, aR as formatReminderLocalTime, aS as formatReminderCountdown, aW as handleSnoozeReminder, aP as handleCompleteReminder } from "./index-BVz0rL1K.js";
-import { a1 as RefreshCw, H as ExternalLink, V as Volume2, T as Trash2, C as Check } from "./vendor-icons-DqtQw1S6.js";
+import { aI as loadReminders, aK as subscribeReminders, b1 as IconPanelDrawer, h as haptics, b2 as IconDesktopBridge, b3 as IconTerminalPrompt, b4 as IconAcousticPulse, b5 as IconMicMutedMono, b6 as IconMicMono, b7 as IconHistoryClock, $ as ClayEmptyState, aN as IconReminderBell, aS as formatReminderLocalTime, aT as formatReminderCountdown, aX as handleSnoozeReminder, aQ as handleCompleteReminder } from "./index-WyklwXBN.js";
+import { a1 as RefreshCw, H as ExternalLink, V as Volume2, T as Trash2, C as Check } from "./vendor-icons-Dns2hfMy.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const DesktopTelemetryPanel = React.memo(

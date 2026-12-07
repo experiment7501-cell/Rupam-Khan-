@@ -233,7 +233,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
     ? 'You are in control'
     : isRinging
       ? isOutbound
-        ? 'Dialing · Speaking on your behalf'
+        ? 'Ringing · Waiting for answer (JARVIS silent)'
         : `Auto-answering in ${runtime.countdownRemainingSec}s`
       : runtime.aiVoiceState === 'SPEAKING'
         ? 'JARVIS speaking on your behalf'
@@ -321,7 +321,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
         {!runtime.transcript || runtime.transcript.length === 0 ? (
           <div className="rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#5E544B] dark:text-[#C9BEB0]">
             {isRinging
-              ? 'Connecting autonomous voice line...'
+              ? 'Waiting silently for the call to be answered...'
               : 'Live conversation transcript will appear here.'}
           </div>
         ) : (

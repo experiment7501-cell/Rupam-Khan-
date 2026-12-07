@@ -1,8 +1,8 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion } from "./vendor-motion-DP5w9-55.js";
-import { h as haptics, aE as reactDomExports, aF as SPRING_SMOOTH, Q as EASE_OUT_EXPO, aG as IconCalendarGrid, S as SPRING_SNAPPY, aH as loadReminders, aI as getWebNotificationPermissionState, aJ as subscribeReminders, aK as getNativeNotificationPermissionState, a3 as getNativePermissionsStatus, aL as filterReminders, aM as IconReminderBell, aN as getLocalTimezone, aO as handleClearMissedReminders, $ as ClayEmptyState, aP as handleCompleteReminder, aQ as IconAlarmClock, aR as formatReminderLocalTime, aS as formatReminderCountdown, aT as IconRepeatCycle, aU as formatRecurrenceLabel, aV as handleDeleteReminder, aW as handleSnoozeReminder, aX as requestNativeNotificationPermission, a7 as requestNativeUnrestrictedBattery, aY as requestWebNotificationPermission, aZ as parseDateTimeLocalInput, a_ as updateAndScheduleReminder, a$ as createAndScheduleReminder } from "./index-BVz0rL1K.js";
-import { C as ClaySegmentedControl, a as ClayStepper } from "./ClayControls-JGOV3B8I.js";
-import { X, aG as ChevronLeft, o as ChevronRight, v as Clock, C as Check, aF as ArrowLeft, ae as Plus, f as CircleAlert, V as Volume2, aH as VolumeX, w as Pencil, T as Trash2 } from "./vendor-icons-DqtQw1S6.js";
-import { C as ClaySelect } from "./ClaySelect-D08G40-0.js";
+import { h as haptics, aF as reactDomExports, aG as SPRING_SMOOTH, Q as EASE_OUT_EXPO, aH as IconCalendarGrid, S as SPRING_SNAPPY, aI as loadReminders, aJ as getWebNotificationPermissionState, aK as subscribeReminders, aL as getNativeNotificationPermissionState, a4 as getNativePermissionsStatus, aM as filterReminders, aN as IconReminderBell, aO as getLocalTimezone, aP as handleClearMissedReminders, $ as ClayEmptyState, aQ as handleCompleteReminder, aR as IconAlarmClock, aS as formatReminderLocalTime, aT as formatReminderCountdown, aU as IconRepeatCycle, aV as formatRecurrenceLabel, aW as handleDeleteReminder, aX as handleSnoozeReminder, aY as requestNativeNotificationPermission, a8 as requestNativeUnrestrictedBattery, aZ as requestWebNotificationPermission, a_ as parseDateTimeLocalInput, a$ as updateAndScheduleReminder, b0 as createAndScheduleReminder } from "./index-WyklwXBN.js";
+import { C as ClaySegmentedControl, a as ClayStepper } from "./ClayControls-B-WuPWjt.js";
+import { X, aG as ChevronLeft, p as ChevronRight, v as Clock, C as Check, aF as ArrowLeft, ae as Plus, f as CircleAlert, V as Volume2, aH as VolumeX, w as Pencil, T as Trash2 } from "./vendor-icons-Dns2hfMy.js";
+import { C as ClaySelect } from "./ClaySelect-LFoXnHzI.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 function pad2(num) {
@@ -956,7 +956,7 @@ const RemindersPage = ({
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     {
-      className: `flex flex-col h-full w-full overflow-hidden bg-[#F7F2E9] dark:bg-[#171310] text-[#1F1B18] dark:text-[#F4EEE6] ${isMobile ? "fixed inset-0 z-50" : "relative"}`,
+      className: `flex flex-col h-full w-full overflow-hidden bg-[#F7F2E9] dark:bg-[#171310] text-[#1F1B18] dark:text-[#F4EEE6] ${isMobile ? "fixed inset-0 z-[60]" : "relative"}`,
       children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "header",

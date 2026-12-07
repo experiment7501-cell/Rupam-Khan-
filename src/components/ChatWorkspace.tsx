@@ -70,6 +70,8 @@ interface ChatWorkspaceProps {
   onRetryAiMessage: (aiMessageId: string) => void;
   onConfirmAutomation?: (messageId: string, logEntry: AutomationLogEntry) => void;
   onCancelAutomation?: (messageId: string, logId: string) => void;
+  isMobileLayout?: boolean;
+  isMobileKeyboardOpen?: boolean;
 }
 
 function extractTextFromNode(node: React.ReactNode): string {
@@ -715,6 +717,7 @@ interface ChatComposerProps {
   onRemoveAttachment: (attachmentId: string) => void;
   onDismissAttachmentNotice: () => void;
   onOpenSettings: () => void;
+  reserveBottomDockSpace?: boolean;
 }
 
 /**
@@ -737,6 +740,7 @@ const ChatComposer: React.FC<ChatComposerProps> = React.memo(
     onRemoveAttachment,
     onDismissAttachmentNotice,
     onOpenSettings,
+    reserveBottomDockSpace = false,
   }) => {
     const [draft, setDraft] = useState('');
     const [isCameraCaptureOpen, setIsCameraCaptureOpen] = useState(false);
@@ -764,7 +768,13 @@ const ChatComposer: React.FC<ChatComposerProps> = React.memo(
     };
 
     return (
-      <div className="shrink-0 px-3 sm:px-6 pt-2.5 pb-3 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] bg-[#F6F2EA] dark:bg-[#191512] space-y-2.5">
+      <div
+        className={`shrink-0 px-3 sm:px-6 pt-2.5 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] bg-[#F6F2EA] dark:bg-[#191512] space-y-2.5 ${
+          reserveBottomDockSpace
+            ? 'pb-[calc(88px+env(safe-area-inset-bottom,0px))]'
+            : 'pb-3'
+        }`}
+      >
         <AnimatePresence>
           {attachmentNotice && (
             <motion.div
@@ -1000,6 +1010,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
     onRetryAiMessage,
     onConfirmAutomation,
     onCancelAutomation,
+    isMobileLayout = false,
+    isMobileKeyboardOpen = false,
   }) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
@@ -1201,7 +1213,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
               transition={SPRING_SNAPPY}
               onClick={scrollToBottom}
               aria-label="Scroll to latest message"
-              className="absolute right-4 sm:right-6 bottom-24 z-20 min-h-[40px] min-w-[40px] rounded-full clay-btn-soft flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6]"
+              className={`absolute right-4 sm:right-6 z-20 min-h-[40px] min-w-[40px] rounded-full clay-btn-soft flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6] ${
+                isMobileLayout && !isMobileKeyboardOpen ? 'bottom-44' : 'bottom-24'
+              }`}
             >
               <ArrowDown size={17} />
             </motion.button>
@@ -1224,6 +1238,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
           onRemoveAttachment={onRemoveAttachment}
           onDismissAttachmentNotice={onDismissAttachmentNotice}
           onOpenSettings={onOpenSettings}
+          reserveBottomDockSpace={isMobileLayout && !isMobileKeyboardOpen}
         />
       </div>
     );

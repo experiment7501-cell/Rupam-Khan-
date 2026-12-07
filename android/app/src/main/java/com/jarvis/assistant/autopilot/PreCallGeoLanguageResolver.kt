@@ -362,57 +362,57 @@ object PreCallGeoLanguageResolver {
                     if (cleanGoal.isNotEmpty()) {
                         "নমস্কার, আমি জার্ভিস বলছি $userTitleEn-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার জন্য কল করেছি: $cleanGoal।"
                     } else {
-                        "নমস্কার, আমি জার্ভিস বলছি $userTitleEn-এর পক্ষ থেকে। আপনার সাথে একটি জরুরি বিষয়ে কথা বলার জন্য কল করেছি।"
+                        "নমস্কার, আমি জার্ভিস বলছি $userTitleEn-এর পক্ষ থেকে। উনি আপনাকে কল করে কথা বলতে বলেছেন, বলুন কেমন আছেন?"
                     }
                 lang.startsWith("mr") ->
                     if (cleanGoal.isNotEmpty()) {
                         "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे. एका महत्त्वाच्या विषयावर बोलण्यासाठी कॉल केला आहे: $cleanGoal."
                     } else {
-                        "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे."
+                        "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे. त्यांनी तुमच्याशी बोलण्यासाठी कॉल करायला सांगितले आहे."
                     }
                 lang.startsWith("ta") ->
                     if (cleanGoal.isNotEmpty()) {
                         "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன். ஒரு முக்கிய விஷயமாகப் பேச அழைத்துள்ளேன்: $cleanGoal."
                     } else {
-                        "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன்."
+                        "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன். உங்களிடம் பேசச் சொல்லி அவர் என்னை அழைக்கச் சொன்னார்."
                     }
                 lang.startsWith("te") ->
                     if (cleanGoal.isNotEmpty()) {
                         "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను. ఒక ముఖ్యమైన విషయం గురించి మాట్లాడటానికి కాల్ చేశాను: $cleanGoal."
                     } else {
-                        "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను."
+                        "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను. మీతో మాట్లాడమని వారు నాకు కాల్ చేయమన్నారు."
                     }
                 lang.startsWith("gu") ->
                     if (cleanGoal.isNotEmpty()) {
                         "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું. આપની સાથે એક વિષય પર વાત કરવા કોલ કર્યો છે: $cleanGoal."
                     } else {
-                        "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું."
+                        "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું. તેમણે આપની સાથે વાત કરવા માટે કોલ કરવા કહ્યું છે."
                     }
                 lang.startsWith("pa") ->
                     if (cleanGoal.isNotEmpty()) {
                         "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕੀਤੀ ਹੈ: $cleanGoal."
                     } else {
-                        "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ।"
+                        "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਨ੍ਹਾਂ ਨੇ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕਰਨ ਨੂੰ ਕਿਹਾ ਹੈ।"
                     }
                 lang.startsWith("kn") ->
-                    "ನಮಸ್ಕಾರ, ನಾನು $userTitleEn ಪರವಾಗಿ $assistantEn ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ${if (cleanGoal.isNotEmpty()) cleanGoal else ""}"
+                    "ನಮಸ್ಕಾರ, ನಾನು $userTitleEn ಪರವಾಗಿ $assistantEn ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ${if (cleanGoal.isNotEmpty()) cleanGoal else "ನಿಮ್ಮೊಂದಿಗೆ ಮಾತನಾಡಲು ಅವರು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದಾರೆ."}"
                 lang.startsWith("ml") ->
-                    "നമസ്കാരം, ഞാൻ $userTitleEn-ന് വേണ്ടി $assistantEn ആണ് സംസാരിക്കുന്നത്. ${if (cleanGoal.isNotEmpty()) cleanGoal else ""}"
+                    "നമസ്കാരം, ഞാൻ $userTitleEn-ന് വേണ്ടി $assistantEn ആണ് സംസാരിക്കുന്നത്. ${if (cleanGoal.isNotEmpty()) cleanGoal else "താങ്കളോട് സംസാരിക്കാൻ അദ്ദേഹം എന്നെ ചുമതലപ്പെടുത്തിയിട്ടുണ്ട്."}"
                 lang.startsWith("or") ->
-                    "ନମସ୍କାର, ମୁଁ $userTitleEn ଙ୍କ ପକ୍ଷରୁ $assistantEn କହୁଛି। ${if (cleanGoal.isNotEmpty()) cleanGoal else ""}"
+                    "ନମସ୍କାର, ମୁଁ $userTitleEn ଙ୍କ ପକ୍ଷରୁ $assistantEn କହୁଛି। ${if (cleanGoal.isNotEmpty()) cleanGoal else "ଆପଣଙ୍କ ସହ କଥା ହେବା ପାଇଁ ସେ କଲ୍ କରିବାକୁ କହିଛନ୍ତି।"}"
                 lang.startsWith("as") ->
-                    "নমস্কাৰ, মই $userTitleEn-ৰ হৈ $assistantEn কৈছোঁ। ${if (cleanGoal.isNotEmpty()) cleanGoal else ""}"
+                    "নমস্কাৰ, মই $userTitleEn-ৰ হৈ $assistantEn কৈছোঁ। ${if (cleanGoal.isNotEmpty()) cleanGoal else "তেখেতে আপোনাৰ সৈতে কথা পাতিবলৈ মোক কল কৰিবলৈ কৈছে।"}"
                 lang.startsWith("en") ->
                     if (cleanGoal.isNotEmpty()) {
                         "Hello, I am $assistantEn calling on behalf of $userTitleEn regarding: $cleanGoal."
                     } else {
-                        "Hello, I am $assistantEn calling on behalf of $userTitleEn. Do you have a quick moment to talk?"
+                        "Hello, I am $assistantEn calling on behalf of $userTitleEn. They asked me to reach out and speak with you—how are you doing today?"
                     }
                 else ->
                     if (cleanGoal.isNotEmpty()) {
                         "नमस्ते, मैं $userTitleHi की तरफ से उनका असिस्टेंट $assistantHi बात कर रहा हूँ। आपसे इस विषय में बात करने के लिए कॉल किया है: $cleanGoal।"
                     } else {
-                        "नमस्ते, मैं $userTitleHi की तरफ से उनका असिस्टेंट $assistantHi बात कर रहा हूँ।"
+                        "नमस्ते, मैं $userTitleHi की तरफ से उनका असिस्टेंट $assistantHi बात कर रहा हूँ। उन्होंने आपको कॉल करके बात करने के लिए कहा था, बताइए आप कैसे हैं?"
                     }
             }
         }

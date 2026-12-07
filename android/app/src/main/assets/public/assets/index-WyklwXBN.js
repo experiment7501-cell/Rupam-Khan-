@@ -1,8 +1,8 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-BkRyj41t.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-DqtQw1S6.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-Ciu8z02G.js","assets/googleContacts-9UFZkT25.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CjSAOWzu.js","assets/LiveVoiceMode-BPduVBxw.js","assets/LiveVisionMode-CG48R4Y-.js","assets/SettingsSheetContent-BgK_ZQNU.js","assets/ClaySelect-D08G40-0.js","assets/GoogleContactsSheet-BsYprvkn.js","assets/AutonomousCommunicationSheet-BA4WHlVq.js","assets/ClayControls-JGOV3B8I.js","assets/RemindersPage-hcXL1QzG.js","assets/DesktopTelemetryPanel-5jv8q0Z8.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web--GcHRD5c.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-Dns2hfMy.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-B6qP2ciA.js","assets/googleContacts-BGLm94sk.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-DfZveaco.js","assets/LiveVoiceMode-DlV8QpUU.js","assets/LiveVisionMode-DIAdr36T.js","assets/SettingsSheetContent-ICaEdTTQ.js","assets/ClaySelect-LFoXnHzI.js","assets/GoogleContactsSheet-oDzp--ta.js","assets/AutonomousCommunicationSheet-9SSB2LEC.js","assets/ClayControls-B-WuPWjt.js","assets/RemindersPage-C-en9iDH.js","assets/DesktopTelemetryPanel-c_377Xxz.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
-import { U as Users, X, P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, B as Bot, b as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, R as Radio, o as ChevronRight, p as Phone, q as MessageSquare, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as ExternalLink, T as Trash2, J as ArrowDown, K as Timer, N as Smartphone, O as Share, Q as SquarePlus, W as WifiOff, Y as House, _ as Sun, $ as Moon, a0 as TriangleAlert, a1 as RefreshCw, a2 as History, a3 as Brain } from "./vendor-icons-DqtQw1S6.js";
+import { U as Users, X, P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, B as Bot, b as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, o as Phone, p as ChevronRight, q as MessageSquare, R as Radio, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as ExternalLink, T as Trash2, J as ArrowDown, K as Timer, N as Smartphone, O as Share, Q as SquarePlus, W as WifiOff, Y as House, _ as Sun, $ as Moon, a0 as TriangleAlert, a1 as RefreshCw, a2 as History, a3 as Brain } from "./vendor-icons-Dns2hfMy.js";
 import { M as Markdown, r as rehypeHighlight, a as remarkGfm } from "./vendor-markdown-Ck1ooA-F.js";
 (function polyfill() {
   const relList = document.createElement("link").relList;
@@ -23750,7 +23750,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-BkRyj41t.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web--GcHRD5c.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23763,7 +23763,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-Ciu8z02G.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-B6qP2ciA.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -24628,6 +24628,20 @@ function setBridgeToken(token) {
   }
 }
 const AndroidAutomation = registerPlugin("AndroidAutomation");
+async function syncNativeCloudRuntimeConfig(voiceName) {
+  if (!isNativeApp()) return;
+  try {
+    await AndroidAutomation.syncRuntimeCloudConfig({
+      serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
+      geminiApiKey: getCustomApiKey(),
+      ...voiceName ? { voiceName } : {}
+    });
+  } catch {
+  }
+}
+if (typeof window !== "undefined" && isNativeApp()) {
+  void syncNativeCloudRuntimeConfig();
+}
 async function saveNativePersistentBackup(json) {
   if (!isNativeApp()) {
     return { success: false, message: "Native Android required." };
@@ -27246,7 +27260,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27807,7 +27821,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28011,7 +28025,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28138,7 +28152,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28688,7 +28702,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28792,7 +28806,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-9UFZkT25.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -29848,7 +29862,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-9UFZkT25.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BGLm94sk.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -29927,7 +29941,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-9UFZkT25.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BGLm94sk.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -29992,7 +30006,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-9UFZkT25.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BGLm94sk.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30058,7 +30072,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-9UFZkT25.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BGLm94sk.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30919,6 +30933,7 @@ function saveFallbackLocalRecordings(items) {
 async function loadAutoPilotState() {
   var _a2, _b, _c;
   if (isNativeApp()) {
+    void syncNativeCloudRuntimeConfig();
     try {
       const nativeRes = await AndroidAutomation.getAutoPilotConfig();
       if (nativeRes && nativeRes.success !== false) {
@@ -30970,6 +30985,7 @@ async function loadAutoPilotState() {
 }
 async function saveAutoPilotConfig(updates) {
   if (isNativeApp()) {
+    void syncNativeCloudRuntimeConfig();
     try {
       const payload = {};
       if (updates.userName !== void 0) payload.userName = updates.userName;
@@ -31678,6 +31694,19 @@ function hydrateNativeCallRuntime(raw) {
     };
   });
   const rawActions = Array.isArray(raw.actionItems) ? raw.actionItems : [];
+  const rawCandidates = Array.isArray(raw.disambiguationCandidates) ? raw.disambiguationCandidates : [];
+  const disambiguationCandidates = rawCandidates.map((c, idx) => {
+    const item = c || {};
+    const phoneNumber = String(item.phoneNumber || "").trim();
+    const displayName = String(item.displayName || "").trim();
+    if (!phoneNumber) return null;
+    return {
+      id: String(item.id || `${displayName}-${phoneNumber}-${idx}`),
+      displayName: displayName || phoneNumber,
+      phoneNumber,
+      phoneLabel: item.phoneLabel ? String(item.phoneLabel) : void 0
+    };
+  }).filter((item) => item !== null);
   return {
     stage,
     direction: String(raw.direction || "INBOUND").toUpperCase() === "OUTBOUND" ? "OUTBOUND" : "INBOUND",
@@ -31689,6 +31718,9 @@ function hydrateNativeCallRuntime(raw) {
     resolutionSource: String(raw.resolutionSource || "TELECOM_CIRCLE_GEO"),
     languageSwitchedMidCall: switched,
     conversationGoal: String(raw.conversationGoal || ""),
+    explicitLanguageOverride: raw.explicitLanguageOverride ? String(raw.explicitLanguageOverride) : void 0,
+    disambiguationQuery: raw.disambiguationQuery ? String(raw.disambiguationQuery) : void 0,
+    disambiguationCandidates: disambiguationCandidates.length > 0 ? disambiguationCandidates : void 0,
     aiVoiceState: String(
       raw.aiVoiceState || raw.aiActivityState || raw.voiceState || "IDLE"
     ),
@@ -31808,6 +31840,12 @@ async function selectDisambiguatedOutboundContact(candidate) {
 async function cancelDisambiguatedOutboundCall() {
   clearOutboundRingTimeout();
   lastOutboundLaunchSignature = "";
+  if (isNativeApp()) {
+    try {
+      await AndroidAutomation.endActiveCall();
+    } catch {
+    }
+  }
   return persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
 }
 async function tryResolvePendingCallDisambiguation(rawUtterance) {
@@ -31877,7 +31915,7 @@ async function startOutboundAutonomousAiCall(options) {
     }
     try {
       const { getLocalContacts } = await __vitePreload(async () => {
-        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-9UFZkT25.js");
+        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
         return { getLocalContacts: getLocalContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
@@ -31939,6 +31977,7 @@ async function startOutboundAutonomousAiCall(options) {
   lastOutboundLaunchTimestampMs = nowMs2;
   clearOutboundRingTimeout();
   if (isNativeApp()) {
+    await syncNativeCloudRuntimeConfig();
     try {
       const nativeRes = await AndroidAutomation.startOutboundAiCall({
         command: options.command || "",
@@ -32353,7 +32392,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
     const next = await endActiveAiCall();
     setRuntime({ ...next });
   };
-  const aiStatusLabel = isUserTakenOver ? "You are in control" : isRinging ? isOutbound ? "Dialing · Speaking on your behalf" : `Auto-answering in ${runtime.countdownRemainingSec}s` : runtime.aiVoiceState === "SPEAKING" ? "JARVIS speaking on your behalf" : "JARVIS listening";
+  const aiStatusLabel = isUserTakenOver ? "You are in control" : isRinging ? isOutbound ? "Ringing · Waiting for answer (JARVIS silent)" : `Auto-answering in ${runtime.countdownRemainingSec}s` : runtime.aiVoiceState === "SPEAKING" ? "JARVIS speaking on your behalf" : "JARVIS listening";
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     {
@@ -32411,7 +32450,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: aiStatusLabel })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3 max-h-44 overflow-y-auto custom-scrollbar space-y-2", children: [
-          !runtime.transcript || runtime.transcript.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#5E544B] dark:text-[#C9BEB0]", children: isRinging ? "Connecting autonomous voice line..." : "Live conversation transcript will appear here." }) : runtime.transcript.map((turn, idx) => {
+          !runtime.transcript || runtime.transcript.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset px-3.5 py-3 text-xs text-[#5E544B] dark:text-[#C9BEB0]", children: isRinging ? "Waiting silently for the call to be answered..." : "Live conversation transcript will appear here." }) : runtime.transcript.map((turn, idx) => {
             const isJarvis = turn.speaker === "JARVIS";
             return /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "div",
@@ -38621,7 +38660,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-CjSAOWzu.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-DfZveaco.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -38775,7 +38814,7 @@ function isEditableElement(target) {
   }
   return target.isContentEditable;
 }
-function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive, dockSuppressedForInput, isDockRestorePending) {
+function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive) {
   if (typeof window === "undefined") {
     return {
       width: 1280,
@@ -38799,7 +38838,7 @@ function computeViewport(baselineHeight, isKeyboardOpenPrev, isFocusYieldActive,
   const isWideDesktop = !isMobile && width >= 1280;
   const dropPx = baselineHeight - visualHeight;
   const isKeyboardOpen = isMobile ? isKeyboardOpenPrev ? dropPx > 24 : dropPx > 110 : false;
-  const shouldHideBottomDock = isMobile ? isKeyboardOpen || dockSuppressedForInput || isDockRestorePending : false;
+  const shouldHideBottomDock = isMobile && isKeyboardOpen;
   return {
     width,
     height,
@@ -38838,44 +38877,12 @@ function useViewport() {
   const isKeyboardOpenRef = reactExports.useRef(false);
   const focusYieldActiveRef = reactExports.useRef(false);
   const focusYieldTimerRef = reactExports.useRef(null);
-  const dockSuppressedForInputRef = reactExports.useRef(false);
-  const dockSuppressFallbackTimerRef = reactExports.useRef(null);
-  const isDockRestorePendingRef = reactExports.useRef(false);
-  const dockRestoreTimerRef = reactExports.useRef(null);
   const blurCheckTimerRef = reactExports.useRef(null);
   const [viewport, setViewport] = reactExports.useState(
-    () => computeViewport(baselineHeightRef.current, false, false, false, false)
+    () => computeViewport(baselineHeightRef.current, false, false)
   );
   reactExports.useEffect(() => {
     let rafId = null;
-    const clearDockTimers = () => {
-      if (dockSuppressFallbackTimerRef.current !== null) {
-        window.clearTimeout(dockSuppressFallbackTimerRef.current);
-        dockSuppressFallbackTimerRef.current = null;
-      }
-      if (dockRestoreTimerRef.current !== null) {
-        window.clearTimeout(dockRestoreTimerRef.current);
-        dockRestoreTimerRef.current = null;
-      }
-      if (blurCheckTimerRef.current !== null) {
-        window.clearTimeout(blurCheckTimerRef.current);
-        blurCheckTimerRef.current = null;
-      }
-    };
-    const scheduleDockRestore = (delayMs = 120) => {
-      if (dockRestoreTimerRef.current !== null) {
-        window.clearTimeout(dockRestoreTimerRef.current);
-      }
-      isDockRestorePendingRef.current = true;
-      dockRestoreTimerRef.current = window.setTimeout(() => {
-        dockRestoreTimerRef.current = null;
-        if (!isKeyboardOpenRef.current) {
-          isDockRestorePendingRef.current = false;
-          dockSuppressedForInputRef.current = false;
-        }
-        commitUpdate();
-      }, delayMs);
-    };
     const commitUpdate = () => {
       const { width, height, visualHeight } = getVisualDimensions();
       if (Math.abs(width - baselineWidthRef.current) > 48) {
@@ -38888,24 +38895,12 @@ function useViewport() {
         }
       }
       syncDocumentAppHeight(height, visualHeight);
-      const prevKeyboardOpen = isKeyboardOpenRef.current;
       const next = computeViewport(
         baselineHeightRef.current,
-        prevKeyboardOpen,
-        focusYieldActiveRef.current,
-        dockSuppressedForInputRef.current,
-        isDockRestorePendingRef.current
+        isKeyboardOpenRef.current,
+        focusYieldActiveRef.current
       );
       isKeyboardOpenRef.current = next.isKeyboardOpen;
-      if (next.isKeyboardOpen && dockSuppressFallbackTimerRef.current !== null) {
-        window.clearTimeout(dockSuppressFallbackTimerRef.current);
-        dockSuppressFallbackTimerRef.current = null;
-      }
-      if (prevKeyboardOpen && !next.isKeyboardOpen) {
-        dockSuppressedForInputRef.current = false;
-        scheduleDockRestore(120);
-        next.shouldHideBottomDock = next.isMobile;
-      }
       setViewport((prev) => {
         if (prev.isMobile === next.isMobile && prev.isTablet === next.isTablet && prev.isDesktop === next.isDesktop && prev.isWideDesktop === next.isWideDesktop && prev.isKeyboardOpen === next.isKeyboardOpen && prev.shouldHideBottomDock === next.shouldHideBottomDock && prev.shouldYieldMicForInput === next.shouldYieldMicForInput) {
           return prev;
@@ -38934,16 +38929,6 @@ function useViewport() {
     };
     const onFocusIn = (e) => {
       if (isEditableElement(e.target)) {
-        clearDockTimers();
-        isDockRestorePendingRef.current = false;
-        dockSuppressedForInputRef.current = true;
-        dockSuppressFallbackTimerRef.current = window.setTimeout(() => {
-          dockSuppressFallbackTimerRef.current = null;
-          if (!isKeyboardOpenRef.current) {
-            dockSuppressedForInputRef.current = false;
-            commitUpdate();
-          }
-        }, 1100);
         triggerFocusMicYield(1400);
         window.setTimeout(() => {
           const d = getVisualDimensions();
@@ -38951,7 +38936,8 @@ function useViewport() {
         }, 60);
       }
     };
-    const onFocusOut = () => {
+    const onFocusOut = (e) => {
+      if (!isEditableElement(e.target)) return;
       if (blurCheckTimerRef.current !== null) {
         window.clearTimeout(blurCheckTimerRef.current);
       }
@@ -38963,14 +38949,6 @@ function useViewport() {
             focusYieldTimerRef.current = null;
           }
           focusYieldActiveRef.current = false;
-          if (dockSuppressFallbackTimerRef.current !== null) {
-            window.clearTimeout(dockSuppressFallbackTimerRef.current);
-            dockSuppressFallbackTimerRef.current = null;
-          }
-          dockSuppressedForInputRef.current = false;
-          if (!isKeyboardOpenRef.current) {
-            scheduleDockRestore(90);
-          }
           commitUpdate();
         }
       }, 24);
@@ -38992,7 +38970,9 @@ function useViewport() {
       if (focusYieldTimerRef.current !== null) {
         window.clearTimeout(focusYieldTimerRef.current);
       }
-      clearDockTimers();
+      if (blurCheckTimerRef.current !== null) {
+        window.clearTimeout(blurCheckTimerRef.current);
+      }
       window.removeEventListener("resize", scheduleUpdate);
       window.removeEventListener("scroll", onWindowScroll);
       document.removeEventListener("focusin", onFocusIn, true);
@@ -39877,6 +39857,137 @@ const IconCalendarGrid = ({
     ]
   }
 );
+const MobileHomeActions = React.memo(
+  ({
+    suggestions,
+    onOpenLiveVoice,
+    onOpenLiveVision,
+    onOpenReminders,
+    upcomingRemindersCount,
+    missedRemindersCount,
+    nextReminderLabel,
+    onSelectSuggestion,
+    onOpenChat
+  }) => /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        motion.button,
+        {
+          type: "button",
+          whileTap: { scale: 0.965 },
+          transition: SPRING_SNAPPY,
+          onClick: () => {
+            haptics.medium();
+            onOpenLiveVoice();
+          },
+          className: "min-h-[62px] px-4 py-3 rounded-2xl clay-btn-teal flex items-center gap-3 text-left",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Phone, { size: 17, strokeWidth: 2 }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-white", children: "Voice Call" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-white/80 truncate", children: "Live audio" })
+            ] })
+          ]
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        motion.button,
+        {
+          type: "button",
+          whileTap: { scale: 0.965 },
+          transition: SPRING_SNAPPY,
+          onClick: () => {
+            haptics.medium();
+            onOpenLiveVision();
+          },
+          className: "min-h-[62px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center gap-3 text-left",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F07A5B]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Camera, { size: 17, strokeWidth: 2 }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Live Camera" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate", children: "Visual assist" })
+            ] })
+          ]
+        }
+      )
+    ] }),
+    onOpenReminders && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      motion.button,
+      {
+        type: "button",
+        whileTap: { scale: 0.975 },
+        transition: SPRING_SNAPPY,
+        onClick: () => {
+          haptics.medium();
+          onOpenReminders();
+        },
+        className: "w-full min-h-[58px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#E07855]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 17 }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Reminders" }),
+                missedRemindersCount > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums font-semibold text-[#C94B30] dark:text-[#FF7E52]", children: [
+                  missedRemindersCount,
+                  " missed"
+                ] }) : upcomingRemindersCount > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums text-[#2C6769] dark:text-[#63BEB9]", children: [
+                  upcomingRemindersCount,
+                  " active"
+                ] }) : null
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate", children: nextReminderLabel || "Scheduled alerts & alarms" })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 16, className: "text-[#8A8075] dark:text-[#8E8275] shrink-0" })
+        ]
+      }
+    ),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden", children: suggestions.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      motion.button,
+      {
+        type: "button",
+        whileTap: { scale: 0.99 },
+        transition: SPRING_SNAPPY,
+        onClick: () => {
+          haptics.light();
+          onSelectSuggestion(item.prompt);
+        },
+        className: "group w-full min-h-[48px] px-4 py-3 hover:bg-[#1F1B18]/[0.03] active:bg-[#1F1B18]/[0.06] dark:hover:bg-[#F4EEE6]/[0.05] dark:active:bg-[#F4EEE6]/[0.08] flex items-center justify-between gap-3 text-left transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-[#2A2420] dark:text-[#EAE2D7] truncate", children: item.label }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            ChevronRight,
+            {
+              size: 15,
+              className: "text-[#8A8075] dark:text-[#8E8275] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
+            }
+          )
+        ]
+      },
+      idx
+    )) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        onClick: () => {
+          haptics.light();
+          onOpenChat();
+        },
+        className: "lg:hidden w-full min-h-[44px] rounded-xl px-3 flex items-center justify-between text-xs font-medium text-[#6B6259] hover:text-[#1F1B18] dark:text-[#A89C8E] dark:hover:text-[#F4EEE6] transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 15 }),
+            "Open full conversation"
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 15 })
+        ]
+      }
+    )
+  ] })
+);
+MobileHomeActions.displayName = "MobileHomeActions";
 const VoiceHub = React.memo(({
   userName = null,
   introPhase = "done",
@@ -39963,724 +40074,626 @@ const VoiceHub = React.memo(({
   const greetingName = (userName == null ? void 0 : userName.trim()) || "Sir";
   const isActivelyHearing = !isIntroActive && (isListening || bgListening);
   const isActivelySpeaking = !isIntroActive && (isSpeakingTts || bgSpeaking);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full w-full flex flex-col justify-between px-4 sm:px-6 pt-4 pb-4 overflow-y-auto custom-scrollbar", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      motion.div,
-      {
-        initial: false,
-        animate: {
-          opacity: showSecondaryDockUi ? 1 : 0,
-          y: showSecondaryDockUi ? 0 : -6
-        },
-        transition: { duration: 0.36, ease: EASE_OUT_EXPO },
-        className: `flex flex-col items-center gap-2 ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
-        children: [
-          onToggleWakeWord && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-center gap-2 flex-wrap", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.button,
-              {
-                type: "button",
-                whileTap: { scale: 0.95 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.light();
-                  onToggleWakeWord();
-                },
-                "aria-pressed": wakeWordEnabled,
-                className: `min-h-[40px] px-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${bgSpeaking ? "clay-btn-primary text-white" : wakeWordEnabled && !bgPaused && !bgMuted ? "clay-btn-teal text-white" : "clay-btn-soft text-[#5A5148] dark:text-[#D4C9BC]"}`,
-                children: [
-                  wakeWordEnabled ? /* @__PURE__ */ jsxRuntimeExports.jsx(Radio, { size: 14 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 14 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: !wakeWordEnabled ? "Enable All-Time Voice" : bgPaused ? "Live Voice Paused" : bgConnecting ? "Connecting Live Voice…" : bgMuted ? "Live Voice Muted" : bgSpeaking ? "JARVIS Speaking" : "All-Time Voice" })
-                ]
-              }
-            ),
-            wakeWordEnabled && !bgPaused && onToggleBackgroundMute && /* @__PURE__ */ jsxRuntimeExports.jsx(
-              motion.button,
-              {
-                type: "button",
-                whileTap: { scale: 0.93 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.light();
-                  onToggleBackgroundMute();
-                },
-                "aria-label": bgMuted ? "Unmute background live voice" : "Mute background live voice",
-                "aria-pressed": bgMuted,
-                className: `min-h-[40px] min-w-[40px] px-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center transition-colors shrink-0 ${bgMuted ? "clay-btn-primary text-white" : "clay-btn-soft text-[#5A5148] dark:text-[#D4C9BC]"}`,
-                children: bgMuted ? /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 15 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 15 })
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: bgNeedsAudioUnlock && onUnlockBackgroundAudio && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              initial: { opacity: 0, y: -4, scale: 0.96 },
-              animate: { opacity: 1, y: 0, scale: 1 },
-              exit: { opacity: 0, y: -4, scale: 0.96 },
-              transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-              onClick: () => {
-                haptics.medium();
-                onUnlockBackgroundAudio();
-              },
-              className: "min-h-[36px] px-3.5 rounded-2xl clay-btn-primary text-[11px] font-semibold text-white flex items-center gap-1.5",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 13 }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Tap to enable Live Voice speaker" })
-              ]
-            },
-            "bg-voice-audio-unlock"
-          ) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: piperState.status === "downloading" && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.div,
-            {
-              initial: { opacity: 0, y: -6, scale: 0.96 },
-              animate: { opacity: 1, y: 0, scale: 1 },
-              exit: { opacity: 0, y: -6, scale: 0.96 },
-              transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-              className: "w-full max-w-xs rounded-2xl clay-card px-3.5 py-2 space-y-1.5 transform-gpu",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 text-[11px] font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-1.5 truncate", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Download, { size: 12, className: "text-[#2C6769] dark:text-[#63BEB9] shrink-0" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "truncate", children: [
-                      "Caching ",
-                      PIPER_VOICE_ID
-                    ] })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono tabular-nums text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: [
-                    piperState.progressPercent,
-                    "%"
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-full h-1.5 rounded-full bg-[#1F1B18]/10 dark:bg-[#F4EEE6]/12 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  motion.div,
-                  {
-                    initial: { scaleX: 0.03 },
-                    animate: { scaleX: Math.max(0.03, piperState.progressPercent / 100) },
-                    transition: { duration: 0.16, ease: "easeOut" },
-                    className: "w-full h-full rounded-full clay-btn-teal origin-left will-change-transform"
-                  }
-                ) })
-              ]
-            },
-            "voice-bar-piper-progress"
-          ) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: missingCorePerms.length > 0 && onOpenSettings && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              initial: { opacity: 0, y: -4, scale: 0.97 },
-              animate: { opacity: 1, y: 0, scale: 1 },
-              exit: { opacity: 0, y: -4, scale: 0.97 },
-              transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-              onClick: () => {
-                haptics.light();
-                onOpenSettings();
-              },
-              className: "min-h-[34px] px-3 rounded-2xl clay-btn-soft text-[11px] font-semibold text-[#C94B30] dark:text-[#F07A5B] flex items-center gap-1.5 max-w-xs",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(ShieldCheck, { size: 13, className: "shrink-0" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "truncate", children: [
-                  "Enable ",
-                  missingCorePerms.join(", "),
-                  " in Settings"
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 13, className: "shrink-0 opacity-75" })
-              ]
-            },
-            "native-missing-perms-banner"
-          ) })
-        ]
-      }
-    ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col items-center justify-center py-3", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.div,
-        {
-          initial: prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 },
-          animate: { opacity: 1, y: 0 },
-          transition: { delay: 0.12, duration: 0.42, ease: EASE_OUT_EXPO },
-          className: "text-center mb-7 transform-gpu",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("h1", { className: "font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-[#1F1B18] dark:text-[#F4EEE6] [text-wrap:balance]", children: [
-              "Good to see you, ",
-              greetingName
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-5 mt-1 flex items-center justify-center overflow-hidden relative", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.p,
-              {
-                initial: { opacity: 0, y: 5 },
-                animate: { opacity: 1, y: 0 },
-                exit: { opacity: 0, y: -5 },
-                transition: { duration: 0.18, ease: EASE_OUT_EXPO },
-                className: "text-sm text-[#6B6259] dark:text-[#A89C8E] flex items-center justify-center gap-2 transform-gpu",
-                children: [
-                  isIntroActive && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "span",
-                    {
-                      className: `w-1.5 h-1.5 rounded-full transition-colors duration-300 ${isIntroBoot ? "bg-[#DC5537]" : "bg-[#2C6769] dark:bg-[#63BEB9]"}`
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: statusLabel })
-                ]
-              },
-              statusLabel
-            ) }) })
-          ]
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex items-center justify-center transform-gpu", children: [
-        !isActivelyHearing && !isProcessing && !isActivelySpeaking && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          motion.div,
-          {
-            "aria-hidden": "true",
-            initial: { opacity: 0, scale: 0.92 },
-            animate: { opacity: 1, scale: 1 },
-            transition: { duration: 0.5, ease: EASE_OUT_EXPO },
-            className: "absolute w-48 h-48 rounded-full border border-[#DC5537]/16 bg-radial from-[#EE7952]/10 to-transparent pointer-events-none orb-ambient-ring"
-          }
-        ),
-        isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          motion.div,
-          {
-            "aria-hidden": "true",
-            initial: { opacity: 0, scale: 0.88 },
-            animate: {
-              opacity: [0, 0.46, 0],
-              scale: [0.9, 1.24, 1.34]
-            },
-            transition: {
-              delay: 0.78,
-              duration: 0.88,
-              ease: EASE_OUT_EXPO
-            },
-            className: "absolute w-48 h-48 rounded-full border-2 border-[#DC5537]/38 dark:border-[#F38660]/40 pointer-events-none"
-          }
-        ),
-        (isActivelyHearing || isActivelySpeaking) && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "div",
-            {
-              "aria-hidden": "true",
-              className: `absolute w-48 h-48 rounded-full border-2 pointer-events-none orb-ripple-1 ${isActivelySpeaking ? "border-[#317474]/45" : "border-[#DC5537]/45"}`
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "div",
-            {
-              "aria-hidden": "true",
-              className: `absolute w-48 h-48 rounded-full border pointer-events-none orb-ripple-2 ${isActivelySpeaking ? "border-[#317474]/30" : "border-[#DC5537]/30"}`
-            }
-          )
-        ] }),
-        (isProcessing || bgConnecting) && !isIntroActive && !isActivelyHearing && !isActivelySpeaking && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            "aria-hidden": "true",
-            className: "absolute w-48 h-48 rounded-full border border-[#317474]/40 bg-[#317474]/8 pointer-events-none orb-processing-halo"
-          }
-        ),
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    "div",
+    {
+      className: `h-full w-full flex flex-col justify-between px-4 sm:px-6 pt-4 overflow-y-auto custom-scrollbar ${isDesktopCommandCenter ? "pb-4" : "pb-[calc(80px+env(safe-area-inset-bottom,0px))]"}`,
+      children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           motion.div,
           {
-            initial: prefersReducedMotion ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.86 },
-            animate: { opacity: 1, scale: 1 },
-            transition: SPRING_GENTLE,
-            className: "w-44 h-44 rounded-full clay-inset flex items-center justify-center p-4 relative z-10",
+            initial: false,
+            animate: {
+              opacity: showSecondaryDockUi ? 1 : 0,
+              y: showSecondaryDockUi ? 0 : -6
+            },
+            transition: { duration: 0.36, ease: EASE_OUT_EXPO },
+            className: `flex flex-col items-center gap-2 shrink-0 ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
             children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                motion.svg,
+              onToggleWakeWord && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-h-[40px] max-w-full flex items-center justify-center gap-2 flex-nowrap", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  motion.button,
+                  {
+                    type: "button",
+                    whileTap: { scale: 0.95 },
+                    transition: SPRING_SNAPPY,
+                    onClick: () => {
+                      haptics.light();
+                      onToggleWakeWord();
+                    },
+                    "aria-pressed": wakeWordEnabled,
+                    className: `min-h-[40px] px-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${bgSpeaking ? "clay-btn-primary text-white" : wakeWordEnabled && !bgPaused && !bgMuted ? "clay-btn-teal text-white" : "clay-btn-soft text-[#5A5148] dark:text-[#D4C9BC]"}`,
+                    children: [
+                      wakeWordEnabled ? /* @__PURE__ */ jsxRuntimeExports.jsx(Radio, { size: 14 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 14 }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: !wakeWordEnabled ? "Enable All-Time Voice" : bgPaused ? "Live Voice Paused" : bgConnecting ? "Connecting Live Voice…" : bgMuted ? "Live Voice Muted" : bgSpeaking ? "JARVIS Speaking" : "All-Time Voice" })
+                    ]
+                  }
+                ),
+                wakeWordEnabled && !bgPaused && onToggleBackgroundMute && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  motion.button,
+                  {
+                    type: "button",
+                    whileTap: { scale: 0.93 },
+                    transition: SPRING_SNAPPY,
+                    onClick: () => {
+                      haptics.light();
+                      onToggleBackgroundMute();
+                    },
+                    "aria-label": bgMuted ? "Unmute background live voice" : "Mute background live voice",
+                    "aria-pressed": bgMuted,
+                    className: `min-h-[40px] min-w-[40px] px-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center transition-colors shrink-0 ${bgMuted ? "clay-btn-primary text-white" : "clay-btn-soft text-[#5A5148] dark:text-[#D4C9BC]"}`,
+                    children: bgMuted ? /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 15 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 15 })
+                  }
+                )
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: bgNeedsAudioUnlock && onUnlockBackgroundAudio && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.button,
                 {
-                  viewBox: "0 0 156 156",
-                  fill: "none",
-                  "aria-hidden": "true",
-                  initial: { opacity: 0.8 },
-                  animate: { opacity: 0.8 },
-                  exit: { opacity: 0, transition: { duration: 0.35 } },
-                  className: "pointer-events-none absolute inset-2.5 w-[calc(100%-20px)] h-[calc(100%-20px)]",
-                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    motion.circle,
-                    {
-                      cx: "78",
-                      cy: "78",
-                      r: "72",
-                      stroke: "currentColor",
-                      strokeWidth: "1.4",
-                      strokeLinecap: "round",
-                      className: "text-[#2C6769]/45 dark:text-[#63BEB9]/55",
-                      initial: { pathLength: 0, opacity: 0.78, rotate: -90 },
-                      animate: {
-                        pathLength: [0, 1, 1],
-                        opacity: [0.78, 0.78, 0],
-                        rotate: -90
-                      },
-                      transition: {
-                        duration: 1.28,
-                        times: [0, 0.62, 1],
-                        ease: EASE_OUT_EXPO
-                      },
-                      style: { transformOrigin: "78px 78px" }
-                    }
-                  )
+                  type: "button",
+                  initial: { opacity: 0, y: -4, scale: 0.96 },
+                  animate: { opacity: 1, y: 0, scale: 1 },
+                  exit: { opacity: 0, y: -4, scale: 0.96 },
+                  transition: { duration: 0.16, ease: EASE_OUT_EXPO },
+                  onClick: () => {
+                    haptics.medium();
+                    onUnlockBackgroundAudio();
+                  },
+                  className: "min-h-[36px] px-3.5 rounded-2xl clay-btn-primary text-[11px] font-semibold text-white flex items-center gap-1.5",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 13 }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Tap to enable Live Voice speaker" })
+                  ]
                 },
-                "intro-calibration-arc"
+                "bg-voice-audio-unlock"
               ) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: piperState.status === "downloading" && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.div,
+                {
+                  initial: { opacity: 0, y: -6, scale: 0.96 },
+                  animate: { opacity: 1, y: 0, scale: 1 },
+                  exit: { opacity: 0, y: -6, scale: 0.96 },
+                  transition: { duration: 0.16, ease: EASE_OUT_EXPO },
+                  className: "w-full max-w-xs rounded-2xl clay-card px-3.5 py-2 space-y-1.5 transform-gpu",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 text-[11px] font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-1.5 truncate", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(Download, { size: 12, className: "text-[#2C6769] dark:text-[#63BEB9] shrink-0" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "truncate", children: [
+                          "Caching ",
+                          PIPER_VOICE_ID
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono tabular-nums text-[#2C6769] dark:text-[#63BEB9] shrink-0", children: [
+                        piperState.progressPercent,
+                        "%"
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-full h-1.5 rounded-full bg-[#1F1B18]/10 dark:bg-[#F4EEE6]/12 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      motion.div,
+                      {
+                        initial: { scaleX: 0.03 },
+                        animate: { scaleX: Math.max(0.03, piperState.progressPercent / 100) },
+                        transition: { duration: 0.16, ease: "easeOut" },
+                        className: "w-full h-full rounded-full clay-btn-teal origin-left will-change-transform"
+                      }
+                    ) })
+                  ]
+                },
+                "voice-bar-piper-progress"
+              ) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: missingCorePerms.length > 0 && onOpenSettings && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.button,
+                {
+                  type: "button",
+                  initial: { opacity: 0, y: -4, scale: 0.97 },
+                  animate: { opacity: 1, y: 0, scale: 1 },
+                  exit: { opacity: 0, y: -4, scale: 0.97 },
+                  transition: { duration: 0.16, ease: EASE_OUT_EXPO },
+                  onClick: () => {
+                    haptics.light();
+                    onOpenSettings();
+                  },
+                  className: "min-h-[34px] px-3 rounded-2xl clay-btn-soft text-[11px] font-semibold text-[#C94B30] dark:text-[#F07A5B] flex items-center gap-1.5 max-w-xs",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(ShieldCheck, { size: 13, className: "shrink-0" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "truncate", children: [
+                      "Enable ",
+                      missingCorePerms.join(", "),
+                      " in Settings"
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 13, className: "shrink-0 opacity-75" })
+                  ]
+                },
+                "native-missing-perms-banner"
+              ) })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col items-center justify-center py-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            motion.div,
+            {
+              initial: prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 },
+              animate: { opacity: 1, y: 0 },
+              transition: { delay: 0.12, duration: 0.42, ease: EASE_OUT_EXPO },
+              className: "text-center mb-7 transform-gpu",
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("h1", { className: "font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-[#1F1B18] dark:text-[#F4EEE6] [text-wrap:balance]", children: [
+                  "Good to see you, ",
+                  greetingName
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-5 mt-1 flex items-center justify-center overflow-hidden relative", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  motion.p,
+                  {
+                    initial: { opacity: 0, y: 5 },
+                    animate: { opacity: 1, y: 0 },
+                    exit: { opacity: 0, y: -5 },
+                    transition: { duration: 0.18, ease: EASE_OUT_EXPO },
+                    className: "text-sm text-[#6B6259] dark:text-[#A89C8E] flex items-center justify-center gap-2 transform-gpu",
+                    children: [
+                      isIntroActive && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "span",
+                        {
+                          className: `w-1.5 h-1.5 rounded-full transition-colors duration-300 ${isIntroBoot ? "bg-[#DC5537]" : "bg-[#2C6769] dark:bg-[#63BEB9]"}`
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: statusLabel })
+                    ]
+                  },
+                  statusLabel
+                ) }) })
+              ]
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex items-center justify-center transform-gpu", children: [
+            !isActivelyHearing && !isProcessing && !isActivelySpeaking && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              motion.div,
+              {
+                "aria-hidden": "true",
+                initial: { opacity: 0, scale: 0.92 },
+                animate: { opacity: 1, scale: 1 },
+                transition: { duration: 0.5, ease: EASE_OUT_EXPO },
+                className: "absolute w-48 h-48 rounded-full border border-[#DC5537]/16 bg-radial from-[#EE7952]/10 to-transparent pointer-events-none orb-ambient-ring"
+              }
+            ),
+            isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              motion.div,
+              {
+                "aria-hidden": "true",
+                initial: { opacity: 0, scale: 0.88 },
+                animate: {
+                  opacity: [0, 0.46, 0],
+                  scale: [0.9, 1.24, 1.34]
+                },
+                transition: {
+                  delay: 0.78,
+                  duration: 0.88,
+                  ease: EASE_OUT_EXPO
+                },
+                className: "absolute w-48 h-48 rounded-full border-2 border-[#DC5537]/38 dark:border-[#F38660]/40 pointer-events-none"
+              }
+            ),
+            (isActivelyHearing || isActivelySpeaking) && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "div",
                 {
-                  className: `w-full h-full rounded-full flex items-center justify-center ${isActivelyHearing || isActivelySpeaking ? "orb-core-pulse-active" : (isProcessing || bgConnecting) && !isIntroActive ? "orb-core-pulse-thinking" : ""}`,
-                  children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                    motion.button,
-                    {
-                      type: "button",
-                      initial: prefersReducedMotion ? { scale: 1, opacity: 1 } : { scale: 0.76, opacity: 0, y: 4 },
-                      animate: { scale: 1, opacity: 1, y: 0 },
-                      whileHover: { scale: 1.02 },
-                      whileTap: { scale: 0.94 },
-                      transition: SPRING_SMOOTH,
-                      onClick: () => {
-                        if (isIntroBoot) return;
-                        haptics.medium();
-                        if (bgNeedsAudioUnlock && onUnlockBackgroundAudio) {
-                          onUnlockBackgroundAudio();
-                          return;
-                        }
-                        if (bgSpeaking && onInterruptBackgroundVoice) {
-                          onInterruptBackgroundVoice();
-                          return;
-                        }
-                        if (wakeWordEnabled && !bgPaused && onToggleBackgroundMute) {
-                          onToggleBackgroundMute();
-                          return;
-                        }
-                        if (isSpeakingTts && onStopSpeaking) {
-                          onStopSpeaking();
-                        }
-                        onToggleListening();
-                      },
-                      "aria-label": bgNeedsAudioUnlock ? "Enable live voice speaker" : bgSpeaking ? "Interrupt Jarvis" : wakeWordEnabled && !bgPaused ? bgMuted ? "Unmute background live voice" : "Mute background live voice" : isListening ? "Stop listening" : isSpeakingTts ? "Interrupt and speak" : "Tap to speak",
-                      className: `relative overflow-hidden w-32 h-32 rounded-full flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D95336] focus-visible:ring-offset-4 focus-visible:ring-offset-[#F6F2EA] dark:focus-visible:ring-offset-[#191512] ${isListening && !isIntroActive ? "clay-btn-danger clay-orb" : (isActivelySpeaking || bgListening || isProcessing || bgConnecting) && !isIntroActive ? "clay-btn-teal clay-orb-teal" : "clay-btn-primary clay-orb"}`,
-                      children: [
-                        isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          motion.div,
-                          {
-                            "aria-hidden": "true",
-                            initial: { x: "-140%", opacity: 0 },
-                            animate: { x: "140%", opacity: [0, 0.44, 0] },
-                            transition: {
-                              delay: 0.4,
-                              duration: 0.72,
-                              ease: EASE_OUT_EXPO
-                            },
-                            className: "pointer-events-none absolute inset-0 -skew-x-12 bg-gradient-to-r from-transparent via-white/55 to-transparent"
-                          }
-                        ),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: isIntroBoot ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          motion.span,
-                          {
-                            initial: { opacity: 0, scale: 0.8 },
-                            animate: { opacity: 1, scale: 1 },
-                            exit: { opacity: 0, scale: 0.85 },
-                            transition: { duration: 0.2, ease: EASE_OUT_EXPO },
-                            className: "flex items-center justify-center h-7 text-[#FFFDF9]",
-                            children: /* @__PURE__ */ jsxRuntimeExports.jsx(JarvisMark, { size: 30 })
-                          },
-                          "intro-jarvis-emblem"
-                        ) : isActivelyHearing || isActivelySpeaking ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          motion.div,
-                          {
-                            initial: { opacity: 0, scale: 0.88 },
-                            animate: { opacity: 1, scale: 1 },
-                            exit: { opacity: 0, scale: 0.88 },
-                            transition: { duration: 0.12, ease: EASE_OUT_EXPO },
-                            className: "flex items-center gap-1.5 h-7",
-                            children: [0, 1, 2, 3, 4].map((bar) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-                              "span",
-                              {
-                                style: { animationDelay: `${bar * 60}ms` },
-                                className: "w-1.5 h-6 bg-[#FFFDF9] rounded-full origin-center orb-eq-bar"
-                              },
-                              bar
-                            ))
-                          },
-                          "bars"
-                        ) : isProcessing || bgConnecting ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          motion.div,
-                          {
-                            initial: { opacity: 0, scale: 0.88 },
-                            animate: { opacity: 1, scale: 1 },
-                            exit: { opacity: 0, scale: 0.88 },
-                            transition: { duration: 0.12, ease: EASE_OUT_EXPO },
-                            className: "flex items-center gap-1.5 h-7",
-                            children: [0, 1, 2].map((dot) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-                              "span",
-                              {
-                                style: { animationDelay: `${dot * 110}ms` },
-                                className: "w-2 h-2 rounded-full bg-[#FFFDF9] orb-thinking-dot"
-                              },
-                              dot
-                            ))
-                          },
-                          "thinking"
-                        ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          motion.span,
-                          {
-                            initial: { opacity: 0, scale: 0.84 },
-                            animate: { opacity: 1, scale: 1 },
-                            exit: { opacity: 0, scale: 0.88 },
-                            transition: SPRING_SNAPPY,
-                            className: "flex items-center justify-center h-7",
-                            children: bgMuted ? /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 28, strokeWidth: 1.9 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 30, strokeWidth: 1.9 })
-                          },
-                          "mic"
-                        ) }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "mt-1.5 text-xs font-semibold tracking-tight text-white/95", children: isIntroBoot ? "JARVIS" : bgNeedsAudioUnlock ? "Tap Audio" : bgSpeaking ? "Speaking" : bgMuted ? "Muted" : bgListening ? "Live Active" : bgConnecting ? "Connecting" : isListening ? "Listening" : isSpeakingTts ? "Speaking" : isProcessing ? "Thinking" : "Tap to Speak" })
-                      ]
-                    }
-                  )
+                  "aria-hidden": "true",
+                  className: `absolute w-48 h-48 rounded-full border-2 pointer-events-none orb-ripple-1 ${isActivelySpeaking ? "border-[#317474]/45" : "border-[#DC5537]/45"}`
+                }
+              ),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "div",
+                {
+                  "aria-hidden": "true",
+                  className: `absolute w-48 h-48 rounded-full border pointer-events-none orb-ripple-2 ${isActivelySpeaking ? "border-[#317474]/30" : "border-[#DC5537]/30"}`
                 }
               )
-            ]
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          initial: false,
-          animate: {
-            opacity: showSecondaryDockUi ? 1 : 0,
-            y: showSecondaryDockUi ? 0 : 6
-          },
-          transition: { duration: 0.36, ease: EASE_OUT_EXPO },
-          className: `w-full max-w-md mt-7 min-h-[64px] flex items-center justify-center ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: activeCaption ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+            ] }),
+            (isProcessing || bgConnecting) && !isIntroActive && !isActivelyHearing && !isActivelySpeaking && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "div",
+              {
+                "aria-hidden": "true",
+                className: "absolute w-48 h-48 rounded-full border border-[#317474]/40 bg-[#317474]/8 pointer-events-none orb-processing-halo"
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              motion.div,
+              {
+                initial: prefersReducedMotion ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.86 },
+                animate: { opacity: 1, scale: 1 },
+                transition: SPRING_GENTLE,
+                className: "w-44 h-44 rounded-full clay-inset flex items-center justify-center p-4 relative z-10",
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    motion.svg,
+                    {
+                      viewBox: "0 0 156 156",
+                      fill: "none",
+                      "aria-hidden": "true",
+                      initial: { opacity: 0.8 },
+                      animate: { opacity: 0.8 },
+                      exit: { opacity: 0, transition: { duration: 0.35 } },
+                      className: "pointer-events-none absolute inset-2.5 w-[calc(100%-20px)] h-[calc(100%-20px)]",
+                      children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        motion.circle,
+                        {
+                          cx: "78",
+                          cy: "78",
+                          r: "72",
+                          stroke: "currentColor",
+                          strokeWidth: "1.4",
+                          strokeLinecap: "round",
+                          className: "text-[#2C6769]/45 dark:text-[#63BEB9]/55",
+                          initial: { pathLength: 0, opacity: 0.78, rotate: -90 },
+                          animate: {
+                            pathLength: [0, 1, 1],
+                            opacity: [0.78, 0.78, 0],
+                            rotate: -90
+                          },
+                          transition: {
+                            duration: 1.28,
+                            times: [0, 0.62, 1],
+                            ease: EASE_OUT_EXPO
+                          },
+                          style: { transformOrigin: "78px 78px" }
+                        }
+                      )
+                    },
+                    "intro-calibration-arc"
+                  ) }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "div",
+                    {
+                      className: `w-full h-full rounded-full flex items-center justify-center ${isActivelyHearing || isActivelySpeaking ? "orb-core-pulse-active" : (isProcessing || bgConnecting) && !isIntroActive ? "orb-core-pulse-thinking" : ""}`,
+                      children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                        motion.button,
+                        {
+                          type: "button",
+                          initial: prefersReducedMotion ? { scale: 1, opacity: 1 } : { scale: 0.76, opacity: 0, y: 4 },
+                          animate: { scale: 1, opacity: 1, y: 0 },
+                          whileHover: { scale: 1.02 },
+                          whileTap: { scale: 0.94 },
+                          transition: SPRING_SMOOTH,
+                          onClick: () => {
+                            if (isIntroBoot) return;
+                            haptics.medium();
+                            if (bgNeedsAudioUnlock && onUnlockBackgroundAudio) {
+                              onUnlockBackgroundAudio();
+                              return;
+                            }
+                            if (bgSpeaking && onInterruptBackgroundVoice) {
+                              onInterruptBackgroundVoice();
+                              return;
+                            }
+                            if (wakeWordEnabled && !bgPaused && onToggleBackgroundMute) {
+                              onToggleBackgroundMute();
+                              return;
+                            }
+                            if (isSpeakingTts && onStopSpeaking) {
+                              onStopSpeaking();
+                            }
+                            onToggleListening();
+                          },
+                          "aria-label": bgNeedsAudioUnlock ? "Enable live voice speaker" : bgSpeaking ? "Interrupt Jarvis" : wakeWordEnabled && !bgPaused ? bgMuted ? "Unmute background live voice" : "Mute background live voice" : isListening ? "Stop listening" : isSpeakingTts ? "Interrupt and speak" : "Tap to speak",
+                          className: `relative overflow-hidden w-32 h-32 rounded-full flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D95336] focus-visible:ring-offset-4 focus-visible:ring-offset-[#F6F2EA] dark:focus-visible:ring-offset-[#191512] ${isListening && !isIntroActive ? "clay-btn-danger clay-orb" : (isActivelySpeaking || bgListening || isProcessing || bgConnecting) && !isIntroActive ? "clay-btn-teal clay-orb-teal" : "clay-btn-primary clay-orb"}`,
+                          children: [
+                            isIntroActive && !prefersReducedMotion && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              motion.div,
+                              {
+                                "aria-hidden": "true",
+                                initial: { x: "-140%", opacity: 0 },
+                                animate: { x: "140%", opacity: [0, 0.44, 0] },
+                                transition: {
+                                  delay: 0.4,
+                                  duration: 0.72,
+                                  ease: EASE_OUT_EXPO
+                                },
+                                className: "pointer-events-none absolute inset-0 -skew-x-12 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                              }
+                            ),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: isIntroBoot ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              motion.span,
+                              {
+                                initial: { opacity: 0, scale: 0.8 },
+                                animate: { opacity: 1, scale: 1 },
+                                exit: { opacity: 0, scale: 0.85 },
+                                transition: { duration: 0.2, ease: EASE_OUT_EXPO },
+                                className: "flex items-center justify-center h-7 text-[#FFFDF9]",
+                                children: /* @__PURE__ */ jsxRuntimeExports.jsx(JarvisMark, { size: 30 })
+                              },
+                              "intro-jarvis-emblem"
+                            ) : isActivelyHearing || isActivelySpeaking ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              motion.div,
+                              {
+                                initial: { opacity: 0, scale: 0.88 },
+                                animate: { opacity: 1, scale: 1 },
+                                exit: { opacity: 0, scale: 0.88 },
+                                transition: { duration: 0.12, ease: EASE_OUT_EXPO },
+                                className: "flex items-center gap-1.5 h-7",
+                                children: [0, 1, 2, 3, 4].map((bar) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                                  "span",
+                                  {
+                                    style: { animationDelay: `${bar * 60}ms` },
+                                    className: "w-1.5 h-6 bg-[#FFFDF9] rounded-full origin-center orb-eq-bar"
+                                  },
+                                  bar
+                                ))
+                              },
+                              "bars"
+                            ) : isProcessing || bgConnecting ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              motion.div,
+                              {
+                                initial: { opacity: 0, scale: 0.88 },
+                                animate: { opacity: 1, scale: 1 },
+                                exit: { opacity: 0, scale: 0.88 },
+                                transition: { duration: 0.12, ease: EASE_OUT_EXPO },
+                                className: "flex items-center gap-1.5 h-7",
+                                children: [0, 1, 2].map((dot) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                                  "span",
+                                  {
+                                    style: { animationDelay: `${dot * 110}ms` },
+                                    className: "w-2 h-2 rounded-full bg-[#FFFDF9] orb-thinking-dot"
+                                  },
+                                  dot
+                                ))
+                              },
+                              "thinking"
+                            ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              motion.span,
+                              {
+                                initial: { opacity: 0, scale: 0.84 },
+                                animate: { opacity: 1, scale: 1 },
+                                exit: { opacity: 0, scale: 0.88 },
+                                transition: SPRING_SNAPPY,
+                                className: "flex items-center justify-center h-7",
+                                children: bgMuted ? /* @__PURE__ */ jsxRuntimeExports.jsx(MicOff, { size: 28, strokeWidth: 1.9 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 30, strokeWidth: 1.9 })
+                              },
+                              "mic"
+                            ) }),
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "mt-1.5 text-xs font-semibold tracking-tight text-white/95", children: isIntroBoot ? "JARVIS" : bgNeedsAudioUnlock ? "Tap Audio" : bgSpeaking ? "Speaking" : bgMuted ? "Muted" : bgListening ? "Live Active" : bgConnecting ? "Connecting" : isListening ? "Listening" : isSpeakingTts ? "Speaking" : isProcessing ? "Thinking" : "Tap to Speak" })
+                          ]
+                        }
+                      )
+                    }
+                  )
+                ]
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
             motion.div,
             {
-              initial: { opacity: 0, y: 6, scale: 0.985 },
-              animate: { opacity: 1, y: 0, scale: 1 },
-              exit: { opacity: 0, y: -4, scale: 0.985 },
-              transition: { duration: 0.15, ease: EASE_OUT_EXPO },
-              className: "w-full rounded-2xl clay-card px-4 py-3 text-center transform-gpu",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm font-medium text-[#1F1B18] dark:text-[#F4EEE6] leading-relaxed", children: [
-                "“",
-                activeCaption,
-                "”"
-              ] })
-            },
-            "caption-card"
-          ) : hasConversation && latestAiMessage ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              initial: { opacity: 0, y: 6, scale: 0.985 },
-              animate: { opacity: 1, y: 0, scale: 1 },
-              exit: { opacity: 0, y: -4, scale: 0.985 },
-              whileTap: { scale: 0.98 },
-              transition: { duration: 0.15, ease: EASE_OUT_EXPO },
-              onClick: () => {
-                haptics.light();
-                onOpenChat();
+              initial: false,
+              animate: {
+                opacity: showSecondaryDockUi ? 1 : 0,
+                y: showSecondaryDockUi ? 0 : 6
               },
-              className: "w-full text-left rounded-2xl clay-btn-soft px-4 py-3 flex items-center gap-3 transform-gpu",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#2C6769] dark:text-[#63BEB9]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 16 }) }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E]", children: isDesktopCommandCenter ? "Latest reply · Click to open Conversation" : "Latest reply · Swipe left for chat" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate mt-0.5", children: latestAiMessage })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 17, className: "text-[#8A8075] dark:text-[#8E8275] shrink-0" })
-              ]
-            },
-            "latest-reply"
-          ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
-            motion.p,
-            {
-              initial: { opacity: 0 },
-              animate: { opacity: 1 },
-              exit: { opacity: 0 },
-              transition: { duration: 0.14 },
-              className: "text-xs text-[#7D7369] dark:text-[#9A8E80] text-center",
-              children: isDesktopCommandCenter ? "Type a command below (Ctrl+K), tap the Core Orb, or launch a live stage" : "Swipe left for keyboard chat, or launch a live session below"
-            },
-            "idle-hint"
-          ) })
-        }
-      )
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      motion.div,
-      {
-        initial: false,
-        animate: {
-          opacity: showSecondaryDockUi ? 1 : 0,
-          y: showSecondaryDockUi ? 0 : 14
-        },
-        transition: { duration: 0.42, ease: EASE_OUT_EXPO },
-        className: `w-full mx-auto space-y-3.5 pt-2 transform-gpu ${isDesktopCommandCenter ? "max-w-3xl" : "max-w-md"} ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
-        children: isDesktopCommandCenter ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-3", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.button,
-              {
-                type: "button",
-                whileHover: { y: -1.5 },
-                whileTap: { scale: 0.985 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.medium();
-                  onOpenLiveVoice();
+              transition: { duration: 0.36, ease: EASE_OUT_EXPO },
+              className: `w-full max-w-md mt-7 min-h-[64px] flex items-center justify-center ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "popLayout", initial: false, children: activeCaption ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+                motion.div,
+                {
+                  initial: { opacity: 0, y: 6, scale: 0.985 },
+                  animate: { opacity: 1, y: 0, scale: 1 },
+                  exit: { opacity: 0, y: -4, scale: 0.985 },
+                  transition: { duration: 0.15, ease: EASE_OUT_EXPO },
+                  className: "w-full rounded-2xl clay-card px-4 py-3 text-center transform-gpu",
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm font-medium text-[#1F1B18] dark:text-[#F4EEE6] leading-relaxed", children: [
+                    "“",
+                    activeCaption,
+                    "”"
+                  ] })
                 },
-                className: "clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#2C6769]/35 dark:hover:ring-[#63BEB9]/40",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#2C6769] dark:text-[#63BEB9] group-hover:scale-105 transition-transform", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconVoiceWave, { size: 17 }) }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Voice Call" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: "Live audio & screen vision" })
-                    ] })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    IconPromptArrow,
-                    {
-                      size: 15,
-                      className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
-                    }
-                  )
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.button,
-              {
-                type: "button",
-                whileHover: { y: -1.5 },
-                whileTap: { scale: 0.985 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.medium();
-                  onOpenLiveVision();
-                },
-                className: "clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087] group-hover:scale-105 transition-transform", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconVisionFrame, { size: 17 }) }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Live Camera" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: "16:9 visual analysis" })
-                    ] })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    IconPromptArrow,
-                    {
-                      size: 15,
-                      className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
-                    }
-                  )
-                ]
-              }
-            )
-          ] }),
-          onOpenReminders && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              whileHover: { y: -1.5 },
-              whileTap: { scale: 0.99 },
-              transition: SPRING_SNAPPY,
-              onClick: () => {
-                haptics.medium();
-                onOpenReminders();
-              },
-              className: "clay-surface-soft group w-full min-h-[56px] px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 16 }) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Reminders" }),
-                      (upcomingRemindersCount > 0 || missedRemindersCount > 0) && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums text-[#6B6259] dark:text-[#9A8E80]", children: [
-                        "·",
-                        " ",
-                        missedRemindersCount > 0 ? `${missedRemindersCount} missed` : `${upcomingRemindersCount} active`
-                      ] })
+                "caption-card"
+              ) : hasConversation && latestAiMessage ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.button,
+                {
+                  type: "button",
+                  initial: { opacity: 0, y: 6, scale: 0.985 },
+                  animate: { opacity: 1, y: 0, scale: 1 },
+                  exit: { opacity: 0, y: -4, scale: 0.985 },
+                  whileTap: { scale: 0.98 },
+                  transition: { duration: 0.15, ease: EASE_OUT_EXPO },
+                  onClick: () => {
+                    haptics.light();
+                    onOpenChat();
+                  },
+                  className: "w-full text-left rounded-2xl clay-btn-soft px-4 py-3 flex items-center gap-3 transform-gpu",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#2C6769] dark:text-[#63BEB9]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 16 }) }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E]", children: isDesktopCommandCenter ? "Latest reply · Click to open Conversation" : "Latest reply · Swipe left for chat" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate mt-0.5", children: latestAiMessage })
                     ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: nextReminderLabel || "Scheduled alerts, alarms & recurring tasks" })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  IconPromptArrow,
-                  {
-                    size: 15,
-                    className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
-                  }
-                )
-              ]
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-1 md:grid-cols-3 gap-2", children: suggestions.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              whileHover: { y: -1 },
-              whileTap: { scale: 0.99 },
-              transition: SPRING_SNAPPY,
-              onClick: () => {
-                haptics.light();
-                onSelectSuggestion(item.prompt);
-              },
-              className: "clay-inset group rounded-xl px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-all hover:border-[#C94B30]/35 dark:hover:border-[#F07A5B]/35",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-medium text-[#2A2420] dark:text-[#EAE2D7] line-clamp-1", children: item.label }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  IconPromptArrow,
-                  {
-                    size: 13,
-                    className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#C94B30] dark:group-hover:text-[#F5A087] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
-                  }
-                )
-              ]
-            },
-            idx
-          )) }),
-          onSendCommand && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pt-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-            CommandInputBar,
-            {
-              inputRef: commandInputRef,
-              isListening,
-              isProcessing,
-              isPreparingMedia,
-              liveTranscript,
-              attachments,
-              onSend: onSendCommand,
-              onToggleListening,
-              onStopGeneration,
-              onSelectMediaFiles,
-              onRemoveAttachment
-            }
-          ) })
-        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-3", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.button,
-              {
-                type: "button",
-                whileTap: { scale: 0.965 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.medium();
-                  onOpenLiveVoice();
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 17, className: "text-[#8A8075] dark:text-[#8E8275] shrink-0" })
+                  ]
                 },
-                className: "min-h-[62px] px-4 py-3 rounded-2xl clay-btn-teal flex items-center gap-3 text-left",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Phone, { size: 17, strokeWidth: 2 }) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-white", children: "Voice Call" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-white/80 truncate", children: "Live audio" })
-                  ] })
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              motion.button,
-              {
-                type: "button",
-                whileTap: { scale: 0.965 },
-                transition: SPRING_SNAPPY,
-                onClick: () => {
-                  haptics.medium();
-                  onOpenLiveVision();
+                "latest-reply"
+              ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+                motion.p,
+                {
+                  initial: { opacity: 0 },
+                  animate: { opacity: 1 },
+                  exit: { opacity: 0 },
+                  transition: { duration: 0.14 },
+                  className: "text-xs text-[#7D7369] dark:text-[#9A8E80] text-center",
+                  children: isDesktopCommandCenter ? "Type a command below (Ctrl+K), tap the Core Orb, or launch a live stage" : "Swipe left for keyboard chat, or launch a live session below"
                 },
-                className: "min-h-[62px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center gap-3 text-left",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F07A5B]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Camera, { size: 17, strokeWidth: 2 }) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Live Camera" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate", children: "Visual assist" })
-                  ] })
-                ]
-              }
-            )
-          ] }),
-          onOpenReminders && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              whileTap: { scale: 0.975 },
-              transition: SPRING_SNAPPY,
-              onClick: () => {
-                haptics.medium();
-                onOpenReminders();
-              },
-              className: "w-full min-h-[58px] px-4 py-3 rounded-2xl clay-btn-soft flex items-center justify-between gap-3 text-left",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-xl clay-inset flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#E07855]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 17 }) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Reminders" }),
-                      missedRemindersCount > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums font-semibold text-[#C94B30] dark:text-[#FF7E52]", children: [
-                        missedRemindersCount,
-                        " missed"
-                      ] }) : upcomingRemindersCount > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums text-[#2C6769] dark:text-[#63BEB9]", children: [
-                        upcomingRemindersCount,
-                        " active"
-                      ] }) : null
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#A89C8E] truncate", children: nextReminderLabel || "Scheduled alerts & alarms" })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 16, className: "text-[#8A8075] dark:text-[#8E8275] shrink-0" })
-              ]
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden", children: suggestions.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            motion.button,
-            {
-              type: "button",
-              whileTap: { scale: 0.99 },
-              transition: SPRING_SNAPPY,
-              onClick: () => {
-                haptics.light();
-                onSelectSuggestion(item.prompt);
-              },
-              className: "group w-full min-h-[48px] px-4 py-3 hover:bg-[#1F1B18]/[0.03] active:bg-[#1F1B18]/[0.06] dark:hover:bg-[#F4EEE6]/[0.05] dark:active:bg-[#F4EEE6]/[0.08] flex items-center justify-between gap-3 text-left transition-colors",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-[#2A2420] dark:text-[#EAE2D7] truncate", children: item.label }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  ChevronRight,
-                  {
-                    size: 15,
-                    className: "text-[#8A8075] dark:text-[#8E8275] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
-                  }
-                )
-              ]
-            },
-            idx
-          )) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              type: "button",
-              onClick: () => {
-                haptics.light();
-                onOpenChat();
-              },
-              className: "lg:hidden w-full min-h-[44px] rounded-xl px-3 flex items-center justify-between text-xs font-medium text-[#6B6259] hover:text-[#1F1B18] dark:text-[#A89C8E] dark:hover:text-[#F4EEE6] transition-colors",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 15 }),
-                  "Open full conversation"
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { size: 15 })
-              ]
+                "idle-hint"
+              ) })
             }
           )
-        ] })
-      }
-    )
-  ] });
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          motion.div,
+          {
+            initial: false,
+            animate: {
+              opacity: showSecondaryDockUi ? 1 : 0,
+              y: showSecondaryDockUi ? 0 : 14
+            },
+            transition: { duration: 0.42, ease: EASE_OUT_EXPO },
+            className: `w-full mx-auto space-y-3.5 pt-2 transform-gpu ${isDesktopCommandCenter ? "max-w-3xl" : "max-w-md"} ${showSecondaryDockUi ? "" : "pointer-events-none"}`,
+            children: isDesktopCommandCenter ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-3", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  motion.button,
+                  {
+                    type: "button",
+                    whileHover: { y: -1.5 },
+                    whileTap: { scale: 0.985 },
+                    transition: SPRING_SNAPPY,
+                    onClick: () => {
+                      haptics.medium();
+                      onOpenLiveVoice();
+                    },
+                    className: "clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#2C6769]/35 dark:hover:ring-[#63BEB9]/40",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#2C6769] dark:text-[#63BEB9] group-hover:scale-105 transition-transform", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconVoiceWave, { size: 17 }) }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Voice Call" }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: "Live audio & screen vision" })
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        IconPromptArrow,
+                        {
+                          size: 15,
+                          className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                        }
+                      )
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  motion.button,
+                  {
+                    type: "button",
+                    whileHover: { y: -1.5 },
+                    whileTap: { scale: 0.985 },
+                    transition: SPRING_SNAPPY,
+                    onClick: () => {
+                      haptics.medium();
+                      onOpenLiveVision();
+                    },
+                    className: "clay-surface-soft group min-h-[62px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087] group-hover:scale-105 transition-transform", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconVisionFrame, { size: 17 }) }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Live Camera" }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: "16:9 visual analysis" })
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        IconPromptArrow,
+                        {
+                          size: 15,
+                          className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                        }
+                      )
+                    ]
+                  }
+                )
+              ] }),
+              onOpenReminders && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.button,
+                {
+                  type: "button",
+                  whileHover: { y: -1.5 },
+                  whileTap: { scale: 0.99 },
+                  transition: SPRING_SNAPPY,
+                  onClick: () => {
+                    haptics.medium();
+                    onOpenReminders();
+                  },
+                  className: "clay-surface-soft group w-full min-h-[56px] px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition-all hover:ring-1 hover:ring-[#DC5537]/35 dark:hover:ring-[#F07A5B]/40",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "clay-inset w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#C94B30] dark:text-[#F5A087]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(IconReminderBell, { size: 16 }) }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[13px] font-semibold truncate text-[#1F1B18] dark:text-[#F4EEE6]", children: "Reminders" }),
+                          (upcomingRemindersCount > 0 || missedRemindersCount > 0) && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono text-[10px] tabular-nums text-[#6B6259] dark:text-[#9A8E80]", children: [
+                            "·",
+                            " ",
+                            missedRemindersCount > 0 ? `${missedRemindersCount} missed` : `${upcomingRemindersCount} active`
+                          ] })
+                        ] }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] text-[#6B6259] dark:text-[#9A8E80] truncate", children: nextReminderLabel || "Scheduled alerts, alarms & recurring tasks" })
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      IconPromptArrow,
+                      {
+                        size: 15,
+                        className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#1F1B18] dark:group-hover:text-[#F4EEE6] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                      }
+                    )
+                  ]
+                }
+              ),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-1 md:grid-cols-3 gap-2", children: suggestions.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                motion.button,
+                {
+                  type: "button",
+                  whileHover: { y: -1 },
+                  whileTap: { scale: 0.99 },
+                  transition: SPRING_SNAPPY,
+                  onClick: () => {
+                    haptics.light();
+                    onSelectSuggestion(item.prompt);
+                  },
+                  className: "clay-inset group rounded-xl px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-all hover:border-[#C94B30]/35 dark:hover:border-[#F07A5B]/35",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-medium text-[#2A2420] dark:text-[#EAE2D7] line-clamp-1", children: item.label }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      IconPromptArrow,
+                      {
+                        size: 13,
+                        className: "text-[#8A8075] dark:text-[#8E8275] group-hover:text-[#C94B30] dark:group-hover:text-[#F5A087] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                      }
+                    )
+                  ]
+                },
+                idx
+              )) }),
+              onSendCommand && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pt-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                CommandInputBar,
+                {
+                  inputRef: commandInputRef,
+                  isListening,
+                  isProcessing,
+                  isPreparingMedia,
+                  liveTranscript,
+                  attachments,
+                  onSend: onSendCommand,
+                  onToggleListening,
+                  onStopGeneration,
+                  onSelectMediaFiles,
+                  onRemoveAttachment
+                }
+              ) })
+            ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+              MobileHomeActions,
+              {
+                suggestions,
+                onOpenLiveVoice,
+                onOpenLiveVision,
+                onOpenReminders,
+                upcomingRemindersCount,
+                missedRemindersCount,
+                nextReminderLabel,
+                onSelectSuggestion,
+                onOpenChat
+              }
+            )
+          }
+        )
+      ]
+    }
+  );
 });
 VoiceHub.displayName = "VoiceHub";
 var reactDomExports = requireReactDom();
@@ -41982,7 +41995,8 @@ const ChatComposer = React.memo(
     onSelectMediaFiles,
     onRemoveAttachment,
     onDismissAttachmentNotice,
-    onOpenSettings
+    onOpenSettings,
+    reserveBottomDockSpace = false
   }) => {
     const [draft, setDraft] = reactExports.useState("");
     const [isCameraCaptureOpen, setIsCameraCaptureOpen] = reactExports.useState(false);
@@ -42005,212 +42019,218 @@ const ChatComposer = React.memo(
       }
       e.target.value = "";
     };
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shrink-0 px-3 sm:px-6 pt-2.5 pb-3 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] bg-[#F6F2EA] dark:bg-[#191512] space-y-2.5", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: attachmentNotice && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.div,
-        {
-          initial: { opacity: 0, y: 6 },
-          animate: { opacity: 1, y: 0 },
-          exit: { opacity: 0, y: 4 },
-          transition: { duration: 0.16, ease: EASE_OUT_EXPO },
-          className: "rounded-2xl bg-[#FCF5EC] dark:bg-[#2E2318] border border-[#E7CCA8] dark:border-[#5C442B] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#5D3C1D] dark:text-[#F4DFC4]",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(CircleAlert, { size: 15, className: "text-[#C94B30] dark:text-[#F07A5B] shrink-0 mt-0.5" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1.5", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "leading-relaxed", children: attachmentNotice.message }),
-              attachmentNotice.showSettingsCta && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        className: `shrink-0 px-3 sm:px-6 pt-2.5 border-t border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] bg-[#F6F2EA] dark:bg-[#191512] space-y-2.5 ${reserveBottomDockSpace ? "pb-[calc(88px+env(safe-area-inset-bottom,0px))]" : "pb-3"}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: attachmentNotice && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            motion.div,
+            {
+              initial: { opacity: 0, y: 6 },
+              animate: { opacity: 1, y: 0 },
+              exit: { opacity: 0, y: 4 },
+              transition: { duration: 0.16, ease: EASE_OUT_EXPO },
+              className: "rounded-2xl bg-[#FCF5EC] dark:bg-[#2E2318] border border-[#E7CCA8] dark:border-[#5C442B] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#5D3C1D] dark:text-[#F4DFC4]",
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(CircleAlert, { size: 15, className: "text-[#C94B30] dark:text-[#F07A5B] shrink-0 mt-0.5" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1.5", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "leading-relaxed", children: attachmentNotice.message }),
+                  attachmentNotice.showSettingsCta && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => {
+                        haptics.light();
+                        onOpenSettings();
+                      },
+                      className: "min-h-[30px] px-2.5 rounded-xl clay-btn-soft text-[11px] font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center gap-1.5",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx(Settings, { size: 12 }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Open Settings" })
+                      ]
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => {
+                      haptics.light();
+                      onDismissAttachmentNotice();
+                    },
+                    "aria-label": "Dismiss notice",
+                    className: "p-1 rounded-lg text-[#7A634C] hover:text-[#1F1B18] dark:text-[#D1C0AE] dark:hover:text-[#F4EEE6]",
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 14 })
+                  }
+                )
+              ]
+            }
+          ) }),
+          (attachments.length > 0 || isPreparingMedia) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 overflow-x-auto pt-1.5 pb-0.5 custom-scrollbar", children: [
+            attachments.map((att) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
+              att.kind === "image" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-16 h-16 rounded-2xl clay-card p-1 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "img",
+                {
+                  src: att.previewUrl,
+                  alt: att.name,
+                  className: "w-full h-full object-cover rounded-xl"
+                }
+              ) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "w-24 h-16 rounded-2xl clay-card p-1 overflow-hidden relative bg-[#1C1917]", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "video",
+                  {
+                    src: att.previewUrl,
+                    muted: true,
+                    playsInline: true,
+                    preload: "metadata",
+                    className: "w-full h-full object-cover rounded-xl"
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute inset-x-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/65 text-[9px] font-mono text-white flex items-center justify-between gap-1", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Film, { size: 9, className: "shrink-0" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: formatFileSize(att.sizeBytes) })
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "button",
                 {
                   type: "button",
                   onClick: () => {
                     haptics.light();
-                    onOpenSettings();
+                    onRemoveAttachment(att.id);
                   },
-                  className: "min-h-[30px] px-2.5 rounded-xl clay-btn-soft text-[11px] font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center gap-1.5",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Settings, { size: 12 }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Open Settings" })
-                  ]
+                  "aria-label": `Remove ${att.name}`,
+                  className: "absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-center shadow-sm",
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 12 })
                 }
               )
-            ] }),
+            ] }, att.id)),
+            isPreparingMedia && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-3 py-2 rounded-2xl clay-surface-soft text-xs font-medium text-[#5E544B] dark:text-[#D4C9BC] flex items-center gap-1.5 shrink-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { size: 13, className: "animate-spin text-[#C94B30] dark:text-[#F07A5B]" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Preparing media..." })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "input",
+            {
+              ref: fileInputRef,
+              type: "file",
+              accept: "image/*,video/*",
+              multiple: true,
+              onChange: handleFileInputChange,
+              className: "hidden",
+              "aria-hidden": "true"
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-end gap-1.5 sm:gap-2 rounded-3xl clay-inset px-2 pt-1.5 pb-2", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               "button",
               {
                 type: "button",
                 onClick: () => {
+                  var _a2;
                   haptics.light();
-                  onDismissAttachmentNotice();
+                  (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
                 },
-                "aria-label": "Dismiss notice",
-                className: "p-1 rounded-lg text-[#7A634C] hover:text-[#1F1B18] dark:text-[#D1C0AE] dark:hover:text-[#F4EEE6]",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 14 })
-              }
-            )
-          ]
-        }
-      ) }),
-      (attachments.length > 0 || isPreparingMedia) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 overflow-x-auto pt-1.5 pb-0.5 custom-scrollbar", children: [
-        attachments.map((att) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
-          att.kind === "image" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-16 h-16 rounded-2xl clay-card p-1 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "img",
-            {
-              src: att.previewUrl,
-              alt: att.name,
-              className: "w-full h-full object-cover rounded-xl"
-            }
-          ) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "w-24 h-16 rounded-2xl clay-card p-1 overflow-hidden relative bg-[#1C1917]", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "video",
-              {
-                src: att.previewUrl,
-                muted: true,
-                playsInline: true,
-                preload: "metadata",
-                className: "w-full h-full object-cover rounded-xl"
+                disabled: isPreparingMedia,
+                "aria-label": "Attach photo or video",
+                title: "Attach photo or video",
+                className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft flex items-center justify-center text-[#5A5148] hover:text-[#C94B30] dark:text-[#C9BEB0] dark:hover:text-[#F07A5B] shrink-0 disabled:opacity-50",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Paperclip, { size: 18 })
               }
             ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute inset-x-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/65 text-[9px] font-mono text-white flex items-center justify-between gap-1", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Film, { size: 9, className: "shrink-0" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: formatFileSize(att.sizeBytes) })
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              onClick: () => {
-                haptics.light();
-                onRemoveAttachment(att.id);
-              },
-              "aria-label": `Remove ${att.name}`,
-              className: "absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-center shadow-sm",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(X, { size: 12 })
-            }
-          )
-        ] }, att.id)),
-        isPreparingMedia && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-3 py-2 rounded-2xl clay-surface-soft text-xs font-medium text-[#5E544B] dark:text-[#D4C9BC] flex items-center gap-1.5 shrink-0", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { size: 13, className: "animate-spin text-[#C94B30] dark:text-[#F07A5B]" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Preparing media..." })
-        ] })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "input",
-        {
-          ref: fileInputRef,
-          type: "file",
-          accept: "image/*,video/*",
-          multiple: true,
-          onChange: handleFileInputChange,
-          className: "hidden",
-          "aria-hidden": "true"
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-end gap-1.5 sm:gap-2 rounded-3xl clay-inset px-2 pt-1.5 pb-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: () => {
-              var _a2;
-              haptics.light();
-              (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
-            },
-            disabled: isPreparingMedia,
-            "aria-label": "Attach photo or video",
-            title: "Attach photo or video",
-            className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft flex items-center justify-center text-[#5A5148] hover:text-[#C94B30] dark:text-[#C9BEB0] dark:hover:text-[#F07A5B] shrink-0 disabled:opacity-50",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Paperclip, { size: 18 })
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: () => {
-              haptics.medium();
-              setIsCameraCaptureOpen(true);
-            },
-            disabled: isPreparingMedia,
-            "aria-label": "Take photo or record video",
-            className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft flex items-center justify-center text-[#5A5148] hover:text-[#C94B30] dark:text-[#C9BEB0] dark:hover:text-[#F07A5B] shrink-0 disabled:opacity-50",
-            title: "Capture photo or video",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Camera, { size: 19 })
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          ChatCameraCaptureModal,
-          {
-            isOpen: isCameraCaptureOpen,
-            onClose: () => setIsCameraCaptureOpen(false),
-            onAttachFile: (file) => onSelectMediaFiles([file]),
-            onPickFromGallery: () => {
-              window.setTimeout(() => {
-                var _a2;
-                return (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
-              }, 120);
-            }
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "textarea",
-          {
-            ref: textareaRef,
-            value: isListening && liveTranscript ? liveTranscript : draft,
-            onChange: (e) => {
-              setDraft(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 112)}px`;
-            },
-            onKeyDown: (e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleSubmit();
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: () => {
+                  haptics.medium();
+                  setIsCameraCaptureOpen(true);
+                },
+                disabled: isPreparingMedia,
+                "aria-label": "Take photo or record video",
+                className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft flex items-center justify-center text-[#5A5148] hover:text-[#C94B30] dark:text-[#C9BEB0] dark:hover:text-[#F07A5B] shrink-0 disabled:opacity-50",
+                title: "Capture photo or video",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Camera, { size: 19 })
               }
-            },
-            placeholder: !isOnline ? "JARVIS is offline" : isListening ? "Listening to your voice..." : "At Your Service Sir",
-            enterKeyHint: "send",
-            autoCorrect: "on",
-            autoCapitalize: "sentences",
-            className: "flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar",
-            rows: 1,
-            disabled: isListening
-          }
-        ),
-        isProcessing ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: () => {
-              haptics.light();
-              onStopGeneration();
-            },
-            "aria-label": "Stop generating",
-            className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-center shrink-0 active:scale-95 transition-transform",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Square, { size: 15, fill: "currentColor" })
-          }
-        ) : hasSendablePayload ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: handleSubmit,
-            disabled: isPreparingMedia,
-            "aria-label": "Send message",
-            className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-primary flex items-center justify-center shrink-0 disabled:opacity-50 active:scale-95 transition-transform",
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { size: 18 })
-          }
-        ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            onClick: onToggleListening,
-            "aria-label": isListening ? "Stop voice input" : "Voice dictation",
-            className: `min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center shrink-0 active:scale-95 transition-transform ${isListening ? "clay-btn-danger" : "clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6]"}`,
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 19 })
-          }
-        )
-      ] })
-    ] });
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              ChatCameraCaptureModal,
+              {
+                isOpen: isCameraCaptureOpen,
+                onClose: () => setIsCameraCaptureOpen(false),
+                onAttachFile: (file) => onSelectMediaFiles([file]),
+                onPickFromGallery: () => {
+                  window.setTimeout(() => {
+                    var _a2;
+                    return (_a2 = fileInputRef.current) == null ? void 0 : _a2.click();
+                  }, 120);
+                }
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "textarea",
+              {
+                ref: textareaRef,
+                value: isListening && liveTranscript ? liveTranscript : draft,
+                onChange: (e) => {
+                  setDraft(e.target.value);
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 112)}px`;
+                },
+                onKeyDown: (e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                },
+                placeholder: !isOnline ? "JARVIS is offline" : isListening ? "Listening to your voice..." : "At Your Service Sir",
+                enterKeyHint: "send",
+                autoCorrect: "on",
+                autoCapitalize: "sentences",
+                className: "flex-1 bg-transparent border-none outline-none text-[#1F1B18] dark:text-[#F4EEE6] caret-[#16A34A] dark:caret-[#22C55E] placeholder-[#8A8075] dark:placeholder-[#8E8275] font-sans text-[16px] px-2 py-2.5 resize-none min-h-[44px] max-h-[112px] overflow-y-auto leading-snug custom-scrollbar",
+                rows: 1,
+                disabled: isListening
+              }
+            ),
+            isProcessing ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: () => {
+                  haptics.light();
+                  onStopGeneration();
+                },
+                "aria-label": "Stop generating",
+                className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-center shrink-0 active:scale-95 transition-transform",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Square, { size: 15, fill: "currentColor" })
+              }
+            ) : hasSendablePayload ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: handleSubmit,
+                disabled: isPreparingMedia,
+                "aria-label": "Send message",
+                className: "min-h-[44px] min-w-[44px] rounded-2xl clay-btn-primary flex items-center justify-center shrink-0 disabled:opacity-50 active:scale-95 transition-transform",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { size: 18 })
+              }
+            ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: onToggleListening,
+                "aria-label": isListening ? "Stop voice input" : "Voice dictation",
+                className: `min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center shrink-0 active:scale-95 transition-transform ${isListening ? "clay-btn-danger" : "clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6]"}`,
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Mic, { size: 19 })
+              }
+            )
+          ] })
+        ]
+      }
+    );
   }
 );
 ChatComposer.displayName = "ChatComposer";
@@ -42240,7 +42260,9 @@ const ChatWorkspace = React.memo(
     onEditUserMessage,
     onRetryAiMessage,
     onConfirmAutomation,
-    onCancelAutomation
+    onCancelAutomation,
+    isMobileLayout = false,
+    isMobileKeyboardOpen = false
   }) => {
     const scrollContainerRef = reactExports.useRef(null);
     const endRef = reactExports.useRef(null);
@@ -42416,7 +42438,7 @@ const ChatWorkspace = React.memo(
           transition: SPRING_SNAPPY,
           onClick: scrollToBottom,
           "aria-label": "Scroll to latest message",
-          className: "absolute right-4 sm:right-6 bottom-24 z-20 min-h-[40px] min-w-[40px] rounded-full clay-btn-soft flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6]",
+          className: `absolute right-4 sm:right-6 z-20 min-h-[40px] min-w-[40px] rounded-full clay-btn-soft flex items-center justify-center text-[#1F1B18] dark:text-[#F4EEE6] ${isMobileLayout && !isMobileKeyboardOpen ? "bottom-44" : "bottom-24"}`,
           children: /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowDown, { size: 17 })
         }
       ) }),
@@ -42436,7 +42458,8 @@ const ChatWorkspace = React.memo(
           onSelectMediaFiles,
           onRemoveAttachment,
           onDismissAttachmentNotice,
-          onOpenSettings
+          onOpenSettings,
+          reserveBottomDockSpace: isMobileLayout && !isMobileKeyboardOpen
         }
       )
     ] });
@@ -42935,7 +42958,7 @@ const DOCK_ITEMS = [
   }
 ];
 const GlassCottonDock = React.memo(
-  ({ activeTab, onSelectTab }) => {
+  ({ activeTab, onSelectTab, isHiddenForIntro = false, isTuckedForKeyboard = false }) => {
     const trackRef = reactExports.useRef(null);
     const trackRectRef = reactExports.useRef(null);
     const pointerActiveRef = reactExports.useRef(false);
@@ -43064,7 +43087,8 @@ const GlassCottonDock = React.memo(
       "nav",
       {
         "aria-label": "Primary navigation",
-        className: "md:hidden shrink-0 px-3 pt-1.5 pb-2 pb-safe z-30 bg-[#F6F2EA] dark:bg-[#191512]",
+        "aria-hidden": isTuckedForKeyboard || isHiddenForIntro || void 0,
+        className: `md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-1 pb-[calc(4px+env(safe-area-inset-bottom,0px))] bg-[#F6F2EA] dark:bg-[#191512] transform-gpu transition-[transform,opacity] duration-200 ease-out will-change-transform ${isTuckedForKeyboard ? "translate-y-full opacity-0 pointer-events-none" : isHiddenForIntro ? "translate-y-3 opacity-0 pointer-events-none" : "translate-y-0 opacity-100"}`,
         children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "div",
           {
@@ -43073,7 +43097,7 @@ const GlassCottonDock = React.memo(
             onPointerMove: handlePointerMove,
             onPointerUp: (e) => finishScrub(e.pointerId, true, e.clientX, e.currentTarget),
             onPointerCancel: (e) => finishScrub(e.pointerId, false, void 0, e.currentTarget),
-            className: "relative max-w-md mx-auto h-[80px] rounded-[26px] cotton-glass-dock p-1.5 grid grid-cols-4 items-center touch-pan-y select-none overflow-hidden",
+            className: "relative max-w-md mx-auto h-[72px] rounded-[24px] cotton-glass-dock p-1.5 grid grid-cols-4 items-center touch-pan-y select-none overflow-hidden",
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 motion.div,
@@ -43113,13 +43137,13 @@ const GlassCottonDock = React.memo(
                       onSelectTab(item.id);
                     },
                     "aria-current": activeTab === item.id ? "page" : void 0,
-                    className: "relative z-10 h-full min-h-[44px] flex flex-col items-center justify-center gap-1.5 pb-0.5 focus:outline-none active:scale-95 transition-transform duration-100",
+                    className: "relative z-10 h-full min-h-[44px] flex flex-col items-center justify-center gap-1 focus:outline-none active:scale-95 transition-transform duration-100",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(
                         "span",
                         {
-                          className: `w-10 h-10 rounded-[14px] flex items-center justify-center transition-transform duration-150 ease-out ${iconClass} ${isHighlighted ? "scale-[1.03]" : "scale-100"}`,
-                          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Icon, { size: 18, strokeWidth: 2.15, className: "cotton-icon-glyph" })
+                          className: `w-9 h-9 rounded-[13px] flex items-center justify-center transition-transform duration-150 ease-out ${iconClass} ${isHighlighted ? "scale-[1.03]" : "scale-100"}`,
+                          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Icon, { size: 17, strokeWidth: 2.15, className: "cotton-icon-glyph" })
                         }
                       ),
                       /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -43891,25 +43915,25 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-BPduVBxw.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-DlV8QpUU.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-CG48R4Y-.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-DIAdr36T.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-BgK_ZQNU.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-ICaEdTTQ.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-BsYprvkn.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-oDzp--ta.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BA4WHlVq.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-9SSB2LEC.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
   }))
 );
 const LazyRemindersPage = reactExports.lazy(
-  () => __vitePreload(() => import("./RemindersPage-hcXL1QzG.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
+  () => __vitePreload(() => import("./RemindersPage-C-en9iDH.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
 );
 const LazyDesktopTelemetryPanel = reactExports.lazy(
-  () => __vitePreload(() => import("./DesktopTelemetryPanel-5jv8q0Z8.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./DesktopTelemetryPanel-c_377Xxz.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
     default: m.DesktopTelemetryPanel
   }))
 );
@@ -45340,6 +45364,10 @@ function JarvisShell() {
     },
     [closeOverlay]
   );
+  const handleOpenRemindersUpcoming = reactExports.useCallback(
+    () => handleOpenReminders("upcoming"),
+    [handleOpenReminders]
+  );
   const handleSelectDockTab = reactExports.useCallback(
     (tab) => {
       setRemindersOpen(false);
@@ -46235,7 +46263,7 @@ function JarvisShell() {
                       onStopSpeaking: handleStopSpeaking,
                       onOpenLiveVoice: handleOpenLiveVoice,
                       onOpenLiveVision: handleOpenLiveVision,
-                      onOpenReminders: () => handleOpenReminders("upcoming"),
+                      onOpenReminders: handleOpenRemindersUpcoming,
                       upcomingRemindersCount: upcomingReminders.length,
                       missedRemindersCount,
                       nextReminderLabel,
@@ -46332,7 +46360,9 @@ function JarvisShell() {
                         onEditUserMessage: handleEditUserMessage,
                         onRetryAiMessage: handleRetryAiMessage,
                         onConfirmAutomation: handleConfirmAutomation,
-                        onCancelAutomation: handleCancelAutomation
+                        onCancelAutomation: handleCancelAutomation,
+                        isMobileLayout: !viewport.isCommandCenterShell,
+                        isMobileKeyboardOpen: !viewport.isCommandCenterShell && viewport.isKeyboardOpen
                       }
                     ) })
                   ]
@@ -46403,23 +46433,13 @@ function JarvisShell() {
         }
       ) })
     ] }),
-    !viewport.isCommandCenterShell && !viewport.shouldHideBottomDock && /* @__PURE__ */ jsxRuntimeExports.jsx(
-      motion.div,
+    !viewport.isCommandCenterShell && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      GlassCottonDock,
       {
-        initial: false,
-        animate: {
-          opacity: introPhase === "ready" || introPhase === "done" ? 1 : 0,
-          y: introPhase === "ready" || introPhase === "done" ? 0 : 12
-        },
-        transition: { duration: 0.38, ease: [0.16, 1, 0.3, 1] },
-        className: introPhase === "ready" || introPhase === "done" ? "" : "pointer-events-none",
-        children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-          GlassCottonDock,
-          {
-            activeTab: overlay === "voice" ? "voice" : overlay === "camera" ? "camera" : activePane,
-            onSelectTab: handleSelectDockTab
-          }
-        )
+        activeTab: overlay === "voice" ? "voice" : overlay === "camera" ? "camera" : activePane,
+        onSelectTab: handleSelectDockTab,
+        isHiddenForIntro: introPhase !== "ready" && introPhase !== "done",
+        isTuckedForKeyboard: activePane === "chat" && overlay === "none" && !remindersOpen && viewport.isKeyboardOpen
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -46614,85 +46634,86 @@ export {
   removeCachedPiperVoiceModel as Z,
   EASE_FLUID as _,
   setNativeReplyAudioDucking as a,
-  createAndScheduleReminder as a$,
+  updateAndScheduleReminder as a$,
   MEMORY_CATEGORY_LABELS as a0,
   setCustomApiKey as a1,
-  clearCustomApiKey as a2,
-  getNativePermissionsStatus as a3,
-  openNativeAccessibilitySettings as a4,
-  openNativeOverlaySettings as a5,
-  openNativeWriteSettingsPermission as a6,
-  requestNativeUnrestrictedBattery as a7,
-  openNativeOemAutoStartSettings as a8,
-  setAutoScreenVisionEnabled as a9,
-  openNativeAutoPilotSettingsScreen as aA,
-  evaluateVoiceOverrideCommand as aB,
-  controlCallRecordingPlayback as aC,
-  saveAutoPilotConfig as aD,
-  reactDomExports as aE,
-  SPRING_SMOOTH as aF,
-  IconCalendarGrid as aG,
-  loadReminders as aH,
-  getWebNotificationPermissionState as aI,
-  subscribeReminders as aJ,
-  getNativeNotificationPermissionState as aK,
-  filterReminders as aL,
-  IconReminderBell as aM,
-  getLocalTimezone as aN,
-  handleClearMissedReminders as aO,
-  handleCompleteReminder as aP,
-  IconAlarmClock as aQ,
-  formatReminderLocalTime as aR,
-  formatReminderCountdown as aS,
-  IconRepeatCycle as aT,
-  formatRecurrenceLabel as aU,
-  handleDeleteReminder as aV,
-  handleSnoozeReminder as aW,
-  requestNativeNotificationPermission as aX,
-  requestWebNotificationPermission as aY,
-  parseDateTimeLocalInput as aZ,
-  updateAndScheduleReminder as a_,
-  isAndroidDevice as aa,
-  getBridgeUrl as ab,
-  getBridgeToken as ac,
-  testLocalBridgeHealth as ad,
-  DEFAULT_LOCAL_BRIDGE_URL as ae,
-  __vitePreload as af,
-  setBridgeUrl as ag,
-  setBridgeToken as ah,
-  normalizeBridgeUrl as ai,
-  getHapticsIntensity as aj,
-  PWAInstallButton as ak,
-  ASSISTANT_LANGUAGE_META as al,
-  ALLOWED_ASSISTANT_LANGUAGES as am,
-  getHapticsIntensityLabel as an,
-  DataBackupRestoreCard as ao,
-  IconJarvisCore as ap,
-  setHapticsIntensity as aq,
-  getStoredContactAliases as ar,
-  rankContactsForQuery as as,
-  MobileBottomSheet as at,
-  getAliasesForContact as au,
-  removeContactAlias as av,
-  loadAutoPilotState as aw,
-  loadContactLanguageMemories as ax,
-  buildPersonalizedCallGreeting as ay,
-  openOemPermissionScreen as az,
+  syncNativeCloudRuntimeConfig as a2,
+  clearCustomApiKey as a3,
+  getNativePermissionsStatus as a4,
+  openNativeAccessibilitySettings as a5,
+  openNativeOverlaySettings as a6,
+  openNativeWriteSettingsPermission as a7,
+  requestNativeUnrestrictedBattery as a8,
+  openNativeOemAutoStartSettings as a9,
+  openOemPermissionScreen as aA,
+  openNativeAutoPilotSettingsScreen as aB,
+  evaluateVoiceOverrideCommand as aC,
+  controlCallRecordingPlayback as aD,
+  saveAutoPilotConfig as aE,
+  reactDomExports as aF,
+  SPRING_SMOOTH as aG,
+  IconCalendarGrid as aH,
+  loadReminders as aI,
+  getWebNotificationPermissionState as aJ,
+  subscribeReminders as aK,
+  getNativeNotificationPermissionState as aL,
+  filterReminders as aM,
+  IconReminderBell as aN,
+  getLocalTimezone as aO,
+  handleClearMissedReminders as aP,
+  handleCompleteReminder as aQ,
+  IconAlarmClock as aR,
+  formatReminderLocalTime as aS,
+  formatReminderCountdown as aT,
+  IconRepeatCycle as aU,
+  formatRecurrenceLabel as aV,
+  handleDeleteReminder as aW,
+  handleSnoozeReminder as aX,
+  requestNativeNotificationPermission as aY,
+  requestWebNotificationPermission as aZ,
+  parseDateTimeLocalInput as a_,
+  setAutoScreenVisionEnabled as aa,
+  isAndroidDevice as ab,
+  getBridgeUrl as ac,
+  getBridgeToken as ad,
+  testLocalBridgeHealth as ae,
+  DEFAULT_LOCAL_BRIDGE_URL as af,
+  __vitePreload as ag,
+  setBridgeUrl as ah,
+  setBridgeToken as ai,
+  normalizeBridgeUrl as aj,
+  getHapticsIntensity as ak,
+  PWAInstallButton as al,
+  ASSISTANT_LANGUAGE_META as am,
+  ALLOWED_ASSISTANT_LANGUAGES as an,
+  getHapticsIntensityLabel as ao,
+  DataBackupRestoreCard as ap,
+  IconJarvisCore as aq,
+  setHapticsIntensity as ar,
+  getStoredContactAliases as as,
+  rankContactsForQuery as at,
+  MobileBottomSheet as au,
+  getAliasesForContact as av,
+  removeContactAlias as aw,
+  loadAutoPilotState as ax,
+  loadContactLanguageMemories as ay,
+  buildPersonalizedCallGreeting as az,
   buildRichLocalTimeContext as b,
-  IconPanelDrawer as b0,
-  IconDesktopBridge as b1,
-  IconTerminalPrompt as b2,
-  IconAcousticPulse as b3,
-  IconMicMutedMono as b4,
-  IconMicMono as b5,
-  IconHistoryClock as b6,
-  requestNativeContactsPermission as b7,
-  listNativePhonebookContacts as b8,
-  learnContactAlias as b9,
-  findLearnedContactAlias as ba,
-  searchNativePhonebookContacts as bb,
-  evaluateContactResolution as bc,
-  WebPlugin as bd,
+  createAndScheduleReminder as b0,
+  IconPanelDrawer as b1,
+  IconDesktopBridge as b2,
+  IconTerminalPrompt as b3,
+  IconAcousticPulse as b4,
+  IconMicMutedMono as b5,
+  IconMicMono as b6,
+  IconHistoryClock as b7,
+  requestNativeContactsPermission as b8,
+  listNativePhonebookContacts as b9,
+  learnContactAlias as ba,
+  findLearnedContactAlias as bb,
+  searchNativePhonebookContacts as bc,
+  evaluateContactResolution as bd,
+  WebPlugin as be,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,
   isAffirmativeConfirmationUtterance as e,

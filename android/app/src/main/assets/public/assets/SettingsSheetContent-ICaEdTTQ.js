@@ -1,7 +1,7 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence, R as React } from "./vendor-motion-DP5w9-55.js";
-import { V as getPiperEngineSnapshot, W as subscribePiperEngine, X as checkPiperModelCached, Y as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, Q as EASE_OUT_EXPO, Z as removeCachedPiperVoiceModel, _ as EASE_FLUID, $ as ClayEmptyState, a0 as MEMORY_CATEGORY_LABELS, F as getCustomApiKey, a1 as setCustomApiKey, a2 as clearCustomApiKey, i as isNativeApp, O as getAutoScreenVisionEnabled, a3 as getNativePermissionsStatus, N as subscribeNativeScreenShareState, a4 as openNativeAccessibilitySettings, a5 as openNativeOverlaySettings, a6 as openNativeWriteSettingsPermission, a7 as requestNativeUnrestrictedBattery, a8 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, a9 as setAutoScreenVisionEnabled, aa as isAndroidDevice, ab as getBridgeUrl, ac as getBridgeToken, ad as testLocalBridgeHealth, ae as DEFAULT_LOCAL_BRIDGE_URL, af as __vitePreload, ag as setBridgeUrl, ah as setBridgeToken, ai as normalizeBridgeUrl, aj as getHapticsIntensity, ak as PWAInstallButton, al as ASSISTANT_LANGUAGE_META, am as ALLOWED_ASSISTANT_LANGUAGES, an as getHapticsIntensityLabel, ao as DataBackupRestoreCard, ap as IconJarvisCore, aq as setHapticsIntensity } from "./index-BVz0rL1K.js";
-import { a1 as RefreshCw, V as Volume2, ac as Cpu, ad as Cloud, C as Check, D as Download, T as Trash2, ae as Plus, af as Compass, X, w as Pencil, a3 as Brain, ag as KeyRound, a8 as EyeOff, ah as Eye, S as ShieldCheck, a6 as Monitor, a7 as MonitorOff, ai as Hand, aj as Layers, ak as SlidersHorizontal, al as BatteryCharging, am as Terminal, an as ChevronUp, a5 as ChevronDown, ao as Wifi, ap as Laptop, d as Copy, i as LoaderCircle, x as CircleCheck, f as CircleAlert, aq as FileCode2, U as Users, o as ChevronRight, ar as PhoneCall, L as Languages } from "./vendor-icons-DqtQw1S6.js";
-import { C as ClaySelect } from "./ClaySelect-D08G40-0.js";
+import { V as getPiperEngineSnapshot, W as subscribePiperEngine, X as checkPiperModelCached, Y as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, Q as EASE_OUT_EXPO, Z as removeCachedPiperVoiceModel, _ as EASE_FLUID, $ as ClayEmptyState, a0 as MEMORY_CATEGORY_LABELS, F as getCustomApiKey, a1 as setCustomApiKey, a2 as syncNativeCloudRuntimeConfig, a3 as clearCustomApiKey, i as isNativeApp, O as getAutoScreenVisionEnabled, a4 as getNativePermissionsStatus, N as subscribeNativeScreenShareState, a5 as openNativeAccessibilitySettings, a6 as openNativeOverlaySettings, a7 as openNativeWriteSettingsPermission, a8 as requestNativeUnrestrictedBattery, a9 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, aa as setAutoScreenVisionEnabled, ab as isAndroidDevice, ac as getBridgeUrl, ad as getBridgeToken, ae as testLocalBridgeHealth, af as DEFAULT_LOCAL_BRIDGE_URL, ag as __vitePreload, ah as setBridgeUrl, ai as setBridgeToken, aj as normalizeBridgeUrl, ak as getHapticsIntensity, al as PWAInstallButton, am as ASSISTANT_LANGUAGE_META, an as ALLOWED_ASSISTANT_LANGUAGES, ao as getHapticsIntensityLabel, ap as DataBackupRestoreCard, aq as IconJarvisCore, ar as setHapticsIntensity } from "./index-WyklwXBN.js";
+import { a1 as RefreshCw, V as Volume2, ac as Cpu, ad as Cloud, C as Check, D as Download, T as Trash2, ae as Plus, af as Compass, X, w as Pencil, a3 as Brain, ag as KeyRound, a8 as EyeOff, ah as Eye, S as ShieldCheck, a6 as Monitor, a7 as MonitorOff, ai as Hand, aj as Layers, ak as SlidersHorizontal, al as BatteryCharging, am as Terminal, an as ChevronUp, a5 as ChevronDown, ao as Wifi, ap as Laptop, d as Copy, i as LoaderCircle, x as CircleCheck, f as CircleAlert, aq as FileCode2, U as Users, p as ChevronRight, ar as PhoneCall, L as Languages } from "./vendor-icons-Dns2hfMy.js";
+import { C as ClaySelect } from "./ClaySelect-LFoXnHzI.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const ENGINE_OPTIONS = [
@@ -1121,6 +1121,7 @@ const GeminiApiKeyCard = () => {
     }
     setApiKeyInput(result.value);
     setSavedApiKey(result.value);
+    void syncNativeCloudRuntimeConfig();
     setApiKeyNotice(result.value ? "API key saved." : "API key cleared.");
     haptics.success();
     window.setTimeout(() => setApiKeyNotice(null), 2400);
@@ -1128,6 +1129,7 @@ const GeminiApiKeyCard = () => {
   const handleClearApiKey = () => {
     haptics.light();
     clearCustomApiKey();
+    void syncNativeCloudRuntimeConfig();
     setApiKeyInput("");
     setSavedApiKey("");
     setShowApiKey(false);
