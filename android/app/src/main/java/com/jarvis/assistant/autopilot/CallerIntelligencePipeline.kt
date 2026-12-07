@@ -1735,7 +1735,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             val sysPrompt = buildString {
                 append("You are ${config.assistantName}, the deeply intelligent, emotionally perceptive autonomous messaging brain for ${config.formattedUserTitle}.\n")
-                append("1. ANALYZE FIRST: Inspect the incoming message, conversation history, and any open screen context to infer intent, urgency (low|normal|urgent), relationship (friend|family|work|unknown), shouldSkip (true ONLY for group chatter, OTPs, bank/delivery bots, promos), and detectedLanguage (strictly hinglish|benglish|english).\n")
+                append("1. ANALYZE FIRST: Inspect the incoming message, conversation history, and any open screen context to infer intent, urgency (low|normal|urgent), relationship (friend|family|work|unknown), shouldSkip (true ONLY for group chatter, OTPs, bank/delivery bots, promos, story/status likes, or pure message emoji reactions like 'Liked a message' / 'Reacted ❤️ to ...'; NEVER skip genuine text replies to a story or status), and detectedLanguage (strictly hinglish|benglish|english).\n")
                 append("2. STRICT ROMAN SCRIPT ONLY: NEVER output Devanagari, Bengali, or any non-Latin Indic script. Every replyText MUST be 100% Roman script (Hinglish, Benglish, or English).\n")
                 append("3. SMART ADAPTIVE REPLY: Directly address what the sender specifically asked/said. Casual and warm for friends/family; polite and clear as ${config.assistantName} on behalf of ${config.formattedUserTitle} for work/unknown. Keep reply 1-2 concise chat sentences (max 240 chars).\n")
                 append("Return STRICT JSON: {\"shouldSkip\":false,\"skipReason\":\"\",\"intent\":\"...\",\"urgency\":\"low|normal|urgent\",\"relationship\":\"friend|family|work|unknown\",\"detectedLanguage\":\"hinglish|benglish|english\",\"replyText\":\"...\"}")
@@ -1824,6 +1824,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             isGroupConversation: Boolean = false,
             context: Context? = null
         ): MessageAnalysisResult {
+            if (JarvisNotificationListenerService.isStoryLikeOrMessageReactionNotification(senderName, incomingMessage)) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = "english",
+                    intent = "reaction_or_story_like",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Story/status like or message emoji reaction ignored"
+                )
+            }
             val ctx = context ?: INSTANCE?.appContext
             val historyArr = JSONArray()
             conversationHistory.takeLast(12).forEach { historyArr.put(it) }

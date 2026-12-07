@@ -3004,6 +3004,82 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       return { shouldSkip: true, skipReason: 'Automated transactional/promotional message skipped' };
     }
 
+    const normMsg = String(incomingMessage || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFE0E\uFE0F\uFEFF]/g, '')
+      .replace(/[“”„]/g, '"')
+      .replace(/[‘’]/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    const normSender = String(senderName || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFE0E\uFE0F\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    const candidateTexts = [normMsg];
+    if (normSender && normMsg.startsWith(`${normSender} `) && normMsg.length > normSender.length + 1) {
+      candidateTexts.push(normMsg.slice(normSender.length).trim());
+    }
+
+    const hasMeaningfulWords = (raw: string): boolean => {
+      const stripped = raw.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFE0E\uFE0F\uFEFF\u20E3]/g, '').trim();
+      return /[\p{L}\p{N}]/u.test(stripped);
+    };
+
+    for (const rawCand of candidateTexts) {
+      const noLeadingSym = rawCand.replace(/^[^\p{L}\p{N}"']+/u, '').trim();
+      const variants = noLeadingSym && noLeadingSym !== rawCand ? [rawCand, noLeadingSym] : [rawCand];
+      for (const text of variants) {
+        const startsWithPronoun = /^(?:i|we|they|he|she|me|my|our)\s+/.test(text);
+        const storyReplyMatch = text.match(
+          /^(?:.{1,50}?\s+)?replied\s+to\s+(?:your|the|a)\s+(?:story|status(?:\s+update)?)(?:\s*[:\-–—]\s*(.*))?$/
+        );
+        if (storyReplyMatch && !startsWithPronoun) {
+          const tail = (storyReplyMatch[1] || '').trim();
+          if (!hasMeaningfulWords(tail)) {
+            return { shouldSkip: true, skipReason: 'Pure story/status emoji reaction ignored' };
+          }
+          return { shouldSkip: false, skipReason: '' };
+        }
+
+        if (
+          !startsWithPronoun &&
+          (/^(?:.{1,55}?\s+)?(?:liked|loved|hearted|cared\s+for|laughed\s+at|reacted\s+to)\s+(?:your|the|a)\s+(?:story|status(?:\s+update)?)(?:\s+with\s+[^\p{L}\p{N}]{1,16})?\s*[.!]*$/u.test(
+            text
+          ) ||
+            /^(?:.{1,55}?\s+)?reacted\s+(?:with\s+)?(?:[^\p{L}\p{N}]{1,16}|like|love|heart|haha|laugh|wow|sad|angry|care)\s+to\s+(?:your|the|a)\s+(?:story|status(?:\s+update)?)(?:\s*[:'"].*)?\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?(?:aapki|apki|tumhari|teri|aapke|apke|apnar|tomar|tor)\s+(?:story|status)\s+(?:ko\s+)?(?:like|pasand|love|heart|pochondo|react)\s+(?:kiya|ki|kiya\s+hai|kia|koreche|korechen|korlo)\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?reacted\s+(?:with\s+)?(?:[^\p{L}\p{N}]{1,16}|like|love|heart|haha|laugh|wow|sad|angry|care|thumbs\s*up)\s+to\s+(?:(?:your|their|his|her|this|that|a|an|the)(?:\s+earlier)?\s+(?:message|last\s+message|photo|video|image|audio|voice\s*(?:message|note)|sticker|gif|document|file|media|reel|post|poll|location|contact)|["'].*["']|:.*)\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?reacted\s+to\s+(?:(?:your|the|a)(?:\s+earlier)?\s+(?:message|last\s+message|photo|video|audio|voice\s*(?:message|note)|sticker|gif)|["'][^"']{1,300}["'])(?:\s+with\s+[^\p{L}\p{N}]{1,16})?\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?reacted\s+(?:with\s+)?[^\p{L}\p{N}]{1,16}\s*$/u.test(text) ||
+            /^(?:.{1,55}?\s+)?(?:liked|loved|hearted|laughed\s+at|emphasized|disliked|questioned|wowed|saddened|angered)\s+(?:(?:your|the|a)\s+(?:(?:earlier|voice)\s+)?(?:message|last\s+message)|["'][^"']{1,300}["'])\s*[.!]*$/.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?(?:removed\s+(?:a\s+|their\s+)?reaction|removed\s+[^\p{L}\p{N}]{1,12}\s+from\s+(?:["'].*["']|(?:a|the|your)\s+message)|unliked\s+(?:a|your)\s+message)\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:[^\p{L}\p{N}]+\s*)?\d+\s+(?:new\s+)?reactions?(?:\s+to\s+your\s+(?:message|story|status))?\s*[.!]*$/u.test(
+              text
+            ) ||
+            /^(?:.{1,55}?\s+)?(?:aapke|apke|tumhare|tere|apnar|tomar)\s+(?:message|msg)\s+(?:par|pe|te|e|ko|ke)\s+.*(?:react|like|pochondo).*[.!]*$/.test(
+              text
+            ))
+        ) {
+          return { shouldSkip: true, skipReason: 'Story/status like or message emoji reaction ignored' };
+        }
+      }
+    }
+
     return { shouldSkip: false, skipReason: '' };
   };
 
@@ -3070,7 +3146,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         `- intent: what the sender is specifically asking, feeling, confirming, requesting, or reacting to.`,
         `- urgency: "low", "normal", or "urgent".`,
         `- relationship: "friend", "family", "work", or "unknown" based on tone, vocabulary, and history.`,
-        `- shouldSkip: true ONLY if the message is a group message, promotional ad, automated bot alert, bank/delivery notification, or OTP/security code that requires NO human reply. Otherwise false.`,
+        `- shouldSkip: true ONLY if the message is a group message, promotional ad, automated bot alert, bank/delivery notification, OTP/security code, story/status like (e.g. "Liked your story", "Reacted ❤️ to your status"), or pure message emoji reaction (e.g. "Liked a message", "Reacted 😂 to ...", "Loved \\"...\\"") that requires NO human reply. NEVER skip genuine text replies to a story or status. Otherwise false.`,
         `- detectedLanguage: MUST be strictly one of "hinglish", "benglish", or "english".`,
         `  * Use "benglish" if the sender uses Bengali script OR Romanized Bengali (e.g. kemon acho, ki korcho, kothay, accha, bhalo, dada, didi, tui, tumi, bolchi, korbo).`,
         `  * Use "hinglish" if the sender uses Devanagari/Hindi script OR Romanized Hindi (e.g. kya haal, kahan ho, kaise ho, bhai, yaar, haan, nahi, theek, kab, bolo, batao).`,

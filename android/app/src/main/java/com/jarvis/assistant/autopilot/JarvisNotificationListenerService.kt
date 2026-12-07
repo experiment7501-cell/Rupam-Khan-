@@ -136,10 +136,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (senderName.isEmpty() || messageText.isEmpty()) return
         if (isIgnoredSystemOrOngoingBanner(senderName, messageText)) return
 
-        // Smart skip groups, promos, bots & OTPs before invoking AI
+        // Smart skip groups, promos, bots, OTPs, and pure story/status likes or message emoji reactions
+        // BEFORE thread history, inbox feed, or AI invocation (preserves real text replies to stories/statuses)
         if (extracted.isGroupConversation ||
             notification.category == Notification.CATEGORY_PROMO ||
-            isAutomatedBotOrOtpNotification(senderName, messageText)
+            isAutomatedBotOrOtpNotification(senderName, messageText) ||
+            isStoryLikeOrMessageReactionNotification(
+                sender = senderName,
+                message = messageText,
+                subText = extracted.subText,
+                summaryText = extracted.summaryText
+            )
         ) {
             return
         }
@@ -517,7 +524,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val senderName: String,
         val latestMessage: String,
         val historyLines: List<String>,
-        val isGroupConversation: Boolean
+        val isGroupConversation: Boolean,
+        val subText: String = "",
+        val summaryText: String = ""
     )
 
     private fun extractMessagingStyleOrFallback(
@@ -526,6 +535,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     ): ExtractedChatPayload? {
         val extras = notification.extras ?: return null
         val userSelfLower = cfg.userName.trim().lowercase(Locale.ROOT)
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
+        val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim() ?: ""
 
         try {
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
@@ -557,18 +568,27 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         convTitle.isNotEmpty() -> convTitle
                         else -> extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
                     }
+                    val cleanedSender = cleanSenderTitle(effectiveSender)
                     val history = validMsgs.takeLast(10).mapNotNull { m ->
                         val t = m.text?.toString()?.trim() ?: ""
-                        if (t.isEmpty()) null else {
-                            val who = m.person?.name?.toString()?.trim()?.ifEmpty { effectiveSender } ?: effectiveSender
-                            "$who: $t"
+                        if (t.isEmpty()) {
+                            null
+                        } else {
+                            val who = m.person?.name?.toString()?.trim()?.ifEmpty { cleanedSender } ?: cleanedSender
+                            if (isSingleLineStoryLikeOrMessageReaction(who, t)) {
+                                null
+                            } else {
+                                "$who: $t"
+                            }
                         }
                     }
                     return ExtractedChatPayload(
-                        senderName = cleanSenderTitle(effectiveSender),
+                        senderName = cleanedSender,
                         latestMessage = lastMsg.text?.toString()?.trim() ?: "",
                         historyLines = history,
-                        isGroupConversation = isGroupConv
+                        isGroupConversation = isGroupConv,
+                        subText = subText,
+                        summaryText = summaryText
                     )
                 }
             }
@@ -586,7 +606,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             senderName = cleanedSender,
             latestMessage = text,
             historyLines = listOf("$cleanedSender: $text"),
-            isGroupConversation = isGroupTitle
+            isGroupConversation = isGroupTitle,
+            subText = subText,
+            summaryText = summaryText
         )
     }
 
@@ -684,6 +706,165 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @Volatile
         private var instance: JarvisNotificationListenerService? = null
+
+        @JvmStatic
+        @JvmOverloads
+        fun isStoryLikeOrMessageReactionNotification(
+            sender: String,
+            message: String,
+            subText: String = "",
+            summaryText: String = ""
+        ): Boolean {
+            val metaNorm = normalizeReactionText("$subText $summaryText")
+            if (metaNorm.isNotEmpty()) {
+                val metaIndicatesReactionOnly = Regex(
+                    "(liked|loved|hearted|reacted\\s+to)\\s+(your|a|the)\\s+(story|status|message)"
+                ).containsMatchIn(metaNorm)
+                if (metaIndicatesReactionOnly && !hasMeaningfulWordText(message)) {
+                    return true
+                }
+                val metaIndicatesStoryOrStatusReply = Regex(
+                    "replied\\s+to\\s+(your|a|the)\\s+(story|status(?:\\s+update)?)"
+                ).containsMatchIn(metaNorm)
+                if (metaIndicatesStoryOrStatusReply && !hasMeaningfulWordText(message)) {
+                    return true
+                }
+            }
+
+            val lines = message.split('\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (lines.isEmpty()) return false
+            return lines.all { line -> isSingleLineStoryLikeOrMessageReaction(sender, line) }
+        }
+
+        private fun isSingleLineStoryLikeOrMessageReaction(sender: String, line: String): Boolean {
+            val normalized = normalizeReactionText(line)
+            if (normalized.isEmpty()) return false
+
+            val cleanSender = normalizeReactionText(sender)
+            val candidates = ArrayList<String>(2)
+            candidates.add(normalized)
+            if (cleanSender.isNotEmpty() &&
+                normalized.startsWith("$cleanSender ") &&
+                normalized.length > cleanSender.length + 1
+            ) {
+                candidates.add(normalized.substring(cleanSender.length).trim())
+            }
+
+            for (rawCandidate in candidates) {
+                val withoutLeadingSymbols = rawCandidate.replace(Regex("^[^\\p{L}\\p{N}\"']+"), "").trim()
+                val variants = if (withoutLeadingSymbols.isNotEmpty() && withoutLeadingSymbols != rawCandidate) {
+                    listOf(rawCandidate, withoutLeadingSymbols)
+                } else {
+                    listOf(rawCandidate)
+                }
+
+                for (text in variants) {
+                    val startsWithConversationalPronoun =
+                        Regex("^(?:i|we|they|he|she|me|my|our)\\s+").containsMatchIn(text)
+
+                    // 1) "Replied to your story/status: ..." -> allow real text replies, drop ONLY pure emoji/empty reactions
+                    val storyReplyMatch = Regex(
+                        "^(?:.{1,50}?\\s+)?replied\\s+to\\s+(?:your|the|a)\\s+(?:story|status(?:\\s+update)?)(?:\\s*[:\\-–—]\\s*(.*))?$"
+                    ).find(text)
+                    if (storyReplyMatch != null && !startsWithConversationalPronoun) {
+                        val replyTail = storyReplyMatch.groupValues.getOrNull(1)?.trim() ?: ""
+                        return !hasMeaningfulWordText(replyTail)
+                    }
+
+                    // 2) Story / Status likes and pure reactions across IG, FB, Messenger, WhatsApp, Snapchat, Telegram
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?(?:liked|loved|hearted|cared\\s+for|laughed\\s+at|reacted\\s+to)\\s+(?:your|the|a)\\s+(?:story|status(?:\\s+update)?)(?:\\s+with\\s+[^\\p{L}\\p{N}]{1,16})?\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?reacted\\s+(?:with\\s+)?(?:[^\\p{L}\\p{N}]{1,16}|like|love|heart|haha|laugh|wow|sad|angry|care)\\s+to\\s+(?:your|the|a)\\s+(?:story|status(?:\\s+update)?)(?:\\s*[:\"'].*)?\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?(?:aapki|apki|tumhari|teri|aapke|apke|apnar|tomar|tor)\\s+(?:story|status)\\s+(?:ko\\s+)?(?:like|pasand|love|heart|pochondo|react)\\s+(?:kiya|ki|kiya\\s+hai|kia|koreche|korechen|korlo)\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+
+                    // 3) Message emoji reactions across WhatsApp, IG, Messenger, FB, Telegram, Signal, LinkedIn, SMS/RCS
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?reacted\\s+(?:with\\s+)?(?:[^\\p{L}\\p{N}]{1,16}|like|love|heart|haha|laugh|wow|sad|angry|care|thumbs\\s*up)\\s+to\\s+(?:(?:your|their|his|her|this|that|a|an|the)(?:\\s+earlier)?\\s+(?:message|last\\s+message|photo|video|image|audio|voice\\s*(?:message|note)|sticker|gif|document|file|media|reel|post|poll|location|contact)|[\"'].*[\"']|:.*)\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?reacted\\s+to\\s+(?:(?:your|the|a)(?:\\s+earlier)?\\s+(?:message|last\\s+message|photo|video|audio|voice\\s*(?:message|note)|sticker|gif)|[\"'][^\"']{1,300}[\"'])(?:\\s+with\\s+[^\\p{L}\\p{N}]{1,16})?\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    // Telegram / group style "<Name> reacted 👍"
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?reacted\\s+(?:with\\s+)?[^\\p{L}\\p{N}]{1,16}\\s*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    // Instagram / Messenger / SMS-RCS tapbacks ("Liked a message", "Loved \"ok\"", "Laughed at \"haha\"", etc.)
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?(?:liked|loved|hearted|laughed\\s+at|emphasized|disliked|questioned|wowed|saddened|angered)\\s+(?:(?:your|the|a)\\s+(?:(?:earlier|voice)\\s+)?(?:message|last\\s+message)|[\"'][^\"']{1,300}[\"'])\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    // Removed / unliked reaction alerts & summary reaction counts ("2 reactions", "Removed ❤️ from \"Ok\"")
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?(?:removed\\s+(?:a\\s+|their\\s+)?reaction|removed\\s+[^\\p{L}\\p{N}]{1,12}\\s+from\\s+(?:[\"'].*[\"']|(?:a|the|your)\\s+message)|unliked\\s+(?:a|your)\\s+message)\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    if (Regex(
+                            "^(?:[^\\p{L}\\p{N}]+\\s*)?\\d+\\s+(?:new\\s+)?reactions?(?:\\s+to\\s+your\\s+(?:message|story|status))?\\s*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                    if (!startsWithConversationalPronoun && Regex(
+                            "^(?:.{1,55}?\\s+)?(?:aapke|apke|tumhare|tere|apnar|tomar)\\s+(?:message|msg)\\s+(?:par|pe|te|e|ko|ke)\\s+.*(?:react|like|pochondo).*[.!]*$"
+                        ).matches(text)
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun normalizeReactionText(raw: String): String {
+            if (raw.isEmpty()) return ""
+            return raw
+                .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFE0E\\uFE0F\\uFEFF]"), "")
+                .replace('“', '"')
+                .replace('”', '"')
+                .replace('„', '"')
+                .replace('‘', '\'')
+                .replace('’', '\'')
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .lowercase(Locale.ROOT)
+        }
+
+        private fun hasMeaningfulWordText(raw: String): Boolean {
+            val cleaned = raw
+                .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFE0E\\uFE0F\\uFEFF\\u20E3]"), "")
+                .trim()
+            if (cleaned.isEmpty()) return false
+            return cleaned.any { ch -> Character.isLetter(ch) || Character.isDigit(ch) }
+        }
 
         @Volatile
         private var cachedIncomingAnswerAction: Pair<PendingIntent, Long>? = null
