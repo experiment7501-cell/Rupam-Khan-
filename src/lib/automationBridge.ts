@@ -8,6 +8,7 @@ import {
   resolveApiUrl,
 } from './apiConfig';
 import { registerNativeHapticDriver } from './haptics';
+import { locateStoryDirect } from './directGemini';
 import {
   ASSISTANT_LANGUAGE_META,
   getLockedAssistantLanguage,
@@ -534,7 +535,10 @@ export interface AndroidAutomationPluginInterface {
     mode?: string;
     message: string;
   }>;
-  inspectScreen(options?: { includeScreenshot?: boolean }): Promise<NativeScreenInspectionResult>;
+  inspectScreen(options?: {
+    includeScreenshot?: boolean;
+    forceFresh?: boolean;
+  }): Promise<NativeScreenInspectionResult>;
   searchDeviceContacts(options: { query: string; limit?: number }): Promise<{
     success: boolean;
     permissionRequired?: boolean;
@@ -1176,13 +1180,14 @@ export async function captureNativeScreen(): Promise<{
 }
 
 export async function inspectNativeScreen(
-  includeScreenshot = true
+  includeScreenshot = true,
+  forceFresh = false
 ): Promise<NativeScreenInspectionResult> {
   if (!isNativeApp()) {
     return { success: false, message: 'Native Android APK required.' };
   }
   try {
-    return await AndroidAutomation.inspectScreen({ includeScreenshot });
+    return await AndroidAutomation.inspectScreen({ includeScreenshot, forceFresh });
   } catch (err) {
     return {
       success: false,
@@ -1230,14 +1235,15 @@ async function runHybridStoryVisionFallback(
     app === 'instagram' ? 'Instagram' : app === 'facebook' ? 'Facebook' : 'WhatsApp';
   const storyNoun = app === 'whatsapp' ? 'WhatsApp status' : `${appTitle} story`;
 
-  for (let pass = 0; pass < 2; pass += 1) {
-    const snap = await inspectNativeScreen(true);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const snap = await inspectNativeScreen(true, pass > 0);
     let imageBase64 = (snap?.imageBase64 || '').trim();
     const sw = snap?.screenWidth && snap.screenWidth > 0 ? snap.screenWidth : 1080;
     const sh = snap?.screenHeight && snap.screenHeight > 0 ? snap.screenHeight : 2400;
     const elements = Array.isArray(snap?.elements) ? snap.elements : [];
 
     if (!imageBase64) {
+      await new Promise((r) => setTimeout(r, 1120));
       try {
         const cap = await AndroidAutomation.captureScreen();
         if (cap?.success && cap.imageBase64) {
@@ -1249,6 +1255,7 @@ async function runHybridStoryVisionFallback(
     }
 
     if (imageBase64) {
+      let vision: VisionStoryLocateResponse | null = null;
       try {
         const resp = await fetch(resolveApiUrl('/api/vision/locate-story'), {
           method: 'POST',
@@ -1262,9 +1269,32 @@ async function runHybridStoryVisionFallback(
             elements,
           }),
         });
-
         if (resp.ok) {
-          const vision = (await resp.json()) as VisionStoryLocateResponse;
+          vision = (await resp.json()) as VisionStoryLocateResponse;
+        }
+      } catch {
+        // Cloud vision endpoint unavailable; fall through to direct Gemini Vision fallback below
+      }
+
+      if (!vision) {
+        const customKey = getCustomApiKey();
+        if (customKey) {
+          try {
+            vision = (await locateStoryDirect(customKey, {
+              app,
+              targetPerson,
+              imageBase64,
+              screenWidth: sw,
+              screenHeight: sh,
+              elements,
+            })) as VisionStoryLocateResponse | null;
+          } catch {
+            vision = null;
+          }
+        }
+      }
+
+      if (vision) {
           const state = vision.screenState || 'no_friend_stories';
           const pixelX =
             typeof vision.pixelX === 'number' && vision.pixelX > 0
@@ -1353,9 +1383,13 @@ async function runHybridStoryVisionFallback(
             }
           }
 
-          // Bounded single recovery pass for wrong_tab, popup_blocking, scrolled_down, or expand_viewed
-          if (pass === 0) {
+          // Bounded recovery pass for wrong_tab, popup_blocking, scrolled_down, loading, or expand_viewed
+          if (pass < 2) {
             const rec = vision.recoveryType || 'none';
+            if (state === 'loading') {
+              await new Promise((r) => setTimeout(r, 1200));
+              continue;
+            }
             if (
               (rec === 'tap_tab' ||
                 rec === 'dismiss_popup' ||
@@ -1371,7 +1405,7 @@ async function runHybridStoryVisionFallback(
                   x: pixelX,
                   y: pixelY,
                 });
-                await new Promise((r) => setTimeout(r, 480));
+                await new Promise((r) => setTimeout(r, 1150));
                 continue;
               } catch {
                 // fall through
@@ -1385,7 +1419,7 @@ async function runHybridStoryVisionFallback(
                   toX: Math.round(sw * 0.5),
                   toY: Math.round(sh * 0.78),
                 });
-                await new Promise((r) => setTimeout(r, 480));
+                await new Promise((r) => setTimeout(r, 1150));
                 continue;
               } catch {
                 // fall through
@@ -1423,9 +1457,6 @@ async function runHybridStoryVisionFallback(
               },
             };
           }
-        }
-      } catch {
-        // Vision network call failed; fall through to element heuristic check
       }
     }
 

@@ -1060,11 +1060,12 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     @PluginMethod
     public void inspectScreen(PluginCall call) {
         boolean includeScreenshot = Boolean.TRUE.equals(call.getBoolean("includeScreenshot", true));
+        boolean forceFresh = Boolean.TRUE.equals(call.getBoolean("forceFresh", false));
         JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
 
         if (acc == null) {
             // Even if Accessibility is off, still return MediaProjection screenshot if active
-            String mpFrame = JarvisScreenShareService.getLatestFrameBase64(2500L);
+            String mpFrame = JarvisScreenShareService.getLatestFrameBase64(forceFresh ? 650L : 2500L);
             if (includeScreenshot && mpFrame != null && !mpFrame.isEmpty()) {
                 JSObject ret = new JSObject();
                 ret.put("success", true);
@@ -1123,7 +1124,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                     return;
                 }
 
-                acc.captureScreenshotBase64((b64, w, h, err) -> {
+                acc.captureScreenshotBase64(forceFresh, (b64, w, h, err) -> {
                     if (b64 != null && !b64.isEmpty()) {
                         ret.put("imageBase64", b64);
                     }
@@ -2552,12 +2553,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         PackageManager pm = ctx.getPackageManager();
 
         try {
+            boolean isDirectHandle = !username.isEmpty() && !username.contains(" ");
             boolean armedAutoSend = false;
             if (Boolean.TRUE.equals(autoSend) && !text.isEmpty()) {
-                armedAutoSend = JarvisAccessibilityService.armInstagramAutoSend(text);
+                armedAutoSend = isDirectHandle
+                    ? JarvisAccessibilityService.armInstagramAutoSend(text)
+                    : JarvisAccessibilityService.armInstagramAutoSend(text, username);
             }
 
-            if (!username.isEmpty()) {
+            if (isDirectHandle) {
                 Uri profileUri = Uri.parse("http://instagram.com/_u/" + Uri.encode(username));
                 Intent igProfileIntent = new Intent(Intent.ACTION_VIEW, profileUri);
                 igProfileIntent.setPackage("com.instagram.android");
@@ -2594,7 +2598,9 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 resolveSuccess(
                     call,
                     armedAutoSend
-                        ? "Sending Instagram message"
+                        ? (!username.isEmpty()
+                            ? "Searching \"" + username + "\" in Instagram Direct and sending message"
+                            : "Sending Instagram message")
                         : "Opened Instagram"
                 );
                 return;
@@ -2882,7 +2888,15 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         Context ctx = getContext();
         PackageManager pm = ctx.getPackageManager();
 
-        Intent launchWa = pm.getLaunchIntentForPackage("com.whatsapp");
+        JarvisAccessibilityService accCheck = JarvisAccessibilityService.getInstance();
+        String fgPkg = accCheck != null ? accCheck.getForegroundPackageName() : "";
+        Intent launchWa = null;
+        if ("com.whatsapp.w4b".equals(fgPkg)) {
+            launchWa = pm.getLaunchIntentForPackage("com.whatsapp.w4b");
+        }
+        if (launchWa == null) {
+            launchWa = pm.getLaunchIntentForPackage("com.whatsapp");
+        }
         if (launchWa == null) {
             launchWa = pm.getLaunchIntentForPackage("com.whatsapp.w4b");
         }
@@ -2891,12 +2905,14 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
             return;
         }
 
-        try {
-            launchWa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(launchWa);
-        } catch (Exception e) {
-            resolveFailure(call, "Could not launch WhatsApp: " + e.getMessage());
-            return;
+        if (!"com.whatsapp".equals(fgPkg) && !"com.whatsapp.w4b".equals(fgPkg)) {
+            try {
+                launchWa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(launchWa);
+            } catch (Exception e) {
+                resolveFailure(call, "Could not launch WhatsApp: " + e.getMessage());
+                return;
+            }
         }
 
         bgExecutor.execute(() -> {
@@ -3845,85 +3861,115 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         }
     }
 
+    private android.media.session.MediaController pickBestActiveMediaController(
+        List<android.media.session.MediaController> controllers
+    ) {
+        if (controllers == null || controllers.isEmpty()) return null;
+        // 1. Prefer any session that is actively PLAYING or BUFFERING
+        for (android.media.session.MediaController c : controllers) {
+            android.media.session.PlaybackState pb = c.getPlaybackState();
+            if (pb != null && (pb.getState() == android.media.session.PlaybackState.STATE_PLAYING
+                    || pb.getState() == android.media.session.PlaybackState.STATE_BUFFERING)) {
+                return c;
+            }
+        }
+        // 2. Next prefer dedicated music/video streaming apps over idle browser tabs
+        String[] preferredPkgs = new String[]{
+            "com.spotify.music",
+            "com.google.android.youtube",
+            "com.google.android.apps.youtube.music",
+            "com.jio.media.jiobeats",
+            "com.gaana",
+            "com.amazon.mp3",
+            "com.apple.android.music"
+        };
+        for (String pkg : preferredPkgs) {
+            for (android.media.session.MediaController c : controllers) {
+                if (pkg.equals(c.getPackageName())) {
+                    return c;
+                }
+            }
+        }
+        return controllers.get(0);
+    }
+
+    private boolean dispatchSmartMediaSessionOrKey(Context ctx, String command) {
+        // 1) Prefer direct MediaSessionManager transport controls (works reliably for Spotify & YouTube in background)
+        try {
+            android.media.session.MediaSessionManager msm =
+                (android.media.session.MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm != null && com.jarvis.assistant.autopilot.JarvisNotificationListenerService.isConnected()) {
+                android.content.ComponentName listenerComp = new android.content.ComponentName(
+                    ctx,
+                    com.jarvis.assistant.autopilot.JarvisNotificationListenerService.class
+                );
+                List<android.media.session.MediaController> controllers = msm.getActiveSessions(listenerComp);
+                android.media.session.MediaController target = pickBestActiveMediaController(controllers);
+                if (target != null) {
+                    android.media.session.MediaController.TransportControls tc = target.getTransportControls();
+                    if ("play".equals(command)) {
+                        tc.play();
+                        return true;
+                    } else if ("pause".equals(command)) {
+                        tc.pause();
+                        return true;
+                    } else if ("play_pause".equals(command) || "toggle".equals(command)) {
+                        android.media.session.PlaybackState pb = target.getPlaybackState();
+                        if (pb != null && pb.getState() == android.media.session.PlaybackState.STATE_PLAYING) {
+                            tc.pause();
+                        } else {
+                            tc.play();
+                        }
+                        return true;
+                    } else if ("next".equals(command) || "next_track".equals(command)) {
+                        tc.skipToNext();
+                        return true;
+                    } else if ("previous".equals(command) || "prev".equals(command) || "prev_track".equals(command)) {
+                        tc.skipToPrevious();
+                        return true;
+                    } else if ("stop".equals(command)) {
+                        tc.stop();
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 2) Fallback: AudioManager hardware media key dispatch
+        AudioManager audio = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) return false;
+
+        int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        if ("play".equals(command)) {
+            keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+        } else if ("pause".equals(command)) {
+            keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+        } else if ("next".equals(command) || "next_track".equals(command)) {
+            keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+        } else if ("previous".equals(command) || "prev".equals(command) || "prev_track".equals(command)) {
+            keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+        } else if ("stop".equals(command)) {
+            keyCode = KeyEvent.KEYCODE_MEDIA_STOP;
+        }
+
+        long eventTime = android.os.SystemClock.uptimeMillis();
+        KeyEvent downEvent = new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0);
+        KeyEvent upEvent = new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0);
+        audio.dispatchMediaKeyEvent(downEvent);
+        audio.dispatchMediaKeyEvent(upEvent);
+        return true;
+    }
+
     @PluginMethod
     public void mediaControl(PluginCall call) {
         String command = call.getString("command", "play_pause").toLowerCase(Locale.ROOT);
         try {
-            // 1) Prefer direct MediaSessionManager transport controls (works reliably for Spotify & YouTube in background)
-            boolean handledBySession = false;
-            try {
-                android.media.session.MediaSessionManager msm =
-                    (android.media.session.MediaSessionManager) getContext().getSystemService(Context.MEDIA_SESSION_SERVICE);
-                if (msm != null && com.jarvis.assistant.autopilot.JarvisNotificationListenerService.isConnected()) {
-                    android.content.ComponentName listenerComp = new android.content.ComponentName(
-                        getContext(),
-                        com.jarvis.assistant.autopilot.JarvisNotificationListenerService.class
-                    );
-                    List<android.media.session.MediaController> controllers = msm.getActiveSessions(listenerComp);
-                    if (controllers != null && !controllers.isEmpty()) {
-                        android.media.session.MediaController target = controllers.get(0);
-                        android.media.session.MediaController.TransportControls tc = target.getTransportControls();
-                        if ("play".equals(command)) {
-                            tc.play();
-                            handledBySession = true;
-                        } else if ("pause".equals(command)) {
-                            tc.pause();
-                            handledBySession = true;
-                        } else if ("play_pause".equals(command) || "toggle".equals(command)) {
-                            android.media.session.PlaybackState pb = target.getPlaybackState();
-                            if (pb != null && pb.getState() == android.media.session.PlaybackState.STATE_PLAYING) {
-                                tc.pause();
-                            } else {
-                                tc.play();
-                            }
-                            handledBySession = true;
-                        } else if ("next".equals(command) || "next_track".equals(command)) {
-                            tc.skipToNext();
-                            handledBySession = true;
-                        } else if ("previous".equals(command) || "prev".equals(command) || "prev_track".equals(command)) {
-                            tc.skipToPrevious();
-                            handledBySession = true;
-                        } else if ("stop".equals(command)) {
-                            tc.stop();
-                            handledBySession = true;
-                        }
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-
-            if (handledBySession) {
-                resolveSuccess(call, "Executed Android media session command: " + command);
-                return;
-            }
-
-            // 2) Fallback: AudioManager hardware media key dispatch
-            AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-            if (audio == null) {
+            if (dispatchSmartMediaSessionOrKey(getContext(), command)) {
+                resolveSuccess(call, "Executed Android media command: " + command);
+            } else {
                 resolveFailure(call, "AudioManager unavailable");
-                return;
             }
-
-            int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
-            if ("play".equals(command)) {
-                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
-            } else if ("pause".equals(command)) {
-                keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
-            } else if ("next".equals(command) || "next_track".equals(command)) {
-                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
-            } else if ("previous".equals(command) || "prev".equals(command) || "prev_track".equals(command)) {
-                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
-            } else if ("stop".equals(command)) {
-                keyCode = KeyEvent.KEYCODE_MEDIA_STOP;
-            }
-
-            long eventTime = android.os.SystemClock.uptimeMillis();
-            KeyEvent downEvent = new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0);
-            KeyEvent upEvent = new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0);
-            audio.dispatchMediaKeyEvent(downEvent);
-            audio.dispatchMediaKeyEvent(upEvent);
-
-            resolveSuccess(call, "Executed Android media command: " + command);
         } catch (Exception e) {
             resolveFailure(call, "Media control failed: " + e.getMessage());
         }
@@ -4341,17 +4387,12 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                 case "media_pause":
                 case "media_next":
                 case "media_prev": {
-                    AudioManager audio = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-                    if (audio != null) {
-                        int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
-                        if ("media_play".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
-                        else if ("media_pause".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
-                        else if ("media_next".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
-                        else if ("media_prev".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
-                        long now = android.os.SystemClock.uptimeMillis();
-                        audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-                        audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-                    }
+                    String mappedCmd = "play_pause";
+                    if ("media_play".equals(action)) mappedCmd = "play";
+                    else if ("media_pause".equals(action)) mappedCmd = "pause";
+                    else if ("media_next".equals(action)) mappedCmd = "next";
+                    else if ("media_prev".equals(action)) mappedCmd = "previous";
+                    dispatchSmartMediaSessionOrKey(ctx, mappedCmd);
                     resolveSuccess(call, "Executed media command: " + action);
                     return;
                 }

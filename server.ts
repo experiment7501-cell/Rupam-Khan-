@@ -1238,9 +1238,8 @@ function parseRetryDelayMs(err: unknown, fallbackMs = 45000): number {
 }
 
 const CHAT_MODEL_CHAIN = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
 ] as const;
 
 // Per-model cooldown timestamps prevent repeatedly hammering a rate-limited model
@@ -1447,7 +1446,7 @@ async function startServer() {
       return;
     }
 
-    const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'] as const;
+    const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
     let lastError = 'Web search failed across available models.';
 
     for (const key of keysToTry) {
@@ -1529,7 +1528,7 @@ async function startServer() {
           title: s.title,
         }));
         const formattedSnippets = formatSnippetsForSynthesis(liveSnippets);
-        const synthModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+        const synthModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
 
         for (const key of keysToTry) {
           const client = createGeminiClient(key);
@@ -1542,6 +1541,10 @@ async function startServer() {
                 contents: `User search query: "${query}"\nCurrent local time: ${localTime}\n\nLive Web Search Results:\n${formattedSnippets}`,
                 config: {
                   abortSignal: synthAbort.signal,
+                  thinkingConfig: {
+                    thinkingLevel:
+                      model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+                  },
                   systemInstruction: [
                     'You are a factual web search summarizer for JARVIS.',
                     'Answer the user query concisely (max 5 short sentences) using ONLY the Live Web Search Results provided above.',
@@ -2098,7 +2101,6 @@ async function startServer() {
       const baseTtsModels = [
         'gemini-3.8-flash-lite-tts',
         'gemini-3.8-flash-tts',
-        'gemini-2.5-flash-preview-tts',
       ] as const;
 
       const now = Date.now();
@@ -2109,8 +2111,7 @@ async function startServer() {
       const synthesizeWithModel = async (
         client: GoogleGenAI,
         model: string,
-        withStyle: boolean,
-        withTemperature: boolean
+        withStyle: boolean
       ) =>
         client.models.generateContent({
           model,
@@ -2130,7 +2131,6 @@ async function startServer() {
             },
           ],
           config: {
-            ...(withTemperature ? { temperature: 0.35 } : {}),
             responseModalities: ['AUDIO'],
             speechConfig: {
               voiceConfig: {
@@ -2149,11 +2149,11 @@ async function startServer() {
           for (let retry = 0; retry < (supportsStyle ? 2 : 1); retry += 1) {
             try {
               try {
-                response = await synthesizeWithModel(client, model, supportsStyle, true);
+                response = await synthesizeWithModel(client, model, supportsStyle);
               } catch (styleErr) {
                 const msg = styleErr instanceof Error ? styleErr.message : String(styleErr);
                 if (msg.includes('400') || msg.includes('INVALID_ARGUMENT')) {
-                  response = await synthesizeWithModel(client, model, false, false);
+                  response = await synthesizeWithModel(client, model, false);
                 } else {
                   throw styleErr;
                 }
@@ -2295,7 +2295,11 @@ User goal: ${
 
 STRICT RULES:
 1. NEVER select self-creation tiles ("My status", "Add status", "Tap to add status update", "Your story", "Add to story", "Create story", "Create a story") or WhatsApp "Channels" / "Find channels" / "Follow" items.
-2. First determine the exact live screenState from what is visually on screen:
+2. Recognize ALL WhatsApp Status layouts automatically:
+   - 2025/2026 Portrait Card Carousel under "Status": Card #1 on the far left is "Add status" / "My status"; cards #2, #3, #4 to its right (vertical rectangular preview cards with a contact avatar circle & name) ARE friend statuses — pick the first UNSEEN friend card (green/teal ring around avatar) or the first VIEWED friend card (grey ring) if all visible friend cards are viewed.
+   - Horizontal Circular Avatar Row under "Status": Circle #1 on the left is "My status"; circles to its right are friend statuses.
+   - Classic Vertical List: Rows under "Recent updates" (unseen) or "Viewed updates" (seen). If "Viewed updates" is collapsed with a chevron and no unseen statuses exist, set screenState="scrolled_down", recoveryType="expand_viewed" and return the chevron row's xNorm, yNorm.
+3. First determine the exact live screenState from what is visually on screen:
    - "viewer_open": A full-screen story or status is ALREADY playing on screen.
    - "stories_visible": One or more friend status/story cards, rings, or rows are visible on screen (or ${targetPerson ? `"${targetPerson}"'s status/story is visible` : 'at least one unseen or viewed friend status/story is visible'}). Set hasPlayableTarget=true and return its exact center in xNorm (0..1000) and yNorm (0..1000).
    - "wrong_tab": The app is open on the wrong tab (e.g., WhatsApp Chats/Calls tab instead of Updates/Status tab, or Instagram/Facebook Profile/Notifications/Messages instead of Home feed). Set recoveryType="tap_tab" and return xNorm, yNorm of the Updates/Status or Home tab icon.
@@ -2305,8 +2309,8 @@ STRICT RULES:
    - "login_required": The app is logged out or asking to sign in / enter phone number.
    - "loading": The screen is still loading/blank/spinner with no loaded status or story items yet.
    - "contact_not_found": ${targetPerson ? `The Updates/Stories tray is clearly visible and loaded, but "${targetPerson}" has no status/story visible.` : 'Not applicable when no specific person was requested.'}
-   - "no_friend_stories": The Updates/Stories section is clearly visible (e.g. only "My status" / "Create story" is shown), and zero friends have any unseen or viewed statuses/stories available right now.
-3. Be 100% factual in observedSummary: describe what is actually visible on the screen in 1 concise sentence.
+   - "no_friend_stories": The Updates/Stories section is clearly visible (e.g. ONLY "My status" / "Add status" / "Create story" is shown with NO friend cards/avatars/rows at all), and zero friends have any unseen or viewed statuses/stories available right now.
+4. Be 100% factual in observedSummary: describe what is actually visible on the screen in 1 concise sentence.
 
 Accessibility tree elements currently reported by Android (may be incomplete on custom OEM skins):
 ${compactElements || '(none exposed by OEM skin)'}`;
@@ -2490,7 +2494,6 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         .join('\n');
 
       const learnModels = [
-        'gemini-3.5-flash-lite',
         'gemini-3.1-flash-lite',
         'gemini-4-hydrogen',
       ] as const;
@@ -2602,7 +2605,6 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     const candidateModels = [
       { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
       { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: null },
     ];
     let lastError: unknown = null;
 
@@ -3080,9 +3082,8 @@ ${compactElements || '(none exposed by OEM skin)'}`;
 
       const JARVIS_LOCKED_LIVE_VOICE = 'Puck';
       const connectedSession = await ai.live.connect({
-        model: 'gemini-3.8-live',
+        model: 'gemini-4-live',
         config: {
-          temperature: 0.58,
           responseModalities: [Modality.AUDIO],
           speechConfig: {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: JARVIS_LOCKED_LIVE_VOICE } },

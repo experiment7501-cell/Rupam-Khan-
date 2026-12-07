@@ -17,9 +17,8 @@ import {
 import { buildRichLocalTimeContext } from './reminderStore';
 
 const CHAT_MODEL_CHAIN = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
 ] as const;
 
 const directModelCooldownUntil = new Map<string, number>();
@@ -1610,7 +1609,7 @@ export async function runDirectWebSearch(
   }
 
   const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
-  const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'] as const;
+  const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
   const nowStr = localTime || new Date().toLocaleString();
   let lastError = 'Web search failed across available models.';
 
@@ -1822,9 +1821,8 @@ export async function connectDirectLiveSession(params: {
 
   try {
     session = await ai.live.connect({
-      model: 'gemini-3.8-live',
+      model: 'gemini-4-live',
       config: {
-        temperature: 0.58,
         responseModalities: [Modality.AUDIO],
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: JARVIS_LOCKED_LIVE_VOICE } },
@@ -2002,3 +2000,172 @@ export async function connectDirectLiveSession(params: {
     },
   };
 }
+
+export interface DirectVisionStoryResult {
+  screenState?:
+    | 'viewer_open'
+    | 'stories_visible'
+    | 'wrong_tab'
+    | 'scrolled_down'
+    | 'popup_blocking'
+    | 'app_lock'
+    | 'login_required'
+    | 'loading'
+    | 'no_friend_stories'
+    | 'contact_not_found';
+  hasPlayableTarget?: boolean;
+  isUnseen?: boolean;
+  matchedLabel?: string;
+  xNorm?: number;
+  yNorm?: number;
+  pixelX?: number;
+  pixelY?: number;
+  recoveryType?: 'none' | 'tap_tab' | 'dismiss_popup' | 'scroll_up' | 'expand_viewed';
+  observedSummary?: string;
+}
+
+/**
+ * Direct client-side Gemini Vision story/status locator fallback used on standalone
+ * Android APK devices when `/api/vision/locate-story` is unreachable or unconfigured.
+ */
+export async function locateStoryDirect(
+  apiKey: string,
+  params: {
+    app: 'whatsapp' | 'instagram' | 'facebook';
+    targetPerson?: string;
+    imageBase64: string;
+    mimeType?: string;
+    screenWidth: number;
+    screenHeight: number;
+    elements?: Array<{ text?: string; desc?: string; id?: string; cx?: number; cy?: number }>;
+  }
+): Promise<DirectVisionStoryResult | null> {
+  const cleanB64 = params.imageBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').trim();
+  if (!cleanB64 || !apiKey.trim()) return null;
+
+  const sw = Math.max(320, Math.min(4000, Number(params.screenWidth) || 1080));
+  const sh = Math.max(480, Math.min(4000, Number(params.screenHeight) || 2400));
+  const targetPerson = (params.targetPerson || '').trim().slice(0, 80);
+  const appLabel =
+    params.app === 'instagram' ? 'Instagram' : params.app === 'facebook' ? 'Facebook' : 'WhatsApp';
+
+  const compactElements = (params.elements || [])
+    .slice(0, 45)
+    .map((el, idx) => {
+      const label = [el.text || '', el.desc || ''].map((s) => s.trim()).filter(Boolean).join(' / ');
+      const id = (el.id || '').trim();
+      if (!label && !id) return '';
+      const cx = typeof el.cx === 'number' ? Math.round((el.cx / sw) * 1000) : -1;
+      const cy = typeof el.cy === 'number' ? Math.round((el.cy / sh) * 1000) : -1;
+      return `[#${idx} xNorm=${cx} yNorm=${cy} label="${label.slice(0, 70)}" id="${id.slice(-32)}"]`;
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  const visionPrompt = `You are JARVIS's See-Before-Decide Android Screen Vision inspector.
+Inspect the attached live Android screenshot for ${appLabel} (${sw}x${sh}px).
+User goal: ${
+    targetPerson
+      ? `Open and play the status/story of "${targetPerson}" on ${appLabel}.`
+      : `Open and play a friend's status/story on ${appLabel} (prioritize UNSEEN / ringed statuses or stories first; if only already-viewed friend statuses/stories exist, pick the first VIEWED friend status/story).`
+  }
+
+STRICT RULES:
+1. NEVER select self-creation tiles ("My status", "Add status", "Tap to add status update", "Your story", "Add to story", "Create story", "Create a story") or WhatsApp "Channels" / "Find channels" / "Follow" items.
+2. Recognize ALL WhatsApp Status layouts automatically:
+   - 2025/2026 Portrait Card Carousel under "Status": Card #1 on the far left is "Add status" / "My status"; cards #2, #3, #4 to its right (vertical rectangular preview cards with a contact avatar & name) ARE friend statuses — pick the first UNSEEN friend card (green/teal ring) or the first VIEWED friend card if all visible friend cards are viewed.
+   - Horizontal Circular Avatar Row under "Status": Circle #1 on the left is "My status"; circles to its right are friend statuses.
+   - Classic Vertical List: Rows under "Recent updates" or "Viewed updates". If "Viewed updates" is collapsed with a chevron and no unseen statuses exist, set screenState="scrolled_down", recoveryType="expand_viewed" and return that toggle's xNorm, yNorm.
+3. Return the exact live screenState, hasPlayableTarget, xNorm (0..1000), yNorm (0..1000), recoveryType, and a 1-sentence factual observedSummary.
+
+Accessibility tree elements reported by Android (may be incomplete on custom OEM skins):
+${compactElements || '(none exposed by OEM skin)'}`;
+
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      screenState: {
+        type: Type.STRING,
+        enum: [
+          'viewer_open',
+          'stories_visible',
+          'wrong_tab',
+          'scrolled_down',
+          'popup_blocking',
+          'app_lock',
+          'login_required',
+          'loading',
+          'no_friend_stories',
+          'contact_not_found',
+        ],
+      },
+      hasPlayableTarget: { type: Type.BOOLEAN },
+      isUnseen: { type: Type.BOOLEAN },
+      matchedLabel: { type: Type.STRING },
+      xNorm: { type: Type.NUMBER },
+      yNorm: { type: Type.NUMBER },
+      recoveryType: {
+        type: Type.STRING,
+        enum: ['none', 'tap_tab', 'dismiss_popup', 'scroll_up', 'expand_viewed'],
+      },
+      observedSummary: { type: Type.STRING },
+    },
+    required: [
+      'screenState',
+      'hasPlayableTarget',
+      'isUnseen',
+      'matchedLabel',
+      'xNorm',
+      'yNorm',
+      'recoveryType',
+      'observedSummary',
+    ],
+  };
+
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim(), apiVersion: 'v1beta' });
+  const visionModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+
+  for (const model of visionModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: params.mimeType || 'image/jpeg',
+                  data: cleanB64,
+                },
+              },
+              { text: visionPrompt },
+            ],
+          },
+        ],
+        config: {
+          thinkingConfig: {
+            thinkingLevel:
+              model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+          },
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      });
+      const rawText = (response.text || '').trim();
+      if (!rawText) continue;
+      const parsed = JSON.parse(rawText) as DirectVisionStoryResult;
+      const xNorm = Number(parsed.xNorm ?? -1);
+      const yNorm = Number(parsed.yNorm ?? -1);
+      return {
+        ...parsed,
+        pixelX: xNorm >= 0 && xNorm <= 1000 ? Math.round((xNorm / 1000) * sw) : -1,
+        pixelY: yNorm >= 0 && yNorm <= 1000 ? Math.round((yNorm / 1000) * sh) : -1,
+      };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+

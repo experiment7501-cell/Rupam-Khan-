@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web--GcHRD5c.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-Dns2hfMy.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-B6qP2ciA.js","assets/googleContacts-BGLm94sk.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-DfZveaco.js","assets/LiveVoiceMode-DlV8QpUU.js","assets/LiveVisionMode-DIAdr36T.js","assets/SettingsSheetContent-ICaEdTTQ.js","assets/ClaySelect-LFoXnHzI.js","assets/GoogleContactsSheet-oDzp--ta.js","assets/AutonomousCommunicationSheet-9SSB2LEC.js","assets/ClayControls-B-WuPWjt.js","assets/RemindersPage-C-en9iDH.js","assets/DesktopTelemetryPanel-c_377Xxz.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-BvGS2w0E.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-Dns2hfMy.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-Ck59I0tK.js","assets/googleContacts-lywz7iL-.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-_XKDYYnq.js","assets/LiveVoiceMode-DrxNKbh4.js","assets/LiveVisionMode-DUCal-VP.js","assets/SettingsSheetContent-Bvrjo9-1.js","assets/ClaySelect-aMKoKVko.js","assets/GoogleContactsSheet-B-VjYwWk.js","assets/AutonomousCommunicationSheet-BZuEa8LH.js","assets/ClayControls-BpJdfwsY.js","assets/RemindersPage-B5Ew2Zgy.js","assets/DesktopTelemetryPanel-ViG7VSqE.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
@@ -14347,9 +14347,8 @@ function formatRecurrenceLabel(recurrence, intervalMinutes) {
   }
 }
 const CHAT_MODEL_CHAIN = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-4-hydrogen"
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite"
 ];
 const directModelCooldownUntil = /* @__PURE__ */ new Map();
 function getOrderedDirectModels() {
@@ -15678,7 +15677,7 @@ async function runDirectWebSearch(apiKey, query, localTime) {
     };
   }
   const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
-  const searchModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+  const searchModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   const nowStr = localTime || (/* @__PURE__ */ new Date()).toLocaleString();
   let lastError = "Web search failed across available models.";
   for (const model of searchModels) {
@@ -15839,9 +15838,8 @@ async function connectDirectLiveSession(params) {
   const JARVIS_LOCKED_LIVE_VOICE = "Puck";
   try {
     session = await ai.live.connect({
-      model: "gemini-3.8-live",
+      model: "gemini-4-live",
       config: {
-        temperature: 0.58,
         responseModalities: [Modality.AUDIO],
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: JARVIS_LOCKED_LIVE_VOICE } }
@@ -15996,6 +15994,119 @@ async function connectDirectLiveSession(params) {
       session = null;
     }
   };
+}
+async function locateStoryDirect(apiKey, params) {
+  const cleanB64 = params.imageBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "").trim();
+  if (!cleanB64 || !apiKey.trim()) return null;
+  const sw = Math.max(320, Math.min(4e3, Number(params.screenWidth) || 1080));
+  const sh = Math.max(480, Math.min(4e3, Number(params.screenHeight) || 2400));
+  const targetPerson = (params.targetPerson || "").trim().slice(0, 80);
+  const appLabel = params.app === "instagram" ? "Instagram" : params.app === "facebook" ? "Facebook" : "WhatsApp";
+  const compactElements = (params.elements || []).slice(0, 45).map((el, idx) => {
+    const label = [el.text || "", el.desc || ""].map((s) => s.trim()).filter(Boolean).join(" / ");
+    const id = (el.id || "").trim();
+    if (!label && !id) return "";
+    const cx = typeof el.cx === "number" ? Math.round(el.cx / sw * 1e3) : -1;
+    const cy = typeof el.cy === "number" ? Math.round(el.cy / sh * 1e3) : -1;
+    return `[#${idx} xNorm=${cx} yNorm=${cy} label="${label.slice(0, 70)}" id="${id.slice(-32)}"]`;
+  }).filter(Boolean).join("\n");
+  const visionPrompt = `You are JARVIS's See-Before-Decide Android Screen Vision inspector.
+Inspect the attached live Android screenshot for ${appLabel} (${sw}x${sh}px).
+User goal: ${targetPerson ? `Open and play the status/story of "${targetPerson}" on ${appLabel}.` : `Open and play a friend's status/story on ${appLabel} (prioritize UNSEEN / ringed statuses or stories first; if only already-viewed friend statuses/stories exist, pick the first VIEWED friend status/story).`}
+
+STRICT RULES:
+1. NEVER select self-creation tiles ("My status", "Add status", "Tap to add status update", "Your story", "Add to story", "Create story", "Create a story") or WhatsApp "Channels" / "Find channels" / "Follow" items.
+2. Recognize ALL WhatsApp Status layouts automatically:
+   - 2025/2026 Portrait Card Carousel under "Status": Card #1 on the far left is "Add status" / "My status"; cards #2, #3, #4 to its right (vertical rectangular preview cards with a contact avatar & name) ARE friend statuses — pick the first UNSEEN friend card (green/teal ring) or the first VIEWED friend card if all visible friend cards are viewed.
+   - Horizontal Circular Avatar Row under "Status": Circle #1 on the left is "My status"; circles to its right are friend statuses.
+   - Classic Vertical List: Rows under "Recent updates" or "Viewed updates". If "Viewed updates" is collapsed with a chevron and no unseen statuses exist, set screenState="scrolled_down", recoveryType="expand_viewed" and return that toggle's xNorm, yNorm.
+3. Return the exact live screenState, hasPlayableTarget, xNorm (0..1000), yNorm (0..1000), recoveryType, and a 1-sentence factual observedSummary.
+
+Accessibility tree elements reported by Android (may be incomplete on custom OEM skins):
+${compactElements || "(none exposed by OEM skin)"}`;
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      screenState: {
+        type: Type.STRING,
+        enum: [
+          "viewer_open",
+          "stories_visible",
+          "wrong_tab",
+          "scrolled_down",
+          "popup_blocking",
+          "app_lock",
+          "login_required",
+          "loading",
+          "no_friend_stories",
+          "contact_not_found"
+        ]
+      },
+      hasPlayableTarget: { type: Type.BOOLEAN },
+      isUnseen: { type: Type.BOOLEAN },
+      matchedLabel: { type: Type.STRING },
+      xNorm: { type: Type.NUMBER },
+      yNorm: { type: Type.NUMBER },
+      recoveryType: {
+        type: Type.STRING,
+        enum: ["none", "tap_tab", "dismiss_popup", "scroll_up", "expand_viewed"]
+      },
+      observedSummary: { type: Type.STRING }
+    },
+    required: [
+      "screenState",
+      "hasPlayableTarget",
+      "isUnseen",
+      "matchedLabel",
+      "xNorm",
+      "yNorm",
+      "recoveryType",
+      "observedSummary"
+    ]
+  };
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim(), apiVersion: "v1beta" });
+  const visionModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+  for (const model of visionModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                inlineData: {
+                  mimeType: params.mimeType || "image/jpeg",
+                  data: cleanB64
+                }
+              },
+              { text: visionPrompt }
+            ]
+          }
+        ],
+        config: {
+          thinkingConfig: {
+            thinkingLevel: model === "gemini-4-hydrogen" ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL
+          },
+          responseMimeType: "application/json",
+          responseSchema: schema
+        }
+      });
+      const rawText = (response.text || "").trim();
+      if (!rawText) continue;
+      const parsed = JSON.parse(rawText);
+      const xNorm = Number(parsed.xNorm ?? -1);
+      const yNorm = Number(parsed.yNorm ?? -1);
+      return {
+        ...parsed,
+        pixelX: xNorm >= 0 && xNorm <= 1e3 ? Math.round(xNorm / 1e3 * sw) : -1,
+        pixelY: yNorm >= 0 && yNorm <= 1e3 ? Math.round(yNorm / 1e3 * sh) : -1
+      };
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 const MAX_INLINE_VIDEO_BYTES = 3 * 1024 * 1024;
 const MAX_FILES_API_VIDEO_BYTES = 100 * 1024 * 1024;
@@ -23750,7 +23861,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web--GcHRD5c.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-BvGS2w0E.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23763,7 +23874,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-B6qP2ciA.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-Ck59I0tK.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -24957,12 +25068,12 @@ async function stopNativeScreenShare() {
     return false;
   }
 }
-async function inspectNativeScreen(includeScreenshot = true) {
+async function inspectNativeScreen(includeScreenshot = true, forceFresh = false) {
   if (!isNativeApp()) {
     return { success: false, message: "Native Android APK required." };
   }
   try {
-    return await AndroidAutomation.inspectScreen({ includeScreenshot });
+    return await AndroidAutomation.inspectScreen({ includeScreenshot, forceFresh });
   } catch (err) {
     return {
       success: false,
@@ -24974,13 +25085,14 @@ async function runHybridStoryVisionFallback(app, targetPerson, fallbackMessage) 
   if (!isNativeApp()) return null;
   const appTitle = app === "instagram" ? "Instagram" : app === "facebook" ? "Facebook" : "WhatsApp";
   const storyNoun = app === "whatsapp" ? "WhatsApp status" : `${appTitle} story`;
-  for (let pass = 0; pass < 2; pass += 1) {
-    const snap = await inspectNativeScreen(true);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const snap = await inspectNativeScreen(true, pass > 0);
     let imageBase64 = ((snap == null ? void 0 : snap.imageBase64) || "").trim();
     const sw = (snap == null ? void 0 : snap.screenWidth) && snap.screenWidth > 0 ? snap.screenWidth : 1080;
     const sh = (snap == null ? void 0 : snap.screenHeight) && snap.screenHeight > 0 ? snap.screenHeight : 2400;
     const elements = Array.isArray(snap == null ? void 0 : snap.elements) ? snap.elements : [];
     if (!imageBase64) {
+      await new Promise((r) => setTimeout(r, 1120));
       try {
         const cap = await AndroidAutomation.captureScreen();
         if ((cap == null ? void 0 : cap.success) && cap.imageBase64) {
@@ -24990,6 +25102,7 @@ async function runHybridStoryVisionFallback(app, targetPerson, fallbackMessage) 
       }
     }
     if (imageBase64) {
+      let vision = null;
       try {
         const resp = await fetch(resolveApiUrl("/api/vision/locate-story"), {
           method: "POST",
@@ -25004,117 +25117,140 @@ async function runHybridStoryVisionFallback(app, targetPerson, fallbackMessage) 
           })
         });
         if (resp.ok) {
-          const vision = await resp.json();
-          const state = vision.screenState || "no_friend_stories";
-          const pixelX = typeof vision.pixelX === "number" && vision.pixelX > 0 ? vision.pixelX : typeof vision.xNorm === "number" && vision.xNorm >= 0 ? Math.round(vision.xNorm / 1e3 * sw) : -1;
-          const pixelY = typeof vision.pixelY === "number" && vision.pixelY > 0 ? vision.pixelY : typeof vision.yNorm === "number" && vision.yNorm >= 0 ? Math.round(vision.yNorm / 1e3 * sh) : -1;
-          const matchedLabel = (vision.matchedLabel || targetPerson || "").trim();
-          const observedSummary = (vision.observedSummary || "").trim();
-          if (state === "viewer_open") {
+          vision = await resp.json();
+        }
+      } catch {
+      }
+      if (!vision) {
+        const customKey = getCustomApiKey();
+        if (customKey) {
+          try {
+            vision = await locateStoryDirect(customKey, {
+              app,
+              targetPerson,
+              imageBase64,
+              screenWidth: sw,
+              screenHeight: sh,
+              elements
+            });
+          } catch {
+            vision = null;
+          }
+        }
+      }
+      if (vision) {
+        const state = vision.screenState || "no_friend_stories";
+        const pixelX = typeof vision.pixelX === "number" && vision.pixelX > 0 ? vision.pixelX : typeof vision.xNorm === "number" && vision.xNorm >= 0 ? Math.round(vision.xNorm / 1e3 * sw) : -1;
+        const pixelY = typeof vision.pixelY === "number" && vision.pixelY > 0 ? vision.pixelY : typeof vision.yNorm === "number" && vision.yNorm >= 0 ? Math.round(vision.yNorm / 1e3 * sh) : -1;
+        const matchedLabel = (vision.matchedLabel || targetPerson || "").trim();
+        const observedSummary = (vision.observedSummary || "").trim();
+        if (state === "viewer_open") {
+          return {
+            ok: true,
+            tier: "android",
+            summary: observedSummary || `${storyNoun} is now playing on screen.`,
+            response: {
+              status: "success",
+              app: appTitle,
+              matchedContact: matchedLabel || void 0,
+              visionGrounded: true,
+              message: observedSummary || `${storyNoun} is playing.`
+            }
+          };
+        }
+        if ((state === "stories_visible" || vision.hasPlayableTarget) && pixelX > 0 && pixelY > 0) {
+          let tapOk = false;
+          let tapMsg = "";
+          try {
+            if (typeof AndroidAutomation.tapStoryAtCoordinates === "function") {
+              const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
+                app,
+                x: pixelX,
+                y: pixelY,
+                label: matchedLabel
+              });
+              tapOk = Boolean(tapRes == null ? void 0 : tapRes.success);
+              tapMsg = (tapRes == null ? void 0 : tapRes.message) || "";
+            }
+          } catch {
+          }
+          if (!tapOk) {
+            try {
+              const uiTap = await AndroidAutomation.uiAutomation({
+                command: "tap_at",
+                x: pixelX,
+                y: pixelY
+              });
+              tapOk = Boolean(uiTap == null ? void 0 : uiTap.success);
+              tapMsg = (uiTap == null ? void 0 : uiTap.message) || "";
+            } catch {
+              tapOk = false;
+            }
+          }
+          if (tapOk) {
+            const displayMsg = tapMsg || (matchedLabel ? `Opened ${matchedLabel}'s ${storyNoun}.` : observedSummary || `Opened ${storyNoun}.`);
             return {
               ok: true,
               tier: "android",
-              summary: observedSummary || `${storyNoun} is now playing on screen.`,
+              summary: displayMsg,
               response: {
                 status: "success",
                 app: appTitle,
                 matchedContact: matchedLabel || void 0,
+                isUnseen: Boolean(vision.isUnseen),
                 visionGrounded: true,
-                message: observedSummary || `${storyNoun} is playing.`
-              }
-            };
-          }
-          if ((state === "stories_visible" || vision.hasPlayableTarget) && pixelX > 0 && pixelY > 0) {
-            let tapOk = false;
-            let tapMsg = "";
-            try {
-              if (typeof AndroidAutomation.tapStoryAtCoordinates === "function") {
-                const tapRes = await AndroidAutomation.tapStoryAtCoordinates({
-                  app,
-                  x: pixelX,
-                  y: pixelY,
-                  label: matchedLabel
-                });
-                tapOk = Boolean(tapRes == null ? void 0 : tapRes.success);
-                tapMsg = (tapRes == null ? void 0 : tapRes.message) || "";
-              }
-            } catch {
-            }
-            if (!tapOk) {
-              try {
-                const uiTap = await AndroidAutomation.uiAutomation({
-                  command: "tap_at",
-                  x: pixelX,
-                  y: pixelY
-                });
-                tapOk = Boolean(uiTap == null ? void 0 : uiTap.success);
-                tapMsg = (uiTap == null ? void 0 : uiTap.message) || "";
-              } catch {
-                tapOk = false;
-              }
-            }
-            if (tapOk) {
-              const displayMsg = tapMsg || (matchedLabel ? `Opened ${matchedLabel}'s ${storyNoun}.` : observedSummary || `Opened ${storyNoun}.`);
-              return {
-                ok: true,
-                tier: "android",
-                summary: displayMsg,
-                response: {
-                  status: "success",
-                  app: appTitle,
-                  matchedContact: matchedLabel || void 0,
-                  isUnseen: Boolean(vision.isUnseen),
-                  visionGrounded: true,
-                  message: displayMsg
-                }
-              };
-            }
-          }
-          if (pass === 0) {
-            const rec = vision.recoveryType || "none";
-            if ((rec === "tap_tab" || rec === "dismiss_popup" || rec === "expand_viewed" || state === "wrong_tab" || state === "popup_blocking") && pixelX > 0 && pixelY > 0) {
-              try {
-                await AndroidAutomation.uiAutomation({
-                  command: "tap_at",
-                  x: pixelX,
-                  y: pixelY
-                });
-                await new Promise((r) => setTimeout(r, 480));
-                continue;
-              } catch {
-              }
-            } else if (rec === "scroll_up" || state === "scrolled_down") {
-              try {
-                await AndroidAutomation.uiAutomation({
-                  command: "swipe_coords",
-                  x: Math.round(sw * 0.5),
-                  y: Math.round(sh * 0.28),
-                  toX: Math.round(sw * 0.5),
-                  toY: Math.round(sh * 0.78)
-                });
-                await new Promise((r) => setTimeout(r, 480));
-                continue;
-              } catch {
-              }
-            }
-          }
-          if (state === "app_lock" || state === "login_required" || state === "loading" || state === "no_friend_stories" || state === "contact_not_found") {
-            const honestMsg = observedSummary || (state === "app_lock" ? `${appTitle} is locked by App Lock or fingerprint protection on screen. Please unlock it first.` : state === "login_required" ? `${appTitle} is showing a login or setup screen. Please sign in first.` : state === "contact_not_found" && targetPerson ? `Checked the live ${appTitle} screen, and ${targetPerson} does not have an active status or story visible right now.` : `Checked the live ${appTitle} screen, and no friends have any unseen or viewed statuses/stories available right now.`);
-            return {
-              ok: false,
-              tier: "android",
-              summary: honestMsg,
-              response: {
-                status: state,
-                app: appTitle,
-                observedSummary: honestMsg,
-                visionGrounded: true,
-                message: honestMsg
+                message: displayMsg
               }
             };
           }
         }
-      } catch {
+        if (pass < 2) {
+          const rec = vision.recoveryType || "none";
+          if (state === "loading") {
+            await new Promise((r) => setTimeout(r, 1200));
+            continue;
+          }
+          if ((rec === "tap_tab" || rec === "dismiss_popup" || rec === "expand_viewed" || state === "wrong_tab" || state === "popup_blocking") && pixelX > 0 && pixelY > 0) {
+            try {
+              await AndroidAutomation.uiAutomation({
+                command: "tap_at",
+                x: pixelX,
+                y: pixelY
+              });
+              await new Promise((r) => setTimeout(r, 1150));
+              continue;
+            } catch {
+            }
+          } else if (rec === "scroll_up" || state === "scrolled_down") {
+            try {
+              await AndroidAutomation.uiAutomation({
+                command: "swipe_coords",
+                x: Math.round(sw * 0.5),
+                y: Math.round(sh * 0.28),
+                toX: Math.round(sw * 0.5),
+                toY: Math.round(sh * 0.78)
+              });
+              await new Promise((r) => setTimeout(r, 1150));
+              continue;
+            } catch {
+            }
+          }
+        }
+        if (state === "app_lock" || state === "login_required" || state === "loading" || state === "no_friend_stories" || state === "contact_not_found") {
+          const honestMsg = observedSummary || (state === "app_lock" ? `${appTitle} is locked by App Lock or fingerprint protection on screen. Please unlock it first.` : state === "login_required" ? `${appTitle} is showing a login or setup screen. Please sign in first.` : state === "contact_not_found" && targetPerson ? `Checked the live ${appTitle} screen, and ${targetPerson} does not have an active status or story visible right now.` : `Checked the live ${appTitle} screen, and no friends have any unseen or viewed statuses/stories available right now.`);
+          return {
+            ok: false,
+            tier: "android",
+            summary: honestMsg,
+            response: {
+              status: state,
+              app: appTitle,
+              observedSummary: honestMsg,
+              visionGrounded: true,
+              message: honestMsg
+            }
+          };
+        }
       }
     }
     if (elements.length > 0) {
@@ -27260,7 +27396,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27821,7 +27957,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28025,7 +28161,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28152,7 +28288,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28702,7 +28838,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28806,7 +28942,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-BGLm94sk.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -29862,7 +29998,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-BGLm94sk.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-lywz7iL-.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -29941,7 +30077,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-BGLm94sk.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-lywz7iL-.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30006,7 +30142,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-BGLm94sk.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-lywz7iL-.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30072,7 +30208,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-BGLm94sk.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-lywz7iL-.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -31915,7 +32051,7 @@ async function startOutboundAutonomousAiCall(options) {
     }
     try {
       const { getLocalContacts } = await __vitePreload(async () => {
-        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-BGLm94sk.js");
+        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
         return { getLocalContacts: getLocalContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
@@ -35635,8 +35771,7 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
   var _a2, _b, _c, _d;
   const ttsModels = [
     "gemini-3.8-flash-lite-tts",
-    "gemini-3.8-flash-tts",
-    "gemini-2.5-flash-preview-tts"
+    "gemini-3.8-flash-tts"
   ];
   const ttsStylePrompt = buildJarvisTtsStylePrompt(language);
   for (const model of ttsModels) {
@@ -35645,7 +35780,7 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
       apiKey
     )}`;
-    const attemptRequest = async (withStyle, withTemperature) => fetch(endpoint, {
+    const attemptRequest = async (withStyle) => fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
@@ -35662,7 +35797,6 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
           }
         ],
         generationConfig: {
-          ...withTemperature ? { temperature: 0.35 } : {},
           responseModalities: ["AUDIO"],
           speechConfig: {
             voiceConfig: {
@@ -35675,9 +35809,9 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
     for (let retry = 0; retry < (supportsStyle ? 2 : 1); retry += 1) {
       if (signal == null ? void 0 : signal.aborted) return null;
       try {
-        let res = await attemptRequest(supportsStyle, true);
+        let res = await attemptRequest(supportsStyle);
         if (res.status === 400 && supportsStyle) {
-          res = await attemptRequest(false, false);
+          res = await attemptRequest(false);
         }
         if (res.status === 503 && supportsStyle && retry === 0) {
           await new Promise((r) => setTimeout(r, 280));
@@ -38660,7 +38794,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-DfZveaco.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-_XKDYYnq.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -43915,25 +44049,25 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-DlV8QpUU.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-DrxNKbh4.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-DIAdr36T.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-DUCal-VP.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-ICaEdTTQ.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-Bvrjo9-1.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-oDzp--ta.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-B-VjYwWk.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-9SSB2LEC.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BZuEa8LH.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
   }))
 );
 const LazyRemindersPage = reactExports.lazy(
-  () => __vitePreload(() => import("./RemindersPage-C-en9iDH.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
+  () => __vitePreload(() => import("./RemindersPage-B5Ew2Zgy.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
 );
 const LazyDesktopTelemetryPanel = reactExports.lazy(
-  () => __vitePreload(() => import("./DesktopTelemetryPanel-c_377Xxz.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./DesktopTelemetryPanel-ViG7VSqE.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
     default: m.DesktopTelemetryPanel
   }))
 );

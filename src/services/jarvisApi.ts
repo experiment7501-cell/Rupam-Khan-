@@ -1054,7 +1054,6 @@ async function synthesizeGeminiTtsDirect(
   const ttsModels = [
     'gemini-3.8-flash-lite-tts',
     'gemini-3.8-flash-tts',
-    'gemini-2.5-flash-preview-tts',
   ] as const;
   const ttsStylePrompt = buildJarvisTtsStylePrompt(language);
 
@@ -1065,7 +1064,7 @@ async function synthesizeGeminiTtsDirect(
       apiKey
     )}`;
 
-    const attemptRequest = async (withStyle: boolean, withTemperature: boolean) =>
+    const attemptRequest = async (withStyle: boolean) =>
       fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1085,7 +1084,6 @@ async function synthesizeGeminiTtsDirect(
             },
           ],
           generationConfig: {
-            ...(withTemperature ? { temperature: 0.35 } : {}),
             responseModalities: ['AUDIO'],
             speechConfig: {
               voiceConfig: {
@@ -1099,9 +1097,9 @@ async function synthesizeGeminiTtsDirect(
     for (let retry = 0; retry < (supportsStyle ? 2 : 1); retry += 1) {
       if (signal?.aborted) return null;
       try {
-        let res = await attemptRequest(supportsStyle, true);
+        let res = await attemptRequest(supportsStyle);
         if (res.status === 400 && supportsStyle) {
-          res = await attemptRequest(false, false);
+          res = await attemptRequest(false);
         }
         if (res.status === 503 && supportsStyle && retry === 0) {
           await new Promise((r) => setTimeout(r, 280));
