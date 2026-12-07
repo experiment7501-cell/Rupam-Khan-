@@ -299,7 +299,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     private fun isVipExcludedCaller(
         phoneNumber: String,
         contactName: String,
-        vipList: List<String>
+        vipList: Collection<String>
     ): Boolean {
         if (vipList.isEmpty()) return false
         val callerDigits = phoneNumber.replace(Regex("[^0-9]"), "").let {
@@ -368,7 +368,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         intelligencePipeline.preWarmLanguageProfile(geo.languageCode)
 
         val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-        val readiness = bridgeClient.evaluateIsAiReadyForCall()
+        val readiness = bridgeClient.getAiReadinessBreakdownJson()
         val aiReady = readiness.optBoolean("isAiReady", false)
         val filterAllowed = shouldAutoAnswerIncomingCall(cleanNumber, resolvedName, cfg)
         val shouldAutoAnswer = aiReady && filterAllowed

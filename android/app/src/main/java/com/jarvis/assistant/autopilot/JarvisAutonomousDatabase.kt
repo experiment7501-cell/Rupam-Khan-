@@ -375,14 +375,18 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             return matched.id
         }
 
-        val geo = PreCallGeoLanguageResolver.resolvePreCallProfile(appContext, phoneNumber, callerName, 1)
+        val geo = PreCallGeoLanguageResolver.resolvePreCallRegionAndLanguage(
+            context = appContext,
+            phoneNumberRaw = phoneNumber,
+            explicitLanguageOverride = null
+        )
         return insertCallRecording(
             CallRecordingEntity(
                 bridgeId = cleanBridgeId,
                 direction = direction,
                 callType = normalizedCallType,
                 aiHandled = aiHandled,
-                callerName = callerName.ifBlank { geo.contactDisplayName },
+                callerName = callerName.ifBlank { phoneNumber.ifBlank { "Unknown Caller" } },
                 phoneNumber = phoneNumber,
                 filePath = "",
                 contentUri = contentUri,
