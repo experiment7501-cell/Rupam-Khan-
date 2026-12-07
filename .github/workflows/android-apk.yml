@@ -97,6 +97,10 @@ jobs:
             ls -lh android/app/jarvis-signing.keystore
           fi
 
+      - name: Run Android JVM unit tests (Echo Guard, Call Filter & Command Parser)
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build installable Android APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon

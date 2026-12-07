@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -22,8 +23,8 @@ import com.jarvis.assistant.autopilot.JarvisCallManager
 import com.jarvis.assistant.autopilot.PostCallBriefingManager
 import com.jarvis.assistant.autopilot.UserConfigRepository
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
+import com.rupam.jarvis.bridge.IJarvisBridgeCallback
 import com.rupam.jarvis.bridge.IJarvisPhoneBridge
-import com.rupam.jarvis.bridge.IJarvisPhoneCallback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,15 +36,27 @@ import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.PI
 import kotlin.math.sin
 
+data class BridgeCallPlacementOutcome(
+    val placed: Boolean,
+    val callId: String = "",
+    val rawResult: String = "",
+    val requiresDefaultDialer: Boolean = false,
+    val requiresCallPermission: Boolean = false,
+    val emergencyRoutedToSystemDialer: Boolean = false,
+    val usedBroadcastFallback: Boolean = false
+)
+
 /**
  * Dedicated Two-Way Inter-App Bridge Client connecting JARVIS AI Assistant (`com.jarvis.assistant`)
- * to the standalone companion dialer app: **JARVIS Phone** (`com.rupam.jarvis.phone`).
+ * to the standalone companion dialer app: **Jarvis-Dialer / JARVIS Phone** (`com.rupam.jarvis.phone`).
  *
- * Implements dual-layer IPC reliability:
- * 1. Primary AIDL bind to `com.rupam.jarvis.phone.ACTION_JARVIS_BRIDGE` (`BIND_AUTO_CREATE`) with
- *    shared Pairing Token handshake and exponential backoff auto-reconnect.
- * 2. Fallback BroadcastReceiver (`JarvisPhoneBroadcastReceiver`) for instant wake-up on
- *    `EVENT_CALL_STATE` and `EVENT_RECORDING_SAVED`.
+ * Implements dual-layer IPC reliability aligned byte-for-byte with `experiment7501-cell/Jarvis-Dialer`:
+ * 1. Primary AIDL bind to `com.rupam.jarvis.phone.ACTION_JARVIS_BRIDGE` (`BIND_AUTO_CREATE`) using
+ *    `IJarvisPhoneBridge` & `IJarvisBridgeCallback` with shared Pairing Token handshake.
+ * 2. Fallback BroadcastReceiver (`JarvisPhoneBroadcastReceiver`) listening for
+ *    `com.rupam.jarvis.bridge.ACTION_AI_EVENT` and `com.rupam.jarvis.bridge.ACTION_DISCOVER_PHONE_BRIDGE`,
+ *    plus outbound broadcast command fallback (`com.rupam.jarvis.phone.ACTION_BRIDGE_COMMAND`).
+ * 3. Direct cross-process audio vault synchronization via `content://com.rupam.jarvis.phone.recordings.provider/recordings`.
  */
 class JarvisPhoneBridgeClient private constructor(private val appContext: Context) {
 
@@ -86,6 +99,12 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     private var lastStatusMessage: String = "Waiting for JARVIS Phone companion bridge"
 
     @Volatile
+    private var lastPlacementDiagnostic: String = ""
+
+    @Volatile
+    private var requiresDefaultDialerRole: Boolean = false
+
+    @Volatile
     private var reconnectAttempt: Int = 0
 
     private val cachedBridgeRecordings = LinkedHashMap<String, JSONObject>()
@@ -106,27 +125,38 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
         scheduleReconnectBackoff()
     }
 
-    private val aidlCallback = object : IJarvisPhoneCallback.Stub() {
+    /**
+     * Exact implementation of `com.rupam.jarvis.bridge.IJarvisBridgeCallback` matching
+     * `Jarvis-Dialer`'s method order and parameter types.
+     */
+    private val aidlCallback = object : IJarvisBridgeCallback.Stub() {
+
+        override fun isAiReadyForCall(callId: String?, phoneNumber: String?): Boolean {
+            return evaluateIsAiReadyForCall(
+                callId = callId?.trim().orEmpty(),
+                phoneNumber = phoneNumber?.trim().orEmpty()
+            )
+        }
 
         override fun onIncomingCall(
             callId: String?,
             phoneNumber: String?,
-            contactName: String?,
-            simSlot: Int
+            callerName: String?
         ) {
             val safeCallId = callId?.trim().orEmpty().ifEmpty { "call_${System.currentTimeMillis()}" }
             val safeNumber = phoneNumber?.trim().orEmpty()
-            val safeName = contactName?.trim().orEmpty()
+            val safeName = callerName?.trim().orEmpty()
+            val detectedSimSlot = resolveSimSlotFromActiveCallState()
             JarvisAutonomousCallService.ensureRunning(appContext)
             JarvisCallManager.getInstance(appContext).onBridgeIncomingCall(
                 callId = safeCallId,
                 phoneNumber = safeNumber,
                 contactName = safeName,
-                simSlot = simSlot
+                simSlot = detectedSimSlot
             )
             for (listener in listeners) {
                 try {
-                    listener.onBridgeIncomingCall(safeCallId, safeNumber, safeName, simSlot)
+                    listener.onBridgeIncomingCall(safeCallId, safeNumber, safeName, detectedSimSlot)
                 } catch (_: Exception) {
                 }
             }
@@ -136,7 +166,8 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                     put("callId", safeCallId)
                     put("phoneNumber", safeNumber)
                     put("contactName", safeName)
-                    put("simSlot", simSlot)
+                    put("callerName", safeName)
+                    put("simSlot", detectedSimSlot)
                 }
             )
         }
@@ -145,21 +176,21 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             callId: String?,
             state: String?,
             phoneNumber: String?,
-            contactName: String?
+            isAiHandled: Boolean
         ) {
             val safeCallId = callId?.trim().orEmpty()
             val safeState = state?.trim()?.uppercase().orEmpty()
             val safeNumber = phoneNumber?.trim().orEmpty()
-            val safeName = contactName?.trim().orEmpty()
             JarvisCallManager.getInstance(appContext).onBridgeCallStateChanged(
                 callId = safeCallId,
                 state = safeState,
                 phoneNumber = safeNumber,
-                contactName = safeName
+                contactName = "",
+                isAiHandled = isAiHandled
             )
             for (listener in listeners) {
                 try {
-                    listener.onBridgeCallStateChanged(safeCallId, safeState, safeNumber, safeName)
+                    listener.onBridgeCallStateChanged(safeCallId, safeState, safeNumber, "")
                 } catch (_: Exception) {
                 }
             }
@@ -169,7 +200,38 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                     put("callId", safeCallId)
                     put("state", safeState)
                     put("phoneNumber", safeNumber)
+                    put("isAiHandled", isAiHandled)
+                }
+            )
+        }
+
+        override fun onAiHandoverRequested(
+            callId: String?,
+            phoneNumber: String?,
+            callerName: String?
+        ) {
+            val safeCallId = callId?.trim().orEmpty().ifEmpty { "handover_${System.currentTimeMillis()}" }
+            val safeNumber = phoneNumber?.trim().orEmpty()
+            val safeName = callerName?.trim().orEmpty()
+            JarvisAutonomousCallService.ensureRunning(appContext)
+            JarvisCallManager.getInstance(appContext).onBridgeAiHandoverRequested(
+                callId = safeCallId,
+                phoneNumber = safeNumber,
+                contactName = safeName
+            )
+            for (listener in listeners) {
+                try {
+                    listener.onBridgeAiHandoverRequested(safeCallId, safeNumber, safeName)
+                } catch (_: Exception) {
+                }
+            }
+            emitRawEvent(
+                "jarvisPhoneAiHandoverRequested",
+                JSONObject().apply {
+                    put("callId", safeCallId)
+                    put("phoneNumber", safeNumber)
                     put("contactName", safeName)
+                    put("callerName", safeName)
                 }
             )
         }
@@ -192,44 +254,16 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             )
         }
 
-        override fun onAiHandoverRequested(
+        override fun onRecordingCompleted(
             callId: String?,
-            phoneNumber: String?,
-            contactName: String?
+            filePath: String?,
+            durationMs: Long
         ) {
-            val safeCallId = callId?.trim().orEmpty().ifEmpty { "handover_${System.currentTimeMillis()}" }
-            val safeNumber = phoneNumber?.trim().orEmpty()
-            val safeName = contactName?.trim().orEmpty()
-            JarvisAutonomousCallService.ensureRunning(appContext)
-            JarvisCallManager.getInstance(appContext).onBridgeAiHandoverRequested(
-                callId = safeCallId,
-                phoneNumber = safeNumber,
-                contactName = safeName
+            onRecordingCompletedFromCompanion(
+                callId = callId?.trim().orEmpty(),
+                filePath = filePath?.trim().orEmpty(),
+                durationMs = durationMs
             )
-            for (listener in listeners) {
-                try {
-                    listener.onBridgeAiHandoverRequested(safeCallId, safeNumber, safeName)
-                } catch (_: Exception) {
-                }
-            }
-            emitRawEvent(
-                "jarvisPhoneAiHandoverRequested",
-                JSONObject().apply {
-                    put("callId", safeCallId)
-                    put("phoneNumber", safeNumber)
-                    put("contactName", safeName)
-                }
-            )
-        }
-
-        override fun onRecordingSaved(recordingJson: String?) {
-            val raw = recordingJson?.trim().orEmpty()
-            if (raw.isEmpty()) return
-            handleBridgeRecordingSavedJson(raw)
-        }
-
-        override fun isAiReadyForCall(): Boolean {
-            return evaluateIsAiReadyForCall()
         }
     }
 
@@ -255,7 +289,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             val token = cfg.pairingToken.trim().ifEmpty { UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN }
             val accepted = try {
                 proxy.registerClient(appContext.packageName, token, aidlCallback)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 false
             }
 
@@ -370,7 +404,6 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             }
             true
         } catch (_: Exception) {
-            // Also check if an exported service responds to ACTION_JARVIS_BRIDGE
             try {
                 val probe = Intent(ACTION_JARVIS_BRIDGE).setPackage(targetPkg)
                 val resolved = appContext.packageManager.queryIntentServices(probe, 0)
@@ -423,6 +456,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             )
             if (!bound) {
                 isBindingInFlight = false
+                sendBridgeBroadcastCommand("PING_BRIDGE")
                 updateConnectionState(
                     STATE_DISCONNECTED,
                     "Unable to bind to $targetPkg ($ACTION_JARVIS_BRIDGE)"
@@ -444,6 +478,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     fun reconnectBridge(): Boolean {
         reconnectAttempt = 0
         mainHandler.removeCallbacks(reconnectRunnable)
+        sendBridgeBroadcastCommand("PING_BRIDGE")
         return ensureBound(forceReconnect = true)
     }
 
@@ -521,19 +556,41 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     }
 
     /**
-     * Strict 4-condition AI Call Failsafe required by the JARVIS Phone Bridge contract:
-     * Returns `true` ONLY IF:
-     * (a) Autonomous Call Mode is enabled,
-     * (b) device has active internet,
-     * (c) valid Gemini API key is configured, and
-     * (d) no active HTTP 429 quota cooldown is running.
+     * Evaluates AI Call Readiness for `IJarvisBridgeCallback.isAiReadyForCall(callId, phoneNumber)`.
+     *
+     * Per Confirmed User Decision 1:
+     * 1. Evaluates the 4-condition AI Call Failsafe:
+     *    (a) Autonomous Call Mode is enabled,
+     *    (b) device has active internet,
+     *    (c) valid Gemini API key/auth is configured, and
+     *    (d) no active HTTP 429 quota cooldown is running.
+     * 2. If `phoneNumber` is provided, also evaluates the user's configured Caller Filter Rule
+     *    (`all`, `unknown_only`, `contacts_only`, `vip_exclude`) so `Jarvis-Dialer`'s 5s failsafe
+     *    never auto-answers a VIP-excluded or filtered caller.
      */
-    fun evaluateIsAiReadyForCall(): Boolean {
+    @JvmOverloads
+    fun evaluateIsAiReadyForCall(callId: String = "", phoneNumber: String = ""): Boolean {
         val cfg = UserConfigRepository.getInstance(appContext).currentConfig
         if (!cfg.effectiveCallAssistantActive) return false
         if (!CallerIntelligencePipeline.isNetworkAvailable(appContext)) return false
         if (!CallerIntelligencePipeline.hasValidGeminiKeyOrAuth(appContext)) return false
         if (CallerIntelligencePipeline.isInHttp429Cooldown()) return false
+
+        val cleanPhone = phoneNumber.trim()
+        if (cleanPhone.isNotEmpty()) {
+            val allowedByFilter = try {
+                JarvisCallManager.getInstance(appContext).shouldAutoAnswerIncomingCall(
+                    phoneNumber = cleanPhone,
+                    contactName = "",
+                    cfg = cfg
+                )
+            } catch (_: Exception) {
+                true
+            }
+            if (!allowedByFilter) {
+                return false
+            }
+        }
         return true
     }
 
@@ -585,29 +642,164 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             put("companionPackage", cfg.companionPackage)
             put("pairingToken", cfg.pairingToken)
             put("statusMessage", lastStatusMessage)
-            put("lastError", if (connected) "" else lastStatusMessage)
+            put("lastError", if (connected && lastPlacementDiagnostic.isEmpty()) "" else (lastPlacementDiagnostic.ifEmpty { lastStatusMessage }))
+            put("requiresDefaultDialerRole", requiresDefaultDialerRole)
             put("aiReadyForCall", readiness.optBoolean("ready", false))
             put("aiReadiness", readiness)
         }
     }
 
-    // =========================================================================
-    // AIDL Bridge Method Invocations
-    // =========================================================================
-
-    @JvmOverloads
-    fun placeCall(phoneNumber: String, simSlot: Int = -1): Boolean {
-        val cleanNumber = phoneNumber.trim()
-        if (cleanNumber.isEmpty()) return false
-        if (!isConnected()) {
-            ensureBound(forceReconnect = false)
-        }
-        val svc = bridgeService ?: return false
+    private fun resolveSimSlotFromActiveCallState(): Int {
+        val raw = getActiveCallStateJson()
+        if (raw.isBlank() || raw == "{}") return 1
         return try {
-            svc.placeCall(cleanNumber, simSlot)
+            val obj = JSONObject(raw)
+            val slot = obj.optInt("simSlot", 1)
+            if (slot in 1..2) slot else 1
+        } catch (_: Exception) {
+            1
+        }
+    }
+
+    /**
+     * Dispatches a token-authenticated command to `Jarvis-Dialer`'s `JarvisBridgeBroadcastReceiver`
+     * (`com.rupam.jarvis.phone.ACTION_BRIDGE_COMMAND`) as an instant fallback when AIDL is rebinding.
+     */
+    private fun sendBridgeBroadcastCommand(
+        command: String,
+        callId: String? = null,
+        phoneNumber: String? = null,
+        simSlot: Int = 1,
+        enableSpeaker: Boolean = true,
+        enabled: Boolean = true
+    ): Boolean {
+        val cfg = UserConfigRepository.getInstance(appContext).currentConfig
+        val targetPkg = cfg.companionPackage.trim().ifEmpty {
+            UserPersonalizationConfig.DEFAULT_COMPANION_PACKAGE
+        }
+        if (!isCompanionAppInstalled(targetPkg)) return false
+        val token = cfg.pairingToken.trim().ifEmpty { UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN }
+        return try {
+            val intent = Intent(ACTION_BRIDGE_COMMAND).apply {
+                setPackage(targetPkg)
+                putExtra("pairingToken", token)
+                putExtra("clientPackage", appContext.packageName)
+                putExtra("command", command)
+                if (!callId.isNullOrBlank()) putExtra("callId", callId)
+                if (!phoneNumber.isNullOrBlank()) putExtra("phoneNumber", phoneNumber)
+                putExtra("simSlot", if (simSlot in 1..2) simSlot else 1)
+                putExtra("enableSpeaker", enableSpeaker)
+                putExtra("enabled", enabled)
+            }
+            appContext.sendBroadcast(intent)
+            true
         } catch (_: Exception) {
             false
         }
+    }
+
+    // =========================================================================
+    // AIDL Bridge Method Invocations (Matched to Jarvis-Dialer IJarvisPhoneBridge)
+    // =========================================================================
+
+    /**
+     * Places an outgoing call through `Jarvis-Dialer` (`IJarvisPhoneBridge.placeCall(phoneNumber, simSlot)`).
+     * Parses `Jarvis-Dialer`'s string return values:
+     * - `"pending_<timestamp>"` / `"telecom_<hash>"` -> Call placed
+     * - `"EMERGENCY_DIALER"` -> Routed to system emergency dialer
+     * - `"ERROR_NOT_DEFAULT_DIALER"` -> Jarvis-Dialer is not yet set as Default Dialer (`ROLE_DIALER`)
+     * - `"ERROR_NO_CALL_PERMISSION"` -> Jarvis-Dialer lacks `CALL_PHONE` permission
+     * - `"ERROR_<reason>"` -> Telecom error
+     */
+    @JvmOverloads
+    fun placeCallWithResult(phoneNumber: String, simSlot: Int = 1): BridgeCallPlacementOutcome {
+        val cleanNumber = phoneNumber.trim()
+        if (cleanNumber.isEmpty()) {
+            return BridgeCallPlacementOutcome(placed = false, rawResult = "ERROR_EMPTY_NUMBER")
+        }
+        val normalizedSim = if (simSlot in 1..2) simSlot else 1
+
+        if (!isConnected()) {
+            ensureBound(forceReconnect = false)
+        }
+        val svc = bridgeService
+        if (svc != null && isConnected()) {
+            try {
+                val resultStr = svc.placeCall(cleanNumber, normalizedSim)?.trim().orEmpty()
+                return when {
+                    resultStr == "ERROR_NOT_DEFAULT_DIALER" -> {
+                        requiresDefaultDialerRole = true
+                        lastPlacementDiagnostic = "Jarvis-Dialer needs Default Phone App (ROLE_DIALER) permission — opening Jarvis-Dialer and falling back to direct call."
+                        updateConnectionState(connectionState, lastPlacementDiagnostic)
+                        BridgeCallPlacementOutcome(
+                            placed = false,
+                            rawResult = resultStr,
+                            requiresDefaultDialer = true
+                        )
+                    }
+                    resultStr == "ERROR_NO_CALL_PERMISSION" -> {
+                        lastPlacementDiagnostic = "Jarvis-Dialer needs CALL_PHONE permission — opening Jarvis-Dialer and falling back to direct call."
+                        updateConnectionState(connectionState, lastPlacementDiagnostic)
+                        BridgeCallPlacementOutcome(
+                            placed = false,
+                            rawResult = resultStr,
+                            requiresCallPermission = true
+                        )
+                    }
+                    resultStr == "EMERGENCY_DIALER" -> {
+                        requiresDefaultDialerRole = false
+                        lastPlacementDiagnostic = ""
+                        BridgeCallPlacementOutcome(
+                            placed = true,
+                            callId = resultStr,
+                            rawResult = resultStr,
+                            emergencyRoutedToSystemDialer = true
+                        )
+                    }
+                    resultStr.isNotEmpty() && !resultStr.startsWith("ERROR_") -> {
+                        requiresDefaultDialerRole = false
+                        lastPlacementDiagnostic = ""
+                        BridgeCallPlacementOutcome(
+                            placed = true,
+                            callId = resultStr,
+                            rawResult = resultStr
+                        )
+                    }
+                    else -> {
+                        lastPlacementDiagnostic = "Jarvis-Dialer placeCall returned $resultStr"
+                        BridgeCallPlacementOutcome(
+                            placed = false,
+                            rawResult = resultStr
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        // If AIDL binding is still in-flight while Jarvis-Dialer is installed, send broadcast command fallback
+        if (isCompanionAppInstalled()) {
+            val sentBroadcast = sendBridgeBroadcastCommand(
+                command = "PLACE_CALL",
+                phoneNumber = cleanNumber,
+                simSlot = normalizedSim
+            )
+            if (sentBroadcast) {
+                return BridgeCallPlacementOutcome(
+                    placed = true,
+                    callId = "pending_${System.currentTimeMillis()}",
+                    rawResult = "BROADCAST_PLACE_CALL",
+                    usedBroadcastFallback = true
+                )
+            }
+        }
+
+        return BridgeCallPlacementOutcome(placed = false, rawResult = "BRIDGE_UNAVAILABLE")
+    }
+
+    @JvmOverloads
+    fun placeCall(phoneNumber: String, simSlot: Int = 1): Boolean {
+        return placeCallWithResult(phoneNumber, simSlot).placed
     }
 
     @JvmOverloads
@@ -615,30 +807,42 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
         if (!isConnected()) {
             ensureBound(forceReconnect = false)
         }
-        val svc = bridgeService ?: return false
-        return try {
-            svc.answerCall(callId, enableSpeaker)
-        } catch (_: Exception) {
-            false
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                if (svc.answerCall(callId, enableSpeaker)) {
+                    return true
+                }
+            } catch (_: Exception) {
+            }
         }
+        return sendBridgeBroadcastCommand(
+            command = "ANSWER_CALL",
+            callId = callId,
+            enableSpeaker = enableSpeaker
+        )
     }
 
     fun rejectCall(callId: String): Boolean {
-        val svc = bridgeService ?: return false
-        return try {
-            svc.rejectCall(callId)
-        } catch (_: Exception) {
-            false
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                if (svc.rejectCall(callId)) return true
+            } catch (_: Exception) {
+            }
         }
+        return sendBridgeBroadcastCommand(command = "REJECT_CALL", callId = callId)
     }
 
     fun disconnectCall(callId: String): Boolean {
-        val svc = bridgeService ?: return false
-        return try {
-            svc.disconnectCall(callId)
-        } catch (_: Exception) {
-            false
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                if (svc.disconnectCall(callId)) return true
+            } catch (_: Exception) {
+            }
         }
+        return sendBridgeBroadcastCommand(command = "DISCONNECT_CALL", callId = callId)
     }
 
     fun setSpeakerphone(enabled: Boolean): Boolean {
@@ -649,6 +853,9 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                 bridgeApplied = svc.setSpeakerphone(enabled)
             } catch (_: Exception) {
             }
+        }
+        if (!bridgeApplied && isCompanionAppInstalled()) {
+            bridgeApplied = sendBridgeBroadcastCommand(command = "SET_SPEAKER", enabled = enabled)
         }
         // Also reinforce locally on AudioManager for Motorola/Android 12–15+
         try {
@@ -687,21 +894,25 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     }
 
     fun startRecording(callId: String): Boolean {
-        val svc = bridgeService ?: return false
-        return try {
-            svc.startRecording(callId)
-        } catch (_: Exception) {
-            false
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                if (svc.startRecording(callId)) return true
+            } catch (_: Exception) {
+            }
         }
+        return sendBridgeBroadcastCommand(command = "START_RECORDING", callId = callId)
     }
 
     fun stopRecording(callId: String): Boolean {
-        val svc = bridgeService ?: return false
-        return try {
-            svc.stopRecording(callId)
-        } catch (_: Exception) {
-            false
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                if (svc.stopRecording(callId)) return true
+            } catch (_: Exception) {
+            }
         }
+        return sendBridgeBroadcastCommand(command = "STOP_RECORDING", callId = callId)
     }
 
     fun getActiveCallStateJson(): String {
@@ -725,6 +936,8 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             } catch (_: Exception) {
             }
         }
+        // Fallback: query Jarvis-Dialer's exported RecordingsContentProvider directly across processes
+        queryRecordingsFromContentProvider()
         return synchronized(cachedBridgeRecordings) {
             val arr = JSONArray()
             cachedBridgeRecordings.values.forEach { arr.put(it) }
@@ -733,7 +946,6 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     }
 
     fun getCachedBridgeRecordingsList(): List<JSONObject> {
-        // Pull fresh list from bridge if connected
         val svc = bridgeService
         if (svc != null && isConnected()) {
             try {
@@ -743,9 +955,71 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                 }
             } catch (_: Exception) {
             }
+        } else if (isCompanionAppInstalled()) {
+            queryRecordingsFromContentProvider()
         }
         return synchronized(cachedBridgeRecordings) {
             cachedBridgeRecordings.values.toList()
+        }
+    }
+
+    /**
+     * Queries `content://com.rupam.jarvis.phone.recordings.provider/recordings` directly
+     * (`RecordingsContentProvider` in `Jarvis-Dialer`) so recordings sync even when AIDL is unbound.
+     */
+    private fun queryRecordingsFromContentProvider() {
+        var cursor: Cursor? = null
+        try {
+            val uri = Uri.parse("content://$RECORDINGS_PROVIDER_AUTHORITY/recordings")
+            cursor = appContext.contentResolver.query(uri, null, null, null, null)
+            if (cursor != null) {
+                val idxId = cursor.getColumnIndex("id")
+                val idxCallId = cursor.getColumnIndex("callId")
+                val idxCallerName = cursor.getColumnIndex("callerName")
+                val idxPhone = cursor.getColumnIndex("phoneNumber")
+                val idxTimestamp = cursor.getColumnIndex("timestamp")
+                val idxDurationSec = cursor.getColumnIndex("durationSec")
+                val idxCallType = cursor.getColumnIndex("callType")
+                val idxAiHandled = cursor.getColumnIndex("aiHandled")
+                val idxFilePath = cursor.getColumnIndex("filePath")
+                val idxStreamUri = cursor.getColumnIndex("streamUri")
+
+                while (cursor.moveToNext()) {
+                    val recId = if (idxId >= 0) cursor.getLong(idxId) else 0L
+                    val callId = if (idxCallId >= 0) cursor.getString(idxCallId).orEmpty() else ""
+                    val callerName = if (idxCallerName >= 0) cursor.getString(idxCallerName).orEmpty() else ""
+                    val phoneNumber = if (idxPhone >= 0) cursor.getString(idxPhone).orEmpty() else ""
+                    val timestamp = if (idxTimestamp >= 0) cursor.getLong(idxTimestamp) else System.currentTimeMillis()
+                    val durationSec = if (idxDurationSec >= 0) cursor.getInt(idxDurationSec) else 0
+                    val callType = if (idxCallType >= 0) cursor.getString(idxCallType).orEmpty() else "INCOMING"
+                    val aiHandled = if (idxAiHandled >= 0) cursor.getInt(idxAiHandled) != 0 else true
+                    val filePath = if (idxFilePath >= 0) cursor.getString(idxFilePath).orEmpty() else ""
+                    val streamUri = if (idxStreamUri >= 0) cursor.getString(idxStreamUri).orEmpty() else ""
+                    val contentUri = streamUri.ifEmpty {
+                        if (recId > 0L) "content://$RECORDINGS_PROVIDER_AUTHORITY/recordings/$recId" else ""
+                    }
+
+                    val item = JSONObject().apply {
+                        put("id", if (recId > 0L) recId.toString() else callId)
+                        put("callId", callId)
+                        put("callerName", callerName)
+                        put("phoneNumber", phoneNumber)
+                        put("timestamp", timestamp)
+                        put("durationSec", durationSec)
+                        put("callType", callType)
+                        put("aiHandled", aiHandled)
+                        put("filePath", filePath)
+                        put("contentUri", contentUri)
+                    }
+                    normalizeAndCacheBridgeRecording(item, persistToLocalDb = true)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -786,26 +1060,43 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                 val callId = obj.optString("callId", obj.optString("id", "active_call"))
                 val phoneNumber = obj.optString("phoneNumber", "")
                 val contactName = obj.optString("contactName", obj.optString("callerName", ""))
-                JarvisCallManager.getInstance(appContext).onBridgeCallStateChanged(
-                    callId = callId,
-                    state = state,
-                    phoneNumber = phoneNumber,
-                    contactName = contactName
-                )
+                val isAiHandled = obj.optBoolean("isAiHandled", false)
+                val isIncoming = obj.optBoolean("isIncoming", true)
+                val simSlot = obj.optInt("simSlot", 1)
+                if (state == "INCOMING_RINGING" && isIncoming) {
+                    JarvisCallManager.getInstance(appContext).onBridgeIncomingCall(
+                        callId = callId,
+                        phoneNumber = phoneNumber,
+                        contactName = contactName,
+                        simSlot = simSlot
+                    )
+                } else {
+                    JarvisCallManager.getInstance(appContext).onBridgeCallStateChanged(
+                        callId = callId,
+                        state = state,
+                        phoneNumber = phoneNumber,
+                        contactName = contactName,
+                        isAiHandled = isAiHandled
+                    )
+                }
             }
         } catch (_: Exception) {
         }
     }
 
     private fun syncBridgeRecordingsFromCompanion() {
-        val svc = bridgeService ?: return
-        try {
-            val raw = svc.recordingsJson
-            if (!raw.isNullOrBlank()) {
-                ingestBridgeRecordingsArrayJson(raw)
+        val svc = bridgeService
+        if (svc != null) {
+            try {
+                val raw = svc.recordingsJson
+                if (!raw.isNullOrBlank()) {
+                    ingestBridgeRecordingsArrayJson(raw)
+                    return
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
+        queryRecordingsFromContentProvider()
     }
 
     private fun ingestBridgeRecordingsArrayJson(rawArrayJson: String) {
@@ -816,6 +1107,56 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                 normalizeAndCacheBridgeRecording(item, persistToLocalDb = true)
             }
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Handles `IJarvisBridgeCallback.onRecordingCompleted(callId, filePath, durationMs)`
+     * and `ACTION_AI_EVENT: ON_RECORDING_COMPLETED` from `Jarvis-Dialer`.
+     */
+    fun onRecordingCompletedFromCompanion(
+        callId: String,
+        filePath: String,
+        durationMs: Long
+    ) {
+        ioScope.launch {
+            // Pull full metadata (including ContentProvider URI) from Jarvis-Dialer
+            syncBridgeRecordingsFromCompanion()
+
+            val matchFromSync = synchronized(cachedBridgeRecordings) {
+                cachedBridgeRecordings.values.firstOrNull {
+                    (callId.isNotEmpty() && it.optString("callId") == callId) ||
+                        (filePath.isNotEmpty() && it.optString("filePath") == filePath)
+                }
+            }
+
+            val normalized = if (matchFromSync != null) {
+                matchFromSync
+            } else {
+                val cur = JarvisCallManager.getInstance(appContext).runtimeState.value
+                val durationSec = ((durationMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+                val fallbackJson = JSONObject().apply {
+                    put("id", callId.ifEmpty { "rec_${System.currentTimeMillis()}" })
+                    put("callId", callId)
+                    put("callerName", cur.callerName.ifEmpty { cur.phoneNumber.ifEmpty { "Caller" } })
+                    put("phoneNumber", cur.phoneNumber.ifEmpty { "Unknown" })
+                    put("timestamp", System.currentTimeMillis())
+                    put("durationSec", durationSec)
+                    put("callType", if (cur.direction == "OUTBOUND") "OUTGOING" else "INCOMING")
+                    put("aiHandled", true)
+                    put("filePath", filePath)
+                    put("contentUri", "")
+                }
+                normalizeAndCacheBridgeRecording(fallbackJson, persistToLocalDb = true)
+            }
+
+            for (listener in listeners) {
+                try {
+                    listener.onBridgeRecordingSaved(normalized)
+                } catch (_: Exception) {
+                }
+            }
+            emitRawEvent("jarvisPhoneRecordingSaved", normalized)
         }
     }
 
@@ -841,19 +1182,32 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
 
     private fun normalizeAndCacheBridgeRecording(item: JSONObject, persistToLocalDb: Boolean): JSONObject {
         val rawId = item.optString("id", "").trim()
+        val callId = item.optString("callId", "").trim()
         val callerName = item.optString("callerName", item.optString("contactName", "")).trim()
         val phoneNumber = item.optString("phoneNumber", "").trim()
         val timestamp = item.optLong("timestamp", item.optLong("timestampMs", System.currentTimeMillis()))
         val durationSec = item.optInt("durationSec", item.optInt("durationSeconds", 0))
         val callType = item.optString("callType", "INCOMING").trim().ifEmpty { "INCOMING" }
         val aiHandled = item.optBoolean("aiHandled", true)
-        val contentUri = item.optString("contentUri", "").trim()
+        val filePath = item.optString("filePath", "").trim()
+        val rawContentUri = item.optString("contentUri", item.optString("streamUri", "")).trim()
+        val contentUri = rawContentUri.ifEmpty {
+            val numericId = rawId.toLongOrNull()
+            if (numericId != null && numericId > 0L) {
+                "content://$RECORDINGS_PROVIDER_AUTHORITY/recordings/$numericId"
+            } else {
+                ""
+            }
+        }
         val effectiveId = rawId.ifEmpty {
-            if (contentUri.isNotEmpty()) "bridge_${contentUri.hashCode()}" else "bridge_$timestamp"
+            callId.ifEmpty {
+                if (contentUri.isNotEmpty()) "bridge_${contentUri.hashCode()}" else "bridge_$timestamp"
+            }
         }
 
         val normalized = JSONObject().apply {
             put("id", effectiveId)
+            put("callId", callId)
             put("callerName", callerName.ifEmpty { phoneNumber.ifEmpty { "Unknown Caller" } })
             put("contactName", callerName.ifEmpty { phoneNumber.ifEmpty { "Unknown Caller" } })
             put("phoneNumber", phoneNumber.ifEmpty { "Unknown" })
@@ -863,6 +1217,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             put("durationSeconds", durationSec)
             put("callType", callType)
             put("aiHandled", aiHandled)
+            put("filePath", filePath)
             put("contentUri", contentUri)
             put("source", "JARVIS_PHONE")
         }
@@ -871,7 +1226,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             cachedBridgeRecordings[effectiveId] = normalized
         }
 
-        if (persistToLocalDb && contentUri.isNotEmpty()) {
+        if (persistToLocalDb && (contentUri.isNotEmpty() || filePath.isNotEmpty())) {
             ioScope.launch {
                 try {
                     val db = JarvisAutonomousDatabase.getInstance(appContext)
@@ -883,7 +1238,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                         durationSeconds = durationSec,
                         callType = callType,
                         aiHandled = aiHandled,
-                        contentUri = contentUri
+                        contentUri = contentUri.ifEmpty { filePath }
                     )
                     PostCallBriefingManager.getInstance(appContext).refreshUnbriefedState()
                 } catch (_: Exception) {
@@ -895,32 +1250,40 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     }
 
     /**
-     * Called by `JarvisPhoneBroadcastReceiver` when `EVENT_CALL_STATE` arrives.
+     * Called by `JarvisPhoneBroadcastReceiver` when `ACTION_AI_EVENT` or `EVENT_CALL_STATE` arrives.
      * Wakes up the AIDL binding and immediately forwards the call state.
      */
+    @JvmOverloads
     fun onFallbackBroadcastCallState(
         callId: String,
         state: String,
         phoneNumber: String,
         contactName: String,
-        simSlot: Int
+        simSlot: Int,
+        isAiHandled: Boolean = false
     ) {
         ensureBound(forceReconnect = false)
         val upperState = state.trim().uppercase()
-        if (upperState == "INCOMING" || upperState == "RINGING") {
-            aidlCallback.onIncomingCall(callId, phoneNumber, contactName, simSlot)
-        } else if (upperState == "USER_TAKEOVER" || upperState == "MANUAL_TAKEOVER") {
-            aidlCallback.onUserManualTakeover(callId)
-        } else if (upperState == "AI_HANDOVER") {
-            aidlCallback.onAiHandoverRequested(callId, phoneNumber, contactName)
-        } else {
-            aidlCallback.onCallStateChanged(callId, upperState, phoneNumber, contactName)
+        when {
+            upperState == "INCOMING" || upperState == "RINGING" || upperState == "INCOMING_RINGING" -> {
+                aidlCallback.onIncomingCall(callId, phoneNumber, contactName)
+            }
+            upperState == "USER_TAKEOVER" || upperState == "MANUAL_TAKEOVER" || upperState == "ACTIVE_HUMAN_TAKEOVER" -> {
+                aidlCallback.onUserManualTakeover(callId)
+            }
+            upperState == "AI_HANDOVER" || upperState == "ACTIVE_AI_HANDOVER" -> {
+                aidlCallback.onAiHandoverRequested(callId, phoneNumber, contactName)
+            }
+            else -> {
+                aidlCallback.onCallStateChanged(callId, upperState, phoneNumber, isAiHandled)
+            }
         }
     }
 
     /**
      * Reads audio recording bytes from a `content://` or `file://` URI exposed by JARVIS Phone's
-     * FileProvider / ContentResolver and returns a JSONObject `{ok, audioBase64, mimeType}`.
+     * `RecordingsContentProvider` (`content://com.rupam.jarvis.phone.recordings.provider/recordings/#`)
+     * or FileProvider and returns a JSONObject `{ok, audioBase64, mimeType}`.
      */
     fun readRecordingBase64FromContentUri(contentUriStr: String): JSONObject {
         val cleanUri = contentUriStr.trim()
@@ -938,6 +1301,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
                     cleanUri.endsWith(".m4a", ignoreCase = true) || cleanUri.endsWith(".mp4", ignoreCase = true) -> "audio/mp4"
                     cleanUri.endsWith(".aac", ignoreCase = true) -> "audio/aac"
                     cleanUri.endsWith(".ogg", ignoreCase = true) -> "audio/ogg"
+                    cleanUri.contains(RECORDINGS_PROVIDER_AUTHORITY) -> "audio/mp4"
                     else -> "audio/wav"
                 }
             val loaded = resolver.openInputStream(uri)?.use { input ->
@@ -991,7 +1355,6 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             val durationMs = 650
             val totalSamples = (sampleRate * durationMs) / 1000
             val pcm = ShortArray(totalSamples)
-            // Pleasant two-chime harmonic (528 Hz -> 660 Hz)
             for (i in 0 until totalSamples) {
                 val freq = if (i < totalSamples / 2) 528.0 else 660.0
                 val env = if (i % (totalSamples / 2) < 800) {
@@ -1067,6 +1430,11 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
 
     companion object {
         const val ACTION_JARVIS_BRIDGE = "com.rupam.jarvis.phone.ACTION_JARVIS_BRIDGE"
+        const val ACTION_BRIDGE_COMMAND = "com.rupam.jarvis.phone.ACTION_BRIDGE_COMMAND"
+        const val ACTION_AI_BROADCAST_EVENT = "com.rupam.jarvis.bridge.ACTION_AI_EVENT"
+        const val ACTION_JARVIS_AI_DISCOVERY = "com.rupam.jarvis.bridge.ACTION_DISCOVER_PHONE_BRIDGE"
+        const val RECORDINGS_PROVIDER_AUTHORITY = "com.rupam.jarvis.phone.recordings.provider"
+
         const val EVENT_CALL_STATE = "com.rupam.jarvis.phone.EVENT_CALL_STATE"
         const val EVENT_RECORDING_SAVED = "com.rupam.jarvis.phone.EVENT_RECORDING_SAVED"
 

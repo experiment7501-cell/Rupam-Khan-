@@ -8270,12 +8270,13 @@ registerReminderBridgeTransport(async (action, params) => {
 export type CallAutoAnswerFilterMode = 'all' | 'unknown_only' | 'contacts_only' | 'vip_exclude';
 
 export interface JarvisPhoneBridgeStatus {
-  status: 'CONNECTED' | 'DISCONNECTED' | 'APP_NOT_INSTALLED';
+  status: 'CONNECTED' | 'DISCONNECTED' | 'APP_NOT_INSTALLED' | 'AUTH_FAILED';
   installed: boolean;
   connected: boolean;
   companionPackage: string;
   pairingToken: string;
   lastError: string;
+  requiresDefaultDialerRole?: boolean;
   aiReadiness?: {
     isAiReady: boolean;
     autonomousCallModeEnabled: boolean;
@@ -8285,6 +8286,20 @@ export interface JarvisPhoneBridgeStatus {
     cooldownRemainingSec: number;
     reason: string;
   };
+}
+
+export interface JarvisPhoneUserTakeoverEvent {
+  callId: string;
+  callerName: string;
+  phoneNumber: string;
+  timestampMs: number;
+}
+
+export interface JarvisPhoneAiHandoverEvent {
+  callId: string;
+  phoneNumber: string;
+  contactName: string;
+  timestampMs: number;
 }
 
 export interface CallRecordingBriefingItem {
@@ -8418,6 +8433,7 @@ export interface AutonomousCallRuntimeSnapshot {
     | 'POLITE_WRAP_UP'
     | 'FINALIZED_UNBRIEFED';
   direction?: 'INBOUND' | 'OUTBOUND';
+  callId?: string;
   callerName: string;
   phoneNumber: string;
   telecomCircle?: string;
@@ -9145,6 +9161,37 @@ export async function shareCallRecording(recordingId: number): Promise<boolean> 
   }
 }
 
+function parseRawBridgeStatus(
+  raw: Record<string, unknown>,
+  fallbackCompanionPackage = 'com.rupam.jarvis.phone',
+  fallbackPairingToken = 'JARVIS_RUPAM_BRIDGE_2026'
+): JarvisPhoneBridgeStatus {
+  const statusRaw = String(raw.status || 'DISCONNECTED');
+  const status: JarvisPhoneBridgeStatus['status'] =
+    statusRaw === 'CONNECTED' || statusRaw === 'APP_NOT_INSTALLED' || statusRaw === 'AUTH_FAILED'
+      ? statusRaw
+      : 'DISCONNECTED';
+  const aiReadinessRaw = (raw.aiReadiness || {}) as Record<string, unknown>;
+  return {
+    status,
+    installed: Boolean(raw.installed ?? raw.appInstalled),
+    connected: Boolean(raw.connected),
+    companionPackage: String(raw.companionPackage || fallbackCompanionPackage || 'com.rupam.jarvis.phone'),
+    pairingToken: String(raw.pairingToken || fallbackPairingToken || 'JARVIS_RUPAM_BRIDGE_2026'),
+    lastError: String(raw.lastError || ''),
+    requiresDefaultDialerRole: Boolean(raw.requiresDefaultDialerRole),
+    aiReadiness: {
+      isAiReady: Boolean(aiReadinessRaw.isAiReady ?? aiReadinessRaw.ready),
+      autonomousCallModeEnabled: Boolean(aiReadinessRaw.autonomousCallModeEnabled),
+      hasInternet: Boolean(aiReadinessRaw.hasInternet ?? aiReadinessRaw.hasActiveInternet ?? true),
+      hasValidGeminiKey: Boolean(aiReadinessRaw.hasValidGeminiKey),
+      inHttp429Cooldown: Boolean(aiReadinessRaw.inHttp429Cooldown),
+      cooldownRemainingSec: Number(aiReadinessRaw.cooldownRemainingSec || 0),
+      reason: String(aiReadinessRaw.reason || 'ready'),
+    },
+  };
+}
+
 export async function getJarvisPhoneBridgeStatus(): Promise<JarvisPhoneBridgeStatus> {
   const cfg = await loadAutoPilotState();
   if (!isNativeApp()) {
@@ -9168,29 +9215,7 @@ export async function getJarvisPhoneBridgeStatus(): Promise<JarvisPhoneBridgeSta
   }
   try {
     const raw = await JarvisPhoneBridge.getBridgeStatus();
-    const statusRaw = String(raw.status || 'DISCONNECTED');
-    const status: JarvisPhoneBridgeStatus['status'] =
-      statusRaw === 'CONNECTED' || statusRaw === 'APP_NOT_INSTALLED'
-        ? statusRaw
-        : 'DISCONNECTED';
-    const aiReadinessRaw = (raw.aiReadiness || {}) as Record<string, unknown>;
-    return {
-      status,
-      installed: Boolean(raw.installed),
-      connected: Boolean(raw.connected),
-      companionPackage: String(raw.companionPackage || cfg.companionPackage || 'com.rupam.jarvis.phone'),
-      pairingToken: String(raw.pairingToken || cfg.pairingToken || 'JARVIS_RUPAM_BRIDGE_2026'),
-      lastError: String(raw.lastError || ''),
-      aiReadiness: {
-        isAiReady: Boolean(aiReadinessRaw.isAiReady),
-        autonomousCallModeEnabled: Boolean(aiReadinessRaw.autonomousCallModeEnabled),
-        hasInternet: Boolean(aiReadinessRaw.hasInternet ?? true),
-        hasValidGeminiKey: Boolean(aiReadinessRaw.hasValidGeminiKey),
-        inHttp429Cooldown: Boolean(aiReadinessRaw.inHttp429Cooldown),
-        cooldownRemainingSec: Number(aiReadinessRaw.cooldownRemainingSec || 0),
-        reason: String(aiReadinessRaw.reason || 'ready'),
-      },
-    };
+    return parseRawBridgeStatus(raw, cfg.companionPackage, cfg.pairingToken);
   } catch (err) {
     return {
       status: 'DISCONNECTED',
@@ -9201,6 +9226,55 @@ export async function getJarvisPhoneBridgeStatus(): Promise<JarvisPhoneBridgeSta
       lastError: err instanceof Error ? err.message : 'Bridge status unavailable.',
     };
   }
+}
+
+const bridgeStatusSubscribers = new Set<(status: JarvisPhoneBridgeStatus) => void>();
+const bridgeRecordingSavedSubscribers = new Set<(recording: Record<string, unknown>) => void>();
+const bridgeUserTakeoverSubscribers = new Set<(event: JarvisPhoneUserTakeoverEvent) => void>();
+const bridgeAiHandoverSubscribers = new Set<(event: JarvisPhoneAiHandoverEvent) => void>();
+
+export function subscribeJarvisPhoneBridgeStatus(
+  onStatus: (status: JarvisPhoneBridgeStatus) => void
+): () => void {
+  bridgeStatusSubscribers.add(onStatus);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    bridgeStatusSubscribers.delete(onStatus);
+    maybeDetachNativeCallEventBridge();
+  };
+}
+
+export function subscribeJarvisPhoneRecordingSaved(
+  onRecordingSaved: (recording: Record<string, unknown>) => void
+): () => void {
+  bridgeRecordingSavedSubscribers.add(onRecordingSaved);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    bridgeRecordingSavedSubscribers.delete(onRecordingSaved);
+    maybeDetachNativeCallEventBridge();
+  };
+}
+
+export function subscribeJarvisPhoneUserTakeover(
+  onTakeover: (event: JarvisPhoneUserTakeoverEvent) => void
+): () => void {
+  bridgeUserTakeoverSubscribers.add(onTakeover);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    bridgeUserTakeoverSubscribers.delete(onTakeover);
+    maybeDetachNativeCallEventBridge();
+  };
+}
+
+export function subscribeJarvisPhoneAiHandover(
+  onHandover: (event: JarvisPhoneAiHandoverEvent) => void
+): () => void {
+  bridgeAiHandoverSubscribers.add(onHandover);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    bridgeAiHandoverSubscribers.delete(onHandover);
+    maybeDetachNativeCallEventBridge();
+  };
 }
 
 export async function reconnectJarvisPhoneBridge(): Promise<JarvisPhoneBridgeStatus> {
@@ -10392,7 +10466,105 @@ async function ensureNativeCallEventBridgeAttached(): Promise<void> {
         }
       });
     });
-    nativeCallEventHandles = [h1, h2];
+
+    const h3 = await JarvisPhoneBridge.addListener('jarvisPhoneBridgeStatusChanged', (ev) => {
+      const parsed = parseRawBridgeStatus(ev || {});
+      bridgeStatusSubscribers.forEach((cb) => {
+        try {
+          cb(parsed);
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    const h4 = await JarvisPhoneBridge.addListener('jarvisPhoneIncomingCall', () => {
+      void getLiveCallHudState();
+    });
+
+    const h5 = await JarvisPhoneBridge.addListener('jarvisPhoneCallStateChanged', (ev) => {
+      const stateStr = String(ev?.state || '').toUpperCase();
+      if (
+        stateStr.includes('DISCONNECTED') ||
+        stateStr.includes('ENDED') ||
+        stateStr.includes('IDLE') ||
+        stateStr.includes('REJECTED') ||
+        stateStr.includes('MISSED') ||
+        stateStr.includes('BUSY')
+      ) {
+        clearOutboundRingTimeout();
+        clearInboundCountdownInterval();
+        persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
+        nativeCallEndedSubscribers.forEach((cb) => {
+          try {
+            cb();
+          } catch {
+            // ignore
+          }
+        });
+      } else {
+        void getLiveCallHudState();
+      }
+    });
+
+    const h6 = await JarvisPhoneBridge.addListener('jarvisPhoneUserManualTakeover', (ev) => {
+      const callId = String(ev?.callId || inMemoryCallRuntime.callId || 'active_call');
+      const nextRuntime: AutonomousCallRuntimeSnapshot = {
+        ...inMemoryCallRuntime,
+        callId,
+        stage: 'USER_TAKEN_OVER',
+        aiVoiceState: 'USER_CONTROL',
+        isUserTakenOver: true,
+        countdownRemainingSec: 0,
+        speakerphoneActive: false,
+      };
+      persistAndBroadcastCallRuntime(nextRuntime);
+      const payload: JarvisPhoneUserTakeoverEvent = {
+        callId,
+        callerName: inMemoryCallRuntime.callerName || 'Caller',
+        phoneNumber: inMemoryCallRuntime.phoneNumber || '',
+        timestampMs: Date.now(),
+      };
+      bridgeUserTakeoverSubscribers.forEach((cb) => {
+        try {
+          cb(payload);
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    const h7 = await JarvisPhoneBridge.addListener('jarvisPhoneAiHandoverRequested', (ev) => {
+      const callId = String(ev?.callId || inMemoryCallRuntime.callId || 'handover_call');
+      const phoneNumber = String(ev?.phoneNumber || inMemoryCallRuntime.phoneNumber || '');
+      const contactName = String(ev?.contactName || inMemoryCallRuntime.callerName || 'Caller');
+      const payload: JarvisPhoneAiHandoverEvent = {
+        callId,
+        phoneNumber,
+        contactName,
+        timestampMs: Date.now(),
+      };
+      bridgeAiHandoverSubscribers.forEach((cb) => {
+        try {
+          cb(payload);
+        } catch {
+          // ignore
+        }
+      });
+      void getLiveCallHudState();
+    });
+
+    const h8 = await JarvisPhoneBridge.addListener('jarvisPhoneRecordingSaved', (ev) => {
+      bridgeRecordingSavedSubscribers.forEach((cb) => {
+        try {
+          cb(ev || {});
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    nativeCallEventHandles = [h1, h2, h3, h4, h5, h6, h7, h8];
   } catch {
     nativeCallEventHandles = null;
   } finally {
@@ -10401,7 +10573,16 @@ async function ensureNativeCallEventBridgeAttached(): Promise<void> {
 }
 
 function maybeDetachNativeCallEventBridge(): void {
-  if (liveCallSubscribers.size > 0 || nativeCallEndedSubscribers.size > 0) return;
+  if (
+    liveCallSubscribers.size > 0 ||
+    nativeCallEndedSubscribers.size > 0 ||
+    bridgeStatusSubscribers.size > 0 ||
+    bridgeRecordingSavedSubscribers.size > 0 ||
+    bridgeUserTakeoverSubscribers.size > 0 ||
+    bridgeAiHandoverSubscribers.size > 0
+  ) {
+    return;
+  }
   const handles = nativeCallEventHandles;
   nativeCallEventHandles = null;
   if (handles) {
@@ -10984,24 +11165,44 @@ export async function letJarvisHandleIncomingCall(): Promise<AutonomousCallRunti
 export async function takeOverActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> {
   clearOutboundRingTimeout();
   clearInboundCountdownInterval();
+  let nextSnapshot: AutonomousCallRuntimeSnapshot | null = null;
   if (isNativeApp()) {
     try {
       const res = (await AndroidAutomation.takeOverActiveCall()) as Record<string, unknown>;
       if (res && res.success !== false && res.stage) {
-        return persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
+        nextSnapshot = persistAndBroadcastCallRuntime(hydrateNativeCallRuntime(res));
       }
     } catch {
       // fall through
     }
   }
 
-  return persistAndBroadcastCallRuntime({
-    ...inMemoryCallRuntime,
-    stage: 'USER_TAKEN_OVER',
-    aiVoiceState: 'USER_CONTROL',
-    isUserTakenOver: true,
-    isSilentRecordingActive: false,
+  if (!nextSnapshot) {
+    nextSnapshot = persistAndBroadcastCallRuntime({
+      ...inMemoryCallRuntime,
+      stage: 'USER_TAKEN_OVER',
+      aiVoiceState: 'USER_CONTROL',
+      isUserTakenOver: true,
+      isSilentRecordingActive: false,
+      speakerphoneActive: false,
+    });
+  }
+
+  const takeoverEvent: JarvisPhoneUserTakeoverEvent = {
+    callId: nextSnapshot.callId || 'active_call',
+    callerName: nextSnapshot.callerName || 'Caller',
+    phoneNumber: nextSnapshot.phoneNumber || '',
+    timestampMs: Date.now(),
+  };
+  bridgeUserTakeoverSubscribers.forEach((cb) => {
+    try {
+      cb(takeoverEvent);
+    } catch {
+      // ignore
+    }
   });
+
+  return nextSnapshot;
 }
 
 /**

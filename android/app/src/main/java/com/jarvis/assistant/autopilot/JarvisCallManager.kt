@@ -269,14 +269,14 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         contactName: String,
         cfg: UserPersonalizationConfig = configRepo.currentConfig
     ): Boolean {
-        val mode = cfg.callFilterMode.trim().lowercase(Locale.ROOT)
         val knownContact = isKnownSavedContact(phoneNumber, contactName)
-        return when (mode) {
-            "unknown_only" -> !knownContact
-            "contacts_only" -> knownContact
-            "vip_exclude" -> !isVipExcludedCaller(phoneNumber, contactName, cfg.vipExcludedNumbers)
-            else -> true
-        }
+        return evaluateAutoAnswerFilterRule(
+            filterModeRaw = cfg.callFilterMode,
+            phoneNumber = phoneNumber,
+            contactName = contactName,
+            isKnownSavedContact = knownContact,
+            vipExcludedList = cfg.vipExcludedNumbers
+        )
     }
 
     private fun isKnownSavedContact(phoneNumber: String, contactName: String): Boolean {
@@ -301,25 +301,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         contactName: String,
         vipList: Collection<String>
     ): Boolean {
-        if (vipList.isEmpty()) return false
-        val callerDigits = phoneNumber.replace(Regex("[^0-9]"), "").let {
-            if (it.length > 10) it.takeLast(10) else it
-        }
-        val lowerName = contactName.trim().lowercase(Locale.ROOT)
-        for (entry in vipList) {
-            val cleanEntry = entry.trim()
-            if (cleanEntry.isEmpty()) continue
-            val entryDigits = cleanEntry.replace(Regex("[^0-9]"), "").let {
-                if (it.length > 10) it.takeLast(10) else it
-            }
-            if (callerDigits.length >= 6 && entryDigits.length >= 6 && callerDigits == entryDigits) {
-                return true
-            }
-            if (lowerName.isNotEmpty() && cleanEntry.lowercase(Locale.ROOT) == lowerName) {
-                return true
-            }
-        }
-        return false
+        return isCallerInVipExcludeList(phoneNumber, contactName, vipList)
     }
 
     /**
@@ -441,13 +423,15 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
     /**
      * AIDL Callback #2: Invoked by `JarvisPhoneBridgeClient` or `JarvisPhoneBroadcastReceiver`
-     * when `JARVIS Phone` reports call state transitions.
+     * when `Jarvis-Dialer` (`com.rupam.jarvis.phone`) reports call state transitions.
      */
+    @JvmOverloads
     fun onBridgeCallStateChanged(
         callId: String,
         state: String,
         phoneNumber: String,
-        contactName: String
+        contactName: String,
+        isAiHandled: Boolean = false
     ) {
         if (callId.isNotBlank()) {
             activeBridgeCallId = callId.trim()
@@ -455,6 +439,16 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         val upperState = state.trim().uppercase(Locale.ROOT)
         val cleanPhone = phoneNumber.trim()
         val cleanContact = contactName.trim()
+
+        if (upperState == "ACTIVE_AI_HANDOVER" || upperState == "AI_HANDOVER") {
+            onBridgeAiHandoverRequested(activeBridgeCallId, cleanPhone, cleanContact)
+            return
+        }
+
+        if (upperState == "ACTIVE_HUMAN_TAKEOVER" || upperState == "USER_TAKEOVER" || upperState == "MANUAL_TAKEOVER") {
+            onBridgeUserManualTakeover(activeBridgeCallId)
+            return
+        }
 
         when {
             upperState.contains("RINGING") || upperState.contains("INCOMING") -> {
@@ -500,6 +494,13 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 val cur = _runtimeState.value
                 if (cur.direction == "OUTBOUND" && autoAnsweredOrDialedByJarvis.get() && !takenOverByUserFlag.get()) {
                     onTrueOutboundCallConnected("jarvis_phone_bridge_active")
+                } else if (isAiHandled && !takenOverByUserFlag.get()) {
+                    // Jarvis-Dialer's 5s+800ms failsafe auto-answered the incoming call after isAiReadyForCall() -> true
+                    onInboundAiCallConnectedViaDialer(
+                        callId = activeBridgeCallId,
+                        phoneNumber = cleanPhone.ifEmpty { cur.phoneNumber },
+                        contactName = cleanContact.ifEmpty { cur.callerName }
+                    )
                 } else if (!autoAnsweredOrDialedByJarvis.get() &&
                     cur.stage != AutonomousCallLifecycleStage.AUTO_ANSWERING &&
                     cur.stage != AutonomousCallLifecycleStage.PRE_ANSWER_SILENT_RECORDING &&
@@ -542,6 +543,63 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 }
                 handleCallEndedOrMissed(outcome)
             }
+        }
+    }
+
+    /**
+     * Triggered when `Jarvis-Dialer`'s built-in 5s failsafe auto-answers an incoming call
+     * (`onCallStateChanged(callId, "ACTIVE", phoneNumber, isAiHandled = true)`).
+     * Immediately starts speakerphone routing, recording, and the regional opening conversation loop.
+     */
+    private fun onInboundAiCallConnectedViaDialer(
+        callId: String,
+        phoneNumber: String,
+        contactName: String
+    ) {
+        if (takenOverByUserFlag.get()) return
+        ringCountdownJob?.cancel()
+        ringCountdownJob = null
+        autoAnswerInitiatedAtMs = System.currentTimeMillis()
+        autoAnsweredOrDialedByJarvis.set(true)
+
+        if (!conversationLoopStartedFlag.compareAndSet(false, true)) {
+            return
+        }
+
+        acquireCallWakeLock()
+        JarvisAutonomousCallService.ensureRunning(appContext)
+        JarvisVoiceService.setPhoneCallActive(appContext, true)
+
+        scope.launch {
+            val cur = _runtimeState.value
+            val cleanPhone = phoneNumber.trim().ifEmpty { cur.phoneNumber.ifEmpty { "Unknown Number" } }
+            val resolvedName = contactName.trim().ifEmpty {
+                cur.callerName.ifEmpty { resolveContactDisplayName(cleanPhone) }
+            }
+            val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
+            configureInCommunicationSpeakerphone(true)
+            bridgeClient.setSpeakerphone(true)
+            bridgeClient.setMuted(false)
+            if (callId.isNotEmpty()) {
+                bridgeClient.startRecording(callId)
+            }
+            val recStarted = silentRecorder.startPreAnswerRecording(cleanPhone)
+            silentRecorder.reassertCallSpeakerRouting()
+
+            emitRuntimeState(
+                cur.copy(
+                    callId = callId.ifEmpty { cur.callId },
+                    stage = AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE,
+                    aiActivityState = "SPEAKING",
+                    callerName = resolvedName,
+                    phoneNumber = cleanPhone,
+                    countdownRemainingSec = 0,
+                    isSilentRecordingActive = recStarted,
+                    speakerphoneActive = true,
+                    voiceDiagnosticMessage = ""
+                )
+            )
+            startActiveBidirectionalConversationLoop()
         }
     }
 
@@ -1264,30 +1322,45 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     }
 
     /**
-     * Routes outgoing call placement through `JARVIS Phone` AIDL Bridge (`placeCall(phoneNumber, simSlot)`),
-     * falling back to `Intent.ACTION_CALL` ONLY if `JARVIS Phone` is not installed.
+     * Routes outgoing call placement through `Jarvis-Dialer` AIDL Bridge (`placeCall(phoneNumber, simSlot)`),
+     * using 1-based SIM slots (`1` or `2`).
+     * Per Confirmed User Decision 3:
+     * - If `Jarvis-Dialer` returns `ERROR_NOT_DEFAULT_DIALER` or `ERROR_NO_CALL_PERMISSION`,
+     *   opens `Jarvis-Dialer` so the user can grant Default Phone App (`ROLE_DIALER`) role and
+     *   immediately falls back to direct `TelecomManager.placeCall` / `Intent.ACTION_CALL`.
      */
     @SuppressLint("MissingPermission")
-    fun placeCallViaBridgeOrFallback(phoneNumber: String, simSlot: Int = -1): Boolean {
+    fun placeCallViaBridgeOrFallback(phoneNumber: String, simSlot: Int = 1): Boolean {
         val cleanPhone = phoneNumber.trim()
         if (cleanPhone.isEmpty()) return false
 
         val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-        val bridgeSimSlot = when (simSlot) {
-            1 -> 0
-            2 -> 1
-            0 -> 0
-            else -> -1
-        }
+        val bridgeSimSlot = if (simSlot in 1..2) simSlot else 1
 
         if (bridgeClient.isCompanionAppInstalled()) {
-            val placedByBridge = bridgeClient.placeCall(cleanPhone, bridgeSimSlot)
-            if (placedByBridge) {
+            val outcome = bridgeClient.placeCallWithResult(cleanPhone, bridgeSimSlot)
+            if (outcome.placed) {
+                if (outcome.callId.isNotEmpty()) {
+                    activeBridgeCallId = outcome.callId
+                }
                 return true
+            }
+            if (outcome.requiresDefaultDialer || outcome.requiresCallPermission) {
+                val diagMsg = if (outcome.requiresDefaultDialer) {
+                    "Jarvis-Dialer is not set as Default Phone App (ROLE_DIALER). Opening Jarvis-Dialer to grant role and placing direct call..."
+                } else {
+                    "Jarvis-Dialer needs Call Permission. Opening Jarvis-Dialer and placing direct call..."
+                }
+                emitRuntimeState(
+                    _runtimeState.value.copy(
+                        voiceDiagnosticMessage = diagMsg
+                    )
+                )
+                bridgeClient.openJarvisPhoneApp()
             }
         }
 
-        // Fallback to ACTION_CALL if JARVIS Phone is uninstalled
+        // Fallback to direct TelecomManager.placeCall / ACTION_CALL if Jarvis-Dialer is uninstalled or lacks ROLE_DIALER
         val uri = Uri.fromParts("tel", cleanPhone, null)
         return try {
             val telecom = appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
@@ -1295,8 +1368,8 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 val extras = Bundle()
                 try {
                     val accounts = telecom.callCapablePhoneAccounts
-                    if (!accounts.isNullOrEmpty() && simSlot in 1..2) {
-                        val targetIndex = (simSlot - 1).coerceIn(0, accounts.size - 1)
+                    if (!accounts.isNullOrEmpty() && bridgeSimSlot in 1..2) {
+                        val targetIndex = (bridgeSimSlot - 1).coerceIn(0, accounts.size - 1)
                         extras.putParcelable(
                             TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
                             accounts[targetIndex]
@@ -1403,6 +1476,61 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         @JvmStatic
         fun isCallActiveOrRingingStatic(): Boolean {
             return isCallRingingOrActiveFlag.get()
+        }
+
+        /**
+         * Pure JVM helper evaluating whether an incoming call passes the configured Autonomous Call Filter Rule:
+         * - `all`: Auto-answer all calls
+         * - `unknown_only`: Auto-answer only numbers not saved in Contacts
+         * - `contacts_only`: Auto-answer only saved Contacts
+         * - `vip_exclude`: Auto-answer all calls EXCEPT numbers/names in the VIP Exclude list
+         */
+        @JvmStatic
+        fun evaluateAutoAnswerFilterRule(
+            filterModeRaw: String,
+            phoneNumber: String,
+            contactName: String,
+            isKnownSavedContact: Boolean,
+            vipExcludedList: Collection<String>
+        ): Boolean {
+            val mode = filterModeRaw.trim().lowercase(Locale.ROOT)
+            return when (mode) {
+                "unknown_only" -> !isKnownSavedContact
+                "contacts_only" -> isKnownSavedContact
+                "vip_exclude" -> !isCallerInVipExcludeList(phoneNumber, contactName, vipExcludedList)
+                else -> true
+            }
+        }
+
+        /**
+         * Pure JVM helper checking if a caller's trailing digits (last 10 digits, min 6 digits)
+         * or case-insensitive display name matches any entry in the VIP Exclude list.
+         */
+        @JvmStatic
+        fun isCallerInVipExcludeList(
+            phoneNumber: String,
+            contactName: String,
+            vipList: Collection<String>
+        ): Boolean {
+            if (vipList.isEmpty()) return false
+            val callerDigits = phoneNumber.replace(Regex("[^0-9]"), "").let {
+                if (it.length > 10) it.takeLast(10) else it
+            }
+            val lowerName = contactName.trim().lowercase(Locale.ROOT)
+            for (entry in vipList) {
+                val cleanEntry = entry.trim()
+                if (cleanEntry.isEmpty()) continue
+                val entryDigits = cleanEntry.replace(Regex("[^0-9]"), "").let {
+                    if (it.length > 10) it.takeLast(10) else it
+                }
+                if (callerDigits.length >= 6 && entryDigits.length >= 6 && callerDigits == entryDigits) {
+                    return true
+                }
+                if (lowerName.isNotEmpty() && cleanEntry.lowercase(Locale.ROOT) == lowerName) {
+                    return true
+                }
+            }
+            return false
         }
     }
 }

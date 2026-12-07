@@ -77,22 +77,35 @@ class JarvisAutonomousCallService : Service() {
             PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) ==
             PackageManager.PERMISSION_GRANTED
+        val callCurrentlyActive = JarvisCallManager.isCallActiveOrRingingStatic()
 
         val candidateTypes = mutableListOf<Int>()
-        if (hasPhoneCallCap && hasMicPerm) {
-            candidateTypes.add(
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+        if (callCurrentlyActive) {
+            if (hasPhoneCallCap && hasMicPerm) {
+                candidateTypes.add(
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            }
+            if (hasMicPerm) {
+                candidateTypes.add(
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            }
+            candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            // Android 14–15 background wake-ups (boot/broadcast/watchdog) allow SPECIAL_USE from
+            // background while rejecting MICROPHONE/PHONE_CALL unless promoted during active call.
+            candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (hasMicPerm) {
+                candidateTypes.add(
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            }
         }
-        if (hasMicPerm) {
-            candidateTypes.add(
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        }
-        candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
 
         for (fgsType in candidateTypes) {
             try {

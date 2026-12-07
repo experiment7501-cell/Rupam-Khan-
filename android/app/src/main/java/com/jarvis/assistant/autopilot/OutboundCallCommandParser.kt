@@ -180,7 +180,8 @@ object OutboundCallCommandParser {
         return na == nb || nb.startsWith(na) || na.startsWith(nb)
     }
 
-    private fun extractExplicitLanguageFromCommand(text: String): String {
+    @JvmStatic
+    internal fun extractExplicitLanguageFromCommand(text: String): String {
         val lower = text.lowercase(Locale.ROOT)
         val patterns = listOf(
             "in bengali" to "bn-IN",
@@ -209,7 +210,8 @@ object OutboundCallCommandParser {
         return ""
     }
 
-    private fun extractContactAndGoalFromText(text: String): Pair<String, String> {
+    @JvmStatic
+    internal fun extractContactAndGoalFromText(text: String): Pair<String, String> {
         val clean = text
             .replace(
                 Regex("\\b(in|using)\\s+(bengali|bangla|english|hindi|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese)\\b", RegexOption.IGNORE_CASE),
@@ -375,7 +377,8 @@ object OutboundCallCommandParser {
         }
     }
 
-    private fun scorePhonebookNameMatch(needleLower: String, nameLower: String): Int {
+    @JvmStatic
+    internal fun scorePhonebookNameMatch(needleLower: String, nameLower: String): Int {
         if (needleLower.isEmpty() || nameLower.isEmpty()) return 0
         if (nameLower == needleLower) return 100
         if (nameLower.startsWith(needleLower)) {

@@ -130,8 +130,15 @@
         <package android:name="md.obsidian" />
         <!-- JARVIS Phone Standalone Companion App (com.rupam.jarvis.phone) Two-Way Inter-App Bridge Visibility -->
         <package android:name="com.rupam.jarvis.phone" />
+        <provider android:authorities="com.rupam.jarvis.phone.recordings.provider" />
         <intent>
             <action android:name="com.rupam.jarvis.phone.ACTION_JARVIS_BRIDGE" />
+        </intent>
+        <intent>
+            <action android:name="com.rupam.jarvis.bridge.IJarvisPhoneBridge" />
+        </intent>
+        <intent>
+            <action android:name="com.rupam.jarvis.phone.ACTION_BRIDGE_COMMAND" />
         </intent>
     </queries>
 
@@ -246,6 +253,8 @@
             android:enabled="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="com.rupam.jarvis.bridge.ACTION_AI_EVENT" />
+                <action android:name="com.rupam.jarvis.bridge.ACTION_DISCOVER_PHONE_BRIDGE" />
                 <action android:name="com.rupam.jarvis.phone.EVENT_CALL_STATE" />
                 <action android:name="com.rupam.jarvis.phone.EVENT_RECORDING_SAVED" />
             </intent-filter>

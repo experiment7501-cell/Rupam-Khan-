@@ -46,6 +46,8 @@ import {
   reconnectJarvisPhoneBridge,
   openJarvisPhoneCompanionApp,
   syncCallRecordingsFromBridge,
+  subscribeJarvisPhoneBridgeStatus,
+  subscribeJarvisPhoneRecordingSaved,
   shareCallRecording,
   listNativePhonebookContacts,
   type AutoPilotConfigState,
@@ -309,6 +311,14 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
         return [incomingItem, ...filtered].slice(0, 40);
       });
     });
+    const unsubBridgeStatus = subscribeJarvisPhoneBridgeStatus((nextStatus) => {
+      setBridgeStatus(nextStatus);
+    });
+    const unsubRecordingSaved = subscribeJarvisPhoneRecordingSaved(() => {
+      void syncCallRecordingsFromBridge().finally(() => {
+        void refreshState();
+      });
+    });
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
@@ -328,6 +338,8 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     return () => {
       unsubEnded();
       unsubMsgs();
+      unsubBridgeStatus();
+      unsubRecordingSaved();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onWindowFocus);
@@ -737,13 +749,17 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
       ? 'connected'
       : bridgeStatus?.status === 'APP_NOT_INSTALLED'
         ? 'not_installed'
-        : 'disconnected';
+        : bridgeStatus?.status === 'AUTH_FAILED'
+          ? 'auth_failed'
+          : 'disconnected';
   const bridgeStatusLabel =
     bridgeConnectionStatus === 'connected'
       ? 'Connected to JARVIS Phone'
       : bridgeConnectionStatus === 'not_installed'
         ? 'App Not Installed'
-        : 'Disconnected';
+        : bridgeConnectionStatus === 'auth_failed'
+          ? 'Pairing Token Mismatch'
+          : 'Disconnected';
 
   const tabOptions = useMemo<ReadonlyArray<ClaySegmentOption<SectionTab>>>(
     () => [
@@ -794,7 +810,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold ${
                   bridgeConnectionStatus === 'connected'
                     ? 'bg-[#2C6769]/14 dark:bg-[#63BEB9]/18 text-[#2C6769] dark:text-[#63BEB9]'
-                    : bridgeConnectionStatus === 'not_installed'
+                    : bridgeConnectionStatus === 'not_installed' || bridgeConnectionStatus === 'auth_failed'
                       ? 'bg-[#DC5537]/14 dark:bg-[#F07A5B]/18 text-[#C94B30] dark:text-[#F5A087]'
                       : 'clay-inset text-[#5E544B] dark:text-[#C9BEB0]'
                 }`}
@@ -803,7 +819,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                   className={`w-2 h-2 rounded-full ${
                     bridgeConnectionStatus === 'connected'
                       ? 'bg-[#2C6769] dark:bg-[#63BEB9]'
-                      : bridgeConnectionStatus === 'not_installed'
+                      : bridgeConnectionStatus === 'not_installed' || bridgeConnectionStatus === 'auth_failed'
                         ? 'bg-[#C94B30] dark:bg-[#F5A087]'
                         : 'bg-[#8C8175]'
                   }`}
@@ -851,6 +867,27 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
             </span>
           </button>
         </div>
+
+        {bridgeStatus?.requiresDefaultDialerRole && (
+          <div className="rounded-2xl clay-inset border border-[#C86D51]/40 px-3.5 py-3 space-y-2">
+            <p className="text-xs font-semibold text-[#C86D51] dark:text-[#F5A087]">
+              Default Phone App Role Required in Jarvis-Dialer
+            </p>
+            <p className="text-[11px] text-[#5E544B] dark:text-[#C9BEB0] leading-relaxed">
+              Jarvis-Dialer returned <span className="font-mono">ERROR_NOT_DEFAULT_DIALER</span>. Set
+              Jarvis-Dialer as your Default Phone App so it can answer and place calls directly, while
+              JARVIS automatically falls back to direct calling until granted.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleOpenJarvisPhoneApp()}
+              className="min-h-[36px] px-3 rounded-xl clay-btn-teal text-[11px] font-semibold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink size={12} />
+              <span>Open Jarvis-Dialer to Grant Role</span>
+            </button>
+          </div>
+        )}
 
         {bridgeActionNotice && (
           <div className="rounded-2xl clay-inset px-3.5 py-2.5 text-xs text-[#2C6769] dark:text-[#63BEB9]">

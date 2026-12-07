@@ -21,6 +21,8 @@ import {
   Sun,
   Moon,
   Loader2,
+  UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   ActiveTimerItem,
@@ -73,8 +75,12 @@ import {
   startOutboundAutonomousAiCall,
   syncNativeCloudRuntimeConfig,
   tryResolvePendingCallDisambiguation,
+  subscribeJarvisPhoneUserTakeover,
+  subscribeJarvisPhoneAiHandover,
+  subscribeNativeCallEnded,
   type BridgeHealthResult,
   type BridgeHardwareStats,
+  type JarvisPhoneUserTakeoverEvent,
 } from './lib/automationBridge';
 import { LiveAutonomousCallHud } from './components/LiveAutonomousCallHud';
 import { isNativeApp } from './lib/apiConfig';
@@ -512,6 +518,8 @@ function JarvisShell() {
   const [voicePreviewBusy, setVoicePreviewBusy] = useState(false);
   const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
   const [activeToolLabel, setActiveToolLabel] = useState<string | null>(null);
+  const [manualTakeoverBanner, setManualTakeoverBanner] =
+    useState<JarvisPhoneUserTakeoverEvent | null>(null);
   const [introPhase, setIntroPhase] = useState<LaunchIntroPhase>(() =>
     shouldShowIntroOnColdLaunch() ? 'boot' : 'done'
   );
@@ -2474,16 +2482,17 @@ function JarvisShell() {
     });
   }, []);
 
-  // Auto-pause background Live Voice during Launch Intro, Live Camera, Chat mic dictation, keyboard input, or Chat TTS
+  // Auto-pause background Live Voice during Launch Intro, Live Camera, Chat mic dictation, keyboard input, Chat TTS, or Manual Call Takeover
   const isBackgroundVoicePaused =
-    overlay !== 'voice' &&
-    (introPhase !== 'done' ||
-      overlay === 'camera' ||
-      dictation.isListening ||
-      isHandingOffToDictation ||
-      viewport.shouldYieldMicForInput ||
-      isProcessing ||
-      isSpeakingTts);
+    Boolean(manualTakeoverBanner) ||
+    (overlay !== 'voice' &&
+      (introPhase !== 'done' ||
+        overlay === 'camera' ||
+        dictation.isListening ||
+        isHandingOffToDictation ||
+        viewport.shouldYieldMicForInput ||
+        isProcessing ||
+        isSpeakingTts));
 
   const handlePreviewVoice = useCallback(
     (engine: VoiceEngineType) => {
@@ -2542,6 +2551,36 @@ function JarvisShell() {
       getAssistantLanguage: () => getLockedAssistantLanguage(),
     });
   }, [speakAndTrack]);
+
+  // Real-Time JARVIS Phone Bridge Manual Takeover & AI Handover Subscriptions (<150ms Live Voice abort)
+  useEffect(() => {
+    const unsubTakeover = subscribeJarvisPhoneUserTakeover((event) => {
+      haptics.medium();
+      stopSpokenReply();
+      setIsSpeakingTts(false);
+      setSpeakingMessageId(null);
+      setBgVoiceInterruptSignal((s) => s + 1);
+      setOverlay((prev) => (prev === 'voice' ? 'none' : prev));
+      setVoiceAutoStartedFromUrl(false);
+      setManualTakeoverBanner(event);
+    });
+
+    const unsubHandover = subscribeJarvisPhoneAiHandover((event) => {
+      setManualTakeoverBanner(null);
+      const label = event.contactName || event.phoneNumber || 'Caller';
+      showMemoryToast(`JARVIS took over call with ${label}`);
+    });
+
+    const unsubCallEnded = subscribeNativeCallEnded(() => {
+      setManualTakeoverBanner(null);
+    });
+
+    return () => {
+      unsubTakeover();
+      unsubHandover();
+      unsubCallEnded();
+    };
+  }, [showMemoryToast]);
 
   const upcomingReminders = useMemo(
     () =>
@@ -3506,6 +3545,47 @@ function JarvisShell() {
           })
         }
       />
+
+      {/* Sculpted Warm Cotton & 3D Clay Manual Takeover Confirmation Banner */}
+      <AnimatePresence>
+        {manualTakeoverBanner && (
+          <motion.div
+            key={`takeover-banner-${manualTakeoverBanner.callId}`}
+            initial={{ opacity: 0, y: -14, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.97 }}
+            transition={{ duration: 0.22 }}
+            className="fixed top-4 left-4 right-4 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[440px] z-[88] rounded-3xl clay-card px-4 py-3 flex items-center justify-between gap-3"
+            style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-2xl clay-btn-primary flex items-center justify-center shrink-0">
+                <UserCheck size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C94B30] dark:text-[#F07A5B]">
+                  Manual Call Takeover Active
+                </span>
+                <p className="text-xs font-medium text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                  You took over the call
+                  {manualTakeoverBanner.callerName
+                    ? ` with ${manualTakeoverBanner.callerName}`
+                    : ''}{' '}
+                  — JARVIS Live Voice paused.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setManualTakeoverBanner(null)}
+              aria-label="Dismiss manual takeover banner"
+              className="w-11 h-11 rounded-2xl clay-btn-soft flex items-center justify-center text-[#5E544B] dark:text-[#C9BEB0] shrink-0"
+            >
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Global Audio-Safe Active Reminder Alert Toast & Consolidated Missed Summary */}
       <ReminderAlertOverlay onOpenReminders={handleOpenReminders} />
