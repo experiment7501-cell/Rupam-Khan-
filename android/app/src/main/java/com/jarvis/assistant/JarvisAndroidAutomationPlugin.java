@@ -395,6 +395,19 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
             }
         });
 
+        com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(getContext())
+            .setRuntimeStateListener((state, callEnded) -> {
+                try {
+                    JSObject payload = jsonObjectToJSObject(state.toJsonObject());
+                    notifyListeners("jarvisCallStateChanged", payload, true);
+                    if (Boolean.TRUE.equals(callEnded)) {
+                        notifyListeners("jarvisCallEnded", payload, true);
+                    }
+                } catch (Exception ignored) {
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+
         initTorchSupportAndCallback();
     }
 
@@ -408,6 +421,10 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         JarvisVoiceService.setCommandListener(null);
         JarvisVoiceService.setAudioStreamListener(null);
         JarvisScreenShareService.setFrameListener(null);
+        try {
+            com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(getContext()).setRuntimeStateListener(null);
+        } catch (Exception ignored) {
+        }
         JarvisAccessibilityService acc = JarvisAccessibilityService.getInstance();
         if (acc != null) {
             acc.stopAccessibilityScreenStream();
@@ -6565,11 +6582,72 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getCallRecordingAudioData(PluginCall call) {
+        final Context ctx = getContext();
+        final long recordingId = call.hasOption("recordingId")
+            ? call.getInt("recordingId", 0).longValue()
+            : 0L;
+        final String requestedPath = call.getString("filePath", "").trim();
+
+        bgExecutor.execute(() -> {
+            try {
+                String resolvedPath = requestedPath;
+                int durationSeconds = 0;
+                if (recordingId > 0L) {
+                    com.jarvis.assistant.autopilot.CallRecordingEntity rec =
+                        com.jarvis.assistant.autopilot.JarvisAutonomousDatabase.getInstance(ctx)
+                            .getRecordingById(recordingId);
+                    if (rec != null && !rec.getFilePath().trim().isEmpty()) {
+                        resolvedPath = rec.getFilePath().trim();
+                        durationSeconds = rec.getDurationSeconds();
+                    }
+                }
+                if (resolvedPath.isEmpty()) {
+                    resolveFailure(call, "No call recording file path found.");
+                    return;
+                }
+                java.io.File file = new java.io.File(resolvedPath);
+                if (!file.exists() || !file.isFile()) {
+                    resolveFailure(call, "Call recording file does not exist on disk.");
+                    return;
+                }
+                long maxBytes = 24L * 1024L * 1024L;
+                if (file.length() <= 0L || file.length() > maxBytes) {
+                    resolveFailure(call, "Recording file size is unsupported for inline playback.");
+                    return;
+                }
+                byte[] fileBytes = new byte[(int) file.length()];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+                    int totalRead = 0;
+                    while (totalRead < fileBytes.length) {
+                        int r = fis.read(fileBytes, totalRead, fileBytes.length - totalRead);
+                        if (r < 0) break;
+                        totalRead += r;
+                    }
+                }
+                String b64 = android.util.Base64.encodeToString(fileBytes, android.util.Base64.NO_WRAP);
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("audioBase64", b64);
+                ret.put("mimeType", "audio/wav");
+                ret.put("fileName", file.getName());
+                ret.put("durationSeconds", durationSeconds);
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Failed reading call recording audio: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
     public void syncRuntimeCloudConfig(PluginCall call) {
         final Context ctx = getContext();
         final String serverBaseUrl = call.getString("serverBaseUrl", null);
         final String geminiApiKey = call.hasOption("geminiApiKey") ? call.getString("geminiApiKey", "") : null;
         final String voiceName = call.getString("voiceName", null);
+        final String userName = call.getString("userName", null);
+        final String userHonorific = call.getString("userHonorific", null);
+        final String assistantName = call.getString("assistantName", null);
         bgExecutor.execute(() -> {
             try {
                 com.jarvis.assistant.autopilot.CallerIntelligencePipeline.syncRuntimeCloudConfig(
@@ -6578,6 +6656,10 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
                     geminiApiKey,
                     voiceName
                 );
+                if (userName != null || userHonorific != null || assistantName != null) {
+                    com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(ctx)
+                        .updateIdentity(userName, userHonorific, assistantName);
+                }
                 resolveSuccess(call, "Synced native JARVIS cloud runtime config.");
             } catch (Exception e) {
                 resolveFailure(call, "Failed syncing native cloud runtime config: " + e.getMessage());

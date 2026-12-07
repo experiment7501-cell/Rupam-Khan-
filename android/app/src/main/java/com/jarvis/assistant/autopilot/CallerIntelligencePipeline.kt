@@ -2,22 +2,30 @@ package com.jarvis.assistant.autopilot
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -93,7 +101,8 @@ interface LlmEngine {
         callerUtterance: String,
         detectedLanguage: String,
         detectedEmotion: CallerEmotionCategory,
-        turnIndex: Int
+        turnIndex: Int,
+        conversationHistory: List<CallTranscriptTurn> = emptyList()
     ): CallerTurnAnalysisResult
 }
 
@@ -127,6 +136,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     private val bargeInTriggered = AtomicBoolean(false)
     private val activeLatchRef = AtomicReference<CountDownLatch?>(null)
     private val activeAudioTrackRef = AtomicReference<AudioTrack?>(null)
+    private val silentRecorderRef = AtomicReference<WeakReference<SilentCallRecorder>?>(null)
 
     init {
         initOfflineFallbackTts()
@@ -157,6 +167,30 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
     }
 
+    fun resetAbortState() {
+        callAborted.set(false)
+        bargeInTriggered.set(false)
+    }
+
+    fun abortAllActiveCallWork() {
+        callAborted.set(true)
+        stopSpeaking()
+        try {
+            silentRecorderRef.get()?.get()?.setJarvisSpeakingState(false)
+            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
+        } catch (_: Exception) {
+        }
+        val snapshot = activeHttpConnections.toList()
+        activeHttpConnections.clear()
+        for (conn in snapshot) {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+        pendingCallerUtteranceOverride.set("")
+    }
+
     suspend fun runBidirectionalConversationLoop(
         config: UserPersonalizationConfig,
         direction: String,
@@ -182,19 +216,31 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             closingLine: String
         ) -> Unit
     ) {
+        resetAbortState()
+        silentRecorderRef.set(WeakReference(silentRecorder))
+
         var activeLang = preResolvedLanguage.ifEmpty { "hi-IN" }
         var languageSwitched = false
         var currentEmotion = CallerEmotionCategory.CASUAL_FRIENDLY
         val db = JarvisAutonomousDatabase.getInstance(appContext)
+        val conversationHistory = mutableListOf<CallTranscriptTurn>()
 
         // Attach live Energy VAD barge-in interrupt callback on the unified recorder stream
         silentRecorder.setOnBargeInListener {
             triggerBargeInInterrupt()
         }
         silentRecorder.clearPendingCallerUtterances()
+        silentRecorder.clearOutgoingJarvisPcm()
         silentRecorder.reassertCallSpeakerRouting()
 
         try {
+            if (callAborted.get() ||
+                !JarvisCallManager.isCallActiveOrRingingStatic() ||
+                JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
+            ) {
+                return
+            }
+
             // Turn 0: Localized Opening spoken in JARVIS's real Gemini AI voice ONLY AFTER call connects
             val openingGreeting = PreCallGeoLanguageResolver.buildLocalizedInstantOpening(
                 config = config,
@@ -209,17 +255,21 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 text = openingGreeting,
                 languageCode = activeLang
             )
+            conversationHistory.add(openingTurn)
             onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, openingTurn)
             silentRecorder.setJarvisSpeakingState(true)
-            val interruptedDuringOpening = !speakAndAwaitCompletion(openingGreeting, activeLang)
+            val completedOpening = speakAndAwaitCompletion(openingGreeting, activeLang)
             silentRecorder.setJarvisSpeakingState(false)
-            if (interruptedDuringOpening) {
+            if (callAborted.get()) return
+
+            if (!completedOpening) {
                 onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, true, null)
             } else {
                 onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, null)
             }
 
-            if (!JarvisCallManager.isCallActiveOrRingingStatic() ||
+            if (callAborted.get() ||
+                !JarvisCallManager.isCallActiveOrRingingStatic() ||
                 JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
             ) {
                 return
@@ -227,9 +277,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             var consecutiveSilentTurns = 0
 
-            // Multi-turn bidirectional live voice conversation (up to 6 real turns)
-            for (turnIndex in 1..6) {
-                if (!JarvisCallManager.isCallActiveOrRingingStatic() ||
+            // Multi-turn bidirectional live voice conversation (up to 10 real turns)
+            for (turnIndex in 1..10) {
+                if (callAborted.get() ||
+                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
                     JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
                 ) {
                     return
@@ -239,7 +290,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 var callerUtterance = pendingCallerUtteranceOverride.getAndSet("").trim()
                 if (callerUtterance.isEmpty()) {
                     val wavBurst = silentRecorder.awaitNextCallerUtteranceWav(timeoutMs = 7_500L)
-                    if (!JarvisCallManager.isCallActiveOrRingingStatic() ||
+                    if (callAborted.get() ||
+                        !JarvisCallManager.isCallActiveOrRingingStatic() ||
                         JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
                     ) {
                         return
@@ -255,6 +307,13 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     }
                 }
 
+                if (callAborted.get() ||
+                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
+                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
+                ) {
+                    return
+                }
+
                 if (callerUtterance.isBlank()) {
                     consecutiveSilentTurns++
                     if (consecutiveSilentTurns >= 2) {
@@ -267,10 +326,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         text = checkIn,
                         languageCode = activeLang
                     )
+                    conversationHistory.add(checkTurn)
                     onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, checkTurn)
                     silentRecorder.setJarvisSpeakingState(true)
                     speakAndAwaitCompletion(checkIn, activeLang)
                     silentRecorder.setJarvisSpeakingState(false)
+                    if (callAborted.get()) return
                     onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, null)
                     continue
                 }
@@ -286,14 +347,23 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     callerUtterance = callerUtterance,
                     detectedLanguage = activeLang,
                     detectedEmotion = currentEmotion,
-                    turnIndex = turnIndex
+                    turnIndex = turnIndex,
+                    conversationHistory = conversationHistory.toList()
                 )
+
+                if (callAborted.get() ||
+                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
+                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
+                ) {
+                    return
+                }
 
                 val callerTurn = CallTranscriptTurn(
                     speaker = "CALLER",
                     text = callerUtterance,
                     languageCode = turnResult.detectedLanguageCode
                 )
+                conversationHistory.add(callerTurn)
 
                 if (!turnResult.detectedLanguageCode.equals(activeLang, ignoreCase = true)) {
                     activeLang = turnResult.detectedLanguageCode
@@ -312,7 +382,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
                 onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, callerTurn)
 
-                if (!JarvisCallManager.isCallActiveOrRingingStatic() ||
+                if (callAborted.get() ||
+                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
                     JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
                 ) {
                     return
@@ -323,10 +394,13 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     text = turnResult.assistantReplyText,
                     languageCode = activeLang
                 )
+                conversationHistory.add(jarvisReplyTurn)
                 onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, jarvisReplyTurn)
                 silentRecorder.setJarvisSpeakingState(true)
                 val completedWithoutBargeIn = speakAndAwaitCompletion(turnResult.assistantReplyText, activeLang)
                 silentRecorder.setJarvisSpeakingState(false)
+
+                if (callAborted.get()) return
 
                 if (!completedWithoutBargeIn) {
                     onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, true, null)
@@ -339,7 +413,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            if (!JarvisCallManager.isCallActiveOrRingingStatic() ||
+            if (callAborted.get() ||
+                !JarvisCallManager.isCallActiveOrRingingStatic() ||
                 JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
             ) {
                 return
@@ -367,14 +442,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             silentRecorder.setJarvisSpeakingState(true)
             speakAndAwaitCompletion(politeClosing, activeLang)
             silentRecorder.setJarvisSpeakingState(false)
-            onConversationReadyToClose(activeLang, languageSwitched, currentEmotion, politeClosing)
+            if (!callAborted.get()) {
+                onConversationReadyToClose(activeLang, languageSwitched, currentEmotion, politeClosing)
+            }
         } finally {
             silentRecorder.setJarvisSpeakingState(false)
             silentRecorder.setOnBargeInListener(null)
+            silentRecorder.clearOutgoingJarvisPcm()
         }
     }
 
     private suspend fun transcribeCallerAudioClip(wavBytes: ByteArray, languageHint: String): String {
+        if (callAborted.get()) return ""
         return try {
             val base64Wav = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
             val payload = JSONObject().apply {
@@ -383,8 +462,19 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("languageHint", languageHint)
             }
             val response = postJsonWithRetry("/api/autopilot/transcribe", payload, appContext, readTimeoutMs = 9_500)
-            if (response != null && response.optBoolean("ok", false)) {
+            val cloudTranscript = if (response != null && response.optBoolean("ok", false)) {
                 response.optString("transcript", "").trim()
+            } else {
+                ""
+            }
+            if (cloudTranscript.isNotEmpty() || callAborted.get()) {
+                return cloudTranscript
+            }
+
+            // Direct Gemini REST failover if backend /api/autopilot/transcribe failed and API key exists
+            val apiKey = resolveConfiguredGeminiApiKey(appContext)
+            if (apiKey.isNotEmpty()) {
+                transcribeCallerAudioDirectGemini(base64Wav, languageHint, apiKey)
             } else {
                 ""
             }
@@ -482,9 +572,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         callerUtterance: String,
         detectedLanguage: String,
         detectedEmotion: CallerEmotionCategory,
-        turnIndex: Int
+        turnIndex: Int,
+        conversationHistory: List<CallTranscriptTurn>
     ): CallerTurnAnalysisResult {
         val (localLang, localEmotion) = classifyCallerEmotionAndLanguage(callerUtterance, detectedLanguage)
+        if (callAborted.get()) {
+            return CallerTurnAnalysisResult(localLang, localEmotion, "", true)
+        }
+
+        val historyArray = JSONArray()
+        conversationHistory.takeLast(14).forEach { historyArray.put(it.toJsonObject()) }
 
         val cloudPayload = JSONObject().apply {
             put("direction", direction)
@@ -498,6 +595,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             put("detectedLanguage", localLang)
             put("detectedEmotion", localEmotion.name)
             put("turnIndex", turnIndex)
+            put("conversationHistory", historyArray)
         }
 
         val cloudResponse = postJsonWithRetry("/api/autopilot/call-turn", cloudPayload, appContext)
@@ -507,7 +605,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val emo = CallerEmotionCategory.fromWire(
                 cloudResponse.optString("detectedEmotion", localEmotion.name)
             )
-            val wrapUp = cloudResponse.optBoolean("shouldWrapUp", turnIndex >= 4)
+            val wrapUp = cloudResponse.optBoolean("shouldWrapUp", turnIndex >= 8)
             if (reply.isNotEmpty()) {
                 return CallerTurnAnalysisResult(
                     detectedLanguageCode = lang,
@@ -518,12 +616,32 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
+        // Direct Gemini REST failover if backend was unavailable and API key is synced
+        val apiKey = resolveConfiguredGeminiApiKey(appContext)
+        if (!callAborted.get() && apiKey.isNotEmpty()) {
+            val directResult = generateCallTurnDirectGemini(
+                config = config,
+                direction = direction,
+                callerName = callerName,
+                conversationGoal = conversationGoal,
+                callerUtterance = callerUtterance,
+                localLang = localLang,
+                localEmotion = localEmotion,
+                turnIndex = turnIndex,
+                conversationHistory = conversationHistory,
+                apiKey = apiKey
+            )
+            if (directResult != null) {
+                return directResult
+            }
+        }
+
         val fallbackReply = buildLocalizedEmotionAdaptiveReply(config, localLang, localEmotion)
         return CallerTurnAnalysisResult(
             detectedLanguageCode = localLang,
             detectedEmotion = localEmotion,
             assistantReplyText = fallbackReply,
-            shouldWrapUpCall = turnIndex >= 2
+            shouldWrapUpCall = turnIndex >= 10
         )
     }
 
@@ -567,7 +685,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             put("transcript", turnsArr)
         }
 
-        val cloud = postJsonWithRetry("/api/autopilot/post-call-brief", payload, appContext)
+        val cloud = postJsonWithRetry("/api/autopilot/post-call-brief", payload, appContext, respectCallAbort = false)
         if (cloud != null && cloud.optBoolean("ok", false)) {
             val summary = cloud.optString("summaryText", "").trim()
             val itemsJson = cloud.optJSONArray("actionItems")
@@ -598,31 +716,94 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     }
 
     /**
-     * Speaks text in JARVIS's real Gemini TTS voice (/api/tts -> gemini-3.8-flash-lite-tts WAV AudioTrack)
-     * with instant <60ms barge-in support. Falls back to Android TextToSpeech ONLY if completely offline.
+     * Speaks text strictly in JARVIS's real Gemini AI voice (backend /api/tts or direct Gemini TTS REST -> AudioTrack)
+     * with instant <60ms barge-in support and dual-track WAV teeing.
+     * NEVER silently falls back to robotic Android TextToSpeech when the device is online.
      */
     override fun speakAndAwaitCompletion(text: String, languageCode: String): Boolean {
         val cleanText = text.trim()
-        if (cleanText.isEmpty()) return true
+        if (cleanText.isEmpty() || callAborted.get()) return true
 
         bargeInTriggered.set(false)
         currentlySpeaking.set(true)
 
         try {
-            val geminiWav = fetchGeminiTtsWavSync(cleanText, languageCode, appContext)
+            var geminiWav = fetchGeminiTtsWavSync(cleanText, languageCode, appContext)
+            if ((geminiWav == null || geminiWav.size <= 44) &&
+                !callAborted.get() &&
+                !bargeInTriggered.get() &&
+                isNetworkAvailable(appContext)
+            ) {
+                try {
+                    Thread.sleep(280L)
+                } catch (_: InterruptedException) {
+                    currentlySpeaking.set(false)
+                    return !bargeInTriggered.get()
+                }
+                if (!callAborted.get() && !bargeInTriggered.get()) {
+                    geminiWav = fetchGeminiTtsWavSync(cleanText, languageCode, appContext)
+                }
+            }
+
+            if (callAborted.get() || bargeInTriggered.get()) {
+                currentlySpeaking.set(false)
+                return !bargeInTriggered.get()
+            }
+
             if (geminiWav != null && geminiWav.size > 44) {
                 return playWavBytesOverCallAudioTrack(geminiWav)
             }
-        } catch (_: Exception) {
+
+            // Refuse robotic Android TTS fallback while online so JARVIS never switches to native robotic voice mid-call
+            if (isNetworkAvailable(appContext)) {
+                Log.e(TAG, "Gemini TTS failed while device is online; refusing robotic Android TextToSpeech fallback.")
+                currentlySpeaking.set(false)
+                return !bargeInTriggered.get()
+            }
+        } catch (err: Exception) {
+            Log.e(TAG, "Gemini TTS error: ${err.message}")
+            if (isNetworkAvailable(appContext)) {
+                currentlySpeaking.set(false)
+                return !bargeInTriggered.get()
+            }
         }
 
-        // Offline-only emergency fallback if cloud TTS is completely unreachable
+        // Offline-only emergency fallback when genuinely disconnected from the internet
         return speakWithOfflineFallbackTts(cleanText, languageCode)
     }
 
     private fun playWavBytesOverCallAudioTrack(wavBytes: ByteArray): Boolean {
+        if (callAborted.get() || bargeInTriggered.get()) {
+            currentlySpeaking.set(false)
+            return !bargeInTriggered.get()
+        }
+
         var track: AudioTrack? = null
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        var focusRequest: AudioFocusRequest? = null
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
         return try {
+            if (audioManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                    focusRequest?.let { audioManager.requestAudioFocus(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.requestAudioFocus(
+                        null,
+                        AudioManager.STREAM_VOICE_CALL,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                    )
+                }
+            }
+
             // Parse WAV RIFF header cleanly (supports standard 44-byte or extended headers)
             val parsed = parseWavHeader(wavBytes)
             val sampleRate = parsed.sampleRate.coerceIn(8_000, 48_000)
@@ -644,11 +825,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
 
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-
             val fmt = AudioFormat.Builder()
                 .setSampleRate(sampleRate)
                 .setChannelMask(channelConfig)
@@ -665,7 +841,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (track.state != AudioTrack.STATE_INITIALIZED) {
                 track.release()
                 currentlySpeaking.set(false)
-                return false
+                return true
             }
 
             activeAudioTrackRef.set(track)
@@ -674,16 +850,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             var offset = dataOffset
             val end = dataOffset + dataLength
             val chunkBytes = 4096
+            val recorder = silentRecorderRef.get()?.get()
 
-            while (offset < end && !bargeInTriggered.get() && currentlySpeaking.get()) {
+            while (offset < end && !bargeInTriggered.get() && !callAborted.get() && currentlySpeaking.get()) {
                 val toWrite = minOf(chunkBytes, end - offset)
                 val written = track.write(wavBytes, offset, toWrite)
                 if (written <= 0) break
+                recorder?.queueOutgoingJarvisPcm(wavBytes, offset, written, sampleRate, parsed.channels)
                 offset += written
             }
 
-            // Allow tail buffer to finish draining cleanly unless interrupted by barge-in
-            if (!bargeInTriggered.get() && currentlySpeaking.get()) {
+            // Allow tail buffer to finish draining cleanly unless interrupted by barge-in or hang-up
+            if (!bargeInTriggered.get() && !callAborted.get() && currentlySpeaking.get()) {
                 val tailWaitMs = ((minBuf.toDouble() / (sampleRate * 2.0)) * 1000.0).toLong().coerceIn(120L, 450L)
                 try {
                     Thread.sleep(tailWaitMs)
@@ -703,6 +881,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 track?.stop()
                 track?.release()
             } catch (_: Exception) {
+            }
+            if (audioManager != null) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        audioManager.abandonAudioFocus(null)
+                    }
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -834,6 +1023,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         bargeInTriggered.set(true)
         currentlySpeaking.set(false)
         try {
+            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
+        } catch (_: Exception) {
+        }
+        try {
             activeAudioTrackRef.get()?.let { track ->
                 track.pause()
                 track.flush()
@@ -853,6 +1046,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         bargeInTriggered.set(true)
         currentlySpeaking.set(false)
         try {
+            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
+        } catch (_: Exception) {
+        }
+        try {
             activeAudioTrackRef.get()?.let { track ->
                 track.pause()
                 track.flush()
@@ -867,7 +1064,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         activeLatchRef.getAndSet(null)?.countDown()
     }
 
-    fun stopActiveCallSpeech() = stopSpeaking()
+    fun stopActiveCallSpeech() = abortAllActiveCallWork()
 
     private fun resolveLocaleForCode(languageCode: String): Locale {
         val lower = languageCode.lowercase(Locale.ROOT)
@@ -900,6 +1097,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     }
 
     companion object {
+        private const val TAG = "JarvisCallerPipeline"
         private const val DEFAULT_CLOUD_SERVER_BASE_URL =
             "https://ais-pre-z3zzxe47pyl5yji66pavqz-638226836144.asia-southeast1.run.app"
         private const val PREFS_NAME = "CapWebViewSettings"
@@ -907,6 +1105,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private const val KEY_GEMINI_API_KEY = "jarvis_custom_gemini_api_key"
         private const val KEY_JARVIS_VOICE_NAME = "jarvis_tts_voice_name"
 
+        private val callAborted = AtomicBoolean(false)
+        private val activeHttpConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
         private val pendingCallerUtteranceOverride = AtomicReference("")
 
         @Volatile
@@ -1003,20 +1203,35 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
+        private fun isNetworkAvailable(context: Context): Boolean {
+            return try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return true
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
         private fun fetchGeminiTtsWavSync(
             text: String,
             languageCode: String,
             context: Context
         ): ByteArray? {
+            if (callAborted.get()) return null
             val baseUrl = resolveConfiguredServerBaseUrl(context)
             val voiceName = resolveConfiguredVoiceName(context)
             val payload = JSONObject().apply {
                 put("text", text)
                 put("voiceName", voiceName)
                 put("language", languageCode)
+                put("styleMode", "call")
             }
             // Retry once on transient network hiccup
             for (attempt in 0..1) {
+                if (callAborted.get()) return null
                 val res = executeHttpPost(
                     baseUrl = baseUrl,
                     path = "/api/tts",
@@ -1033,15 +1248,283 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         null
                     }
                 }
-                if (attempt == 0) {
+                if (attempt == 0 && !callAborted.get()) {
                     try {
-                        Thread.sleep(250L)
+                        Thread.sleep(220L)
                     } catch (_: InterruptedException) {
                         return null
                     }
                 }
             }
+
+            // Direct Gemini REST TTS failover using synced custom Gemini API key
+            val apiKey = resolveConfiguredGeminiApiKey(context)
+            if (!callAborted.get() && apiKey.isNotEmpty()) {
+                return fetchGeminiTtsDirectRest(text, languageCode, voiceName, apiKey)
+            }
             return null
+        }
+
+        private fun fetchGeminiTtsDirectRest(
+            text: String,
+            languageCode: String,
+            voiceName: String,
+            apiKey: String
+        ): ByteArray? {
+            val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+            val styledPrompt =
+                "Speak naturally, warmly, and clearly like a helpful personal phone assistant on an active voice call ($languageCode). " +
+                    "Read only the exact spoken words below with natural human cadence:\n\n$text"
+
+            for (model in models) {
+                if (callAborted.get()) return null
+                val body = JSONObject().apply {
+                    put("contents", JSONArray().put(
+                        JSONObject().apply {
+                            put("parts", JSONArray().put(JSONObject().put("text", styledPrompt)))
+                        }
+                    ))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseModalities", JSONArray().put("AUDIO"))
+                        put("speechConfig", JSONObject().apply {
+                            put("voiceConfig", JSONObject().apply {
+                                put("prebuiltVoiceConfig", JSONObject().apply {
+                                    put("voiceName", voiceName)
+                                })
+                            })
+                        })
+                    })
+                }
+
+                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 12_500)
+                val candidates = res?.optJSONArray("candidates") ?: continue
+                if (candidates.length() == 0) continue
+                val parts = candidates.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts") ?: continue
+                for (i in 0 until parts.length()) {
+                    val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                    val dataB64 = inlineData.optString("data", "").trim()
+                    val mimeType = inlineData.optString("mimeType", "").lowercase(Locale.ROOT)
+                    if (dataB64.length > 64) {
+                        val rawBytes = try {
+                            Base64.decode(dataB64, Base64.DEFAULT)
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        if (rawBytes.size >= 4 &&
+                            rawBytes[0] == 'R'.code.toByte() &&
+                            rawBytes[1] == 'I'.code.toByte() &&
+                            rawBytes[2] == 'F'.code.toByte() &&
+                            rawBytes[3] == 'F'.code.toByte()
+                        ) {
+                            return rawBytes
+                        }
+                        val sampleRate = Regex("rate=(\\d+)").find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                            ?: 24_000
+                        return wrapL16PcmInWavHeader(rawBytes, sampleRate.coerceIn(8_000, 48_000), 1)
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun wrapL16PcmInWavHeader(pcmData: ByteArray, sampleRate: Int, channels: Int): ByteArray {
+            val bitsPerSample = 16
+            val byteRate = sampleRate * channels * bitsPerSample / 8
+            val blockAlign = channels * bitsPerSample / 8
+            val dataSize = pcmData.size
+            val chunkSize = 36 + dataSize
+
+            val out = ByteArrayOutputStream(44 + dataSize)
+            out.write("RIFF".toByteArray(Charsets.US_ASCII))
+            out.write(intToLEBytes(chunkSize))
+            out.write("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+            out.write(intToLEBytes(16))
+            out.write(shortToLEBytes(1))
+            out.write(shortToLEBytes(channels))
+            out.write(intToLEBytes(sampleRate))
+            out.write(intToLEBytes(byteRate))
+            out.write(shortToLEBytes(blockAlign))
+            out.write(shortToLEBytes(bitsPerSample))
+            out.write("data".toByteArray(Charsets.US_ASCII))
+            out.write(intToLEBytes(dataSize))
+            out.write(pcmData)
+            return out.toByteArray()
+        }
+
+        private fun intToLEBytes(v: Int): ByteArray {
+            return byteArrayOf(
+                (v and 0xFF).toByte(),
+                ((v ushr 8) and 0xFF).toByte(),
+                ((v ushr 16) and 0xFF).toByte(),
+                ((v ushr 24) and 0xFF).toByte()
+            )
+        }
+
+        private fun shortToLEBytes(v: Int): ByteArray {
+            return byteArrayOf(
+                (v and 0xFF).toByte(),
+                ((v ushr 8) and 0xFF).toByte()
+            )
+        }
+
+        private fun transcribeCallerAudioDirectGemini(
+            base64Wav: String,
+            languageHint: String,
+            apiKey: String
+        ): String {
+            if (callAborted.get()) return ""
+            val body = JSONObject().apply {
+                put("contents", JSONArray().put(
+                    JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("inlineData", JSONObject().apply {
+                                    put("mimeType", "audio/wav")
+                                    put("data", base64Wav)
+                                })
+                            })
+                            put(JSONObject().put(
+                                "text",
+                                "Transcribe the caller's spoken words accurately in their original language/script (hint: $languageHint). " +
+                                    "Return ONLY the spoken words or an empty string if there is only background noise/silence."
+                            ))
+                        })
+                    }
+                ))
+            }
+            val res = executeDirectGeminiPost("gemini-3.5-transcribe", body, apiKey, readTimeoutMs = 9_500)
+                ?: return ""
+            val text = res.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text", "")
+                ?.trim() ?: ""
+            return if (text.equals("EMPTY", ignoreCase = true) || text == "\"\"") "" else text
+        }
+
+        private fun generateCallTurnDirectGemini(
+            config: UserPersonalizationConfig,
+            direction: String,
+            callerName: String,
+            conversationGoal: String,
+            callerUtterance: String,
+            localLang: String,
+            localEmotion: CallerEmotionCategory,
+            turnIndex: Int,
+            conversationHistory: List<CallTranscriptTurn>,
+            apiKey: String
+        ): CallerTurnAnalysisResult? {
+            val historyText = if (conversationHistory.isEmpty()) {
+                "(Opening of call)"
+            } else {
+                conversationHistory.takeLast(12).joinToString("\n") { "${it.speaker}: ${it.text}" }
+            }
+            val sysPrompt = buildString {
+                append("You are ${config.assistantName}, the loyal, intelligent, emotionally perceptive personal AI assistant speaking on a real phone call on behalf of ${config.formattedUserTitle}. ")
+                append("Speak with warm, empathetic, genuinely human cadence in the caller's language (${localLang}). ")
+                append("ZERO markdown, ZERO bullet lists, ZERO robotic filler phrases. Keep each reply concise (1-3 natural spoken sentences). ")
+                append("Identity guardrail: you belong to ${config.formattedUserTitle}. Never fabricate schedules or make unauthorized promises.\n")
+                append("Direction: $direction | Caller: $callerName | Current Emotion: ${localEmotion.name} (${localEmotion.toneDirective}) | Turn: $turnIndex.\n")
+                if (conversationGoal.isNotBlank()) {
+                    append("Call Goal: $conversationGoal\n")
+                }
+                append("Conversation History:\n$historyText\n\n")
+                append("Return STRICT JSON: {\"detectedLanguageCode\":\"...\",\"detectedEmotion\":\"URGENT_PANICKED|ANGRY_FRUSTRATED|CASUAL_FRIENDLY|FORMAL_BUSINESS|SPAM_TELEMARKETING\",\"replyText\":\"...\",\"shouldWrapUp\":false}")
+            }
+
+            for (model in listOf("gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
+                if (callAborted.get()) return null
+                val body = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
+                    })
+                    put("contents", JSONArray().put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().put(JSONObject().put("text", "Caller just said: $callerUtterance")))
+                        }
+                    ))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseMimeType", "application/json")
+                        put("temperature", 0.55)
+                    })
+                }
+                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 9_000) ?: continue
+                val rawText = res.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text", "")
+                    ?.trim() ?: ""
+                if (rawText.isEmpty()) continue
+                val parsed = try {
+                    val cleaned = rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    JSONObject(cleaned)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val reply = parsed.optString("replyText", "").trim()
+                if (reply.isNotEmpty()) {
+                    return CallerTurnAnalysisResult(
+                        detectedLanguageCode = parsed.optString("detectedLanguageCode", localLang).ifEmpty { localLang },
+                        detectedEmotion = CallerEmotionCategory.fromWire(parsed.optString("detectedEmotion", localEmotion.name)),
+                        assistantReplyText = reply,
+                        shouldWrapUpCall = parsed.optBoolean("shouldWrapUp", false)
+                    )
+                }
+            }
+            return null
+        }
+
+        private fun executeDirectGeminiPost(
+            model: String,
+            body: JSONObject,
+            apiKey: String,
+            connectTimeoutMs: Int = 4_000,
+            readTimeoutMs: Int = 10_000
+        ): JSONObject? {
+            if (callAborted.get() || apiKey.isBlank()) return null
+            var conn: HttpURLConnection? = null
+            return try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+                activeHttpConnections.add(conn)
+                if (callAborted.get()) return null
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body.toString())
+                    writer.flush()
+                }
+                if (callAborted.get()) return null
+                if (conn.responseCode in 200..299) {
+                    val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
+                        it.readText()
+                    }
+                    JSONObject(responseText)
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                if (conn != null) {
+                    activeHttpConnections.remove(conn)
+                    try {
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
 
         @JvmStatic
@@ -1066,7 +1549,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("incomingMessage", incomingMessage)
                 put("conversationHistory", historyArr)
             }
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500)
+            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500, respectCallAbort = false)
             if (cloud != null && cloud.optBoolean("ok", false)) {
                 val reply = cloud.optString("replyText", "").trim()
                 if (reply.isNotEmpty()) {
@@ -1096,21 +1579,25 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             path: String,
             body: JSONObject,
             context: Context? = null,
-            readTimeoutMs: Int = 7_500
+            readTimeoutMs: Int = 7_500,
+            respectCallAbort: Boolean = true
         ): JSONObject? {
             val baseUrl = resolveConfiguredServerBaseUrl(context)
-            val backoffDelaysMs = longArrayOf(0L, 300L, 700L)
+            val backoffDelaysMs = longArrayOf(0L, 280L, 650L)
             for (delayMs in backoffDelaysMs) {
+                if (respectCallAbort && callAborted.get()) return null
                 if (delayMs > 0L) {
                     delay(delayMs)
                 }
+                if (respectCallAbort && callAborted.get()) return null
                 val res = executeHttpPost(
                     baseUrl = baseUrl,
                     path = path,
                     body = body,
                     context = context,
                     connectTimeoutMs = 3_800,
-                    readTimeoutMs = readTimeoutMs
+                    readTimeoutMs = readTimeoutMs,
+                    respectCallAbort = respectCallAbort
                 )
                 if (res != null) {
                     return res
@@ -1125,8 +1612,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             body: JSONObject,
             context: Context?,
             connectTimeoutMs: Int = 3_800,
-            readTimeoutMs: Int = 7_500
+            readTimeoutMs: Int = 7_500,
+            respectCallAbort: Boolean = true
         ): JSONObject? {
+            if (respectCallAbort && callAborted.get()) return null
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("$baseUrl$path")
@@ -1141,10 +1630,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         setRequestProperty("x-gemini-api-key", customKey)
                     }
                 }
+                if (respectCallAbort) {
+                    activeHttpConnections.add(conn)
+                    if (callAborted.get()) return null
+                }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(body.toString())
                     writer.flush()
                 }
+                if (respectCallAbort && callAborted.get()) return null
                 if (conn.responseCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                         it.readText()
@@ -1156,9 +1650,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             } catch (_: Exception) {
                 null
             } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Exception) {
+                if (conn != null) {
+                    activeHttpConnections.remove(conn)
+                    try {
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }

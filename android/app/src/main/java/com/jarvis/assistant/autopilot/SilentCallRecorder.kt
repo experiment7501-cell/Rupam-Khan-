@@ -11,6 +11,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Environment
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -47,19 +48,16 @@ data class SilentRecordingSessionResult(
 }
 
 /**
- * Unified Single-Owner Native Silent Call Recorder, Energy VAD Barge-In & Caller Utterance Capturer.
+ * Unified Single-Owner Native Dual-Track Call Recorder, Energy VAD Barge-In & Caller Utterance Capturer.
  *
  * Works cleanly alongside the device's real native Phone app (NO Default Phone App / ROLE_DIALER required):
  * 1. Promotes JarvisAutonomousCallService (MICROPHONE + SPECIAL_USE FGS) BEFORE opening AudioRecord so
  *    Android 14-16 AudioPolicyManager never zero-fills background mic audio.
- * 2. Uses modern Android 12+ AudioManager.setCommunicationDevice(TYPE_BUILTIN_SPEAKER) with legacy
- *    fallback, and exposes reassertCallSpeakerRouting() to restore speakerphone after Telecom resets it.
- * 3. Live Zero-Frame Watchdog: detects if the selected AudioSource yields consecutive silent/zero frames
- *    during a call and automatically fails over across VOICE_COMMUNICATION -> MIC -> VOICE_RECOGNITION -> UNPROCESSED
- *    without closing or corrupting the WAV recording file.
- * 4. Single-owner PCM pipeline eliminates Android mic contention: simultaneously writes the WAV call recording,
- *    monitors Energy VAD for <60ms caller barge-in while JARVIS speaks, and captures clean caller speech WAV
- *    bursts during listening windows for Gemini transcription.
+ * 2. Mixes BOTH caller microphone audio AND JARVIS's outgoing Gemini TTS PCM stream (resampled to 16kHz)
+ *    into a single clear dual-track WAV file, while keeping raw mic-only audio for VAD & caller transcription.
+ * 3. Live Zero-Frame Watchdog fails over across AudioSources without closing the WAV file.
+ * 4. Synchronous teardown immediately stops active AudioRecord before joining the writer thread so the
+ *    RIFF/WAV header always flushes cleanly even on sudden hang-ups.
  */
 class SilentCallRecorder(private val appContext: Context) {
 
@@ -67,7 +65,15 @@ class SilentCallRecorder(private val appContext: Context) {
     private val jarvisSpeaking = AtomicBoolean(false)
     private val listeningForCaller = AtomicBoolean(false)
     private val onBargeInListenerRef = AtomicReference<(() -> Unit)?>(null)
+    private val activeAudioRecordRef = AtomicReference<AudioRecord?>(null)
     private val callerUtteranceWavQueue = LinkedBlockingQueue<ByteArray>(4)
+
+    // Outgoing JARVIS Gemini TTS PCM circular ring buffer at 16kHz mono for dual-track WAV mixing
+    private val outgoingPcmLock = Object()
+    private val jarvisMixRing = ShortArray(SAMPLE_RATE_HZ * 24)
+    private var mixReadIdx = 0
+    private var mixWriteIdx = 0
+    private var mixCount = 0
 
     private var recordingThread: Thread? = null
     private var activeFile: File? = null
@@ -97,6 +103,91 @@ class SilentCallRecorder(private val appContext: Context) {
         callerUtteranceWavQueue.clear()
     }
 
+    fun clearOutgoingJarvisPcm() {
+        synchronized(outgoingPcmLock) {
+            mixReadIdx = 0
+            mixWriteIdx = 0
+            mixCount = 0
+        }
+    }
+
+    /**
+     * Tees JARVIS's outgoing Gemini TTS PCM audio (typically 24kHz L16) into the dual-track WAV mixer,
+     * linearly resampling to 16kHz mono so both sides of the phone call are preserved in the saved WAV.
+     */
+    fun queueOutgoingJarvisPcm(
+        audioBytes: ByteArray,
+        offset: Int,
+        length: Int,
+        sampleRate: Int,
+        channels: Int
+    ) {
+        if (!isRecording.get() || length < 2 || offset < 0 || offset + length > audioBytes.size) {
+            return
+        }
+        val ch = channels.coerceIn(1, 2)
+        val frameSize = ch * 2
+        val totalFrames = length / frameSize
+        if (totalFrames <= 0) return
+
+        val monoInput = ShortArray(totalFrames)
+        var pos = offset
+        for (i in 0 until totalFrames) {
+            val left = ((audioBytes[pos].toInt() and 0xFF) or (audioBytes[pos + 1].toInt() shl 8)).toShort()
+            if (ch == 2) {
+                val right = ((audioBytes[pos + 2].toInt() and 0xFF) or (audioBytes[pos + 3].toInt() shl 8)).toShort()
+                monoInput[i] = ((left.toInt() + right.toInt()) / 2).toShort()
+            } else {
+                monoInput[i] = left
+            }
+            pos += frameSize
+        }
+
+        val srcRate = sampleRate.coerceIn(8_000, 48_000)
+        val resampled: ShortArray = if (srcRate == SAMPLE_RATE_HZ) {
+            monoInput
+        } else {
+            val outLen = ((totalFrames.toLong() * SAMPLE_RATE_HZ.toLong()) / srcRate.toLong())
+                .toInt()
+                .coerceAtLeast(1)
+            val ratio = (totalFrames - 1).toDouble() / outLen.coerceAtLeast(1).toDouble()
+            ShortArray(outLen) { outIdx ->
+                val srcPos = outIdx * ratio
+                val i0 = srcPos.toInt().coerceIn(0, totalFrames - 1)
+                val i1 = (i0 + 1).coerceAtMost(totalFrames - 1)
+                val frac = srcPos - i0
+                val sample = monoInput[i0] * (1.0 - frac) + monoInput[i1] * frac
+                sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
+
+        synchronized(outgoingPcmLock) {
+            for (s in resampled) {
+                if (mixCount >= jarvisMixRing.size) {
+                    mixReadIdx = (mixReadIdx + 1) % jarvisMixRing.size
+                    mixCount--
+                }
+                jarvisMixRing[mixWriteIdx] = s
+                mixWriteIdx = (mixWriteIdx + 1) % jarvisMixRing.size
+                mixCount++
+            }
+        }
+    }
+
+    private fun mixOutgoingJarvisSamplesIntoBuffer(target: ShortArray, count: Int) {
+        synchronized(outgoingPcmLock) {
+            if (mixCount <= 0) return
+            val available = min(count, mixCount)
+            for (i in 0 until available) {
+                val jarvisSample = jarvisMixRing[mixReadIdx].toInt()
+                mixReadIdx = (mixReadIdx + 1) % jarvisMixRing.size
+                mixCount--
+                val mixed = target[i].toInt() + (jarvisSample * 0.85f).toInt()
+                target[i] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
+    }
+
     /**
      * Waits for the next real spoken caller phrase captured from the live call audio stream
      * and returns it as a complete 16kHz mono 16-bit WAV byte array, or null on timeout.
@@ -114,6 +205,31 @@ class SilentCallRecorder(private val appContext: Context) {
         }
     }
 
+    private fun resolveRecordingsDirectory(): File? {
+        val candidates = mutableListOf<File>()
+        try {
+            val extRec = appContext.getExternalFilesDir(Environment.DIRECTORY_RECORDINGS)
+            if (extRec != null) {
+                candidates.add(File(extRec, "JARVIS_Calls"))
+            }
+        } catch (_: Exception) {
+        }
+        candidates.add(File(appContext.filesDir, "jarvis_recordings"))
+
+        for (dir in candidates) {
+            try {
+                if (!dir.exists()) {
+                    dir.mkdirs()
+                }
+                if (dir.exists() && dir.canWrite() && dir.usableSpace >= MIN_REQUIRED_STORAGE_BYTES) {
+                    return dir
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
     @SuppressLint("MissingPermission")
     fun startPreAnswerRecording(callerNumber: String): Boolean {
         if (isRecording.get()) {
@@ -127,13 +243,7 @@ class SilentCallRecorder(private val appContext: Context) {
         } catch (_: Exception) {
         }
 
-        val recordingsDir = File(appContext.filesDir, "jarvis_recordings")
-        if (!recordingsDir.exists()) {
-            recordingsDir.mkdirs()
-        }
-        if (recordingsDir.usableSpace < MIN_REQUIRED_STORAGE_BYTES) {
-            return false
-        }
+        val recordingsDir = resolveRecordingsDirectory() ?: return false
 
         val sanitizedCaller = callerNumber.replace(Regex("[^0-9A-Za-z+]"), "_").ifEmpty { "unknown" }
         val timestamp = System.currentTimeMillis()
@@ -161,10 +271,12 @@ class SilentCallRecorder(private val appContext: Context) {
         }
 
         val startRecord = initialRecord ?: return false
+        activeAudioRecordRef.set(startRecord)
         activeFile = outputFile
         startedAtMs = System.currentTimeMillis()
         totalPcmBytesWritten = 0L
         callerUtteranceWavQueue.clear()
+        clearOutgoingJarvisPcm()
         jarvisSpeaking.set(false)
         listeningForCaller.set(false)
         isRecording.set(true)
@@ -211,7 +323,9 @@ class SilentCallRecorder(private val appContext: Context) {
 
                     val shortBuffer = ShortArray(FRAME_SHORTS) // ~64ms at 16kHz
                     val leveledBuffer = ShortArray(FRAME_SHORTS)
-                    val byteBuffer = ByteArray(FRAME_SHORTS * 2)
+                    val mixedArchivalBuffer = ShortArray(FRAME_SHORTS)
+                    val rawMicByteBuffer = ByteArray(FRAME_SHORTS * 2)
+                    val mixedByteBuffer = ByteArray(FRAME_SHORTS * 2)
 
                     var consecutiveZeroReads = 0
                     var failoverAttempts = 0
@@ -229,6 +343,8 @@ class SilentCallRecorder(private val appContext: Context) {
                         } catch (_: Exception) {
                             -1
                         }
+
+                        if (!isRecording.get()) break
 
                         if (readShorts <= 0) {
                             consecutiveZeroReads++
@@ -250,20 +366,31 @@ class SilentCallRecorder(private val appContext: Context) {
                                 consecutiveZeroReads = 0
                             }
 
-                            // Copy & apply soft voice leveling for WAV archival recording
+                            // Copy & apply soft voice leveling on raw mic audio for caller speech queue
                             System.arraycopy(shortBuffer, 0, leveledBuffer, 0, readShorts)
                             applyDynamicVoiceLeveling(leveledBuffer, readShorts)
 
-                            var byteIdx = 0
+                            var rawByteIdx = 0
                             for (i in 0 until readShorts) {
                                 val sample = leveledBuffer[i].toInt()
-                                byteBuffer[byteIdx++] = (sample and 0xFF).toByte()
-                                byteBuffer[byteIdx++] = ((sample shr 8) and 0xFF).toByte()
+                                rawMicByteBuffer[rawByteIdx++] = (sample and 0xFF).toByte()
+                                rawMicByteBuffer[rawByteIdx++] = ((sample shr 8) and 0xFF).toByte()
                             }
-                            fos.write(byteBuffer, 0, readShorts * 2)
+
+                            // Dual-track mix (caller mic + JARVIS outgoing Gemini TTS) strictly for archival WAV file
+                            System.arraycopy(leveledBuffer, 0, mixedArchivalBuffer, 0, readShorts)
+                            mixOutgoingJarvisSamplesIntoBuffer(mixedArchivalBuffer, readShorts)
+
+                            var mixByteIdx = 0
+                            for (i in 0 until readShorts) {
+                                val sample = mixedArchivalBuffer[i].toInt()
+                                mixedByteBuffer[mixByteIdx++] = (sample and 0xFF).toByte()
+                                mixedByteBuffer[mixByteIdx++] = ((sample shr 8) and 0xFF).toByte()
+                            }
+                            fos.write(mixedByteBuffer, 0, readShorts * 2)
                             totalPcmBytesWritten += (readShorts * 2).toLong()
 
-                            // 1) Barge-In detection while JARVIS is speaking
+                            // 1) Barge-In detection while JARVIS is speaking (uses raw mic RMS only)
                             if (jarvisSpeaking.get()) {
                                 inCallerSpeech = false
                                 speechFrameCount = 0
@@ -285,16 +412,16 @@ class SilentCallRecorder(private val appContext: Context) {
                             } else {
                                 bargeInConsecutiveFrames = 0
 
-                                // 2) Caller utterance capture while JARVIS is listening
+                                // 2) Caller utterance capture while JARVIS is listening (uses raw mic PCM only)
                                 if (listeningForCaller.get()) {
                                     if (rms >= CALLER_SPEECH_RMS_THRESHOLD) {
                                         inCallerSpeech = true
                                         speechFrameCount++
                                         silenceAfterSpeechFrames = 0
-                                        utterancePcm.write(byteBuffer, 0, readShorts * 2)
+                                        utterancePcm.write(rawMicByteBuffer, 0, readShorts * 2)
                                     } else if (inCallerSpeech) {
                                         silenceAfterSpeechFrames++
-                                        utterancePcm.write(byteBuffer, 0, readShorts * 2)
+                                        utterancePcm.write(rawMicByteBuffer, 0, readShorts * 2)
                                     }
 
                                     val reachedEndOfSpeech = inCallerSpeech &&
@@ -326,8 +453,7 @@ class SilentCallRecorder(private val appContext: Context) {
                             }
                         }
 
-                        // Zero-frame hardware mute recovery: if Android muted this AudioSource when Telecom
-                        // transitioned into MODE_IN_CALL, switch cleanly to the next AudioSource.
+                        // Zero-frame hardware mute recovery
                         if (consecutiveZeroReads >= ZERO_FRAME_FAILOVER_READS &&
                             failoverAttempts < candidateSources.size
                         ) {
@@ -345,6 +471,7 @@ class SilentCallRecorder(private val appContext: Context) {
                             val replacement = tryOpenAudioRecord(nextSourceId, minBufSize)
                             if (replacement != null) {
                                 activeRecord = replacement
+                                activeAudioRecordRef.set(replacement)
                                 sourceIndex = nextIdx
                                 activeAudioSourceLabel = nextLabel
                                 attachDspEffects(activeRecord)
@@ -361,6 +488,7 @@ class SilentCallRecorder(private val appContext: Context) {
                 }
             } catch (_: Exception) {
             } finally {
+                activeAudioRecordRef.set(null)
                 try {
                     if (activeRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         activeRecord.stop()
@@ -393,9 +521,20 @@ class SilentCallRecorder(private val appContext: Context) {
         jarvisSpeaking.set(false)
         onBargeInListenerRef.set(null)
         callerUtteranceWavQueue.clear()
+        clearOutgoingJarvisPcm()
+
+        // Immediately stop hardware AudioRecord so a blocking read() exits without stalling join()
+        try {
+            activeAudioRecordRef.get()?.let { rec ->
+                if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
+                }
+            }
+        } catch (_: Exception) {
+        }
 
         try {
-            recordingThread?.join(1800L)
+            recordingThread?.join(2_200L)
         } catch (_: Exception) {
         }
         recordingThread = null
@@ -413,27 +552,26 @@ class SilentCallRecorder(private val appContext: Context) {
                 success = false,
                 filePath = "",
                 durationSeconds = 0,
-                recordingMode = "STANDALONE_NATIVE_DSP",
+                recordingMode = "DUAL_TRACK_NATIVE_DSP",
                 audioSourceUsed = activeAudioSourceLabel,
                 bytesWritten = 0L,
                 errorReason = "No active recording file found"
             )
         }
 
+        // Ensure header reflects final written byte length synchronously
+        patchWavHeaderFileSize(file, totalPcmBytesWritten)
+
         return SilentRecordingSessionResult(
             success = file.length() > 44L,
             filePath = file.absolutePath,
             durationSeconds = elapsedSec,
-            recordingMode = "STANDALONE_NATIVE_DSP",
+            recordingMode = "DUAL_TRACK_NATIVE_DSP",
             audioSourceUsed = activeAudioSourceLabel,
             bytesWritten = totalPcmBytesWritten
         )
     }
 
-    /**
-     * Re-asserts speakerphone routing AFTER Android Telecom connects the call (which otherwise resets
-     * speakerphone back to earpiece), using modern API 31+ setCommunicationDevice with legacy fallback.
-     */
     fun reassertCallSpeakerRouting() {
         try {
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -453,7 +591,7 @@ class SilentCallRecorder(private val appContext: Context) {
             speakerphoneModifiedByRecorder = true
 
             val maxCallVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-            val targetVol = (maxCallVol * 0.82f).toInt().coerceAtLeast(1)
+            val targetVol = (maxCallVol * 0.85f).toInt().coerceAtLeast(1)
             val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
             if (currentVol < targetVol) {
                 audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
@@ -512,21 +650,26 @@ class SilentCallRecorder(private val appContext: Context) {
         }
     }
 
-    private fun restoreAcousticRoutingAfterCall() {
+    fun restoreAcousticRoutingAfterCall() {
         try {
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (speakerphoneModifiedByRecorder) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    try {
-                        audioManager.clearCommunicationDevice()
-                    } catch (_: Exception) {
-                    }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    audioManager.clearCommunicationDevice()
+                } catch (_: Exception) {
                 }
+            }
+            if (speakerphoneModifiedByRecorder) {
                 @Suppress("DEPRECATION")
                 audioManager.isSpeakerphoneOn = previousSpeakerphoneOn
                 if (previousCallVolume >= 0) {
                     audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, previousCallVolume, 0)
                 }
+            }
+            if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                audioManager.mode == AudioManager.MODE_IN_CALL
+            ) {
+                audioManager.mode = AudioManager.MODE_NORMAL
             }
             speakerphoneModifiedByRecorder = false
         } catch (_: Exception) {
@@ -578,10 +721,11 @@ class SilentCallRecorder(private val appContext: Context) {
 
     private fun patchWavHeaderFileSize(file: File, pcmDataLength: Long) {
         if (!file.exists() || file.length() < 44L) return
+        val actualDataLen = (file.length() - 44L).coerceAtLeast(pcmDataLength)
         try {
             RandomAccessFile(file, "rw").use { raf ->
                 raf.seek(0)
-                raf.write(buildWavHeader(pcmDataLength))
+                raf.write(buildWavHeader(actualDataLen))
             }
         } catch (_: Exception) {
         }
@@ -640,7 +784,7 @@ class SilentCallRecorder(private val appContext: Context) {
         private const val CHANNELS = 1
         private const val BITS_PER_SAMPLE = 16
         private const val FRAME_SHORTS = 1024 // 64ms per frame at 16kHz
-        private const val MIN_REQUIRED_STORAGE_BYTES = 50L * 1024L * 1024L
+        private const val MIN_REQUIRED_STORAGE_BYTES = 5L * 1024L * 1024L
 
         // Zero-frame failover after ~1.6s of completely zeroed PCM reads
         private const val ZERO_FRAME_FAILOVER_READS = 25

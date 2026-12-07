@@ -1,10 +1,16 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence, R as React } from "./vendor-motion-DP5w9-55.js";
-import { V as getPiperEngineSnapshot, W as subscribePiperEngine, X as checkPiperModelCached, Y as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, Q as EASE_OUT_EXPO, Z as removeCachedPiperVoiceModel, _ as EASE_FLUID, $ as ClayEmptyState, a0 as MEMORY_CATEGORY_LABELS, F as getCustomApiKey, a1 as setCustomApiKey, a2 as syncNativeCloudRuntimeConfig, a3 as clearCustomApiKey, i as isNativeApp, O as getAutoScreenVisionEnabled, a4 as getNativePermissionsStatus, N as subscribeNativeScreenShareState, a5 as openNativeAccessibilitySettings, a6 as openNativeOverlaySettings, a7 as openNativeWriteSettingsPermission, a8 as requestNativeUnrestrictedBattery, a9 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, aa as setAutoScreenVisionEnabled, ab as isAndroidDevice, ac as getBridgeUrl, ad as getBridgeToken, ae as testLocalBridgeHealth, af as DEFAULT_LOCAL_BRIDGE_URL, ag as __vitePreload, ah as setBridgeUrl, ai as setBridgeToken, aj as normalizeBridgeUrl, ak as getHapticsIntensity, al as PWAInstallButton, am as ASSISTANT_LANGUAGE_META, an as ALLOWED_ASSISTANT_LANGUAGES, ao as getHapticsIntensityLabel, ap as DataBackupRestoreCard, aq as IconJarvisCore, ar as setHapticsIntensity } from "./index-94S3EQ5n.js";
-import { a1 as RefreshCw, V as Volume2, ac as Cpu, ad as Cloud, C as Check, D as Download, T as Trash2, ae as Plus, af as Compass, X, w as Pencil, a3 as Brain, ag as KeyRound, a8 as EyeOff, ah as Eye, S as ShieldCheck, a6 as Monitor, a7 as MonitorOff, ai as Hand, aj as Layers, ak as SlidersHorizontal, al as BatteryCharging, am as Terminal, an as ChevronUp, a5 as ChevronDown, ao as Wifi, ap as Laptop, d as Copy, i as LoaderCircle, x as CircleCheck, f as CircleAlert, aq as FileCode2, U as Users, p as ChevronRight, ar as PhoneCall, L as Languages } from "./vendor-icons-Dns2hfMy.js";
-import { C as ClaySelect } from "./ClaySelect-aMKoKVko.js";
+import { V as getPiperEngineSnapshot, W as subscribePiperEngine, X as checkPiperModelCached, Y as downloadPiperVoiceModel, S as SPRING_SNAPPY, h as haptics, Q as EASE_OUT_EXPO, Z as removeCachedPiperVoiceModel, _ as EASE_FLUID, $ as ClayEmptyState, a0 as MEMORY_CATEGORY_LABELS, F as getCustomApiKey, a1 as setCustomApiKey, a2 as syncNativeCloudRuntimeConfig, a3 as clearCustomApiKey, i as isNativeApp, O as getAutoScreenVisionEnabled, a4 as getNativePermissionsStatus, N as subscribeNativeScreenShareState, a5 as openNativeAccessibilitySettings, a6 as openNativeOverlaySettings, a7 as openNativeWriteSettingsPermission, a8 as requestNativeUnrestrictedBattery, a9 as openNativeOemAutoStartSettings, d as startNativeScreenShare, c as stopNativeScreenShare, aa as setAutoScreenVisionEnabled, ab as isAndroidDevice, ac as getBridgeUrl, ad as getBridgeToken, ae as testLocalBridgeHealth, af as DEFAULT_LOCAL_BRIDGE_URL, ag as __vitePreload, ah as setBridgeUrl, ai as setBridgeToken, aj as normalizeBridgeUrl, ak as getHapticsIntensity, al as PWAInstallButton, am as ASSISTANT_LANGUAGE_META, an as ALLOWED_ASSISTANT_LANGUAGES, ao as getHapticsIntensityLabel, ap as DataBackupRestoreCard, aq as IconJarvisCore, ar as setHapticsIntensity } from "./index-DXM0gEnr.js";
+import { a1 as RefreshCw, V as Volume2, ac as Cloud, ad as Cpu, C as Check, D as Download, T as Trash2, ae as Plus, af as Compass, X, w as Pencil, a3 as Brain, ag as KeyRound, a8 as EyeOff, ah as Eye, S as ShieldCheck, a6 as Monitor, a7 as MonitorOff, ai as Hand, aj as Layers, ak as SlidersHorizontal, al as BatteryCharging, am as Terminal, an as ChevronUp, a5 as ChevronDown, ao as Wifi, ap as Laptop, d as Copy, i as LoaderCircle, x as CircleCheck, f as CircleAlert, aq as FileCode2, U as Users, p as ChevronRight, ar as PhoneCall, L as Languages } from "./vendor-icons-gne75OZr.js";
+import { C as ClaySelect } from "./ClaySelect-7RgCkH4J.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const ENGINE_OPTIONS = [
+  {
+    id: "gemini",
+    title: "JARVIS Original (Gemini AI)",
+    subtitle: "Authentic Gemini studio voice · Default",
+    icon: Cloud
+  },
   {
     id: "piper",
     title: "Offline Neural",
@@ -16,12 +22,6 @@ const ENGINE_OPTIONS = [
     title: "System Voice",
     subtitle: "Built-in speech · Instant",
     icon: Volume2
-  },
-  {
-    id: "gemini",
-    title: "Cloud Studio",
-    subtitle: "High-clarity cloud voice",
-    icon: Cloud
   }
 ];
 function formatMegabytes(bytes) {
@@ -31,7 +31,9 @@ function formatMegabytes(bytes) {
 const VoiceEngineCard = ({
   selectedEngine,
   onChangeEngine,
-  onPreviewVoice
+  onPreviewVoice,
+  isPreviewing = false,
+  previewError = null
 }) => {
   const [piperState, setPiperState] = reactExports.useState(
     () => getPiperEngineSnapshot()
@@ -47,7 +49,7 @@ const VoiceEngineCard = ({
   }, [selectedEngine]);
   const isDownloading = piperState.status === "downloading";
   const isCached = piperState.status === "cached";
-  const isBusyTesting = selectedEngine === "piper" && (isDownloading || piperState.isSynthesizing);
+  const isBusyTesting = isPreviewing || selectedEngine === "piper" && (isDownloading || piperState.isSynthesizing);
   const showOfflineModelPanel = selectedEngine === "piper" || isDownloading;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card p-4 space-y-3", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-3", children: [
@@ -77,6 +79,7 @@ const VoiceEngineCard = ({
         }
       )
     ] }),
+    previewError && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-[11px] font-medium text-[#C94B30] dark:text-[#F07A5B] px-1 leading-relaxed", children: previewError }),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2", role: "radiogroup", "aria-label": "Voice Engine", children: ENGINE_OPTIONS.map((opt) => {
       const Icon = opt.icon;
       const isSelected = selectedEngine === opt.id;
@@ -2512,7 +2515,9 @@ const SettingsSheetContent = ({
   onDeleteNavigationGuide,
   onClearNavigationGuides,
   onOpenContacts,
-  onOpenAutonomousCommunication
+  onOpenAutonomousCommunication,
+  isPreviewingVoice = false,
+  voicePreviewError = null
 }) => {
   const isDesktopPc = !isAndroidDevice();
   const [showHapticsSlider, setShowHapticsSlider] = reactExports.useState(false);
@@ -2832,7 +2837,9 @@ const SettingsSheetContent = ({
         {
           selectedEngine: settings.voiceEngine,
           onChangeEngine: (engine) => onUpdateSetting("voiceEngine", engine),
-          onPreviewVoice
+          onPreviewVoice,
+          isPreviewing: isPreviewingVoice,
+          previewError: voicePreviewError
         }
       )
     ] }),

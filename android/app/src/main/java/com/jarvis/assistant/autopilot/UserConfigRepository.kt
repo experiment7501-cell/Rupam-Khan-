@@ -132,11 +132,11 @@ data class UserPersonalizationConfig(
         val bengaliAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "জার্ভিস" else assistantLabel
         return when {
             lang.startsWith("bn") ->
-                "নমস্কার, $formattedUserTitle এখন ফোনের কাছে নেই। ওনার অনুপস্থিতিতে আমি ওনার অ্যাসিস্ট্যান্ট $bengaliAssistant কথা বলছি। বলুন কীভাবে সাহায্য করতে পারি?"
+                "নমস্কার, আমি $bengaliAssistant বলছি, $formattedUserTitle-এর পার্সোনাল অ্যাসিস্ট্যান্ট। উনি এখন একটু ব্যস্ত আছেন—বলুন, আমি কীভাবে সাহায্য করতে পারি?"
             lang.startsWith("en") ->
-                "Hello, $formattedUserTitle is away from the phone right now. In their absence, I am their assistant $assistantLabel speaking. How may I help you?"
+                "Hello! This is $assistantLabel, $formattedUserTitle's personal assistant. They're unavailable at the moment—how may I help you?"
             else ->
-                "नमस्ते, $formattedHindiUserTitle अभी फोन के पास नहीं हैं। उनके ना होने पर मैं उनका असिस्टेंट $hindiAssistant बात कर रहा हूँ। बताइए क्या बात है?"
+                "नमस्ते, मैं $hindiAssistant बोल रहा हूँ, $formattedHindiUserTitle का पर्सनल असिस्टेंट। वे अभी थोड़ा व्यस्त हैं—बताइए, मैं आपकी क्या मदद कर सकता हूँ?"
         }
     }
 
@@ -147,17 +147,17 @@ data class UserPersonalizationConfig(
         val lang = languageCode.lowercase()
         return when {
             lang.startsWith("bn") ->
-                "জি নিশ্চয়ই, $formattedUserTitle ফিরলেই আমি ওনাকে সঙ্গে সঙ্গে জানিয়ে দেব, উনি আপনাকে কল ব্যাক করে কথা বলে নেবেন। ধন্যবাদ!"
+                "নিশ্চয়ই, আমি আপনার পুরো কথাটা $formattedUserTitle-কে এক্ষুনি জানিয়ে দিচ্ছি। উনি ফ্রি হলেই আপনাকে কল ব্যাক করবেন। ভালো থাকবেন!"
             lang.startsWith("mr") ->
-                "हो नक्कीच, $formattedUserTitle येताच मी त्यांना लगेच कळवेन, ते तुम्हाला परत कॉल करून बोलतील. धन्यवाद!"
+                "नक्कीच, मी तुमचा निरोप $formattedUserTitle यांना लगेच कळवतो, ते मोकळे होताच तुम्हाला कॉल करतील. धन्यवाद!"
             lang.startsWith("ta") ->
                 "நிச்சயமாக, $formattedUserTitle வந்ததும் நான் உடனடியாகத் தெரிவிக்கிறேன், அவர் உங்களைத் திரும்ப அழைத்துப் பேசுவார். நன்றி!"
             lang.startsWith("te") ->
                 "తప్పకుండా, $formattedUserTitle రాగానే నేను వెంటనే తెలియజేస్తాను, వారు మీకు తిరిగి కాల్ చేసి మాట్లాడతారు. ధన్యవాదాలు!"
             lang.startsWith("en") ->
-                "Certainly, as soon as $formattedUserTitle returns I will inform them immediately, and they will call you back. Thank you!"
+                "Of course, I'll pass this right along to $formattedUserTitle, and they'll get back to you as soon as they're free. Take care!"
             else ->
-                "जी बिल्कुल, $formattedHindiUserTitle के आते ही मैं उन्हें तुरंत बता दूँगा, वे आपको वापस कॉल करके बात कर लेंगे। धन्यवाद!"
+                "जी बिल्कुल, मैं आपकी पूरी बात अभी $formattedHindiUserTitle तक पहुँचा दूँगा, वे फ्री होते ही आपसे संपर्क कर लेंगे। अपना ध्यान रखिए, नमस्कार!"
         }
     }
 

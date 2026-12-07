@@ -112,6 +112,8 @@ export interface SettingsSheetContentProps {
   onClearNavigationGuides: () => void;
   onOpenContacts?: () => void;
   onOpenAutonomousCommunication?: () => void;
+  isPreviewingVoice?: boolean;
+  voicePreviewError?: string | null;
 }
 
 const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
@@ -133,6 +135,8 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
   onClearNavigationGuides,
   onOpenContacts,
   onOpenAutonomousCommunication,
+  isPreviewingVoice = false,
+  voicePreviewError = null,
 }) => {
   const isDesktopPc = !isAndroidDevice();
   const [showHapticsSlider, setShowHapticsSlider] = useState(false);
@@ -486,6 +490,8 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
           selectedEngine={settings.voiceEngine}
           onChangeEngine={(engine) => onUpdateSetting('voiceEngine', engine)}
           onPreviewVoice={onPreviewVoice}
+          isPreviewing={isPreviewingVoice}
+          previewError={voicePreviewError}
         />
       </section>
 

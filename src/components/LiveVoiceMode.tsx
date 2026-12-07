@@ -140,7 +140,7 @@ function getSpeechRecognitionCtor(): (new () => any) | null {
 export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
   memoryContext,
   webSearchEnabled = false,
-  voiceEngine = 'piper',
+  voiceEngine = 'gemini',
   autoStartedFromUrl = false,
   presentationMode = 'fullscreen',
   paused = false,
@@ -1171,6 +1171,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
       const streamingSpeech = createStreamingSpeechSession(voiceEngineRef.current, {
         onStartSpeaking: startMeter,
         onStopSpeaking: stopMeter,
+        onError: (msg) => showTransientToolBanner(msg),
       });
 
       const runStreamWithSingleRetry = async (
@@ -1354,7 +1355,9 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
             );
           }
           try {
-            await speakReply(briefErrorAlert, voiceEngineRef.current);
+            await speakReply(briefErrorAlert, voiceEngineRef.current, {
+              onError: (msg) => showTransientToolBanner(msg),
+            });
           } catch {
             // ignore TTS fallback failure
           }
@@ -1841,10 +1844,13 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
     const searchParam = `&search=${webSearchEnabledRef.current ? '1' : '0'}`;
     const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
+    const keyParam = savedApiKey ? `&key=${encodeURIComponent(savedApiKey)}` : '';
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}`));
+      ws = new WebSocket(
+        resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}${keyParam}`)
+      );
       wsRef.current = ws;
     } catch {
       activateSpeechLoopFallback();

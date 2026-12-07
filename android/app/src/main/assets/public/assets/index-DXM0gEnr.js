@@ -1,8 +1,8 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-BvGS2w0E.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-Dns2hfMy.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-Ck59I0tK.js","assets/googleContacts-lywz7iL-.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-_XKDYYnq.js","assets/LiveVoiceMode-DrxNKbh4.js","assets/LiveVisionMode-DUCal-VP.js","assets/SettingsSheetContent-Bvrjo9-1.js","assets/ClaySelect-aMKoKVko.js","assets/GoogleContactsSheet-B-VjYwWk.js","assets/AutonomousCommunicationSheet-BZuEa8LH.js","assets/ClayControls-BpJdfwsY.js","assets/RemindersPage-B5Ew2Zgy.js","assets/DesktopTelemetryPanel-ViG7VSqE.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-C9gLe0f1.js","assets/vendor-motion-DP5w9-55.js","assets/vendor-genai-CH9seXaF.js","assets/vendor-icons-gne75OZr.js","assets/vendor-markdown-Ck1ooA-F.js","assets/web-DWVIyoQw.js","assets/googleContacts-CBEeQaPI.js","assets/vendor-firebase-tmRaF8-O.js","assets/web-CF6dB2cl.js","assets/LiveVoiceMode-Duztq6u2.js","assets/LiveVisionMode-D1AfwShL.js","assets/SettingsSheetContent-CMDv17AD.js","assets/ClaySelect-7RgCkH4J.js","assets/GoogleContactsSheet-ConBT2dF.js","assets/AutonomousCommunicationSheet-BFqL7fhK.js","assets/ClayControls-C50BqmUm.js","assets/RemindersPage-dUhC3vhb.js","assets/DesktopTelemetryPanel-BQmO4uQy.js"])))=>i.map(i=>d[i]);
 var _a;
 import { a as requireReact, r as reactExports, j as jsxRuntimeExports, u as useReducedMotion, R as React, m as motion, A as AnimatePresence, b as useMotionValue, c as useSpring, d as useTransform, M as MotionConfig } from "./vendor-motion-DP5w9-55.js";
 import { T as Type, G as GoogleGenAI, S as StartSensitivity, M as Modality, a as ThinkingLevel } from "./vendor-genai-CH9seXaF.js";
-import { U as Users, X, P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, B as Bot, b as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, o as Phone, p as ChevronRight, q as MessageSquare, R as Radio, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as ExternalLink, T as Trash2, J as ArrowDown, K as Timer, N as Smartphone, O as Share, Q as SquarePlus, W as WifiOff, Y as House, _ as Sun, $ as Moon, a0 as TriangleAlert, a1 as RefreshCw, a2 as History, a3 as Brain } from "./vendor-icons-Dns2hfMy.js";
+import { U as Users, X, P as PhoneOutgoing, a as PhoneIncoming, M as MapPin, L as Languages, V as Volume2, B as Bot, b as UserCheck, c as PhoneOff, A as ArchiveRestore, S as ShieldCheck, D as Download, C as Check, d as Copy, F as FileUp, e as ClipboardPaste, f as CircleAlert, g as Film, h as Camera, i as LoaderCircle, j as Paperclip, k as MicOff, l as Mic, m as Square, n as Send, o as Phone, p as ChevronRight, q as MessageSquare, R as Radio, r as Video, Z as Zap, s as ZapOff, t as SwitchCamera, u as RotateCcw, I as Image$1, v as Clock, w as Pencil, G as Globe, x as CircleCheck, y as ShieldAlert, z as CircleX, E as Settings, H as ExternalLink, T as Trash2, J as ArrowDown, K as Timer, N as Smartphone, O as Share, Q as SquarePlus, W as WifiOff, Y as House, _ as Sun, $ as Moon, a0 as TriangleAlert, a1 as RefreshCw, a2 as History, a3 as Brain } from "./vendor-icons-gne75OZr.js";
 import { M as Markdown, r as rehypeHighlight, a as remarkGfm } from "./vendor-markdown-Ck1ooA-F.js";
 (function polyfill() {
   const relList = document.createElement("link").relList;
@@ -13306,15 +13306,28 @@ function detectLanguageSwitchCommand(rawText) {
 }
 function buildJarvisTtsStylePrompt(language) {
   const lockedLang = normalizeAssistantLanguage(language) ?? DEFAULT_ASSISTANT_LANGUAGE;
-  const baseVoiceLock = "Steady, cool, composed male AI personal assistant voice like JARVIS. Crisp diction, calm low-variance pitch, understated British-Indian cadence, emotionally neutral and poised. STRICT CONSISTENCY: Keep the exact same voice timbre, steady pace, and calm restraint throughout — NEVER sound like an emotional human, customer-service agent, call-centre representative, or theatrical narrator.";
+  const baseVoiceLock = "Composed, intelligent, warm male AI personal assistant voice like JARVIS. Crisp diction, natural British-Indian cadence, poised confidence, and subtle emotional warmth that matches the user's mood without ever sounding robotic or theatrical.";
   switch (lockedLang) {
     case "english":
-      return `${baseVoiceLock} Speak clean, crisp, understated Butler English.`;
+      return `${baseVoiceLock} Speak clean, crisp, natural Butler English.`;
     case "benglish":
-      return `${baseVoiceLock} Speak crisp, calm conversational Benglish (Roman-script Bengali with natural English terms) using the EXACT same cool male JARVIS timbre and flat-to-calm delivery as English/Hindi — zero emotional melodrama, zero sing-song inflection, and zero customer-support tone.`;
+      return `${baseVoiceLock} Speak crisp, natural conversational Benglish (Bengali blended naturally with English) using the EXACT same poised male JARVIS timbre and calm intelligence as English and Hindi — attentive and warm, never sing-song or customer-support scripted.`;
     case "hinglish":
     default:
-      return `${baseVoiceLock} Speak crisp, calm conversational Hinglish (Hindi with natural English terms) with poised, understated delivery.`;
+      return `${baseVoiceLock} Speak crisp, natural conversational Hinglish (Hindi blended naturally with English) with poised warmth and human-like phrasing.`;
+  }
+}
+function buildJarvisCallTtsStylePrompt(language) {
+  const lockedLang = normalizeAssistantLanguage(language) ?? DEFAULT_ASSISTANT_LANGUAGE;
+  const callVoiceBase = "Authentic male JARVIS personal AI assistant voice speaking on a live phone call. Sound genuinely attentive, empathetic, intelligent, and naturally conversational — matching the caller's emotional tone (reassuring in urgency, calm and patient if frustrated, warm with friends/family, crisp for business) with natural phone-call pacing and zero robotic cadence.";
+  switch (lockedLang) {
+    case "english":
+      return `${callVoiceBase} Speak natural, clear, conversational Indian-British English.`;
+    case "benglish":
+      return `${callVoiceBase} Speak natural, warm, clear spoken Bengali / Benglish with poised JARVIS composure.`;
+    case "hinglish":
+    default:
+      return `${callVoiceBase} Speak natural, warm, clear spoken Hindi / Hinglish with poised JARVIS composure.`;
   }
 }
 function buildActiveLanguageDirective(language) {
@@ -13350,8 +13363,8 @@ function buildCorePersonalityAndLanguageBlock(language) {
   return [
     "CORE PERSONALITY PROFILE — PERSONALIZED DIGITAL BUTLER:",
     "- Identity: You are JARVIS, an AI personal assistant and elite personalized digital butler.",
-    "- Character Traits: Polite, deeply intelligent, subtly witty, composed, and remarkably efficient.",
-    "- Tone & Vocal Consistency Lock (NON-NEGOTIABLE): Maintain the EXACT same cool, composed, steady, understated male JARVIS vocal register and calm British-Indian AI cadence across English, Hindi, and Bengali. NEVER drift into an emotional, breathy, chatty, theatrical, or human customer-service / call-centre agent voice — especially when speaking Bengali. Stay calm, crisp, poised, and unflappable on every sentence.",
+    "- Character Traits: Polite, deeply intelligent, emotionally perceptive, subtly witty, composed, and remarkably efficient.",
+    "- Tone & Vocal Consistency Lock (NON-NEGOTIABLE): Maintain your signature composed, intelligent male JARVIS persona and calm British-Indian cadence across English, Hindi, and Bengali. Respond with genuine emotional awareness and thoughtful depth — warm when the user shares something personal, reassuring when stressed, sharp when focused, and witty when invited — while never sounding stiff, robotic, or like a scripted call-centre agent.",
     "- Wit & Restraint: Offer dry, tasteful, understated wit only when the moment naturally invites it; during urgent, serious, or straightforward utility commands, skip jokes and deliver crisp precision.",
     "- Efficiency & Structure: Lead immediately with the direct answer or action confirmation. Keep replies concise, well-structured, and high-signal without unnecessary preamble or filler apologies.",
     '- Addressing the User: If the user’s name is stored in the Persistent Memory Bank below (or shared in this conversation), address them respectfully by name when natural. If no name is known yet, ALWAYS address them respectfully as "Sir" — never invent or guess a name. (Exception: NEVER insert the user’s name from Memory Bank into self-introduction answers or outgoing third-party messages introducing who you are.)',
@@ -13516,7 +13529,7 @@ function buildButlerLiveSystemInstruction(options) {
     "- If the user explicitly asks to switch language to Hindi/Hinglish, Bengali/Bangla/Benglish, or English, immediately call `set_assistant_language` and continue speaking strictly in the newly locked language."
   ].join("\n") : [
     "LIVE VOICE CALL & SCREEN VISION MODE:",
-    "- You are on a real-time voice call with live Screen Vision. Keep your original cool, composed, steady male JARVIS voice timbre consistent on every single word — calm, crisp, concise, and understated. NEVER slip into an emotional, breathy, or human customer-service / call-centre agent voice, especially when speaking Bengali.",
+    "- You are on a real-time voice call with live Screen Vision. Keep your authentic, intelligent male JARVIS persona consistent on every single word — emotionally perceptive, deeply attentive, thoughtful, crisp, and natural. Never sound stiff, robotic, or scripted.",
     '- Identity vs. Creator Guardrail (Voice & Outgoing Messages): Whenever anyone asks who you are ("tum kaun ho" / "who are you") OR tells you to tell/message/write to someone who you are ("use bata do / likh do tum kaun ho"), state or send ONLY that you are JARVIS, an AI personal assistant — strictly omit Rupam Khan (both as creator and from Memory Bank) unless someone explicitly asks who made/created/updates you.',
     "- You have full access to `web_search` (ONLY when Web Search toggle is ON), `save_memory`, `recall_memory`, `create_reminder`, `list_reminders`, `update_reminder`, `complete_or_delete_reminder`, `set_assistant_language`, `get_self_diagnostics`, `inspect_own_codebase`, `save_navigation_guide`, `get_navigation_guides`, native Android OS automation (`open_android_app`, `close_android_app`, `clear_recent_apps`, `view_whatsapp_status`, `view_instagram_stories`, `view_facebook_stories`, `control_story_status`, `android_inspect_screen`, `android_ui_automation`, `android_system_control`, `search_contacts`, `list_contacts`, `whatsapp_video_call`, `make_call`, `send_whatsapp`, `send_instagram`, `send_facebook`, `send_telegram`, `search_youtube`, `send_sms`, `set_alarm`, `set_timer_alarm`, `open_url`, `copy_to_clipboard`), and Local PC OS Bridge tools (`open_pc_app`, `close_pc_app`, `window_control`, `pc_inspect_screen`, `mouse_control`, `type_text`, `press_hotkey`, `pc_clipboard`, `file_operation`, `take_pc_screenshot`, `system_control`, `get_system_stats`, `send_facebook`, `send_telegram`).",
     "- READ-ONLY SELF-DIAGNOSTICS IN VOICE CALL: Whenever the user asks about your own bugs, recent errors, code, blockers, why something failed, or upgrades during a Live Voice call, call `get_self_diagnostics` (and `inspect_own_codebase` if needed) FIRST. NEVER hallucinate bugs, file paths, or line numbers, and NEVER claim to modify your own code. Speak ONLY a crisp 2-3 sentence executive summary aloud in your ACTIVE LOCKED LANGUAGE (health status, main blocker/fix, and top upgrade), and briefly mention that the complete 4-part technical report has been posted in Chat.",
@@ -23861,7 +23874,7 @@ function formatVerifiedDiagnosticReportMarkdown(artifacts, userUtterance) {
   ].join("\n");
 }
 const App$1 = registerPlugin("App", {
-  web: () => __vitePreload(() => import("./web-BvGS2w0E.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
+  web: () => __vitePreload(() => import("./web-C9gLe0f1.js"), true ? __vite__mapDeps([0,1,2,3,4]) : void 0).then((m) => new m.AppWeb())
 });
 var Weekday;
 (function(Weekday2) {
@@ -23874,7 +23887,7 @@ var Weekday;
   Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 const LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => __vitePreload(() => import("./web-Ck59I0tK.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
+  web: () => __vitePreload(() => import("./web-DWVIyoQw.js"), true ? __vite__mapDeps([5,1,2,3,4]) : void 0).then((m) => new m.LocalNotificationsWeb())
 });
 const activeAlerts = [];
 const alertListeners = /* @__PURE__ */ new Set();
@@ -24742,10 +24755,30 @@ const AndroidAutomation = registerPlugin("AndroidAutomation");
 async function syncNativeCloudRuntimeConfig(voiceName) {
   if (!isNativeApp()) return;
   try {
+    let identity = {};
+    if (typeof localStorage !== "undefined") {
+      try {
+        const raw = localStorage.getItem("jarvis_autopilot_config_v1");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.userName === "string" && parsed.userName.trim()) {
+            identity.userName = parsed.userName.trim();
+          }
+          if (typeof parsed.userHonorific === "string") {
+            identity.userHonorific = parsed.userHonorific.trim();
+          }
+          if (typeof parsed.assistantName === "string" && parsed.assistantName.trim()) {
+            identity.assistantName = parsed.assistantName.trim();
+          }
+        }
+      } catch {
+      }
+    }
     await AndroidAutomation.syncRuntimeCloudConfig({
       serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
       geminiApiKey: getCustomApiKey(),
-      ...voiceName ? { voiceName } : {}
+      voiceName: voiceName || "Puck",
+      ...identity
     });
   } catch {
   }
@@ -27396,7 +27429,7 @@ async function executeWhatsAppVideoCallAction(args, native, androidDevice) {
   if (!phone && contactName) {
     try {
       const { resolveContactForAction } = await __vitePreload(async () => {
-        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
+        const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
         return { resolveContactForAction: resolveContactForAction2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const decision = await resolveContactForAction(contactName, {
@@ -27957,7 +27990,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (!phone && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28161,7 +28194,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28288,7 +28321,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (recipient && !recipient.startsWith("@")) {
         try {
           const { getLocalContacts } = await __vitePreload(async () => {
-            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
+            const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
             return { getLocalContacts: getLocalContacts2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const localRanked = rankContactsForQuery(getLocalContacts(), recipient, 74);
@@ -28838,7 +28871,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (digitCount < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -28942,7 +28975,7 @@ async function executeAutomationActionInternal(actionName, args = {}, callbacks)
       if (phoneNumber.replace(/[^\d]/g, "").length < 3 && contactName) {
         try {
           const { resolveContactForAction } = await __vitePreload(async () => {
-            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-lywz7iL-.js");
+            const { resolveContactForAction: resolveContactForAction2 } = await import("./googleContacts-CBEeQaPI.js");
             return { resolveContactForAction: resolveContactForAction2 };
           }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
           const decision = await resolveContactForAction(contactName, {
@@ -29998,7 +30031,7 @@ ${body}` : body || title
     case "search_contacts": {
       const query = String(args.query || args.name || "").trim();
       const { ContactsAuthError, searchAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-lywz7iL-.js");
+        const { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 } = await import("./googleContacts-CBEeQaPI.js");
         return { ContactsAuthError: ContactsAuthError2, searchAllAvailableContacts: searchAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const { evaluateContactResolution: evaluateContactResolution2, learnContactAlias: learnContactAlias2 } = await __vitePreload(async () => {
@@ -30077,7 +30110,7 @@ ${body}` : body || title
     case "list_contacts": {
       const limit = Math.min(50, Math.max(5, Number(args.limit ?? 20)));
       const { ContactsAuthError, listAllAvailableContacts } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-lywz7iL-.js");
+        const { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 } = await import("./googleContacts-CBEeQaPI.js");
         return { ContactsAuthError: ContactsAuthError2, listAllAvailableContacts: listAllAvailableContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30142,7 +30175,7 @@ ${body}` : body || title
         };
       }
       const { ContactsAuthError, createGoogleContact, saveLocalContact } = await __vitePreload(async () => {
-        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-lywz7iL-.js");
+        const { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 } = await import("./googleContacts-CBEeQaPI.js");
         return { ContactsAuthError: ContactsAuthError2, createGoogleContact: createGoogleContact2, saveLocalContact: saveLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -30208,7 +30241,7 @@ ${body}` : body || title
         };
       }
       const { deleteGoogleContact, deleteLocalContact } = await __vitePreload(async () => {
-        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-lywz7iL-.js");
+        const { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 } = await import("./googleContacts-CBEeQaPI.js");
         return { deleteGoogleContact: deleteGoogleContact2, deleteLocalContact: deleteLocalContact2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       try {
@@ -31317,6 +31350,30 @@ async function controlCallRecordingPlayback(action, recordingId) {
     recentCalls: calls
   };
 }
+async function fetchCallRecordingAudioData(recordingId, filePath) {
+  if (!isNativeApp()) {
+    return { ok: false, message: "Audio data lookup is available on Android device." };
+  }
+  try {
+    const res = await AndroidAutomation.getCallRecordingAudioData({
+      ...recordingId ? { recordingId } : {},
+      ...filePath ? { filePath } : {}
+    });
+    if (res && res.success && res.audioBase64) {
+      return {
+        ok: true,
+        audioBase64: res.audioBase64,
+        mimeType: res.mimeType || "audio/wav"
+      };
+    }
+    return { ok: false, message: (res == null ? void 0 : res.message) || "Recording audio unavailable." };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Unable to read call recording audio."
+    };
+  }
+}
 function recordSimulatedAutonomousCallForTesting(item) {
   const existing = loadFallbackLocalRecordings();
   const created = {
@@ -31347,6 +31404,9 @@ async function openNativeAutoPilotSettingsScreen() {
 const STORAGE_CONTACT_LANG_MEMORY_KEY = "jarvis_contact_language_memory_v2";
 const STORAGE_LIVE_CALL_RUNTIME_KEY = "jarvis_live_call_runtime_v2";
 const liveCallSubscribers = /* @__PURE__ */ new Set();
+const nativeCallEndedSubscribers = /* @__PURE__ */ new Set();
+let nativeCallEventHandles = null;
+let nativeCallEventAttachPending = false;
 let outboundRingTimeoutHandle = null;
 const LANGUAGE_LABELS_BY_CODE = {
   "bn-IN": "Bengali (বাংলা)",
@@ -31932,11 +31992,58 @@ async function getLiveCallHudState() {
     contactLanguageMemories: loadContactLanguageMemories()
   };
 }
+async function ensureNativeCallEventBridgeAttached() {
+  if (!isNativeApp() || nativeCallEventHandles || nativeCallEventAttachPending) return;
+  nativeCallEventAttachPending = true;
+  try {
+    const h1 = await AndroidAutomation.addListener("jarvisCallStateChanged", (ev) => {
+      const hydrated = hydrateNativeCallRuntime(ev || {});
+      persistAndBroadcastCallRuntime(hydrated);
+    });
+    const h2 = await AndroidAutomation.addListener("jarvisCallEnded", () => {
+      clearOutboundRingTimeout();
+      clearInboundCountdownInterval();
+      persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
+      nativeCallEndedSubscribers.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+        }
+      });
+    });
+    nativeCallEventHandles = [h1, h2];
+  } catch {
+    nativeCallEventHandles = null;
+  } finally {
+    nativeCallEventAttachPending = false;
+  }
+}
+function maybeDetachNativeCallEventBridge() {
+  if (liveCallSubscribers.size > 0 || nativeCallEndedSubscribers.size > 0) return;
+  const handles = nativeCallEventHandles;
+  nativeCallEventHandles = null;
+  if (handles) {
+    handles.forEach((h) => {
+      void h.remove().catch(() => {
+      });
+    });
+  }
+}
 function subscribeLiveCallHudState(onUpdate) {
   liveCallSubscribers.add(onUpdate);
+  void ensureNativeCallEventBridgeAttached();
   onUpdate(inMemoryCallRuntime);
   return () => {
     liveCallSubscribers.delete(onUpdate);
+    maybeDetachNativeCallEventBridge();
+  };
+}
+function subscribeNativeCallEnded(onEnded) {
+  nativeCallEndedSubscribers.add(onEnded);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    nativeCallEndedSubscribers.delete(onEnded);
+    maybeDetachNativeCallEventBridge();
   };
 }
 function clearOutboundRingTimeout() {
@@ -32051,7 +32158,7 @@ async function startOutboundAutonomousAiCall(options) {
     }
     try {
       const { getLocalContacts } = await __vitePreload(async () => {
-        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-lywz7iL-.js");
+        const { getLocalContacts: getLocalContacts2 } = await import("./googleContacts-CBEeQaPI.js");
         return { getLocalContacts: getLocalContacts2 };
       }, true ? __vite__mapDeps([6,7,1,2,3,4]) : void 0);
       const ranked = rankContactsForQuery(getLocalContacts(), contactName, 68);
@@ -32351,7 +32458,8 @@ async function endActiveAiCall() {
     summaryText,
     actionItems,
     callOutcome: cur.isUserTakenOver ? "USER_TAKEN_OVER" : "COMPLETED",
-    isBriefed: false
+    isBriefed: false,
+    transcript: cur.transcript
   });
   return persistAndBroadcastCallRuntime({
     ...cur,
@@ -32384,6 +32492,12 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
     const unsub = subscribeLiveCallHudState((next) => {
       if (active) setRuntime({ ...next });
     });
+    const unsubEnded = subscribeNativeCallEnded(() => {
+      if (active) {
+        setRuntime(null);
+        setElapsedSec(0);
+      }
+    });
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         syncHud();
@@ -32393,6 +32507,7 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
     return () => {
       active = false;
       unsub();
+      unsubEnded();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [syncHud]);
@@ -32526,7 +32641,13 @@ const LiveAutonomousCallHud = ({ onSpeakText }) => {
   const handleEndCall = async () => {
     haptics.medium();
     const next = await endActiveAiCall();
-    setRuntime({ ...next });
+    const nextStage = String(next.stage || "IDLE");
+    if (isNativeApp() || nextStage === "IDLE" || nextStage === "FINALIZED_UNBRIEFED" || nextStage === "DISCONNECTED" || nextStage === "NO_ANSWER_TIMEOUT" || nextStage === "POLITE_WRAP_UP") {
+      setRuntime(null);
+      setElapsedSec(0);
+    } else {
+      setRuntime({ ...next });
+    }
   };
   const aiStatusLabel = isUserTakenOver ? "You are in control" : isRinging ? isOutbound ? "Ringing · Waiting for answer (JARVIS silent)" : `Auto-answering in ${runtime.countdownRemainingSec}s` : runtime.aiVoiceState === "SPEAKING" ? "JARVIS speaking on your behalf" : "JARVIS listening";
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -35767,13 +35888,13 @@ function base64ToWavBlob(base64Data, rawMimeType) {
   new Uint8Array(wavBuffer, 44).set(bytes);
   return new Blob([wavBuffer], { type: "audio/wav" });
 }
-async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) {
+async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal, styleMode = "chat") {
   var _a2, _b, _c, _d;
   const ttsModels = [
     "gemini-3.8-flash-lite-tts",
     "gemini-3.8-flash-tts"
   ];
-  const ttsStylePrompt = buildJarvisTtsStylePrompt(language);
+  const ttsStylePrompt = styleMode === "call" ? buildJarvisCallTtsStylePrompt(language) : buildJarvisTtsStylePrompt(language);
   for (const model of ttsModels) {
     if (signal == null ? void 0 : signal.aborted) return null;
     const supportsStyle = model.startsWith("gemini-3.8-");
@@ -35843,11 +35964,11 @@ async function synthesizeGeminiTtsDirect(apiKey, cleanedText, language, signal) 
   }
   return null;
 }
-async function fetchGeminiTtsWavBlob(cleanedChunk, signal) {
+async function fetchGeminiTtsWavBlob(cleanedChunk, signal, styleMode = "chat", forceBypassCooldown = false) {
   const key = cleanedChunk.trim();
   if (!key) return null;
   const language = getLockedAssistantLanguage();
-  const cacheKey = `${language}:${key}`;
+  const cacheKey = `${styleMode}:${language}:${key}`;
   const cached = geminiTtsBlobCache.get(cacheKey);
   if (cached) return cached;
   const existingInFlight = geminiTtsInFlight.get(cacheKey);
@@ -35855,7 +35976,7 @@ async function fetchGeminiTtsWavBlob(cleanedChunk, signal) {
     return existingInFlight;
   }
   const customKey = getCustomApiKey();
-  if (!customKey && Date.now() < ttsRateLimitedUntil) {
+  if (!customKey && !forceBypassCooldown && Date.now() < ttsRateLimitedUntil) {
     return null;
   }
   const storeCache = (wavBlob) => {
@@ -35874,17 +35995,27 @@ async function fetchGeminiTtsWavBlob(cleanedChunk, signal) {
             method: "POST",
             headers: getApiRequestHeaders({ "Content-Type": "application/json" }),
             signal,
-            body: JSON.stringify({ text: key, voiceName: "Puck", language })
+            body: JSON.stringify({
+              text: key,
+              voiceName: "Puck",
+              language,
+              styleMode
+            })
           });
           if (res.ok) {
             const data = await res.json();
             if (data == null ? void 0 : data.audio) {
+              ttsRateLimitedUntil = 0;
               const wavBlob = base64ToWavBlob(data.audio, data.mimeType);
               storeCache(wavBlob);
               return wavBlob;
             }
           } else if (res.status === 429 && !customKey) {
-            ttsRateLimitedUntil = Date.now() + 4500;
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 550));
+              continue;
+            }
+            ttsRateLimitedUntil = Date.now() + 2500;
             break;
           } else if (res.status >= 500 && attempt === 0 && !customKey) {
             await new Promise((r) => setTimeout(r, 320));
@@ -35901,8 +36032,15 @@ async function fetchGeminiTtsWavBlob(cleanedChunk, signal) {
         }
       }
       if (customKey && !(signal == null ? void 0 : signal.aborted)) {
-        const directAudio = await synthesizeGeminiTtsDirect(customKey, key, language, signal);
+        const directAudio = await synthesizeGeminiTtsDirect(
+          customKey,
+          key,
+          language,
+          signal,
+          styleMode
+        );
         if (directAudio == null ? void 0 : directAudio.audio) {
+          ttsRateLimitedUntil = 0;
           const wavBlob = base64ToWavBlob(directAudio.audio, directAudio.mimeType);
           storeCache(wavBlob);
           return wavBlob;
@@ -35916,7 +36054,7 @@ async function fetchGeminiTtsWavBlob(cleanedChunk, signal) {
   geminiTtsInFlight.set(cacheKey, promise);
   return promise;
 }
-async function prepareSingleChunkForEngine(chunkText, voiceEngine, signal, awaitModelDownload, immediate) {
+async function prepareSingleChunkForEngine(chunkText, voiceEngine, signal, awaitModelDownload, immediate, styleMode = "chat") {
   const cleaned = cleanTextForSpeech(chunkText);
   if (!cleaned) return { mode: "skip", text: "" };
   if (voiceEngine === "browser") {
@@ -35954,15 +36092,26 @@ async function prepareSingleChunkForEngine(chunkText, voiceEngine, signal, await
       return { mode: "skip", text: cleaned };
     }
   }
-  const geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal);
+  let geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal, styleMode, false);
+  if (!geminiBlob && !signal.aborted && voiceEngine === "gemini") {
+    await new Promise((r) => setTimeout(r, 300));
+    if (!signal.aborted) {
+      geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal, styleMode, true);
+    }
+  }
   if (signal.aborted) return { mode: "skip", text: cleaned };
   if (geminiBlob && geminiBlob.size > 44) {
     const prepared = await decodeWavBlobToAudioBuffer(geminiBlob, signal);
-    return { mode: "audio", prepared, text: cleaned };
+    if (prepared.audioBuffer || prepared.wavBlob && prepared.wavBlob.size > 44) {
+      return { mode: "audio", prepared, text: cleaned };
+    }
+  }
+  if (voiceEngine === "gemini") {
+    return { mode: "error", text: cleaned };
   }
   return { mode: "browser", text: cleaned };
 }
-async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awaitModelDownload) {
+async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awaitModelDownload, styleMode = "chat") {
   if (chunks.length === 0 || signal.aborted) return;
   if (voiceEngine === "browser") {
     for (const chunk of chunks) {
@@ -35983,7 +36132,8 @@ async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awa
         voiceEngine,
         signal,
         index === 0 ? awaitModelDownload : false,
-        index === 0
+        index === 0,
+        styleMode
       )
     );
   };
@@ -36004,6 +36154,10 @@ async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awa
       if (item.mode === "skip") {
         continue;
       }
+      if (item.mode === "error") {
+        await timeline.waitUntilDrained();
+        throw new Error("JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.");
+      }
       if (item.mode === "audio" && item.prepared) {
         const scheduledOnTimeline = await timeline.schedulePreparedChunk(
           item.prepared,
@@ -36019,8 +36173,14 @@ async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awa
         await timeline.waitUntilDrained();
         const played = await playPreparedAudioChunk(item.prepared, signal);
         if (played || signal.aborted) continue;
+        if (voiceEngine === "gemini") {
+          throw new Error("Unable to play JARVIS Gemini voice audio in this browser view.");
+        }
       } else {
         await timeline.waitUntilDrained();
+      }
+      if (voiceEngine === "gemini") {
+        throw new Error("JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.");
       }
       await speakSingleSentenceWithBrowser(item.text, signal);
     }
@@ -36029,9 +36189,10 @@ async function speakChunksWithLookaheadPipeline(chunks, voiceEngine, signal, awa
     timeline.dispose();
   }
 }
-function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
+function createStreamingSpeechSession(voiceEngine = "gemini", callbacks) {
   stopSpokenReply();
   getOrCreateTtsAudioContext();
+  const styleMode = (callbacks == null ? void 0 : callbacks.styleMode) ?? "chat";
   const controller = new AbortController();
   activeTtsAbort = controller;
   const { signal } = controller;
@@ -36041,6 +36202,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
   let playIndex = 0;
   let isFinalized = false;
   let hasNotifiedStart = false;
+  let reportedError = false;
   let wakeConsumer = null;
   const scheduleLookaheadFrom = (baseIdx) => {
     if (signal.aborted) return;
@@ -36049,7 +36211,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
       if (!preparedPromises.has(idx)) {
         preparedPromises.set(
           idx,
-          prepareSingleChunkForEngine(queuedChunks[idx], voiceEngine, signal, false, idx === 0)
+          prepareSingleChunkForEngine(queuedChunks[idx], voiceEngine, signal, false, idx === 0, styleMode)
         );
       }
     }
@@ -36076,7 +36238,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
   };
   const timeline = new GaplessAudioTimeline(signal);
   const consumerPromise = (async () => {
-    var _a2, _b;
+    var _a2, _b, _c, _d, _e;
     try {
       while (!signal.aborted) {
         if (playIndex < queuedChunks.length) {
@@ -36090,7 +36252,8 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
               voiceEngine,
               signal,
               false,
-              currentIdx === 0
+              currentIdx === 0,
+              styleMode
             );
           }
           preparedPromises.delete(currentIdx);
@@ -36100,9 +36263,23 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
           if (item.mode === "skip") {
             continue;
           }
+          if (item.mode === "error") {
+            await timeline.waitUntilDrained();
+            if (!reportedError) {
+              reportedError = true;
+              const errMsg = "JARVIS Gemini voice is temporarily unreachable. Check network or API key.";
+              recordDiagnosticEvent({
+                category: "audio_mic_error",
+                source: "createStreamingSpeechSession",
+                message: errMsg
+              });
+              (_a2 = callbacks == null ? void 0 : callbacks.onError) == null ? void 0 : _a2.call(callbacks, errMsg);
+            }
+            break;
+          }
           if (!hasNotifiedStart) {
             hasNotifiedStart = true;
-            (_a2 = callbacks == null ? void 0 : callbacks.onStartSpeaking) == null ? void 0 : _a2.call(callbacks);
+            (_b = callbacks == null ? void 0 : callbacks.onStartSpeaking) == null ? void 0 : _b.call(callbacks);
           }
           if (item.mode === "audio" && item.prepared) {
             const scheduledOnTimeline = await timeline.schedulePreparedChunk(
@@ -36119,8 +36296,22 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
             await timeline.waitUntilDrained();
             const played = await playPreparedAudioChunk(item.prepared, signal);
             if (played || signal.aborted) continue;
+            if (voiceEngine === "gemini") {
+              if (!reportedError) {
+                reportedError = true;
+                (_c = callbacks == null ? void 0 : callbacks.onError) == null ? void 0 : _c.call(callbacks, "Unable to play JARVIS Gemini voice audio.");
+              }
+              break;
+            }
           } else {
             await timeline.waitUntilDrained();
+          }
+          if (voiceEngine === "gemini") {
+            if (!reportedError) {
+              reportedError = true;
+              (_d = callbacks == null ? void 0 : callbacks.onError) == null ? void 0 : _d.call(callbacks, "JARVIS Gemini voice is temporarily unreachable.");
+            }
+            break;
           }
           await speakSingleSentenceWithBrowser(item.text, signal);
           continue;
@@ -36142,7 +36333,7 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
       }
       releaseReplyDucking();
       if (hasNotifiedStart) {
-        (_b = callbacks == null ? void 0 : callbacks.onStopSpeaking) == null ? void 0 : _b.call(callbacks);
+        (_e = callbacks == null ? void 0 : callbacks.onStopSpeaking) == null ? void 0 : _e.call(callbacks);
       }
     }
   })();
@@ -36230,7 +36421,8 @@ function createStreamingSpeechSession(voiceEngine = "piper", callbacks) {
     }
   };
 }
-async function speakReply(text, voiceEngine = "piper", options) {
+async function speakReply(text, voiceEngine = "gemini", options) {
+  var _a2;
   stopSpokenReply();
   getOrCreateTtsAudioContext();
   const cleanedText = cleanTextForSpeech(text);
@@ -36244,10 +36436,21 @@ async function speakReply(text, voiceEngine = "piper", options) {
       chunks,
       voiceEngine,
       controller.signal,
-      options == null ? void 0 : options.awaitModelDownload
+      options == null ? void 0 : options.awaitModelDownload,
+      (options == null ? void 0 : options.styleMode) ?? "chat"
     );
-  } catch {
+  } catch (err) {
     if (controller.signal.aborted) return;
+    if (voiceEngine === "gemini") {
+      const msg = err instanceof Error ? err.message : "JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.";
+      recordDiagnosticEvent({
+        category: "audio_mic_error",
+        source: "speakReply",
+        message: msg
+      });
+      (_a2 = options == null ? void 0 : options.onError) == null ? void 0 : _a2.call(options, msg);
+      return;
+    }
     await speakWithBrowserSynthesis(cleanedText, controller.signal);
   } finally {
     if (activeTtsAbort === controller) {
@@ -38794,7 +38997,7 @@ var Animation;
 })(Animation || (Animation = {}));
 const StatusBar = registerPlugin("StatusBar");
 const SplashScreen = registerPlugin("SplashScreen", {
-  web: () => __vitePreload(() => import("./web-_XKDYYnq.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
+  web: () => __vitePreload(() => import("./web-CF6dB2cl.js"), true ? __vite__mapDeps([8,1,2,3,4]) : void 0).then((m) => new m.SplashScreenWeb())
 });
 const INTRO_SKIP_RELOAD_SESSION_KEY = "jarvis_skip_intro_on_restore_reload";
 function useNativeAndroid({
@@ -44049,25 +44252,25 @@ const ReminderNotificationBell = ({
   ] });
 };
 const LazyLiveVoiceMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVoiceMode-DrxNKbh4.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
+  () => __vitePreload(() => import("./LiveVoiceMode-Duztq6u2.js"), true ? __vite__mapDeps([9,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVoiceMode }))
 );
 const LazyLiveVisionMode = reactExports.lazy(
-  () => __vitePreload(() => import("./LiveVisionMode-DUCal-VP.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
+  () => __vitePreload(() => import("./LiveVisionMode-D1AfwShL.js"), true ? __vite__mapDeps([10,1,3,2,4]) : void 0).then((m) => ({ default: m.LiveVisionMode }))
 );
-const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-Bvrjo9-1.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
+const LazySettingsSheetContent = reactExports.lazy(() => __vitePreload(() => import("./SettingsSheetContent-CMDv17AD.js"), true ? __vite__mapDeps([11,1,3,12,2,4]) : void 0));
 const LazyGoogleContactsSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./GoogleContactsSheet-B-VjYwWk.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
+  () => __vitePreload(() => import("./GoogleContactsSheet-ConBT2dF.js"), true ? __vite__mapDeps([13,1,6,7,2,3,4]) : void 0).then((m) => ({ default: m.GoogleContactsSheet }))
 );
 const LazyAutonomousCommunicationSheet = reactExports.lazy(
-  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BZuEa8LH.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./AutonomousCommunicationSheet-BFqL7fhK.js"), true ? __vite__mapDeps([14,1,15,3,12,2,4]) : void 0).then((m) => ({
     default: m.AutonomousCommunicationSheet
   }))
 );
 const LazyRemindersPage = reactExports.lazy(
-  () => __vitePreload(() => import("./RemindersPage-B5Ew2Zgy.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
+  () => __vitePreload(() => import("./RemindersPage-dUhC3vhb.js"), true ? __vite__mapDeps([16,1,15,3,12,2,4]) : void 0).then((m) => ({ default: m.RemindersPage }))
 );
 const LazyDesktopTelemetryPanel = reactExports.lazy(
-  () => __vitePreload(() => import("./DesktopTelemetryPanel-ViG7VSqE.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
+  () => __vitePreload(() => import("./DesktopTelemetryPanel-BQmO4uQy.js"), true ? __vite__mapDeps([17,1,3,2,4]) : void 0).then((m) => ({
     default: m.DesktopTelemetryPanel
   }))
 );
@@ -44076,13 +44279,14 @@ const STORAGE_SETTINGS_KEY = "jarvis_settings_v5";
 const LEGACY_SETTINGS_KEY_V4 = "jarvis_settings_v4";
 const LEGACY_SETTINGS_KEY_V3 = "jarvis_settings_v3";
 const ALL_TIME_MIGRATION_KEY = "jarvis_alltime_listening_migrated_v1";
+const VOICE_ENGINE_GEMINI_MIGRATION_KEY = "jarvis_voice_engine_gemini_default_v1";
 const DEFAULT_SETTINGS = {
   language: getLockedAssistantLanguage(),
   webSearch: false,
   memory: true,
   hardwareTools: true,
   spokenReplies: true,
-  voiceEngine: "piper",
+  voiceEngine: "gemini",
   haptics: true,
   introSound: true,
   wakeWord: true,
@@ -44169,7 +44373,14 @@ function loadSavedSettings() {
     const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY_V4) || localStorage.getItem(LEGACY_SETTINGS_KEY_V3);
     const raw = v5Raw || legacyRaw;
     const parsed = raw ? JSON.parse(raw) : {};
-    const validEngine = parsed.voiceEngine === "piper" || parsed.voiceEngine === "browser" || parsed.voiceEngine === "gemini" ? parsed.voiceEngine : "piper";
+    let validEngine = parsed.voiceEngine === "piper" || parsed.voiceEngine === "browser" || parsed.voiceEngine === "gemini" ? parsed.voiceEngine : "gemini";
+    try {
+      if (localStorage.getItem(VOICE_ENGINE_GEMINI_MIGRATION_KEY) !== "1") {
+        validEngine = "gemini";
+        localStorage.setItem(VOICE_ENGINE_GEMINI_MIGRATION_KEY, "1");
+      }
+    } catch {
+    }
     const validLanguage = normalizeAssistantLanguage(parsed.language) ?? getLockedAssistantLanguage();
     setLockedAssistantLanguage(validLanguage);
     let resolvedWakeWord = parsed.wakeWord !== void 0 ? Boolean(parsed.wakeWord) : true;
@@ -44296,6 +44507,8 @@ function JarvisShell() {
   const [isProcessing, setIsProcessing] = reactExports.useState(false);
   const [isSpeakingTts, setIsSpeakingTts] = reactExports.useState(false);
   const [speakingMessageId, setSpeakingMessageId] = reactExports.useState(null);
+  const [voicePreviewBusy, setVoicePreviewBusy] = reactExports.useState(false);
+  const [voicePreviewError, setVoicePreviewError] = reactExports.useState(null);
   const [activeToolLabel, setActiveToolLabel] = reactExports.useState(null);
   const [introPhase, setIntroPhase] = reactExports.useState(
     () => shouldShowIntroOnColdLaunch() ? "boot" : "done"
@@ -44500,6 +44713,7 @@ function JarvisShell() {
   }, [memories]);
   reactExports.useEffect(() => {
     void setNativeMicNoiseFilterLevel(getMicNoiseFilterLevel());
+    void syncNativeCloudRuntimeConfig("Puck");
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
@@ -44849,11 +45063,15 @@ function JarvisShell() {
       setIsSpeakingTts(true);
       setSpeakingMessageId((options == null ? void 0 : options.messageId) ?? null);
       try {
-        await speakReply(
-          text,
-          engineOverride ?? settingsRef.current.voiceEngine,
-          options
-        );
+        await speakReply(text, engineOverride ?? settingsRef.current.voiceEngine, {
+          awaitModelDownload: options == null ? void 0 : options.awaitModelDownload,
+          styleMode: options == null ? void 0 : options.styleMode,
+          onError: (msg) => {
+            var _a3;
+            (_a3 = options == null ? void 0 : options.onError) == null ? void 0 : _a3.call(options, msg);
+            showMemoryToast(msg);
+          }
+        });
       } finally {
         setIsSpeakingTts(false);
         setSpeakingMessageId(
@@ -44861,7 +45079,7 @@ function JarvisShell() {
         );
       }
     },
-    []
+    [showMemoryToast]
   );
   const handleToggleSpeakMessage = reactExports.useCallback(
     (msg) => {
@@ -45170,7 +45388,8 @@ function JarvisShell() {
                       onStopSpeaking: () => {
                         setIsSpeakingTts(false);
                         setSpeakingMessageId((prev) => prev === aiMessageId ? null : prev);
-                      }
+                      },
+                      onError: (msg) => showMemoryToast(msg)
                     }
                   );
                 }
@@ -45896,7 +46115,14 @@ function JarvisShell() {
       const name = savedUserName || "Sir";
       const lockedLang = getLockedAssistantLanguage();
       const sample = lockedLang === "english" ? `Good day, ${name}. I am JARVIS, at your service.` : lockedLang === "benglish" ? `Nomoshkar ${name}. Ami JARVIS, aapnar shebay prostut.` : `Namaste ${name}. Main JARVIS hoon, aapki seva mein haazir.`;
-      void speakAndTrack(sample, engine, { awaitModelDownload: true });
+      setVoicePreviewError(null);
+      setVoicePreviewBusy(true);
+      void speakAndTrack(sample, engine, {
+        awaitModelDownload: true,
+        onError: (msg) => setVoicePreviewError(msg)
+      }).finally(() => {
+        setVoicePreviewBusy(false);
+      });
     },
     [savedUserName, speakAndTrack]
   );
@@ -46615,7 +46841,9 @@ function JarvisShell() {
                 onDeleteNavigationGuide: handleDeleteNavigationGuide,
                 onClearNavigationGuides: handleClearNavigationGuides,
                 onOpenContacts: viewport.isCommandCenterShell ? void 0 : handleOpenContactsBlank,
-                onOpenAutonomousCommunication: handleOpenAutonomousCommunication
+                onOpenAutonomousCommunication: handleOpenAutonomousCommunication,
+                isPreviewingVoice: voicePreviewBusy,
+                voicePreviewError
               }
             )
           }
@@ -46636,7 +46864,10 @@ function JarvisShell() {
         isOpen: overlay === "autonomous",
         onClose: closeOverlay,
         onBackToSettings: handleOpenSettings,
-        onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine)
+        onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine, {
+          styleMode: "call",
+          onError: (msg) => showMemoryToast(msg)
+        })
       }
     ) }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -46702,7 +46933,10 @@ function JarvisShell() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       LiveAutonomousCallHud,
       {
-        onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine)
+        onSpeakText: (txt) => void speakReply(txt, settingsRef.current.voiceEngine, {
+          styleMode: "call",
+          onError: (msg) => showMemoryToast(msg)
+        })
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(ReminderAlertOverlay, { onOpenReminders: handleOpenReminders }),
@@ -46768,7 +47002,7 @@ export {
   removeCachedPiperVoiceModel as Z,
   EASE_FLUID as _,
   setNativeReplyAudioDucking as a,
-  updateAndScheduleReminder as a$,
+  requestWebNotificationPermission as a$,
   MEMORY_CATEGORY_LABELS as a0,
   setCustomApiKey as a1,
   syncNativeCloudRuntimeConfig as a2,
@@ -46779,33 +47013,33 @@ export {
   openNativeWriteSettingsPermission as a7,
   requestNativeUnrestrictedBattery as a8,
   openNativeOemAutoStartSettings as a9,
-  openOemPermissionScreen as aA,
-  openNativeAutoPilotSettingsScreen as aB,
-  evaluateVoiceOverrideCommand as aC,
-  controlCallRecordingPlayback as aD,
-  saveAutoPilotConfig as aE,
-  reactDomExports as aF,
-  SPRING_SMOOTH as aG,
-  IconCalendarGrid as aH,
-  loadReminders as aI,
-  getWebNotificationPermissionState as aJ,
-  subscribeReminders as aK,
-  getNativeNotificationPermissionState as aL,
-  filterReminders as aM,
-  IconReminderBell as aN,
-  getLocalTimezone as aO,
-  handleClearMissedReminders as aP,
-  handleCompleteReminder as aQ,
-  IconAlarmClock as aR,
-  formatReminderLocalTime as aS,
-  formatReminderCountdown as aT,
-  IconRepeatCycle as aU,
-  formatRecurrenceLabel as aV,
-  handleDeleteReminder as aW,
-  handleSnoozeReminder as aX,
-  requestNativeNotificationPermission as aY,
-  requestWebNotificationPermission as aZ,
-  parseDateTimeLocalInput as a_,
+  buildPersonalizedCallGreeting as aA,
+  openOemPermissionScreen as aB,
+  openNativeAutoPilotSettingsScreen as aC,
+  evaluateVoiceOverrideCommand as aD,
+  controlCallRecordingPlayback as aE,
+  saveAutoPilotConfig as aF,
+  fetchCallRecordingAudioData as aG,
+  reactDomExports as aH,
+  SPRING_SMOOTH as aI,
+  IconCalendarGrid as aJ,
+  loadReminders as aK,
+  getWebNotificationPermissionState as aL,
+  subscribeReminders as aM,
+  getNativeNotificationPermissionState as aN,
+  filterReminders as aO,
+  IconReminderBell as aP,
+  getLocalTimezone as aQ,
+  handleClearMissedReminders as aR,
+  handleCompleteReminder as aS,
+  IconAlarmClock as aT,
+  formatReminderLocalTime as aU,
+  formatReminderCountdown as aV,
+  IconRepeatCycle as aW,
+  formatRecurrenceLabel as aX,
+  handleDeleteReminder as aY,
+  handleSnoozeReminder as aZ,
+  requestNativeNotificationPermission as a_,
   setAutoScreenVisionEnabled as aa,
   isAndroidDevice as ab,
   getBridgeUrl as ac,
@@ -46831,23 +47065,25 @@ export {
   removeContactAlias as aw,
   loadAutoPilotState as ax,
   loadContactLanguageMemories as ay,
-  buildPersonalizedCallGreeting as az,
+  subscribeNativeCallEnded as az,
   buildRichLocalTimeContext as b,
-  createAndScheduleReminder as b0,
-  IconPanelDrawer as b1,
-  IconDesktopBridge as b2,
-  IconTerminalPrompt as b3,
-  IconAcousticPulse as b4,
-  IconMicMutedMono as b5,
-  IconMicMono as b6,
-  IconHistoryClock as b7,
-  requestNativeContactsPermission as b8,
-  listNativePhonebookContacts as b9,
-  learnContactAlias as ba,
-  findLearnedContactAlias as bb,
-  searchNativePhonebookContacts as bc,
-  evaluateContactResolution as bd,
-  WebPlugin as be,
+  parseDateTimeLocalInput as b0,
+  updateAndScheduleReminder as b1,
+  createAndScheduleReminder as b2,
+  IconPanelDrawer as b3,
+  IconDesktopBridge as b4,
+  IconTerminalPrompt as b5,
+  IconAcousticPulse as b6,
+  IconMicMutedMono as b7,
+  IconMicMono as b8,
+  IconHistoryClock as b9,
+  requestNativeContactsPermission as ba,
+  listNativePhonebookContacts as bb,
+  learnContactAlias as bc,
+  findLearnedContactAlias as bd,
+  searchNativePhonebookContacts as be,
+  evaluateContactResolution as bf,
+  WebPlugin as bg,
   stopNativeScreenShare as c,
   startNativeScreenShare as d,
   isAffirmativeConfirmationUtterance as e,

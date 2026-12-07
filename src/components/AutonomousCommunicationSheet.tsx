@@ -22,11 +22,14 @@ import {
   saveAutoPilotConfig,
   evaluateVoiceOverrideCommand,
   controlCallRecordingPlayback,
+  fetchCallRecordingAudioData,
+  subscribeNativeCallEnded,
   openOemPermissionScreen,
   openNativeAutoPilotSettingsScreen,
   buildPersonalizedCallGreeting,
   loadContactLanguageMemories,
   type AutoPilotConfigState,
+  type CallRecordingBriefingItem,
   type ContactLanguageMemoryItem,
 } from '../lib/automationBridge';
 import { isNativeApp } from '../lib/apiConfig';
@@ -137,8 +140,36 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   const [greetingPreviewLang, setGreetingPreviewLang] = useState('hi-IN');
   const identityInitializedRef = useRef(false);
   const [contactMemories, setContactMemories] = useState<ContactLanguageMemoryItem[]>([]);
+  const [playingRecordingId, setPlayingRecordingId] = useState<number | null>(null);
+  const [expandedTranscriptIds, setExpandedTranscriptIds] = useState<Record<number, boolean>>({});
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  const inlineAudioRef = useRef<HTMLAudioElement | null>(null);
+  const inlineAudioUrlRef = useRef<string | null>(null);
 
   const nativeAndroid = isNativeApp();
+
+  const stopInlineRecordingPlayback = useCallback(() => {
+    if (inlineAudioRef.current) {
+      try {
+        inlineAudioRef.current.onended = null;
+        inlineAudioRef.current.onerror = null;
+        inlineAudioRef.current.pause();
+        inlineAudioRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      inlineAudioRef.current = null;
+    }
+    if (inlineAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(inlineAudioUrlRef.current);
+      } catch {
+        // ignore
+      }
+      inlineAudioUrlRef.current = null;
+    }
+    setPlayingRecordingId(null);
+  }, []);
 
   const refreshState = useCallback(async () => {
     const loaded = await loadAutoPilotState();
@@ -153,8 +184,14 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      stopInlineRecordingPlayback();
+      return;
+    }
     void refreshState();
+    const unsubEnded = subscribeNativeCallEnded(() => {
+      void refreshState();
+    });
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
@@ -168,10 +205,13 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      unsubEnded();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [isOpen, refreshState]);
+  }, [isOpen, refreshState, stopInlineRecordingPlayback]);
+
+  useEffect(() => () => stopInlineRecordingPlayback(), [stopInlineRecordingPlayback]);
 
   const handleIdentitySave = async (
     nextName: string,
@@ -235,8 +275,64 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
   const handlePlaybackCommand = async (action: string, recordingId?: number) => {
     haptics.light();
+    if (action === 'pause' || action === 'delete') {
+      stopInlineRecordingPlayback();
+    }
     await controlCallRecordingPlayback(action, recordingId);
     await refreshState();
+  };
+
+  const handleTogglePlayRecording = async (rec: CallRecordingBriefingItem) => {
+    haptics.light();
+    setPlaybackNotice(null);
+    if (playingRecordingId === rec.id) {
+      stopInlineRecordingPlayback();
+      await controlCallRecordingPlayback('pause', rec.id);
+      return;
+    }
+    stopInlineRecordingPlayback();
+
+    if (nativeAndroid) {
+      const audioRes = await fetchCallRecordingAudioData(rec.id, rec.filePath);
+      if (audioRes.ok && audioRes.audioBase64) {
+        try {
+          const bin = atob(audioRes.audioBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          const blob = new Blob([bytes], { type: audioRes.mimeType || 'audio/wav' });
+          const url = URL.createObjectURL(blob);
+          inlineAudioUrlRef.current = url;
+          const audio = new Audio(url);
+          inlineAudioRef.current = audio;
+          setPlayingRecordingId(rec.id);
+          audio.onended = () => {
+            stopInlineRecordingPlayback();
+          };
+          audio.onerror = () => {
+            stopInlineRecordingPlayback();
+            void controlCallRecordingPlayback('play', rec.id);
+          };
+          await audio.play();
+          void controlCallRecordingPlayback('mark_briefed', rec.id).then(() => refreshState());
+          return;
+        } catch {
+          stopInlineRecordingPlayback();
+        }
+      }
+    }
+
+    await controlCallRecordingPlayback('play', rec.id);
+    if (!nativeAndroid) {
+      setPlaybackNotice('Native call audio files are stored on the Android device.');
+    }
+    await refreshState();
+  };
+
+  const toggleTranscriptExpanded = (recId: number) => {
+    haptics.light();
+    setExpandedTranscriptIds((prev) => ({ ...prev, [recId]: !prev[recId] }));
   };
 
   const unbriefedCount = state?.briefing?.unbriefedCount || 0;
@@ -596,6 +692,11 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
             <section className="space-y-2">
               <SectionLabel>Call History</SectionLabel>
+              {playbackNotice && (
+                <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] px-1.5">
+                  {playbackNotice}
+                </p>
+              )}
               {recentCalls.length === 0 ? (
                 <ClayEmptyState
                   icon={<PhoneCall size={20} />}
@@ -605,73 +706,114 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                 />
               ) : (
                 <div className="space-y-3">
-                  {recentCalls.map((rec) => (
-                    <div key={rec.id} className="rounded-3xl clay-card p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
-                              {rec.callerName || rec.phoneNumber}
-                            </span>
-                            <span className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
-                              {rec.direction === 'OUTBOUND' ? 'Outgoing' : 'Incoming'}
-                            </span>
-                            <span className="text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
-                              · {rec.durationSeconds}s
-                            </span>
-                            {!rec.isBriefed && (
-                              <span className="text-[11px] font-semibold text-[#C94B30] dark:text-[#F5A087]">
-                                · New
+                  {recentCalls.map((rec) => {
+                    const isPlayingThis = playingRecordingId === rec.id;
+                    const transcriptList = Array.isArray(rec.transcript) ? rec.transcript : [];
+                    const isTranscriptOpen = Boolean(expandedTranscriptIds[rec.id]);
+                    return (
+                      <div key={rec.id} className="rounded-3xl clay-card p-4 space-y-2.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                                {rec.callerName || rec.phoneNumber}
                               </span>
+                              <span className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
+                                {rec.direction === 'OUTBOUND' ? 'Outgoing' : 'Incoming'}
+                              </span>
+                              <span className="text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
+                                · {rec.durationSeconds}s
+                              </span>
+                              {!rec.isBriefed && (
+                                <span className="text-[11px] font-semibold text-[#C94B30] dark:text-[#F5A087]">
+                                  · New
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
+                              {rec.phoneNumber} · {rec.telecomCircle || 'Regional'} ·{' '}
+                              {rec.detectedLanguage} · SIM {rec.simSlot}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePlayRecording(rec)}
+                              aria-label={isPlayingThis ? 'Pause call recording' : 'Play call recording'}
+                              className="w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center"
+                            >
+                              {isPlayingThis ? <Pause size={15} /> : <Play size={15} />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handlePlaybackCommand('delete', rec.id)}
+                              aria-label="Delete call recording"
+                              className="w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {rec.summaryText && (
+                          <p className="text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed">
+                            {rec.summaryText}
+                          </p>
+                        )}
+
+                        {Array.isArray(rec.actionItems) && rec.actionItems.length > 0 && (
+                          <div className="rounded-2xl clay-inset p-3 space-y-1.5">
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
+                              <ListChecks size={13} />
+                              <span>Action Items</span>
+                            </div>
+                            <ul className="space-y-1 pl-4 list-disc text-xs text-[#5E544B] dark:text-[#D4C9BC]">
+                              {rec.actionItems.map((item, idx) => (
+                                <li key={idx}>{item}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {transcriptList.length > 0 && (
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleTranscriptExpanded(rec.id)}
+                              className="min-h-[34px] px-3 rounded-xl clay-btn-soft text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]"
+                            >
+                              {isTranscriptOpen
+                                ? `Hide Transcript (${transcriptList.length})`
+                                : `View Transcript (${transcriptList.length})`}
+                            </button>
+                            {isTranscriptOpen && (
+                              <div className="rounded-2xl clay-inset p-3 space-y-2 max-h-52 overflow-y-auto custom-scrollbar">
+                                {transcriptList.map((turn, tIdx) => (
+                                  <div key={`${turn.timestampMs}-${tIdx}`} className="text-xs leading-relaxed">
+                                    <span
+                                      className={`font-semibold mr-1.5 ${
+                                        turn.speaker === 'JARVIS'
+                                          ? 'text-[#2C6769] dark:text-[#63BEB9]'
+                                          : 'text-[#C94B30] dark:text-[#F07A5B]'
+                                      }`}
+                                    >
+                                      {turn.speaker === 'JARVIS'
+                                        ? assistantInput || 'JARVIS'
+                                        : rec.callerName || 'Caller'}:
+                                    </span>
+                                    <span className="text-[#3A342E] dark:text-[#DED4C8]">
+                                      {turn.text}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
                             )}
                           </div>
-                          <p className="text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]">
-                            {rec.phoneNumber} · {rec.telecomCircle || 'Regional'} ·{' '}
-                            {rec.detectedLanguage} · SIM {rec.simSlot}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void handlePlaybackCommand('play', rec.id)}
-                            aria-label="Play call recording"
-                            className="w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center"
-                          >
-                            <Play size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handlePlaybackCommand('delete', rec.id)}
-                            aria-label="Delete call recording"
-                            className="w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
+                        )}
                       </div>
-
-                      {rec.summaryText && (
-                        <p className="text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed">
-                          {rec.summaryText}
-                        </p>
-                      )}
-
-                      {Array.isArray(rec.actionItems) && rec.actionItems.length > 0 && (
-                        <div className="rounded-2xl clay-inset p-3 space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]">
-                            <ListChecks size={13} />
-                            <span>Action Items</span>
-                          </div>
-                          <ul className="space-y-1 pl-4 list-disc text-xs text-[#5E544B] dark:text-[#D4C9BC]">
-                            {rec.actionItems.map((item, idx) => (
-                              <li key={idx}>{item}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

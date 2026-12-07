@@ -64,6 +64,7 @@ data class CallRecordingEntity(
     val conversationGoal: String = "",
     val summaryText: String = "",
     val actionItemsJson: String = "[]",
+    val transcriptJson: String = "[]",
     val callOutcome: String = "COMPLETED", // "COMPLETED" | "NO_ANSWER_35S" | "BUSY" | "REJECTED"
     val isBriefed: Boolean = false
 ) {
@@ -92,6 +93,12 @@ data class CallRecordingEntity(
                 JSONArray()
             }
             put("actionItems", parsedActions)
+            val parsedTranscript = try {
+                JSONArray(transcriptJson.ifEmpty { "[]" })
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            put("transcript", parsedTranscript)
         }
     }
 }
@@ -139,6 +146,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 conversation_goal_enc TEXT NOT NULL DEFAULT '',
                 summary_text_enc TEXT NOT NULL DEFAULT '',
                 action_items_enc TEXT NOT NULL DEFAULT '[]',
+                transcript_json_enc TEXT NOT NULL DEFAULT '[]',
                 call_outcome TEXT NOT NULL DEFAULT 'COMPLETED',
                 is_briefed INTEGER NOT NULL DEFAULT 0
             )
@@ -176,6 +184,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                     db.execSQL(sql)
                 } catch (_: Exception) {
                 }
+            }
+        }
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_CALLS ADD COLUMN transcript_json_enc TEXT NOT NULL DEFAULT '[]'")
+            } catch (_: Exception) {
             }
         }
         onCreate(db)
@@ -280,6 +294,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("conversation_goal_enc", encryptField(entity.conversationGoal))
             put("summary_text_enc", encryptField(entity.summaryText))
             put("action_items_enc", encryptField(entity.actionItemsJson))
+            put("transcript_json_enc", encryptField(entity.transcriptJson))
             put("call_outcome", entity.callOutcome)
             put("is_briefed", if (entity.isBriefed) 1 else 0)
         }
@@ -381,6 +396,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val colGoal = c.getColumnIndex("conversation_goal_enc")
         val colSummary = c.getColumnIndex("summary_text_enc")
         val colActions = c.getColumnIndex("action_items_enc")
+        val colTranscript = c.getColumnIndex("transcript_json_enc")
         val colOutcome = c.getColumnIndex("call_outcome")
 
         return CallRecordingEntity(
@@ -400,6 +416,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             conversationGoal = if (colGoal >= 0) decryptField(c.getString(colGoal) ?: "") else "",
             summaryText = if (colSummary >= 0) decryptField(c.getString(colSummary) ?: "") else "",
             actionItemsJson = if (colActions >= 0) decryptField(c.getString(colActions) ?: "[]") else "[]",
+            transcriptJson = if (colTranscript >= 0) decryptField(c.getString(colTranscript) ?: "[]") else "[]",
             callOutcome = if (colOutcome >= 0) c.getString(colOutcome) ?: "COMPLETED" else "COMPLETED",
             isBriefed = c.getInt(c.getColumnIndexOrThrow("is_briefed")) != 0
         )
@@ -454,7 +471,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_CALLS = "autonomous_call_recordings"
         private const val TABLE_CONTACT_LANGUAGE = "contact_language_memory"
 

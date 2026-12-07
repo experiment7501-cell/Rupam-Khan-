@@ -12,6 +12,7 @@ import {
 } from '../lib/directGemini';
 import type { LearnedMemoryCandidate } from '../lib/memoryBank';
 import {
+  buildJarvisCallTtsStylePrompt,
   buildJarvisTtsStylePrompt,
   getLockedAssistantLanguage,
 } from '../lib/assistantPersonality';
@@ -1049,13 +1050,17 @@ async function synthesizeGeminiTtsDirect(
   apiKey: string,
   cleanedText: string,
   language: AssistantLanguage,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  styleMode: 'chat' | 'call' = 'chat'
 ): Promise<{ audio: string; mimeType: string } | null> {
   const ttsModels = [
     'gemini-3.8-flash-lite-tts',
     'gemini-3.8-flash-tts',
   ] as const;
-  const ttsStylePrompt = buildJarvisTtsStylePrompt(language);
+  const ttsStylePrompt =
+    styleMode === 'call'
+      ? buildJarvisCallTtsStylePrompt(language)
+      : buildJarvisTtsStylePrompt(language);
 
   for (const model of ttsModels) {
     if (signal?.aborted) return null;
@@ -1131,13 +1136,15 @@ async function synthesizeGeminiTtsDirect(
 
 async function fetchGeminiTtsWavBlob(
   cleanedChunk: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  styleMode: 'chat' | 'call' = 'chat',
+  forceBypassCooldown = false
 ): Promise<Blob | null> {
   const key = cleanedChunk.trim();
   if (!key) return null;
 
   const language = getLockedAssistantLanguage();
-  const cacheKey = `${language}:${key}`;
+  const cacheKey = `${styleMode}:${language}:${key}`;
 
   const cached = geminiTtsBlobCache.get(cacheKey);
   if (cached) return cached;
@@ -1148,7 +1155,7 @@ async function fetchGeminiTtsWavBlob(
   }
 
   const customKey = getCustomApiKey();
-  if (!customKey && Date.now() < ttsRateLimitedUntil) {
+  if (!customKey && !forceBypassCooldown && Date.now() < ttsRateLimitedUntil) {
     return null;
   }
 
@@ -1169,18 +1176,28 @@ async function fetchGeminiTtsWavBlob(
             method: 'POST',
             headers: getApiRequestHeaders({ 'Content-Type': 'application/json' }),
             signal,
-            body: JSON.stringify({ text: key, voiceName: 'Puck', language }),
+            body: JSON.stringify({
+              text: key,
+              voiceName: 'Puck',
+              language,
+              styleMode,
+            }),
           });
 
           if (res.ok) {
             const data = await res.json();
             if (data?.audio) {
+              ttsRateLimitedUntil = 0;
               const wavBlob = base64ToWavBlob(data.audio, data.mimeType);
               storeCache(wavBlob);
               return wavBlob;
             }
           } else if (res.status === 429 && !customKey) {
-            ttsRateLimitedUntil = Date.now() + 4_500;
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 550));
+              continue;
+            }
+            ttsRateLimitedUntil = Date.now() + 2_500;
             break;
           } else if (res.status >= 500 && attempt === 0 && !customKey) {
             await new Promise((r) => setTimeout(r, 320));
@@ -1198,8 +1215,15 @@ async function fetchGeminiTtsWavBlob(
       }
 
       if (customKey && !signal?.aborted) {
-        const directAudio = await synthesizeGeminiTtsDirect(customKey, key, language, signal);
+        const directAudio = await synthesizeGeminiTtsDirect(
+          customKey,
+          key,
+          language,
+          signal,
+          styleMode
+        );
         if (directAudio?.audio) {
+          ttsRateLimitedUntil = 0;
           const wavBlob = base64ToWavBlob(directAudio.audio, directAudio.mimeType);
           storeCache(wavBlob);
           return wavBlob;
@@ -1221,7 +1245,7 @@ async function fetchGeminiTtsWavBlob(
  */
 export function prewarmSpeechChunk(
   rawChunkText: string,
-  voiceEngine: VoiceEngineType = 'piper'
+  voiceEngine: VoiceEngineType = 'gemini'
 ): void {
   const cleaned = cleanTextForSpeech(rawChunkText);
   if (!cleaned || cleaned.length < 2) return;
@@ -1243,9 +1267,10 @@ async function prepareSingleChunkForEngine(
   voiceEngine: VoiceEngineType,
   signal: AbortSignal,
   awaitModelDownload?: boolean,
-  immediate?: boolean
+  immediate?: boolean,
+  styleMode: 'chat' | 'call' = 'chat'
 ): Promise<{
-  mode: 'audio' | 'browser' | 'skip';
+  mode: 'audio' | 'browser' | 'skip' | 'error';
   prepared?: PreparedAudioChunk;
   text: string;
 }> {
@@ -1295,11 +1320,24 @@ async function prepareSingleChunkForEngine(
     // Otherwise Piper is still downloading -> cascade to Gemini Cloud TTS
   }
 
-  const geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal);
+  let geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal, styleMode, false);
+  if (!geminiBlob && !signal.aborted && voiceEngine === 'gemini') {
+    // Smart retry once for strict Gemini voice mode before surfacing error (never fall back to robotic browser TTS)
+    await new Promise((r) => setTimeout(r, 300));
+    if (!signal.aborted) {
+      geminiBlob = await fetchGeminiTtsWavBlob(cleaned, signal, styleMode, true);
+    }
+  }
   if (signal.aborted) return { mode: 'skip', text: cleaned };
   if (geminiBlob && geminiBlob.size > 44) {
     const prepared = await decodeWavBlobToAudioBuffer(geminiBlob, signal);
-    return { mode: 'audio', prepared, text: cleaned };
+    if (prepared.audioBuffer || (prepared.wavBlob && prepared.wavBlob.size > 44)) {
+      return { mode: 'audio', prepared, text: cleaned };
+    }
+  }
+
+  if (voiceEngine === 'gemini') {
+    return { mode: 'error', text: cleaned };
   }
 
   return { mode: 'browser', text: cleaned };
@@ -1309,7 +1347,8 @@ async function speakChunksWithLookaheadPipeline(
   chunks: string[],
   voiceEngine: VoiceEngineType,
   signal: AbortSignal,
-  awaitModelDownload?: boolean
+  awaitModelDownload?: boolean,
+  styleMode: 'chat' | 'call' = 'chat'
 ): Promise<void> {
   if (chunks.length === 0 || signal.aborted) return;
 
@@ -1326,7 +1365,7 @@ async function speakChunksWithLookaheadPipeline(
   const preparedPromises = new Map<
     number,
     Promise<{
-      mode: 'audio' | 'browser' | 'skip';
+      mode: 'audio' | 'browser' | 'skip' | 'error';
       prepared?: PreparedAudioChunk;
       text: string;
     }>
@@ -1341,7 +1380,8 @@ async function speakChunksWithLookaheadPipeline(
         voiceEngine,
         signal,
         index === 0 ? awaitModelDownload : false,
-        index === 0
+        index === 0,
+        styleMode
       )
     );
   };
@@ -1370,6 +1410,11 @@ async function speakChunksWithLookaheadPipeline(
         continue;
       }
 
+      if (item.mode === 'error') {
+        await timeline.waitUntilDrained();
+        throw new Error('JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.');
+      }
+
       if (item.mode === 'audio' && item.prepared) {
         const scheduledOnTimeline = await timeline.schedulePreparedChunk(
           item.prepared,
@@ -1386,11 +1431,18 @@ async function speakChunksWithLookaheadPipeline(
         await timeline.waitUntilDrained();
         const played = await playPreparedAudioChunk(item.prepared, signal);
         if (played || signal.aborted) continue;
+        if (voiceEngine === 'gemini') {
+          throw new Error('Unable to play JARVIS Gemini voice audio in this browser view.');
+        }
       } else {
         await timeline.waitUntilDrained();
       }
 
-      // Seamless per-chunk fallback to Browser speechSynthesis so long replies never cut off
+      if (voiceEngine === 'gemini') {
+        throw new Error('JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.');
+      }
+
+      // Seamless per-chunk fallback to Browser speechSynthesis (non-Gemini modes only)
       await speakSingleSentenceWithBrowser(item.text, signal);
     }
 
@@ -1415,15 +1467,18 @@ export interface StreamingSpeechSession {
  * pre-decoding subsequent sentences 3 chunks ahead for smooth, uninterrupted long-reply reading.
  */
 export function createStreamingSpeechSession(
-  voiceEngine: VoiceEngineType = 'piper',
+  voiceEngine: VoiceEngineType = 'gemini',
   callbacks?: {
     onStartSpeaking?: () => void;
     onStopSpeaking?: () => void;
+    onError?: (message: string) => void;
+    styleMode?: 'chat' | 'call';
   }
 ): StreamingSpeechSession {
   stopSpokenReply();
   getOrCreateTtsAudioContext();
 
+  const styleMode = callbacks?.styleMode ?? 'chat';
   const controller = new AbortController();
   activeTtsAbort = controller;
   const { signal } = controller;
@@ -1433,7 +1488,7 @@ export function createStreamingSpeechSession(
   const preparedPromises = new Map<
     number,
     Promise<{
-      mode: 'audio' | 'browser' | 'skip';
+      mode: 'audio' | 'browser' | 'skip' | 'error';
       prepared?: PreparedAudioChunk;
       text: string;
     }>
@@ -1442,6 +1497,7 @@ export function createStreamingSpeechSession(
   let playIndex = 0;
   let isFinalized = false;
   let hasNotifiedStart = false;
+  let reportedError = false;
   let wakeConsumer: (() => void) | null = null;
 
   const scheduleLookaheadFrom = (baseIdx: number) => {
@@ -1451,7 +1507,7 @@ export function createStreamingSpeechSession(
       if (!preparedPromises.has(idx)) {
         preparedPromises.set(
           idx,
-          prepareSingleChunkForEngine(queuedChunks[idx], voiceEngine, signal, false, idx === 0)
+          prepareSingleChunkForEngine(queuedChunks[idx], voiceEngine, signal, false, idx === 0, styleMode)
         );
       }
     }
@@ -1494,7 +1550,8 @@ export function createStreamingSpeechSession(
               voiceEngine,
               signal,
               false,
-              currentIdx === 0
+              currentIdx === 0,
+              styleMode
             );
           }
           preparedPromises.delete(currentIdx);
@@ -1507,6 +1564,21 @@ export function createStreamingSpeechSession(
 
           if (item.mode === 'skip') {
             continue;
+          }
+
+          if (item.mode === 'error') {
+            await timeline.waitUntilDrained();
+            if (!reportedError) {
+              reportedError = true;
+              const errMsg = 'JARVIS Gemini voice is temporarily unreachable. Check network or API key.';
+              recordDiagnosticEvent({
+                category: 'audio_mic_error',
+                source: 'createStreamingSpeechSession',
+                message: errMsg,
+              });
+              callbacks?.onError?.(errMsg);
+            }
+            break;
           }
 
           if (!hasNotifiedStart) {
@@ -1529,8 +1601,23 @@ export function createStreamingSpeechSession(
             await timeline.waitUntilDrained();
             const played = await playPreparedAudioChunk(item.prepared, signal);
             if (played || signal.aborted) continue;
+            if (voiceEngine === 'gemini') {
+              if (!reportedError) {
+                reportedError = true;
+                callbacks?.onError?.('Unable to play JARVIS Gemini voice audio.');
+              }
+              break;
+            }
           } else {
             await timeline.waitUntilDrained();
+          }
+
+          if (voiceEngine === 'gemini') {
+            if (!reportedError) {
+              reportedError = true;
+              callbacks?.onError?.('JARVIS Gemini voice is temporarily unreachable.');
+            }
+            break;
           }
 
           await speakSingleSentenceWithBrowser(item.text, signal);
@@ -1661,8 +1748,12 @@ export function createStreamingSpeechSession(
 
 export async function speakReply(
   text: string,
-  voiceEngine: VoiceEngineType = 'piper',
-  options?: { awaitModelDownload?: boolean }
+  voiceEngine: VoiceEngineType = 'gemini',
+  options?: {
+    awaitModelDownload?: boolean;
+    styleMode?: 'chat' | 'call';
+    onError?: (message: string) => void;
+  }
 ): Promise<void> {
   stopSpokenReply();
   getOrCreateTtsAudioContext();
@@ -1681,10 +1772,24 @@ export async function speakReply(
       chunks,
       voiceEngine,
       controller.signal,
-      options?.awaitModelDownload
+      options?.awaitModelDownload,
+      options?.styleMode ?? 'chat'
     );
-  } catch {
+  } catch (err) {
     if (controller.signal.aborted) return;
+    if (voiceEngine === 'gemini') {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'JARVIS Gemini voice is temporarily unreachable. Check network or Gemini API key.';
+      recordDiagnosticEvent({
+        category: 'audio_mic_error',
+        source: 'speakReply',
+        message: msg,
+      });
+      options?.onError?.(msg);
+      return;
+    }
     await speakWithBrowserSynthesis(cleanedText, controller.signal);
   } finally {
     if (activeTtsAbort === controller) {

@@ -197,6 +197,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val notificationSbn = sbn ?: return
+        val pkg = notificationSbn.packageName ?: return
+        if (pkg == packageName) return
+        val notification = notificationSbn.notification ?: return
+        if (isNativeCallNotification(pkg, notification)) {
+            cachedIncomingAnswerAction = null
+            JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationRemoved(pkg)
+        }
+    }
+
     private fun isNativeCallNotification(pkg: String, notification: Notification): Boolean {
         if (notification.category == Notification.CATEGORY_CALL) return true
         val lowerPkg = pkg.lowercase(Locale.ROOT)
@@ -228,6 +239,27 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
             if (chronometerActive) {
                 lastCallConnectedSignalAtMs = System.currentTimeMillis()
+                cachedIncomingAnswerAction = null
+            } else {
+                // Capture native dialer Answer PendingIntent so auto-answer works even when TelecomManager is restricted
+                val actions = notification.actions
+                if (actions != null) {
+                    for (action in actions) {
+                        val intent = action.actionIntent ?: continue
+                        val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+                        if (label.isEmpty()) continue
+                        val isReject = label.contains("reject") || label.contains("decline") ||
+                            label.contains("dismiss") || label.contains("end") ||
+                            label.contains("hang") || label.contains("mute") || label.contains("speaker")
+                        val isAnswer = label.contains("answer") || label.contains("accept") ||
+                            label.contains("pick up") || label.contains("receive") ||
+                            label.contains("उत्तर") || label == "ok"
+                        if (!isReject && isAnswer) {
+                            cachedIncomingAnswerAction = intent to System.currentTimeMillis()
+                            break
+                        }
+                    }
+                }
             }
 
             JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationObserved(
@@ -373,6 +405,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         private var instance: JarvisNotificationListenerService? = null
 
         @Volatile
+        private var cachedIncomingAnswerAction: Pair<PendingIntent, Long>? = null
+
+        @Volatile
         var lastCallConnectedSignalAtMs: Long = 0L
             private set
 
@@ -386,6 +421,45 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun isConnected(): Boolean = instance != null
+
+        @JvmStatic
+        fun triggerIncomingCallAnswerAction(): Boolean {
+            val svc = instance ?: return false
+            val cached = cachedIncomingAnswerAction ?: return false
+            if (System.currentTimeMillis() - cached.second > 45_000L) {
+                cachedIncomingAnswerAction = null
+                return false
+            }
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                    opts.setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    cached.first.send(
+                        svc.applicationContext,
+                        0,
+                        null,
+                        null,
+                        null,
+                        null,
+                        opts.toBundle()
+                    )
+                } else {
+                    cached.first.send()
+                }
+                cachedIncomingAnswerAction = null
+                true
+            } catch (_: Exception) {
+                try {
+                    cached.first.send()
+                    cachedIncomingAnswerAction = null
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
 
         @JvmStatic
         fun resetCallConnectedSignal() {

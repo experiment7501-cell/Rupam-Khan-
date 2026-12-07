@@ -1,6 +1,8 @@
 package com.jarvis.assistant.autopilot
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -192,7 +194,17 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
         }
 
         try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null && (am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_IN_CALL)) {
+                am.mode = AudioManager.MODE_NORMAL
+            }
             val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
                 setDataSource(file.absolutePath)
                 setOnErrorListener { _, _, _ ->
                     releasePlayer()

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   subscribeLiveCallHudState,
+  subscribeNativeCallEnded,
   getLiveCallHudState,
   letJarvisHandleIncomingCall,
   connectActiveAiCallSession,
@@ -58,6 +59,12 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
     const unsub = subscribeLiveCallHudState((next) => {
       if (active) setRuntime({ ...next });
     });
+    const unsubEnded = subscribeNativeCallEnded(() => {
+      if (active) {
+        setRuntime(null);
+        setElapsedSec(0);
+      }
+    });
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         syncHud();
@@ -67,6 +74,7 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
     return () => {
       active = false;
       unsub();
+      unsubEnded();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [syncHud]);
@@ -226,7 +234,20 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
   const handleEndCall = async () => {
     haptics.medium();
     const next = await endActiveAiCall();
-    setRuntime({ ...next });
+    const nextStage = String(next.stage || 'IDLE');
+    if (
+      isNativeApp() ||
+      nextStage === 'IDLE' ||
+      nextStage === 'FINALIZED_UNBRIEFED' ||
+      nextStage === 'DISCONNECTED' ||
+      nextStage === 'NO_ANSWER_TIMEOUT' ||
+      nextStage === 'POLITE_WRAP_UP'
+    ) {
+      setRuntime(null);
+      setElapsedSec(0);
+    } else {
+      setRuntime({ ...next });
+    }
   };
 
   const aiStatusLabel = isUserTakenOver

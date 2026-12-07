@@ -25,6 +25,8 @@ interface VoiceEngineCardProps {
   selectedEngine: VoiceEngineType;
   onChangeEngine: (engine: VoiceEngineType) => void;
   onPreviewVoice?: (engine: VoiceEngineType) => void;
+  isPreviewing?: boolean;
+  previewError?: string | null;
 }
 
 const ENGINE_OPTIONS: Array<{
@@ -33,6 +35,12 @@ const ENGINE_OPTIONS: Array<{
   subtitle: string;
   icon: typeof Cpu;
 }> = [
+  {
+    id: 'gemini',
+    title: 'JARVIS Original (Gemini AI)',
+    subtitle: 'Authentic Gemini studio voice · Default',
+    icon: Cloud,
+  },
   {
     id: 'piper',
     title: 'Offline Neural',
@@ -45,12 +53,6 @@ const ENGINE_OPTIONS: Array<{
     subtitle: 'Built-in speech · Instant',
     icon: Volume2,
   },
-  {
-    id: 'gemini',
-    title: 'Cloud Studio',
-    subtitle: 'High-clarity cloud voice',
-    icon: Cloud,
-  },
 ];
 
 function formatMegabytes(bytes: number): string {
@@ -62,6 +64,8 @@ export const VoiceEngineCard: React.FC<VoiceEngineCardProps> = ({
   selectedEngine,
   onChangeEngine,
   onPreviewVoice,
+  isPreviewing = false,
+  previewError = null,
 }) => {
   const [piperState, setPiperState] = useState<PiperEngineSnapshot>(() =>
     getPiperEngineSnapshot()
@@ -80,7 +84,8 @@ export const VoiceEngineCard: React.FC<VoiceEngineCardProps> = ({
   const isDownloading = piperState.status === 'downloading';
   const isCached = piperState.status === 'cached';
   const isBusyTesting =
-    selectedEngine === 'piper' && (isDownloading || piperState.isSynthesizing);
+    isPreviewing ||
+    (selectedEngine === 'piper' && (isDownloading || piperState.isSynthesizing));
   const showOfflineModelPanel = selectedEngine === 'piper' || isDownloading;
 
   return (
@@ -119,6 +124,12 @@ export const VoiceEngineCard: React.FC<VoiceEngineCardProps> = ({
           </motion.button>
         )}
       </div>
+
+      {previewError && (
+        <p className="text-[11px] font-medium text-[#C94B30] dark:text-[#F07A5B] px-1 leading-relaxed">
+          {previewError}
+        </p>
+      )}
 
       {/* Three Voice Engine Options */}
       <div className="space-y-2" role="radiogroup" aria-label="Voice Engine">

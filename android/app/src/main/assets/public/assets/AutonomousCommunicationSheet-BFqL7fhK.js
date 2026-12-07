@@ -1,8 +1,8 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion, R as React } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aA as openOemPermissionScreen, aB as openNativeAutoPilotSettingsScreen, aC as evaluateVoiceOverrideCommand, aD as controlCallRecordingPlayback, aE as saveAutoPilotConfig } from "./index-94S3EQ5n.js";
-import { C as ClaySegmentedControl } from "./ClayControls-BpJdfwsY.js";
-import { C as ClaySelect } from "./ClaySelect-aMKoKVko.js";
-import { az as SlidersVertical, V as Volume2, aA as User, S as ShieldCheck, aB as Play, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-Dns2hfMy.js";
+import { i as isNativeApp, ax as loadAutoPilotState, ay as loadContactLanguageMemories, az as subscribeNativeCallEnded, aA as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aB as openOemPermissionScreen, aC as openNativeAutoPilotSettingsScreen, aD as evaluateVoiceOverrideCommand, aE as controlCallRecordingPlayback, aF as saveAutoPilotConfig, aG as fetchCallRecordingAudioData } from "./index-DXM0gEnr.js";
+import { C as ClaySegmentedControl } from "./ClayControls-C50BqmUm.js";
+import { C as ClaySelect } from "./ClaySelect-7RgCkH4J.js";
+import { az as SlidersVertical, V as Volume2, aA as User, S as ShieldCheck, aB as Play, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-gne75OZr.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 const HONORIFIC_OPTIONS = ["Sir", "Ma'am", "Bhai", "Boss", "None"];
@@ -83,7 +83,32 @@ const AutonomousCommunicationSheet = ({
   const [greetingPreviewLang, setGreetingPreviewLang] = reactExports.useState("hi-IN");
   const identityInitializedRef = reactExports.useRef(false);
   const [contactMemories, setContactMemories] = reactExports.useState([]);
+  const [playingRecordingId, setPlayingRecordingId] = reactExports.useState(null);
+  const [expandedTranscriptIds, setExpandedTranscriptIds] = reactExports.useState({});
+  const [playbackNotice, setPlaybackNotice] = reactExports.useState(null);
+  const inlineAudioRef = reactExports.useRef(null);
+  const inlineAudioUrlRef = reactExports.useRef(null);
   const nativeAndroid = isNativeApp();
+  const stopInlineRecordingPlayback = reactExports.useCallback(() => {
+    if (inlineAudioRef.current) {
+      try {
+        inlineAudioRef.current.onended = null;
+        inlineAudioRef.current.onerror = null;
+        inlineAudioRef.current.pause();
+        inlineAudioRef.current.src = "";
+      } catch {
+      }
+      inlineAudioRef.current = null;
+    }
+    if (inlineAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(inlineAudioUrlRef.current);
+      } catch {
+      }
+      inlineAudioUrlRef.current = null;
+    }
+    setPlayingRecordingId(null);
+  }, []);
   const refreshState = reactExports.useCallback(async () => {
     const loaded = await loadAutoPilotState();
     setState(loaded);
@@ -96,8 +121,14 @@ const AutonomousCommunicationSheet = ({
     setContactMemories(loadContactLanguageMemories());
   }, []);
   reactExports.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      stopInlineRecordingPlayback();
+      return;
+    }
     void refreshState();
+    const unsubEnded = subscribeNativeCallEnded(() => {
+      void refreshState();
+    });
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         return;
@@ -111,10 +142,12 @@ const AutonomousCommunicationSheet = ({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      unsubEnded();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [isOpen, refreshState]);
+  }, [isOpen, refreshState, stopInlineRecordingPlayback]);
+  reactExports.useEffect(() => () => stopInlineRecordingPlayback(), [stopInlineRecordingPlayback]);
   const handleIdentitySave = async (nextName, nextHon, nextAssistant) => {
     const cleanHon = nextHon === "None" ? "" : nextHon;
     const updated = await saveAutoPilotConfig({
@@ -160,8 +193,60 @@ const AutonomousCommunicationSheet = ({
   };
   const handlePlaybackCommand = async (action, recordingId) => {
     haptics.light();
+    if (action === "pause" || action === "delete") {
+      stopInlineRecordingPlayback();
+    }
     await controlCallRecordingPlayback(action, recordingId);
     await refreshState();
+  };
+  const handleTogglePlayRecording = async (rec) => {
+    haptics.light();
+    setPlaybackNotice(null);
+    if (playingRecordingId === rec.id) {
+      stopInlineRecordingPlayback();
+      await controlCallRecordingPlayback("pause", rec.id);
+      return;
+    }
+    stopInlineRecordingPlayback();
+    if (nativeAndroid) {
+      const audioRes = await fetchCallRecordingAudioData(rec.id, rec.filePath);
+      if (audioRes.ok && audioRes.audioBase64) {
+        try {
+          const bin = atob(audioRes.audioBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          const blob = new Blob([bytes], { type: audioRes.mimeType || "audio/wav" });
+          const url = URL.createObjectURL(blob);
+          inlineAudioUrlRef.current = url;
+          const audio = new Audio(url);
+          inlineAudioRef.current = audio;
+          setPlayingRecordingId(rec.id);
+          audio.onended = () => {
+            stopInlineRecordingPlayback();
+          };
+          audio.onerror = () => {
+            stopInlineRecordingPlayback();
+            void controlCallRecordingPlayback("play", rec.id);
+          };
+          await audio.play();
+          void controlCallRecordingPlayback("mark_briefed", rec.id).then(() => refreshState());
+          return;
+        } catch {
+          stopInlineRecordingPlayback();
+        }
+      }
+    }
+    await controlCallRecordingPlayback("play", rec.id);
+    if (!nativeAndroid) {
+      setPlaybackNotice("Native call audio files are stored on the Android device.");
+    }
+    await refreshState();
+  };
+  const toggleTranscriptExpanded = (recId) => {
+    haptics.light();
+    setExpandedTranscriptIds((prev) => ({ ...prev, [recId]: !prev[recId] }));
   };
   const unbriefedCount = ((_a = state == null ? void 0 : state.briefing) == null ? void 0 : _a.unbriefedCount) || 0;
   const recentCalls = ((_b = state == null ? void 0 : state.briefing) == null ? void 0 : _b.recentCalls) || [];
@@ -506,6 +591,7 @@ const AutonomousCommunicationSheet = ({
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Call History" }),
+            playbackNotice && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E] px-1.5", children: playbackNotice }),
             recentCalls.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
               ClayEmptyState,
               {
@@ -514,62 +600,91 @@ const AutonomousCommunicationSheet = ({
                 description: "Completed incoming and outgoing autonomous calls will appear here with recordings and action items.",
                 accent: "teal"
               }
-            ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: recentCalls.map((rec) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card p-4 space-y-2.5", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 space-y-0.5", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: rec.callerName || rec.phoneNumber }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: rec.direction === "OUTBOUND" ? "Outgoing" : "Incoming" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
-                      "· ",
-                      rec.durationSeconds,
-                      "s"
+            ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: recentCalls.map((rec) => {
+              const isPlayingThis = playingRecordingId === rec.id;
+              const transcriptList = Array.isArray(rec.transcript) ? rec.transcript : [];
+              const isTranscriptOpen = Boolean(expandedTranscriptIds[rec.id]);
+              return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card p-4 space-y-2.5", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 space-y-0.5", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate", children: rec.callerName || rec.phoneNumber }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: rec.direction === "OUTBOUND" ? "Outgoing" : "Incoming" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
+                        "· ",
+                        rec.durationSeconds,
+                        "s"
+                      ] }),
+                      !rec.isBriefed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#C94B30] dark:text-[#F5A087]", children: "· New" })
                     ] }),
-                    !rec.isBriefed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-semibold text-[#C94B30] dark:text-[#F5A087]", children: "· New" })
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
+                      rec.phoneNumber,
+                      " · ",
+                      rec.telecomCircle || "Regional",
+                      " ·",
+                      " ",
+                      rec.detectedLanguage,
+                      " · SIM ",
+                      rec.simSlot
+                    ] })
                   ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs font-mono tabular-nums text-[#5E544B] dark:text-[#C9BEB0]", children: [
-                    rec.phoneNumber,
-                    " · ",
-                    rec.telecomCircle || "Regional",
-                    " ·",
-                    " ",
-                    rec.detectedLanguage,
-                    " · SIM ",
-                    rec.simSlot
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 shrink-0", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "button",
+                      {
+                        type: "button",
+                        onClick: () => void handleTogglePlayRecording(rec),
+                        "aria-label": isPlayingThis ? "Pause call recording" : "Play call recording",
+                        className: "w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center",
+                        children: isPlayingThis ? /* @__PURE__ */ jsxRuntimeExports.jsx(Pause, { size: 15 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { size: 15 })
+                      }
+                    ),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "button",
+                      {
+                        type: "button",
+                        onClick: () => void handlePlaybackCommand("delete", rec.id),
+                        "aria-label": "Delete call recording",
+                        className: "w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]",
+                        children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 15 })
+                      }
+                    )
                   ] })
                 ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 shrink-0", children: [
+                rec.summaryText && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed", children: rec.summaryText }),
+                Array.isArray(rec.actionItems) && rec.actionItems.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl clay-inset p-3 space-y-1.5", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(ListChecks, { size: 13 }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Action Items" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("ul", { className: "space-y-1 pl-4 list-disc text-xs text-[#5E544B] dark:text-[#D4C9BC]", children: rec.actionItems.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: item }, idx)) })
+                ] }),
+                transcriptList.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     "button",
                     {
                       type: "button",
-                      onClick: () => void handlePlaybackCommand("play", rec.id),
-                      "aria-label": "Play call recording",
-                      className: "w-11 h-11 rounded-xl clay-btn-teal flex items-center justify-center",
-                      children: /* @__PURE__ */ jsxRuntimeExports.jsx(Play, { size: 15 })
+                      onClick: () => toggleTranscriptExpanded(rec.id),
+                      className: "min-h-[34px] px-3 rounded-xl clay-btn-soft text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]",
+                      children: isTranscriptOpen ? `Hide Transcript (${transcriptList.length})` : `View Transcript (${transcriptList.length})`
                     }
                   ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: () => void handlePlaybackCommand("delete", rec.id),
-                      "aria-label": "Delete call recording",
-                      className: "w-11 h-11 rounded-xl clay-btn-soft flex items-center justify-center text-[#5E544B] hover:text-[#CA3838] dark:text-[#C9BEB0] dark:hover:text-[#F58585]",
-                      children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 15 })
-                    }
-                  )
+                  isTranscriptOpen && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-2xl clay-inset p-3 space-y-2 max-h-52 overflow-y-auto custom-scrollbar", children: transcriptList.map((turn, tIdx) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs leading-relaxed", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                      "span",
+                      {
+                        className: `font-semibold mr-1.5 ${turn.speaker === "JARVIS" ? "text-[#2C6769] dark:text-[#63BEB9]" : "text-[#C94B30] dark:text-[#F07A5B]"}`,
+                        children: [
+                          turn.speaker === "JARVIS" ? assistantInput || "JARVIS" : rec.callerName || "Caller",
+                          ":"
+                        ]
+                      }
+                    ),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#3A342E] dark:text-[#DED4C8]", children: turn.text })
+                  ] }, `${turn.timestampMs}-${tIdx}`)) })
                 ] })
-              ] }),
-              rec.summaryText && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#3A342E] dark:text-[#DED4C8] leading-relaxed", children: rec.summaryText }),
-              Array.isArray(rec.actionItems) && rec.actionItems.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl clay-inset p-3 space-y-1.5", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9]", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(ListChecks, { size: 13 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Action Items" })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("ul", { className: "space-y-1 pl-4 list-disc text-xs text-[#5E544B] dark:text-[#D4C9BC]", children: rec.actionItems.map((item, idx) => /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: item }, idx)) })
-              ] })
-            ] }, rec.id)) })
+              ] }, rec.id);
+            }) })
           ] })
         ] }),
         activeTab === "identity" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-5", children: [

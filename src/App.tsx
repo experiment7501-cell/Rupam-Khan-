@@ -71,6 +71,7 @@ import {
   evaluateVoiceOverrideCommand,
   parseOutboundCallCommand,
   startOutboundAutonomousAiCall,
+  syncNativeCloudRuntimeConfig,
   tryResolvePendingCallDisambiguation,
   type BridgeHealthResult,
   type BridgeHardwareStats,
@@ -226,6 +227,7 @@ const LEGACY_SETTINGS_KEY_V4 = 'jarvis_settings_v4';
 const LEGACY_SETTINGS_KEY_V3 = 'jarvis_settings_v3';
 
 const ALL_TIME_MIGRATION_KEY = 'jarvis_alltime_listening_migrated_v1';
+const VOICE_ENGINE_GEMINI_MIGRATION_KEY = 'jarvis_voice_engine_gemini_default_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   language: getLockedAssistantLanguage(),
@@ -233,7 +235,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   memory: true,
   hardwareTools: true,
   spokenReplies: true,
-  voiceEngine: 'piper',
+  voiceEngine: 'gemini',
   haptics: true,
   introSound: true,
   wakeWord: true,
@@ -351,12 +353,20 @@ function loadSavedSettings(): AppSettings {
       localStorage.getItem(LEGACY_SETTINGS_KEY_V3);
     const raw = v5Raw || legacyRaw;
     const parsed = raw ? JSON.parse(raw) : {};
-    const validEngine: VoiceEngineType =
+    let validEngine: VoiceEngineType =
       parsed.voiceEngine === 'piper' ||
       parsed.voiceEngine === 'browser' ||
       parsed.voiceEngine === 'gemini'
         ? parsed.voiceEngine
-        : 'piper';
+        : 'gemini';
+    try {
+      if (localStorage.getItem(VOICE_ENGINE_GEMINI_MIGRATION_KEY) !== '1') {
+        validEngine = 'gemini';
+        localStorage.setItem(VOICE_ENGINE_GEMINI_MIGRATION_KEY, '1');
+      }
+    } catch {
+      // ignore storage errors
+    }
     const validLanguage: AssistantLanguage =
       normalizeAssistantLanguage(parsed.language) ?? getLockedAssistantLanguage();
     setLockedAssistantLanguage(validLanguage);
@@ -499,6 +509,8 @@ function JarvisShell() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSpeakingTts, setIsSpeakingTts] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState(false);
+  const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
   const [activeToolLabel, setActiveToolLabel] = useState<string | null>(null);
   const [introPhase, setIntroPhase] = useState<LaunchIntroPhase>(() =>
     shouldShowIntroOnColdLaunch() ? 'boot' : 'done'
@@ -742,10 +754,11 @@ function JarvisShell() {
     memoriesRef.current = memories;
   }, [memories]);
 
-  // Sync saved Mic Noise Filter to native Android foreground voice service on boot,
-  // and warm up Offline Piper + standby phonemizer shortly after first paint so first chat reply speaks instantly!
+  // Sync saved Mic Noise Filter & cloud runtime config (API key, backend URL, Puck voice) to native Android on boot,
+  // and warm up Offline Piper + standby phonemizer when selected.
   useEffect(() => {
     void setNativeMicNoiseFilterLevel(getMicNoiseFilterLevel());
+    void syncNativeCloudRuntimeConfig('Puck');
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -1152,16 +1165,24 @@ function JarvisShell() {
     async (
       text: string,
       engineOverride?: VoiceEngineType,
-      options?: { awaitModelDownload?: boolean; messageId?: string | null }
+      options?: {
+        awaitModelDownload?: boolean;
+        messageId?: string | null;
+        styleMode?: 'chat' | 'call';
+        onError?: (message: string) => void;
+      }
     ) => {
       setIsSpeakingTts(true);
       setSpeakingMessageId(options?.messageId ?? null);
       try {
-        await speakReply(
-          text,
-          engineOverride ?? settingsRef.current.voiceEngine,
-          options
-        );
+        await speakReply(text, engineOverride ?? settingsRef.current.voiceEngine, {
+          awaitModelDownload: options?.awaitModelDownload,
+          styleMode: options?.styleMode,
+          onError: (msg) => {
+            options?.onError?.(msg);
+            showMemoryToast(msg);
+          },
+        });
       } finally {
         setIsSpeakingTts(false);
         setSpeakingMessageId((prev) =>
@@ -1169,7 +1190,7 @@ function JarvisShell() {
         );
       }
     },
-    []
+    [showMemoryToast]
   );
 
   const handleToggleSpeakMessage = useCallback(
@@ -1561,6 +1582,7 @@ function JarvisShell() {
                         setIsSpeakingTts(false);
                         setSpeakingMessageId((prev) => (prev === aiMessageId ? null : prev));
                       },
+                      onError: (msg) => showMemoryToast(msg),
                     }
                   );
                 }
@@ -2473,7 +2495,14 @@ function JarvisShell() {
           : lockedLang === 'benglish'
             ? `Nomoshkar ${name}. Ami JARVIS, aapnar shebay prostut.`
             : `Namaste ${name}. Main JARVIS hoon, aapki seva mein haazir.`;
-      void speakAndTrack(sample, engine, { awaitModelDownload: true });
+      setVoicePreviewError(null);
+      setVoicePreviewBusy(true);
+      void speakAndTrack(sample, engine, {
+        awaitModelDownload: true,
+        onError: (msg) => setVoicePreviewError(msg),
+      }).finally(() => {
+        setVoicePreviewBusy(false);
+      });
     },
     [savedUserName, speakAndTrack]
   );
@@ -3354,6 +3383,8 @@ function JarvisShell() {
             onClearNavigationGuides={handleClearNavigationGuides}
             onOpenContacts={viewport.isCommandCenterShell ? undefined : handleOpenContactsBlank}
             onOpenAutonomousCommunication={handleOpenAutonomousCommunication}
+            isPreviewingVoice={voicePreviewBusy}
+            voicePreviewError={voicePreviewError}
           />
         </Suspense>
       </MobileBottomSheet>
@@ -3376,7 +3407,12 @@ function JarvisShell() {
             isOpen={overlay === 'autonomous'}
             onClose={closeOverlay}
             onBackToSettings={handleOpenSettings}
-            onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
+            onSpeakText={(txt) =>
+              void speakReply(txt, settingsRef.current.voiceEngine, {
+                styleMode: 'call',
+                onError: (msg) => showMemoryToast(msg),
+              })
+            }
           />
         </Suspense>
       )}
@@ -3463,7 +3499,12 @@ function JarvisShell() {
 
       {/* Unified Live Autonomous Call HUD (Inbound & Outbound AI Calling + Pre-Call Geo-Language) */}
       <LiveAutonomousCallHud
-        onSpeakText={(txt) => void speakReply(txt, settingsRef.current.voiceEngine)}
+        onSpeakText={(txt) =>
+          void speakReply(txt, settingsRef.current.voiceEngine, {
+            styleMode: 'call',
+            onError: (msg) => showMemoryToast(msg),
+          })
+        }
       />
 
       {/* Global Audio-Safe Active Reminder Alert Toast & Consolidated Missed Summary */}

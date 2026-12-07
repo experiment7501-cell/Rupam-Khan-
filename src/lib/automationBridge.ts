@@ -619,6 +619,14 @@ export interface AndroidAutomationPluginInterface {
       errorMessage?: string;
     }) => void
   ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: 'jarvisCallStateChanged',
+    listenerFunc: (event: Record<string, unknown>) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: 'jarvisCallEnded',
+    listenerFunc: (event: Record<string, unknown>) => void
+  ): Promise<{ remove: () => Promise<void> }>;
   getAutoPilotConfig(): Promise<Record<string, unknown>>;
   updateAutoPilotConfig(options: Record<string, unknown>): Promise<Record<string, unknown>>;
   evaluateVoiceOverride(options: {
@@ -631,6 +639,15 @@ export interface AndroidAutomationPluginInterface {
     action: string;
     recordingId?: number;
   }): Promise<Record<string, unknown>>;
+  getCallRecordingAudioData(options: {
+    recordingId?: number;
+    filePath?: string;
+  }): Promise<{
+    success: boolean;
+    audioBase64?: string;
+    mimeType?: string;
+    message?: string;
+  }>;
   getOemCompatibilityStatus(): Promise<Record<string, unknown>>;
   openOemPermissionScreen(options: { screenKey: string }): Promise<NativeAndroidResult>;
   openNativeAutoPilotSettings(): Promise<NativeAndroidResult>;
@@ -655,6 +672,9 @@ export interface AndroidAutomationPluginInterface {
     serverBaseUrl?: string;
     geminiApiKey?: string;
     voiceName?: string;
+    userName?: string;
+    userHonorific?: string;
+    assistantName?: string;
   }): Promise<NativeAndroidResult>;
 }
 
@@ -663,10 +683,31 @@ const AndroidAutomation = registerPlugin<AndroidAutomationPluginInterface>('Andr
 export async function syncNativeCloudRuntimeConfig(voiceName?: string): Promise<void> {
   if (!isNativeApp()) return;
   try {
+    let identity: { userName?: string; userHonorific?: string; assistantName?: string } = {};
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('jarvis_autopilot_config_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (typeof parsed.userName === 'string' && parsed.userName.trim()) {
+            identity.userName = parsed.userName.trim();
+          }
+          if (typeof parsed.userHonorific === 'string') {
+            identity.userHonorific = parsed.userHonorific.trim();
+          }
+          if (typeof parsed.assistantName === 'string' && parsed.assistantName.trim()) {
+            identity.assistantName = parsed.assistantName.trim();
+          }
+        }
+      } catch {
+        // ignore storage read error
+      }
+    }
     await AndroidAutomation.syncRuntimeCloudConfig({
       serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
       geminiApiKey: getCustomApiKey(),
-      ...(voiceName ? { voiceName } : {}),
+      voiceName: voiceName || 'Puck',
+      ...identity,
     });
   } catch {
     // Ignore on older native plugin binaries
@@ -8167,6 +8208,7 @@ export interface CallRecordingBriefingItem {
   actionItems?: string[];
   callOutcome?: string;
   isBriefed: boolean;
+  transcript?: CallTranscriptTurnItem[];
 }
 
 export interface CallBriefingQueueState {
@@ -8819,6 +8861,34 @@ export async function controlCallRecordingPlayback(
   );
 }
 
+export async function fetchCallRecordingAudioData(
+  recordingId?: number,
+  filePath?: string
+): Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; message?: string }> {
+  if (!isNativeApp()) {
+    return { ok: false, message: 'Audio data lookup is available on Android device.' };
+  }
+  try {
+    const res = await AndroidAutomation.getCallRecordingAudioData({
+      ...(recordingId ? { recordingId } : {}),
+      ...(filePath ? { filePath } : {}),
+    });
+    if (res && res.success && res.audioBase64) {
+      return {
+        ok: true,
+        audioBase64: res.audioBase64,
+        mimeType: res.mimeType || 'audio/wav',
+      };
+    }
+    return { ok: false, message: res?.message || 'Recording audio unavailable.' };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Unable to read call recording audio.',
+    };
+  }
+}
+
 export function recordSimulatedAutonomousCallForTesting(
   item: Omit<CallRecordingBriefingItem, 'id'>
 ): CallRecordingBriefingItem {
@@ -8859,6 +8929,9 @@ const STORAGE_CONTACT_LANG_MEMORY_KEY = 'jarvis_contact_language_memory_v2';
 const STORAGE_LIVE_CALL_RUNTIME_KEY = 'jarvis_live_call_runtime_v2';
 
 const liveCallSubscribers = new Set<(state: AutonomousCallRuntimeSnapshot) => void>();
+const nativeCallEndedSubscribers = new Set<() => void>();
+let nativeCallEventHandles: Array<{ remove: () => Promise<void> }> | null = null;
+let nativeCallEventAttachPending = false;
 let outboundRingTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
 const LANGUAGE_LABELS_BY_CODE: Record<string, string> = {
@@ -9732,13 +9805,63 @@ export async function getLiveCallHudState(): Promise<{
   };
 }
 
+async function ensureNativeCallEventBridgeAttached(): Promise<void> {
+  if (!isNativeApp() || nativeCallEventHandles || nativeCallEventAttachPending) return;
+  nativeCallEventAttachPending = true;
+  try {
+    const h1 = await AndroidAutomation.addListener('jarvisCallStateChanged', (ev) => {
+      const hydrated = hydrateNativeCallRuntime(ev || {});
+      persistAndBroadcastCallRuntime(hydrated);
+    });
+    const h2 = await AndroidAutomation.addListener('jarvisCallEnded', () => {
+      clearOutboundRingTimeout();
+      clearInboundCountdownInterval();
+      persistAndBroadcastCallRuntime(getDefaultIdleCallRuntime());
+      nativeCallEndedSubscribers.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+          // ignore
+        }
+      });
+    });
+    nativeCallEventHandles = [h1, h2];
+  } catch {
+    nativeCallEventHandles = null;
+  } finally {
+    nativeCallEventAttachPending = false;
+  }
+}
+
+function maybeDetachNativeCallEventBridge(): void {
+  if (liveCallSubscribers.size > 0 || nativeCallEndedSubscribers.size > 0) return;
+  const handles = nativeCallEventHandles;
+  nativeCallEventHandles = null;
+  if (handles) {
+    handles.forEach((h) => {
+      void h.remove().catch(() => {});
+    });
+  }
+}
+
 export function subscribeLiveCallHudState(
   onUpdate: (state: AutonomousCallRuntimeSnapshot) => void
 ): () => void {
   liveCallSubscribers.add(onUpdate);
+  void ensureNativeCallEventBridgeAttached();
   onUpdate(inMemoryCallRuntime);
   return () => {
     liveCallSubscribers.delete(onUpdate);
+    maybeDetachNativeCallEventBridge();
+  };
+}
+
+export function subscribeNativeCallEnded(onEnded: () => void): () => void {
+  nativeCallEndedSubscribers.add(onEnded);
+  void ensureNativeCallEventBridgeAttached();
+  return () => {
+    nativeCallEndedSubscribers.delete(onEnded);
+    maybeDetachNativeCallEventBridge();
   };
 }
 
@@ -10364,6 +10487,7 @@ export async function injectCallerTurnWithBargeIn(
         detectedLanguage: detectedLang,
         detectedEmotion,
         turnIndex: (cur.transcript?.length || 1) + 1,
+        conversationHistory: (cur.transcript || []).slice(-12),
       }),
     });
     if (resp.ok) {
@@ -10543,6 +10667,7 @@ export async function endActiveAiCall(): Promise<AutonomousCallRuntimeSnapshot> 
     actionItems,
     callOutcome: cur.isUserTakenOver ? 'USER_TAKEN_OVER' : 'COMPLETED',
     isBriefed: false,
+    transcript: cur.transcript,
   });
 
   return persistAndBroadcastCallRuntime({

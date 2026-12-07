@@ -17,6 +17,7 @@ import {
 import {
   buildButlerChatSystemInstruction,
   buildButlerLiveSystemInstruction,
+  buildJarvisCallTtsStylePrompt,
   buildJarvisTtsStylePrompt,
   normalizeAssistantLanguage,
 } from './src/lib/assistantPersonality';
@@ -2051,19 +2052,24 @@ async function startServer() {
 
   app.post('/api/tts', async (req, res) => {
     try {
-      const { text, voiceName = 'Puck', language } = req.body ?? {};
+      const { text, voiceName = 'Puck', language, styleMode } = req.body ?? {};
       if (typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'Text is required for speech synthesis.' });
         return;
       }
 
+      const resolvedStyleMode = styleMode === 'call' ? 'call' : 'chat';
       const rawLangStr = typeof language === 'string' ? language.trim() : '';
       const normalizedLang = normalizeAssistantLanguage(rawLangStr) ?? 'hinglish';
       const regionalCallHint =
         /^[a-z]{2}-[A-Z]{2}$/i.test(rawLangStr) && !rawLangStr.toLowerCase().startsWith('hi') && !rawLangStr.toLowerCase().startsWith('en')
           ? ` Speak naturally in the exact language of the text (${rawLangStr}) with clear, warm, composed assistant articulation.`
           : '';
-      const ttsStylePrompt = `${buildJarvisTtsStylePrompt(normalizedLang)}${regionalCallHint}`;
+      const baseStylePrompt =
+        resolvedStyleMode === 'call'
+          ? buildJarvisCallTtsStylePrompt(normalizedLang)
+          : buildJarvisTtsStylePrompt(normalizedLang);
+      const ttsStylePrompt = `${baseStylePrompt}${regionalCallHint}`;
 
       const cleaned = text
         .replace(/```[\s\S]*?```/g, ' code snippet ')
@@ -2078,7 +2084,7 @@ async function startServer() {
         return;
       }
 
-      const cacheKey = `${voiceName}:${normalizedLang}:${cleaned}`;
+      const cacheKey = `${voiceName}:${normalizedLang}:${resolvedStyleMode}:${cleaned}`;
       const cached = ttsCache.get(cacheKey);
       if (cached) {
         res.json(cached);
@@ -2746,6 +2752,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         detectedLanguage = 'hi-IN',
         detectedEmotion = 'CASUAL_FRIENDLY',
         turnIndex = 1,
+        conversationHistory = [],
       } = (req.body || {}) as Record<string, unknown>;
 
       const cleanName = String(userName || 'Rupam').trim().slice(0, 80);
@@ -2757,16 +2764,32 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       const isOutbound = String(direction || 'INBOUND').toUpperCase() === 'OUTBOUND';
       const safeUtterance = String(callerUtterance || '').slice(0, 2000);
       const safeGoal = String(conversationGoal || '').slice(0, 1000);
+      const boundedHistory = Array.isArray(conversationHistory)
+        ? conversationHistory.slice(-14).map((turn) => {
+            if (turn && typeof turn === 'object') {
+              const t = turn as Record<string, unknown>;
+              return {
+                speaker: String(t.speaker || '').slice(0, 20),
+                text: String(t.text || '').slice(0, 600),
+              };
+            }
+            return String(turn || '').slice(0, 600);
+          })
+        : [];
 
       const systemInstruction = [
         isOutbound
           ? `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, conducting a live autonomous OUTBOUND phone call on behalf of ${userTitle} to ${String(callerName || 'the contact').slice(0, 120)}. Your specific conversation goal is: "${safeGoal || 'Convey a message and confirm details'}".`
-          : `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, the live autonomous phone-call assistant answering an INBOUND call on behalf of ${userTitle}, who is currently busy/away from the phone.`,
-        `CRITICAL RULES:`,
-        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India').slice(0, 120)}" with opening language "${String(preResolvedLanguage || detectedLanguage).slice(0, 20)}". However, ALWAYS detect the remote speaker's actual spoken language from their latest utterance ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN"). If they replied in a different language than the pre-resolved language, seamlessly switch 100% to their actual spoken language!`,
-        `2. Classify the remote speaker's emotional register into one of: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, SPAM_TELEMARKETING.`,
-        `3. Adapt your tone immediately: calm & reassuring for URGENT_PANICKED, deeply empathetic & de-escalating for ANGRY_FRUSTRATED, warm & conversational for CASUAL_FRIENDLY, crisp & structured for FORMAL_BUSINESS, and brief & privacy-protective for SPAM_TELEMARKETING.`,
-        `4. Keep your spoken response concise (1-2 natural spoken sentences) in JARVIS's original AI voice persona, suitable for live phone TTS.`,
+          : `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, the loyal, intelligent, emotionally perceptive personal AI assistant answering an INBOUND phone call on behalf of ${userTitle}, who is currently unable to take the call.`,
+        `PERSONALITY & CONVERSATIONAL DEPTH:`,
+        `- Maintain JARVIS's authentic signature personality: smart, composed, genuinely empathetic, subtly witty with close friends when natural, and deeply protective/respectful of ${userTitle}.`,
+        `- REMEMBER everything discussed earlier in \`conversationHistory\` so the conversation flows naturally across multiple turns without repeating yourself.`,
+        `- Speak purely in natural spoken phone-call sentences (1-3 crisp, expressive sentences). ZERO markdown, ZERO bullet lists, ZERO robotic filler ("As an AI..."), and ZERO scripted call-centre clichés.`,
+        `CRITICAL CALL RULES:`,
+        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India').slice(0, 120)}" with opening language "${String(preResolvedLanguage || detectedLanguage).slice(0, 20)}". ALWAYS match the caller's actual spoken language ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN").`,
+        `2. Classify the caller's emotional register accurately: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, or SPAM_TELEMARKETING.`,
+        `3. Adapt emotionally with authentic depth: calm, fast, and reassuring for URGENT_PANICKED; deeply empathetic, patient, and de-escalating for ANGRY_FRUSTRATED; warm and conversational for CASUAL_FRIENDLY; crisp and structured for FORMAL_BUSINESS; brief and privacy-protective for SPAM_TELEMARKETING.`,
+        `4. Only set \`shouldWrapUp: true\` when the caller explicitly says goodbye / confirms they are done OR the call goal is clearly complete and answered — never cut off an ongoing conversation early.`,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -2777,6 +2800,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         telecomCircle: String(telecomCircle || '').slice(0, 120),
         preResolvedLanguage: String(preResolvedLanguage || detectedLanguage || 'hi-IN').slice(0, 20),
         conversationGoal: safeGoal,
+        conversationHistory: boundedHistory,
         callerUtterance: safeUtterance,
         initialLanguageHint: String(detectedLanguage || 'hi-IN').slice(0, 20),
         initialEmotionHint: String(detectedEmotion || 'CASUAL_FRIENDLY').slice(0, 40),
@@ -3069,9 +3093,23 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     let currentMemory = (url.searchParams.get('memory') || '').trim().slice(0, 5600);
     let currentWebSearch = url.searchParams.get('search') === '1' || url.searchParams.get('search') === 'true';
     let currentLocalTime = (url.searchParams.get('localTime') || '').trim() || undefined;
+    const queryKey = (url.searchParams.get('key') || '').trim();
+    const headerKeyRaw = request.headers['x-gemini-api-key'];
+    const wsHeaderKey = typeof headerKeyRaw === 'string' ? headerKeyRaw.trim() : '';
+    const customWsKey = queryKey || wsHeaderKey;
+    const envWsKey = (process.env.GEMINI_API_KEY || '').trim();
+    const clientsToTry: GoogleGenAI[] = [];
+    if (customWsKey) {
+      clientsToTry.push(createGeminiClient(customWsKey));
+    }
+    if (envWsKey && envWsKey !== customWsKey) {
+      clientsToTry.push(createGeminiClient());
+    }
+    if (clientsToTry.length === 0) {
+      clientsToTry.push(createGeminiClient());
+    }
 
     try {
-      const ai = createGeminiClient();
       const systemInstruction = buildButlerLiveSystemInstruction({
         mode: liveMode,
         language: currentLang,
@@ -3081,101 +3119,115 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       });
 
       const JARVIS_LOCKED_LIVE_VOICE = 'Puck';
-      const connectedSession = await ai.live.connect({
-        model: 'gemini-4-live',
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: JARVIS_LOCKED_LIVE_VOICE } },
-          },
-          realtimeInputConfig: {
-            automaticActivityDetection: {
-              disabled: false,
-              startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
-              prefixPaddingMs: 120,
-              silenceDurationMs: 650,
+      let connectedSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+      let lastConnectErr: unknown = null;
+
+      for (const ai of clientsToTry) {
+        try {
+          connectedSession = await ai.live.connect({
+            model: 'gemini-4-live',
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: JARVIS_LOCKED_LIVE_VOICE } },
+              },
+              realtimeInputConfig: {
+                automaticActivityDetection: {
+                  disabled: false,
+                  startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
+                  prefixPaddingMs: 120,
+                  silenceDurationMs: 650,
+                },
+              },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              systemInstruction,
+              tools:
+                liveMode === 'voice'
+                  ? [{ functionDeclarations: automationToolDeclarations }]
+                  : [{ functionDeclarations: liveVisionToolDeclarations }],
             },
-          },
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          systemInstruction,
-          tools:
-            liveMode === 'voice'
-              ? [{ functionDeclarations: automationToolDeclarations }]
-              : [{ functionDeclarations: liveVisionToolDeclarations }],
-        },
-        callbacks: {
-          onopen: () => {
-            // Connected signal emitted right after liveSession is assigned below
-          },
-          onmessage: (message: LiveServerMessage) => {
-            if (message.toolCall?.functionCalls && message.toolCall.functionCalls.length > 0) {
-              sendSafe({
-                type: 'tool_call',
-                calls: message.toolCall.functionCalls.map((fc) => ({
-                  id: fc.id,
-                  name: fc.name,
-                  args: (fc.args as Record<string, unknown>) ?? {},
-                })),
-              });
-            }
+            callbacks: {
+              onopen: () => {
+                // Connected signal emitted right after liveSession is assigned below
+              },
+              onmessage: (message: LiveServerMessage) => {
+                if (message.toolCall?.functionCalls && message.toolCall.functionCalls.length > 0) {
+                  sendSafe({
+                    type: 'tool_call',
+                    calls: message.toolCall.functionCalls.map((fc) => ({
+                      id: fc.id,
+                      name: fc.name,
+                      args: (fc.args as Record<string, unknown>) ?? {},
+                    })),
+                  });
+                }
 
-            const content = message.serverContent;
-            if (!content) return;
+                const content = message.serverContent;
+                if (!content) return;
 
-            if (content.interrupted) {
-              sendSafe({ type: 'interrupted' });
-            }
+                if (content.interrupted) {
+                  sendSafe({ type: 'interrupted' });
+                }
 
-            if (content.inputTranscription?.text) {
-              sendSafe({
-                type: 'input_transcript',
-                text: content.inputTranscription.text,
-              });
-            }
+                if (content.inputTranscription?.text) {
+                  sendSafe({
+                    type: 'input_transcript',
+                    text: content.inputTranscription.text,
+                  });
+                }
 
-            if (content.outputTranscription?.text) {
-              sendSafe({
-                type: 'output_transcript',
-                text: content.outputTranscription.text,
-              });
-            }
+                if (content.outputTranscription?.text) {
+                  sendSafe({
+                    type: 'output_transcript',
+                    text: content.outputTranscription.text,
+                  });
+                }
 
-            for (const part of content.modelTurn?.parts ?? []) {
-              if (part.inlineData?.data) {
-                sendSafe({ type: 'audio', data: part.inlineData.data });
-              }
-            }
+                for (const part of content.modelTurn?.parts ?? []) {
+                  if (part.inlineData?.data) {
+                    sendSafe({ type: 'audio', data: part.inlineData.data });
+                  }
+                }
 
-            if (content.turnComplete) {
-              sendSafe({ type: 'turn_complete' });
-            }
-          },
-          onerror: (event: unknown) => {
-            const msg = extractErrorMessage(
-              event,
-              'Live voice session encountered a connection error.'
-            );
-            sendSafe({ type: 'error', message: msg });
-          },
-          onclose: (event: unknown) => {
-            if (!isClosing) {
-              const reason =
-                event &&
-                typeof event === 'object' &&
-                'reason' in event &&
-                typeof (event as { reason?: unknown }).reason === 'string'
-                  ? (event as { reason: string }).reason.trim()
-                  : '';
-              if (reason) {
-                sendSafe({ type: 'error', message: reason });
-              } else {
-                sendSafe({ type: 'closed' });
-              }
-            }
-          },
-        },
-      });
+                if (content.turnComplete) {
+                  sendSafe({ type: 'turn_complete' });
+                }
+              },
+              onerror: (event: unknown) => {
+                const msg = extractErrorMessage(
+                  event,
+                  'Live voice session encountered a connection error.'
+                );
+                sendSafe({ type: 'error', message: msg });
+              },
+              onclose: (event: unknown) => {
+                if (!isClosing) {
+                  const reason =
+                    event &&
+                    typeof event === 'object' &&
+                    'reason' in event &&
+                    typeof (event as { reason?: unknown }).reason === 'string'
+                      ? (event as { reason: string }).reason.trim()
+                      : '';
+                  if (reason) {
+                    sendSafe({ type: 'error', message: reason });
+                  } else {
+                    sendSafe({ type: 'closed' });
+                  }
+                }
+              },
+            },
+          });
+          break;
+        } catch (connectErr) {
+          lastConnectErr = connectErr;
+        }
+      }
+
+      if (!connectedSession) {
+        throw lastConnectErr || new Error('Unable to connect to Gemini Live voice session.');
+      }
 
       if (isClosing) {
         try {

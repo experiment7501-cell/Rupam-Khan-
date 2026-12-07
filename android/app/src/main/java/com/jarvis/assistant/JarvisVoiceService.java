@@ -83,6 +83,8 @@ public class JarvisVoiceService extends Service {
 
     private static volatile boolean isRunning = false;
     private static volatile boolean keepAliveRequested = false;
+    private static volatile boolean pausedForPhoneCall = false;
+    private static volatile JarvisVoiceService activeServiceInstance = null;
     private static volatile boolean pendingNativeListen = true;
     private static volatile String pendingLanguageTag = "";
     private static volatile String pendingStatusText = "Live Voice Call active — continuous listening";
@@ -178,9 +180,35 @@ public class JarvisVoiceService extends Service {
         }
     }
 
+    public static void setPhoneCallActive(@Nullable Context ctx, boolean active) {
+        pausedForPhoneCall = active;
+        if (active) {
+            assistantSpeaking = false;
+            JarvisVoiceService svc = activeServiceInstance;
+            if (svc != null) {
+                svc.stopPersistentAudioStream();
+            }
+        } else if (keepAliveRequested && ctx != null) {
+            JarvisVoiceService svc = activeServiceInstance;
+            if (isRunning && svc != null) {
+                svc.nativeListenActive = pendingNativeListen;
+                if (pendingNativeListen) {
+                    svc.ensurePersistentAudioStreamStarted();
+                }
+            } else {
+                try {
+                    Intent startIntent = buildPendingStartIntent(ctx);
+                    ContextCompat.startForegroundService(ctx, startIntent);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        activeServiceInstance = this;
         createNotificationChannel();
         acquireWakeLock();
     }
@@ -241,11 +269,14 @@ public class JarvisVoiceService extends Service {
         acquireWakeLock();
         updateNotification(statusText);
 
-        if (requestedNativeListen) {
+        if (requestedNativeListen && !pausedForPhoneCall) {
             nativeListenActive = true;
             ensurePersistentAudioStreamStarted();
-        } else {
+        } else if (!requestedNativeListen) {
             nativeListenActive = false;
+            stopPersistentAudioStream();
+        } else {
+            nativeListenActive = true;
             stopPersistentAudioStream();
         }
 
@@ -301,7 +332,7 @@ public class JarvisVoiceService extends Service {
 
     private void ensurePersistentAudioStreamStarted() {
         synchronized (captureLock) {
-            if (!isRunning || !nativeListenActive) return;
+            if (!isRunning || !nativeListenActive || pausedForPhoneCall) return;
             if (captureThreadRunning && audioCaptureThread != null && audioCaptureThread.isAlive()) {
                 return;
             }
@@ -314,6 +345,7 @@ public class JarvisVoiceService extends Service {
     }
 
     private void stopPersistentAudioStream() {
+        Thread threadToJoin;
         synchronized (captureLock) {
             captureThreadRunning = false;
             AudioRecord active = activeAudioRecord;
@@ -325,12 +357,20 @@ public class JarvisVoiceService extends Service {
                 } catch (Exception ignored) {
                 }
             }
-            if (audioCaptureThread != null) {
+            threadToJoin = audioCaptureThread;
+            if (threadToJoin != null) {
                 try {
-                    audioCaptureThread.interrupt();
+                    threadToJoin.interrupt();
                 } catch (Exception ignored) {
                 }
                 audioCaptureThread = null;
+            }
+        }
+        if (threadToJoin != null && threadToJoin != Thread.currentThread()) {
+            try {
+                threadToJoin.join(350L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
             }
         }
     }
@@ -404,7 +444,7 @@ public class JarvisVoiceService extends Service {
         String preRollChunkBase64 = null;
         float preRollRms = 0f;
 
-        while (captureThreadRunning && isRunning && nativeListenActive) {
+        while (captureThreadRunning && isRunning && nativeListenActive && !pausedForPhoneCall) {
             AudioRecord record = null;
             AcousticEchoCanceler aec = null;
             NoiseSuppressor ns = null;
@@ -448,11 +488,11 @@ public class JarvisVoiceService extends Service {
                     continue;
                 }
 
-                while (captureThreadRunning && isRunning && nativeListenActive) {
+                while (captureThreadRunning && isRunning && nativeListenActive && !pausedForPhoneCall) {
                     int totalSamplesRead = 0;
                     boolean readFailed = false;
 
-                    while (totalSamplesRead < CHUNK_SAMPLES && captureThreadRunning && isRunning && nativeListenActive) {
+                    while (totalSamplesRead < CHUNK_SAMPLES && captureThreadRunning && isRunning && nativeListenActive && !pausedForPhoneCall) {
                         int read = record.read(pcmShorts, totalSamplesRead, CHUNK_SAMPLES - totalSamplesRead);
                         if (read > 0) {
                             totalSamplesRead += read;
@@ -840,6 +880,9 @@ public class JarvisVoiceService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeServiceInstance == this) {
+            activeServiceInstance = null;
+        }
         isRunning = false;
         nativeListenActive = false;
         assistantSpeaking = false;

@@ -1,7 +1,7 @@
-import { be as WebPlugin } from "./index-94S3EQ5n.js";
+import { bg as WebPlugin } from "./index-DXM0gEnr.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
-import "./vendor-icons-Dns2hfMy.js";
+import "./vendor-icons-gne75OZr.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 class LocalNotificationsWeb extends WebPlugin {
   constructor() {

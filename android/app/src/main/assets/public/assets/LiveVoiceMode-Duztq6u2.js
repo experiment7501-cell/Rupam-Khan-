@@ -1,6 +1,6 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion, A as AnimatePresence } from "./vendor-motion-DP5w9-55.js";
-import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, c as stopNativeScreenShare, h as haptics, d as startNativeScreenShare, e as isAffirmativeConfirmationUtterance, f as isMandatoryAppCloseToolCall, j as isNegativeCancelUtterance, k as isSensitiveVoiceToolCall, l as isLikelyBackgroundMusicHallucination, m as isCoherentVoiceCommand, n as executeAutomationAction, o as isSafeNativeLaunchUri, p as isSafeWebLaunchUrl, q as formatVerifiedDiagnosticReportMarkdown, r as stopSpokenReply, t as setNativeAudioFocusAndCommMode, u as setNativeHandsFreeBackgroundService, v as shouldAcceptBackgroundUtterance, w as detectLanguageSwitchCommand, x as setLockedAssistantLanguage, y as formatAcousticVerifyTag, L as LiveAudioEngine, z as getSpeechRecognitionLocale, A as createStreamingSpeechSession, B as speakReply, C as selectBestSpeechTranscript, D as transliterateIndicTranscriptToRoman, E as recordDiagnosticEvent, F as getCustomApiKey, G as connectDirectLiveSession, H as resolveWsUrl, I as playWakeAcknowledgementTone, J as subscribeNativeAudioStream, K as subscribeNativeBackgroundCommands, M as subscribeNativeScreenFrames, N as subscribeNativeScreenShareState, O as getAutoScreenVisionEnabled, P as checkNativeAccessibilityEnabled, Q as EASE_OUT_EXPO, R as JarvisMark, S as SPRING_SNAPPY, T as formatActionDisplayLabel, U as streamChat } from "./index-94S3EQ5n.js";
-import { a4 as Captions, a5 as ChevronDown, u as RotateCcw, Z as Zap, E as Settings, U as Users, H as ExternalLink, k as MicOff, l as Mic, a6 as Monitor, a7 as MonitorOff, c as PhoneOff, h as Camera } from "./vendor-icons-Dns2hfMy.js";
+import { b as buildRichLocalTimeContext, g as getLockedAssistantLanguage, s as subscribeAssistantLanguage, i as isNativeApp, a as setNativeReplyAudioDucking, c as stopNativeScreenShare, h as haptics, d as startNativeScreenShare, e as isAffirmativeConfirmationUtterance, f as isMandatoryAppCloseToolCall, j as isNegativeCancelUtterance, k as isSensitiveVoiceToolCall, l as isLikelyBackgroundMusicHallucination, m as isCoherentVoiceCommand, n as executeAutomationAction, o as isSafeNativeLaunchUri, p as isSafeWebLaunchUrl, q as formatVerifiedDiagnosticReportMarkdown, r as stopSpokenReply, t as setNativeAudioFocusAndCommMode, u as setNativeHandsFreeBackgroundService, v as shouldAcceptBackgroundUtterance, w as detectLanguageSwitchCommand, x as setLockedAssistantLanguage, y as formatAcousticVerifyTag, L as LiveAudioEngine, z as getSpeechRecognitionLocale, A as createStreamingSpeechSession, B as speakReply, C as selectBestSpeechTranscript, D as transliterateIndicTranscriptToRoman, E as recordDiagnosticEvent, F as getCustomApiKey, G as connectDirectLiveSession, H as resolveWsUrl, I as playWakeAcknowledgementTone, J as subscribeNativeAudioStream, K as subscribeNativeBackgroundCommands, M as subscribeNativeScreenFrames, N as subscribeNativeScreenShareState, O as getAutoScreenVisionEnabled, P as checkNativeAccessibilityEnabled, Q as EASE_OUT_EXPO, R as JarvisMark, S as SPRING_SNAPPY, T as formatActionDisplayLabel, U as streamChat } from "./index-DXM0gEnr.js";
+import { a4 as Captions, a5 as ChevronDown, u as RotateCcw, Z as Zap, E as Settings, U as Users, H as ExternalLink, k as MicOff, l as Mic, a6 as Monitor, a7 as MonitorOff, c as PhoneOff, h as Camera } from "./vendor-icons-gne75OZr.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
 function getSpeechRecognitionCtor() {
@@ -11,7 +11,7 @@ function getSpeechRecognitionCtor() {
 const LiveVoiceMode = ({
   memoryContext,
   webSearchEnabled = false,
-  voiceEngine = "piper",
+  voiceEngine = "gemini",
   autoStartedFromUrl = false,
   presentationMode = "fullscreen",
   paused = false,
@@ -867,7 +867,8 @@ const LiveVoiceMode = ({
       };
       const streamingSpeech = createStreamingSpeechSession(voiceEngineRef.current, {
         onStartSpeaking: startMeter,
-        onStopSpeaking: stopMeter
+        onStopSpeaking: stopMeter,
+        onError: (msg) => showTransientToolBanner(msg)
       });
       const runStreamWithSingleRetry = async (contentsToSend, handlers, canRetry) => {
         for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1024,7 +1025,9 @@ const LiveVoiceMode = ({
             );
           }
           try {
-            await speakReply(briefErrorAlert, voiceEngineRef.current);
+            await speakReply(briefErrorAlert, voiceEngineRef.current, {
+              onError: (msg) => showTransientToolBanner(msg)
+            });
           } catch {
           }
         }
@@ -1425,9 +1428,12 @@ const LiveVoiceMode = ({
     const langParam = `&lang=${encodeURIComponent(lockedLanguage)}`;
     const searchParam = `&search=${webSearchEnabledRef.current ? "1" : "0"}`;
     const timeParam = `&localTime=${encodeURIComponent(buildRichLocalTimeContext())}`;
+    const keyParam = savedApiKey ? `&key=${encodeURIComponent(savedApiKey)}` : "";
     let ws;
     try {
-      ws = new WebSocket(resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}`));
+      ws = new WebSocket(
+        resolveWsUrl(`/api/live?mode=voice${langParam}${searchParam}${timeParam}${memParam}${keyParam}`)
+      );
       wsRef.current = ws;
     } catch {
       activateSpeechLoopFallback();
