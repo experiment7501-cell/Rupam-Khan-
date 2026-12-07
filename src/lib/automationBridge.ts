@@ -654,6 +654,25 @@ export interface AndroidAutomationPluginInterface {
   }>;
   getOemCompatibilityStatus(): Promise<Record<string, unknown>>;
   openOemPermissionScreen(options: { screenKey: string }): Promise<NativeAndroidResult>;
+  requestHybridTelecomRole(options: { role: 'dialer' | 'call_screening' }): Promise<
+    NativeAndroidResult & {
+      role?: string;
+      defaultPhoneRoleHeld?: boolean;
+      callScreeningRoleHeld?: boolean;
+    }
+  >;
+  runCallVoiceSelfTest(): Promise<{
+    success?: boolean;
+    ok?: boolean;
+    playedAudio?: boolean;
+    source?: string;
+    voiceName?: string;
+    hasCustomApiKey?: boolean;
+    serverBaseUrl?: string;
+    dialerRoleHeld?: boolean;
+    callScreeningRoleHeld?: boolean;
+    message?: string;
+  }>;
   openNativeAutoPilotSettings(): Promise<NativeAndroidResult>;
   readScrolledChatContext(options?: { maxPasses?: number }): Promise<Record<string, unknown>>;
   resolvePreCallLanguage(options: {
@@ -8253,7 +8272,21 @@ export interface OemCompatibilityStatus {
   oemFamily: string;
   guidanceSummary: string;
   allCriticalReady: boolean;
+  defaultPhoneRoleHeld?: boolean;
+  callScreeningRoleHeld?: boolean;
   checks: OemPermissionCheck[];
+}
+
+export interface CallVoiceSelfTestResult {
+  ok: boolean;
+  playedAudio: boolean;
+  source: string;
+  voiceName: string;
+  hasCustomApiKey: boolean;
+  serverBaseUrl: string;
+  dialerRoleHeld: boolean;
+  callScreeningRoleHeld: boolean;
+  message: string;
 }
 
 export interface CallTranscriptTurnItem {
@@ -8327,6 +8360,8 @@ export interface AutonomousCallRuntimeSnapshot {
   disambiguationCandidates?: OutboundCallContactCandidate[];
   aiVoiceState?: string;
   isUserTakenOver?: boolean;
+  speakerphoneActive?: boolean;
+  voiceDiagnosticMessage?: string;
   bargeInCount?: number;
   callStartedAtMs?: number;
   countdownRemainingSec: number;
@@ -8963,6 +8998,61 @@ export async function openOemPermissionScreen(screenKey: string): Promise<boolea
     return Boolean(res?.success);
   } catch {
     return false;
+  }
+}
+
+export async function requestHybridTelecomRole(
+  role: 'dialer' | 'call_screening'
+): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await AndroidAutomation.requestHybridTelecomRole({ role });
+    return Boolean(res?.success);
+  } catch {
+    return openOemPermissionScreen(role === 'call_screening' ? 'call_screening_role' : 'default_phone_role');
+  }
+}
+
+export async function runCallVoiceSelfTest(): Promise<CallVoiceSelfTestResult> {
+  if (!isNativeApp()) {
+    return {
+      ok: false,
+      playedAudio: false,
+      source: 'web',
+      voiceName: 'Puck',
+      hasCustomApiKey: Boolean(getCustomApiKey()),
+      serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
+      dialerRoleHeld: false,
+      callScreeningRoleHeld: false,
+      message: 'Live call voice & speaker self-test runs on the Android app.',
+    };
+  }
+  await syncNativeCloudRuntimeConfig();
+  try {
+    const res = await AndroidAutomation.runCallVoiceSelfTest();
+    return {
+      ok: Boolean(res?.ok ?? res?.success),
+      playedAudio: Boolean(res?.playedAudio),
+      source: String(res?.source || ''),
+      voiceName: String(res?.voiceName || 'Puck'),
+      hasCustomApiKey: Boolean(res?.hasCustomApiKey),
+      serverBaseUrl: String(res?.serverBaseUrl || DEFAULT_NATIVE_BACKEND_URL),
+      dialerRoleHeld: Boolean(res?.dialerRoleHeld),
+      callScreeningRoleHeld: Boolean(res?.callScreeningRoleHeld),
+      message: String(res?.message || 'Voice check completed.'),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      playedAudio: false,
+      source: '',
+      voiceName: 'Puck',
+      hasCustomApiKey: Boolean(getCustomApiKey()),
+      serverBaseUrl: DEFAULT_NATIVE_BACKEND_URL,
+      dialerRoleHeld: false,
+      callScreeningRoleHeld: false,
+      message: err instanceof Error ? err.message : 'Unable to run native voice check.',
+    };
   }
 }
 
@@ -9928,6 +10018,8 @@ export function hydrateNativeCallRuntime(raw: Record<string, unknown>): Autonomo
         raw.userTookOverLive ??
         stage === 'USER_TAKEN_OVER'
     ),
+    speakerphoneActive: Boolean(raw.speakerphoneActive),
+    voiceDiagnosticMessage: raw.voiceDiagnosticMessage ? String(raw.voiceDiagnosticMessage) : '',
     bargeInCount: Number(raw.bargeInCount || 0),
     callStartedAtMs: Number(raw.callStartedAtMs || 0),
     countdownRemainingSec: Number(raw.countdownRemainingSec || 0),

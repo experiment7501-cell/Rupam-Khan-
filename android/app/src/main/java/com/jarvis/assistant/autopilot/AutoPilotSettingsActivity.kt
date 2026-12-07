@@ -465,6 +465,34 @@ fun AutoPilotSettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
+                            onClick = { OemCompatibilityWizard.openDefaultPhoneRoleRequest(context) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (oemInfo.defaultPhoneRoleHeld) Color(0xFF337B7B) else Color(0xFFDC593B)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (oemInfo.defaultPhoneRoleHeld) "Default Phone: ON" else "Set Default Phone",
+                                fontSize = 12.sp,
+                                color = Color(0xFFFFFDF9)
+                            )
+                        }
+                        Button(
+                            onClick = { OemCompatibilityWizard.openCallScreeningRoleRequest(context) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (oemInfo.callScreeningRoleHeld) Color(0xFF337B7B) else Color(0xFF352D26)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (oemInfo.callScreeningRoleHeld) "Call Screening: ON" else "Call Screening Role",
+                                fontSize = 12.sp,
+                                color = Color(0xFFF4EEE6)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
                             onClick = { OemCompatibilityWizard.openVendorAutoStartSettings(context) },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D26)),
                             modifier = Modifier.weight(1f)

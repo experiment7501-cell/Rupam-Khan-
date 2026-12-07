@@ -128,6 +128,18 @@
         <package android:name="com.microsoft.office.onenote" />
         <package android:name="com.evernote" />
         <package android:name="md.obsidian" />
+        <!-- Native Phone / Dialer packages for Hybrid Fallback Inspection -->
+        <package android:name="com.google.android.dialer" />
+        <package android:name="com.motorola.dialer" />
+        <package android:name="com.android.dialer" />
+        <package android:name="com.android.incallui" />
+        <package android:name="com.android.server.telecom" />
+        <package android:name="com.samsung.android.dialer" />
+        <package android:name="com.samsung.android.incallui" />
+        <package android:name="com.oplus.incallui" />
+        <package android:name="com.miui.incallui" />
+        <package android:name="com.vivo.incallui" />
+        <package android:name="com.oneplus.dialer" />
     </queries>
 
     <application
@@ -174,6 +186,33 @@
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:exported="false" />
 
+        <!-- Lockscreen-Ready Hybrid In-Call & Dialer Activity (Unlocks Android ROLE_DIALER) -->
+        <activity
+            android:name=".autopilot.JarvisInCallActivity"
+            android:label="JARVIS Phone"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+
         <!-- Native Foreground Service for Hands-Free Background Voice Listening -->
         <service
             android:name=".JarvisVoiceService"
@@ -188,15 +227,54 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Android 14/15/16 Compliant Autonomous Call Handler & Silent Recording Foreground Service (Native Dialer Compatible) -->
+        <!-- Android 14/15/16 Compliant Autonomous Call Handler & Silent Recording Foreground Service -->
         <service
             android:name=".autopilot.JarvisAutonomousCallService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="microphone|specialUse">
+            android:foregroundServiceType="phoneCall|microphone|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Autonomous AI call answering, real-time duplex voice conversation, and message auto-pilot alongside the native Phone app." />
+                android:value="Autonomous AI call answering, real-time duplex voice conversation, and message auto-pilot." />
+        </service>
+
+        <!-- Native Android Telecom InCallService (Hybrid Tier 0 when Default Phone Role is held) -->
+        <service
+            android:name=".autopilot.JarvisInCallService"
+            android:label="JARVIS In-Call Engine"
+            android:permission="android.permission.BIND_INCALL_SERVICE"
+            android:exported="true">
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
+                android:value="false" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+
+        <!-- Native Android CallScreeningService (Pre-Call Region & Language Pre-Warming) -->
+        <service
+            android:name=".autopilot.JarvisCallScreeningService"
+            android:label="JARVIS Call Screener"
+            android:permission="android.permission.BIND_CALL_SCREENING_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <!-- Native Android Telecom ConnectionService -->
+        <service
+            android:name=".autopilot.JarvisConnectionService"
+            android:label="JARVIS Telecom Connection"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
         </service>
 
         <!-- Native NotificationListenerService for Continuous Message Auto-Pilot, RemoteInput Replies & Call Chronometer Detection -->

@@ -69,6 +69,8 @@ data class AutonomousCallRuntimeState(
     val simSlot: Int = 1,
     val isSilentRecordingActive: Boolean = false,
     val isTakenOverByUser: Boolean = false,
+    val speakerphoneActive: Boolean = false,
+    val voiceDiagnosticMessage: String = "",
     val bargeInCount: Int = 0,
     val callStartedAtMs: Long = 0L,
     val lastSpokenAssistantLine: String = "",
@@ -118,6 +120,8 @@ data class AutonomousCallRuntimeState(
             put("isSilentRecordingActive", isSilentRecordingActive)
             put("isTakenOverByUser", isTakenOverByUser)
             put("isUserTakenOver", isTakenOverByUser)
+            put("speakerphoneActive", speakerphoneActive)
+            put("voiceDiagnosticMessage", voiceDiagnosticMessage)
             put("bargeInCount", bargeInCount)
             put("callStartedAtMs", callStartedAtMs)
             put("lastSpokenAssistantLine", lastSpokenAssistantLine)
@@ -234,8 +238,25 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun wakeScreenBrieflyForCallPickup() {
+        try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            @Suppress("DEPRECATION")
+            val screenWake = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "JarvisOS::CallPickupScreenWake"
+            )
+            screenWake.setReferenceCounted(false)
+            screenWake.acquire(4_500L)
+        } catch (_: Exception) {
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun isDeviceOffHook(): Boolean {
+        if (JarvisInCallService.isCallCurrentlyStateActive()) {
+            return true
+        }
         try {
             val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
             @Suppress("DEPRECATION")
@@ -256,6 +277,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
     @SuppressLint("MissingPermission")
     private fun isDeviceOffHookOrRinging(): Boolean {
+        if (JarvisInCallService.hasActiveOrRingingCall()) return true
         if (isDeviceOffHook()) return true
         try {
             val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
@@ -621,8 +643,8 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     private fun startOutboundTrueConnectWatcher() {
         outboundConnectWatcherJob?.cancel()
         outboundConnectWatcherJob = scope.launch {
-            // Wait initial 1.6s for native Phone app UI to appear and begin dialing
-            delay(1_600L)
+            // Brief settle pause for dialer / InCallService to attach
+            delay(900L)
 
             var firstObservedTimerText = ""
             var firstObservedTimerAtMs = 0L
@@ -636,6 +658,12 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 val now = System.currentTimeMillis()
                 val elapsedSinceDial = now - outboundDialStartedAtMs
 
+                // Signal 0: Hybrid Telecom InCallService deterministic OS Call.STATE_ACTIVE
+                if (JarvisInCallService.isCallCurrentlyStateActive()) {
+                    onTrueOutboundCallConnected("telecom_incall_active_poll")
+                    return@launch
+                }
+
                 // Signal B: Notification Listener ongoing call chronometer
                 if (elapsedSinceDial >= 900L &&
                     JarvisNotificationListenerService.hasRecentCallConnectedSignal(outboundDialStartedAtMs + 800L)
@@ -645,51 +673,53 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 }
 
                 // Signal A: Accessibility Service native Phone/InCallUI state & live ticking timer
-                val acc = JarvisAccessibilityService.getInstance()
-                if (acc != null) {
-                    val dialerState = acc.inspectNativeDialerCallState()
-                    if (dialerState != null) {
-                        when (dialerState.state) {
-                            "DIALING", "RINGING" -> {
-                                consecutiveDialingSeen = true
-                                firstObservedTimerText = ""
-                                firstObservedTimerAtMs = 0L
-                                if (_runtimeState.value.stage != AutonomousCallLifecycleStage.RINGING) {
-                                    emitRuntimeState(
-                                        _runtimeState.value.copy(
-                                            stage = AutonomousCallLifecycleStage.RINGING,
-                                            aiActivityState = "WAITING_FOR_ANSWER"
+                if (elapsedSinceDial >= 1_400L) {
+                    val acc = JarvisAccessibilityService.getInstance()
+                    if (acc != null) {
+                        val dialerState = acc.inspectNativeDialerCallState()
+                        if (dialerState != null) {
+                            when (dialerState.state) {
+                                "DIALING", "RINGING" -> {
+                                    consecutiveDialingSeen = true
+                                    firstObservedTimerText = ""
+                                    firstObservedTimerAtMs = 0L
+                                    if (_runtimeState.value.stage != AutonomousCallLifecycleStage.RINGING) {
+                                        emitRuntimeState(
+                                            _runtimeState.value.copy(
+                                                stage = AutonomousCallLifecycleStage.RINGING,
+                                                aiActivityState = "WAITING_FOR_ANSWER"
+                                            )
                                         )
-                                    )
-                                }
-                            }
-                            "CONNECTED_TIMER" -> {
-                                val timerStr = dialerState.timerText ?: ""
-                                if (timerStr.isNotEmpty()) {
-                                    if (firstObservedTimerText.isEmpty()) {
-                                        firstObservedTimerText = timerStr
-                                        firstObservedTimerAtMs = now
-                                    } else if (timerStr != firstObservedTimerText) {
-                                        // Confirmed: timer actually ticked (e.g. 00:01 -> 00:02)! Call is truly connected!
-                                        onTrueOutboundCallConnected("accessibility_live_timer_tick:$timerStr")
-                                        return@launch
-                                    } else if ((timerStr != "00:00" && timerStr != "0:00" && now - firstObservedTimerAtMs >= 800L) ||
-                                        (consecutiveDialingSeen && now - firstObservedTimerAtMs >= 950L)
-                                    ) {
-                                        onTrueOutboundCallConnected("accessibility_timer_steady:$timerStr")
-                                        return@launch
                                     }
                                 }
-                            }
-                            "ENDED" -> {
-                                handleCallEndedOrMissed("REJECTED")
-                                return@launch
+                                "CONNECTED_TIMER" -> {
+                                    val timerStr = dialerState.timerText ?: ""
+                                    if (timerStr.isNotEmpty()) {
+                                        if (firstObservedTimerText.isEmpty()) {
+                                            firstObservedTimerText = timerStr
+                                            firstObservedTimerAtMs = now
+                                        } else if (timerStr != firstObservedTimerText) {
+                                            // Confirmed: timer actually ticked (e.g. 00:01 -> 00:02)! Call is truly connected!
+                                            onTrueOutboundCallConnected("accessibility_live_timer_tick:$timerStr")
+                                            return@launch
+                                        } else if ((timerStr != "00:00" && timerStr != "0:00" && now - firstObservedTimerAtMs >= 750L) ||
+                                            (consecutiveDialingSeen && now - firstObservedTimerAtMs >= 900L)
+                                        ) {
+                                            onTrueOutboundCallConnected("accessibility_timer_steady:$timerStr")
+                                            return@launch
+                                        }
+                                    }
+                                }
+                                "ENDED" -> {
+                                    handleCallEndedOrMissed("REJECTED")
+                                    return@launch
+                                }
                             }
                         }
                     }
                 }
 
-                delay(350L)
+                delay(300L)
             }
         }
     }
@@ -747,32 +777,41 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         outboundConnectWatcherJob = null
 
         scope.launch {
-            // Brief 450ms settle pause so remote caller hears the very first syllable of JARVIS cleanly
-            delay(450L)
+            // Brief settle pause so remote caller hears the very first syllable of JARVIS cleanly
+            delay(380L)
             if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
                 return@launch
             }
             // Yield JarvisVoiceService persistent mic BEFORE starting call AudioRecord
             JarvisVoiceService.setPhoneCallActive(appContext, true)
-            val cur = _runtimeState.value
-            val recStarted = silentRecorder.startPreAnswerRecording(cur.phoneNumber)
-            silentRecorder.reassertCallSpeakerRouting()
-            emitRuntimeState(
-                _runtimeState.value.copy(
-                    isSilentRecordingActive = recStarted
-                )
-            )
-            // Re-assert speaker routing once more after AudioRecord stabilizes
-            delay(250L)
+            delay(180L)
             if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
                 return@launch
             }
+            val cur = _runtimeState.value
+            val recStarted = silentRecorder.startPreAnswerRecording(cur.phoneNumber)
+            JarvisInCallService.setSpeakerphoneRoute(true)
+            silentRecorder.reassertCallSpeakerRouting()
+            emitRuntimeState(
+                _runtimeState.value.copy(
+                    isSilentRecordingActive = recStarted,
+                    speakerphoneActive = true,
+                    voiceDiagnosticMessage = ""
+                )
+            )
+            // Re-assert speaker routing once more after AudioRecord stabilizes
+            delay(220L)
+            if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
+                return@launch
+            }
+            JarvisInCallService.setSpeakerphoneRoute(true)
             silentRecorder.reassertCallSpeakerRouting()
             startActiveBidirectionalConversationLoop()
         }
     }
 
     fun letJarvisHandleActiveIncomingCall(): AutonomousCallRuntimeState {
+        takenOverByUserFlag.set(false)
         ringCountdownJob?.cancel()
         ringCountdownJob = null
         val cur = _runtimeState.value
@@ -793,6 +832,8 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
     fun takeOverActiveCall(): AutonomousCallRuntimeState {
         takenOverByUserFlag.set(true)
+        ringCountdownJob?.cancel()
+        ringCountdownJob = null
         outboundConnectWatcherJob?.cancel()
         outboundConnectWatcherJob = null
         conversationSessionJob?.cancel()
@@ -810,6 +851,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             }
         }
 
+        JarvisInCallService.setSpeakerphoneRoute(false, forceEvenWithHeadset = true)
         try {
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (audioManager != null) {
@@ -830,6 +872,9 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             stage = AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER,
             aiActivityState = "USER_CONTROL",
             isTakenOverByUser = true,
+            countdownRemainingSec = 0,
+            speakerphoneActive = false,
+            voiceDiagnosticMessage = "",
             isSilentRecordingActive = false,
             lastRecordingPath = savedRecordingBeforeTakeover?.filePath ?: _runtimeState.value.lastRecordingPath
         )
@@ -876,6 +921,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             aiActivityState = "IDLE",
             isSilentRecordingActive = false,
             isTakenOverByUser = false,
+            speakerphoneActive = false,
             lastRecordingPath = preStoppedRecording?.filePath?.ifEmpty { cur.lastRecordingPath } ?: cur.lastRecordingPath,
             transcriptTurns = ArrayList(transcriptList)
         )
@@ -890,21 +936,41 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         return terminalSnapshot
     }
 
-    fun onInCallServiceStateChanged(telecomCallState: Int, handleNumber: String, disconnectCauseCode: Int) {
-        // Retained for compatibility if ever invoked; native dialer mode uses Dual-Signal Connect Watcher.
+    fun onInCallServiceStateChanged(
+        telecomCallState: Int,
+        handleNumber: String,
+        disconnectCauseCode: Int,
+        isOutgoing: Boolean = false
+    ) {
+        val cleanHandle = handleNumber.trim()
         when (telecomCallState) {
             Call.STATE_DIALING, Call.STATE_CONNECTING -> {
                 isCallRingingOrActiveFlag.set(true)
-                emitRuntimeState(
-                    _runtimeState.value.copy(
-                        stage = AutonomousCallLifecycleStage.DIALING,
-                        aiActivityState = "WAITING_FOR_ANSWER"
+                val cur = _runtimeState.value
+                if (cur.stage != AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE) {
+                    val resolvedName = if (cur.callerName.isNotEmpty() && cur.callerName != "Unknown Caller") {
+                        cur.callerName
+                    } else if (cleanHandle.isNotEmpty()) {
+                        resolveContactDisplayName(cleanHandle)
+                    } else {
+                        cur.callerName
+                    }
+                    emitRuntimeState(
+                        cur.copy(
+                            direction = if (isOutgoing) "OUTBOUND" else cur.direction,
+                            stage = AutonomousCallLifecycleStage.DIALING,
+                            aiActivityState = "WAITING_FOR_ANSWER",
+                            callerName = resolvedName,
+                            phoneNumber = cur.phoneNumber.ifEmpty { cleanHandle }
+                        )
                     )
-                )
+                }
             }
             Call.STATE_RINGING -> {
                 isCallRingingOrActiveFlag.set(true)
-                if (_runtimeState.value.direction == "OUTBOUND") {
+                if (!isOutgoing) {
+                    handleIncomingRinging(cleanHandle.ifEmpty { null })
+                } else if (_runtimeState.value.direction == "OUTBOUND" && !conversationLoopStartedFlag.get()) {
                     emitRuntimeState(
                         _runtimeState.value.copy(
                             stage = AutonomousCallLifecycleStage.RINGING,
@@ -914,7 +980,29 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 }
             }
             Call.STATE_ACTIVE -> {
-                onTrueOutboundCallConnected("telecom_state_active")
+                isCallRingingOrActiveFlag.set(true)
+                val cur = _runtimeState.value
+                if (cur.direction == "OUTBOUND") {
+                    onTrueOutboundCallConnected("telecom_state_active")
+                } else if (!autoAnsweredOrDialedByJarvis.get() &&
+                    cur.stage != AutonomousCallLifecycleStage.AUTO_ANSWERING &&
+                    cur.stage != AutonomousCallLifecycleStage.PRE_ANSWER_SILENT_RECORDING &&
+                    cur.stage != AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE &&
+                    (autoAnswerInitiatedAtMs == 0L || System.currentTimeMillis() - autoAnswerInitiatedAtMs > 4_000L)
+                ) {
+                    // User answered manually from JarvisInCallActivity or system dialer
+                    takenOverByUserFlag.set(true)
+                    ringCountdownJob?.cancel()
+                    ringCountdownJob = null
+                    emitRuntimeState(
+                        cur.copy(
+                            stage = AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER,
+                            aiActivityState = "USER_CONTROL",
+                            isTakenOverByUser = true,
+                            countdownRemainingSec = 0
+                        )
+                    )
+                }
             }
             Call.STATE_DISCONNECTED -> {
                 isCallRingingOrActiveFlag.set(false)
@@ -1138,46 +1226,67 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         }
 
         acquireCallWakeLock()
+        wakeScreenBrieflyForCallPickup()
         JarvisAutonomousCallService.ensureRunning(appContext)
         JarvisVoiceService.setPhoneCallActive(appContext, true)
+        delay(180L)
+        if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
+            JarvisVoiceService.setPhoneCallActive(appContext, false)
+            return
+        }
 
         autoAnswerInitiatedAtMs = System.currentTimeMillis()
         autoAnsweredOrDialedByJarvis.set(true)
         emitRuntimeState(
             _runtimeState.value.copy(
                 stage = AutonomousCallLifecycleStage.AUTO_ANSWERING,
-                countdownRemainingSec = 0
+                countdownRemainingSec = 0,
+                voiceDiagnosticMessage = ""
             )
         )
 
-        // 4-Tier Reliable Auto-Answer WITHOUT requiring Default Phone App (ROLE_DIALER):
-        // Tier 1: TelecomManager.acceptRingingCall()
+        // 5-Tier Hybrid Auto-Answer (up to 2 passes so lockscreen wake animation never defeats pickup):
+        // Tier 0: OS Telecom InCallService (100% deterministic when Default Phone App role is granted)
         var pickedUp = false
-        if (acceptIncomingCallProgrammatically()) {
-            pickedUp = waitForOffHookConfirmation(1_400L)
+        if (JarvisInCallService.acceptActiveRingingCall()) {
+            pickedUp = waitForOffHookConfirmation(1_000L)
         }
-        // Tier 2: NotificationListener CallStyle / Notification Answer PendingIntent
+        // Tier 1: TelecomManager.acceptRingingCall()
         if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
-            if (JarvisNotificationListenerService.triggerIncomingCallAnswerAction()) {
-                pickedUp = waitForOffHookConfirmation(1_200L)
+            if (acceptIncomingCallProgrammatically()) {
+                pickedUp = waitForOffHookConfirmation(1_150L)
             }
         }
-        // Tier 3: Accessibility Service tap across Dialer & SystemUI Answer buttons
-        if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
-            if (JarvisAccessibilityService.getInstance()?.tapNativeIncomingAnswerButton() == true) {
-                pickedUp = waitForOffHookConfirmation(1_300L)
+        // Tier 2..4 with 2 rapid passes (Pass 2 catches Motorola/Google Dialer lockscreen after wake settles)
+        var pass = 1
+        while (!pickedUp && pass <= 2 && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
+            if (pass == 2) {
+                delay(280L)
             }
-        }
-        // Tier 4: Accessibility lockscreen upward swipe gesture on incoming puck (Motorola / Google Dialer)
-        if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
-            if (JarvisAccessibilityService.getInstance()?.swipeUpToAnswerIncomingCall() == true) {
-                pickedUp = waitForOffHookConfirmation(1_300L)
+            // Tier 2: NotificationListener CallStyle / Notification Answer PendingIntent
+            if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
+                if (JarvisNotificationListenerService.triggerIncomingCallAnswerAction()) {
+                    pickedUp = waitForOffHookConfirmation(1_050L)
+                }
             }
+            // Tier 3: Accessibility Service tap across Dialer & SystemUI Answer buttons
+            if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
+                if (JarvisAccessibilityService.getInstance()?.tapNativeIncomingAnswerButton() == true) {
+                    pickedUp = waitForOffHookConfirmation(1_150L)
+                }
+            }
+            // Tier 4: Accessibility lockscreen upward swipe gesture on incoming puck (Motorola / Google Dialer)
+            if (!pickedUp && isCallRingingOrActiveFlag.get() && !takenOverByUserFlag.get()) {
+                if (JarvisAccessibilityService.getInstance()?.swipeUpToAnswerIncomingCall() == true) {
+                    pickedUp = waitForOffHookConfirmation(1_150L)
+                }
+            }
+            pass++
         }
 
         // Confirm call actually connected before starting speech so JARVIS never talks into a ringing phone
         if (!pickedUp) {
-            pickedUp = waitForOffHookConfirmation(900L)
+            pickedUp = waitForOffHookConfirmation(850L)
         }
         if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
             handleCallEndedOrMissed("COMPLETED")
@@ -1190,16 +1299,18 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         if (!pickedUp && !hasConfirmedAnsweredSignal()) {
             autoAnswerInitiatedAtMs = 0L
             autoAnsweredOrDialedByJarvis.set(false)
+            JarvisVoiceService.setPhoneCallActive(appContext, false)
             emitRuntimeState(
                 _runtimeState.value.copy(
                     stage = AutonomousCallLifecycleStage.INCOMING_RINGING,
                     aiActivityState = "WAITING_FOR_ANSWER",
-                    countdownRemainingSec = 0
+                    countdownRemainingSec = 0,
+                    voiceDiagnosticMessage = "Dialer blocked lockscreen auto-answer. Enable Default Phone App role in Permissions for guaranteed pickup."
                 )
             )
             return
         }
-        delay(300L)
+        delay(260L)
         if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
             handleCallEndedOrMissed("COMPLETED")
             return
@@ -1211,17 +1322,21 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             )
         )
         val recorderStarted = silentRecorder.startPreAnswerRecording(phoneNumber)
+        JarvisInCallService.setSpeakerphoneRoute(true)
         silentRecorder.reassertCallSpeakerRouting()
         emitRuntimeState(
             _runtimeState.value.copy(
-                isSilentRecordingActive = recorderStarted
+                isSilentRecordingActive = recorderStarted,
+                speakerphoneActive = true,
+                voiceDiagnosticMessage = ""
             )
         )
-        delay(350L)
+        delay(280L)
         if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
             handleCallEndedOrMissed("COMPLETED")
             return
         }
+        JarvisInCallService.setSpeakerphoneRoute(true)
         silentRecorder.reassertCallSpeakerRouting()
         startActiveCallWatchdogJob()
 
@@ -1238,7 +1353,8 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             cur.copy(
                 stage = AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE,
                 aiActivityState = "SPEAKING",
-                countdownRemainingSec = 0
+                countdownRemainingSec = 0,
+                speakerphoneActive = true
             )
         )
 
@@ -1254,6 +1370,14 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 conversationGoal = cur.conversationGoal,
                 simSlot = cur.simSlot,
                 silentRecorder = silentRecorder,
+                onVoiceDiagnostic = { diagnosticMsg ->
+                    val currentSnap = _runtimeState.value
+                    if (currentSnap.voiceDiagnosticMessage != diagnosticMsg) {
+                        emitRuntimeState(
+                            currentSnap.copy(voiceDiagnosticMessage = diagnosticMsg)
+                        )
+                    }
+                },
                 onActivityUpdate = { aiActivity, activeLang, switched, emotion, bargeInInc, newTurn ->
                     if (newTurn != null) {
                         transcriptList.add(newTurn)
@@ -1408,6 +1532,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                     aiActivityState = "IDLE",
                     isSilentRecordingActive = false,
                     isTakenOverByUser = false,
+                    speakerphoneActive = false,
                     lastRecordingPath = recResult.filePath,
                     summaryText = immediateSummary,
                     actionItems = immediateActions,
@@ -1512,6 +1637,10 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
     @SuppressLint("MissingPermission")
     private fun disconnectCallProgrammatically(): Boolean {
+        // Tier 0: OS Telecom InCallService deterministic disconnect
+        if (JarvisInCallService.disconnectActiveCall()) {
+            return true
+        }
         val endedByTelecom = try {
             val telecom = appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
             if (telecom != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

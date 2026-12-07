@@ -11853,8 +11853,8 @@ private long screenshotStartedAtMs = 0L;
 
     private String stripCarrierCallingLabels(String lower) {
         return lower
-            .replaceAll("(wi-?fi|hd|volte|vo-?lte|4g|5g|clear)\\s+calling", " ")
-            .replaceAll("calling\\s+via\\s+sim\\s*\\d*", " ")
+            .replaceAll("(video|voice|audio|wi-?fi|hd|volte|vo-?lte|4g|5g|clear|rtt)\\s+calling", " ")
+            .replaceAll("calling\\s+via\\s+[^\\n,;]+", " ")
             .replaceAll("\\s+", " ")
             .trim();
     }
@@ -11870,12 +11870,13 @@ private long screenshotStartedAtMs = 0L;
         try {
             String fallbackDialingState = null;
             for (AccessibilityNodeInfo root : roots) {
-                String[] found = new String[]{null, null, null}; // [dialingOrRinging, timerText, ended]
+                // [0]=dialingOrRinging, [1]=timerText, [2]=ended, [3]=confirmedTimerViewId
+                String[] found = new String[]{null, null, null, null};
                 scanNativeDialerStateRecursive(root, found, 0);
                 if (found[2] != null) {
                     return new NativeDialerCallState("ENDED", null);
                 }
-                if (found[1] != null && found[0] == null) {
+                if (found[1] != null && (found[0] == null || found[3] != null)) {
                     return new NativeDialerCallState("CONNECTED_TIMER", found[1]);
                 }
                 if (found[0] != null && fallbackDialingState == null) {
@@ -11898,20 +11899,25 @@ private long screenshotStartedAtMs = 0L;
         String txt = node.getText() != null ? node.getText().toString().trim() : "";
         String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
         String resId = node.getViewIdResourceName() != null ? node.getViewIdResourceName().toLowerCase(Locale.ROOT) : "";
+        String clsName = node.getClassName() != null ? node.getClassName().toString().toLowerCase(Locale.ROOT) : "";
         String combined = (txt + " " + desc).trim();
         if (!combined.isEmpty()) {
             String lower = stripCarrierCallingLabels(combined.toLowerCase(Locale.ROOT));
-            if (lower.contains("call ended") || lower.contains("ended") || lower.contains("line busy")
+            if (lower.contains("call ended") || lower.equals("ended") || lower.contains("line busy")
                     || lower.contains("user busy") || lower.contains("declined") || lower.contains("unreachable")
                     || lower.contains("not answered")) {
                 found[2] = "ENDED";
                 return;
             }
-            if (lower.contains("dialing") || lower.contains("dialling") || lower.contains("calling")
-                    || lower.contains("connecting") || lower.contains("outgoing call")) {
-                found[0] = "DIALING";
-            } else if (lower.contains("ringing") || lower.contains("alerting")) {
-                found[0] = "RINGING";
+            // Ignore clickable action buttons (e.g. "Video calling", "Add call", "Hold") when checking call status text
+            boolean isActionControl = node.isClickable() && !resId.contains("status") && !resId.contains("label") && !resId.contains("state");
+            if (!isActionControl) {
+                if (lower.contains("dialing") || lower.contains("dialling") || lower.equals("calling")
+                        || lower.startsWith("calling") || lower.contains("connecting") || lower.contains("outgoing call")) {
+                    found[0] = "DIALING";
+                } else if (lower.contains("ringing") || lower.contains("alerting")) {
+                    found[0] = "RINGING";
+                }
             }
             if (found[1] == null && !resId.contains("clock") && !resId.contains("status_bar")) {
                 java.util.regex.Matcher m = NATIVE_CALL_TIMER_PATTERN.matcher(txt.isEmpty() ? desc : txt);
@@ -11919,11 +11925,15 @@ private long screenshotStartedAtMs = 0L;
                     boolean looksLikeTimerId = resId.contains("time")
                         || resId.contains("elapsed")
                         || resId.contains("chronometer")
-                        || resId.contains("duration");
+                        || resId.contains("duration")
+                        || clsName.contains("chronometer");
                     Rect r = new Rect();
                     node.getBoundsInScreen(r);
                     if (looksLikeTimerId || r.top >= 110) {
                         found[1] = m.group();
+                        if (looksLikeTimerId) {
+                            found[3] = "CONFIRMED_TIMER";
+                        }
                     }
                 }
             }
@@ -12001,11 +12011,15 @@ private long screenshotStartedAtMs = 0L;
         if (roots.isEmpty()) return false;
         String[] idSuffixes = new String[]{
             "incall_answer",
+            "incall_answer_button",
             "incoming_call_puck_answer",
+            "incoming_call_answer",
             "answer_button",
+            "answer_call",
             "call_answer_button",
             "button_answer",
             "btn_answer",
+            "fab_answer",
             "accept_button",
             "incoming_answer"
         };
@@ -12055,12 +12069,14 @@ private long screenshotStartedAtMs = 0L;
                     "incoming_call_puck_container",
                     "incoming_call_puck_icon",
                     "incall_incoming_call_puck",
-                    "swipe_up_to_answer"
+                    "swipe_up_to_answer",
+                    "incoming_swipe_button"
                 };
                 String[] puckWords = new String[]{
                     "swipe up to answer",
                     "slide up to answer",
-                    "swipe to answer"
+                    "swipe to answer",
+                    "swipe up"
                 };
                 String[] emptyExcludes = new String[]{"decline", "reject"};
                 for (AccessibilityNodeInfo root : roots) {
@@ -12074,17 +12090,19 @@ private long screenshotStartedAtMs = 0L;
                         if (!r.isEmpty() && r.centerY() > 260) {
                             float startX = r.centerX();
                             float startY = r.centerY();
-                            float endY = Math.max(140f, startY - 520f);
-                            return dispatchBlockingSwipe(startX, startY, startX, endY, 260L);
+                            float endY = Math.max(140f, startY - 560f);
+                            return dispatchBlockingSwipe(startX, startY, startX, endY, 280L);
                         }
                     }
                 }
-                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
-                    float sw = dm.widthPixels;
-                    float sh = dm.heightPixels;
-                    return dispatchBlockingSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.42f, 280L);
-                }
+            }
+            // Fallback even when keyguard hides dialer window roots (common on Motorola / Google Dialer lockscreen):
+            // dispatch a calibrated upward swipe along the standard center-bottom incoming puck zone.
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                float sw = dm.widthPixels;
+                float sh = dm.heightPixels;
+                return dispatchBlockingSwipe(sw * 0.50f, sh * 0.80f, sw * 0.50f, sh * 0.34f, 300L);
             }
             return false;
         } catch (Exception ignored) {

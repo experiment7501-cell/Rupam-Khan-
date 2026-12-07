@@ -328,15 +328,24 @@ export const LiveAutonomousCallHud: React.FC<LiveAutonomousCallHudProps> = ({ on
       )}
 
       {/* Live Voice Status Row */}
-      <div className="px-4 py-2 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex items-center gap-2 text-xs text-[#5E544B] dark:text-[#C9BEB0]">
-        <Volume2
-          size={14}
-          className={`shrink-0 text-[#2C6769] dark:text-[#63BEB9] ${
-            !isRinging && !isUserTakenOver ? 'animate-pulse' : ''
-          }`}
-        />
-        <span className="truncate">{aiStatusLabel}</span>
+      <div className="px-4 py-2 border-b border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] flex items-center justify-between gap-2 text-xs text-[#5E544B] dark:text-[#C9BEB0]">
+        <div className="flex items-center gap-2 min-w-0">
+          <Volume2 size={14} className="shrink-0 text-[#2C6769] dark:text-[#63BEB9]" />
+          <span className="truncate">{aiStatusLabel}</span>
+        </div>
+        {runtime.speakerphoneActive && (
+          <span className="text-[11px] font-semibold text-[#2C6769] dark:text-[#63BEB9] shrink-0">
+            Speakerphone ON
+          </span>
+        )}
       </div>
+
+      {/* Actionable Voice / Pickup Diagnostic Notice */}
+      {runtime.voiceDiagnosticMessage && (
+        <div className="px-4 py-2.5 border-b border-[#DC5537]/20 bg-[#DC5537]/10 dark:bg-[#DC5537]/15 text-xs font-medium text-[#B84025] dark:text-[#F5A087] leading-snug">
+          {runtime.voiceDiagnosticMessage}
+        </div>
+      )}
 
       {/* Live Dual-Speaker Transcript */}
       <div className="px-4 py-3 max-h-44 overflow-y-auto custom-scrollbar space-y-2">

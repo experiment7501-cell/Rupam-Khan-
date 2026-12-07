@@ -29,6 +29,7 @@ import {
   subscribeNativeCallEnded,
   openOemPermissionScreen,
   openNativeAutoPilotSettingsScreen,
+  runCallVoiceSelfTest,
   buildPersonalizedCallGreeting,
   loadContactLanguageMemories,
   getAutonomousMessagesFeed,
@@ -37,6 +38,7 @@ import {
   subscribeAutonomousMessages,
   type AutoPilotConfigState,
   type CallRecordingBriefingItem,
+  type CallVoiceSelfTestResult,
   type ContactLanguageMemoryItem,
   type AutonomousMessageEventItem,
 } from '../lib/automationBridge';
@@ -166,6 +168,8 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [draftBusyKey, setDraftBusyKey] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [voiceTestBusy, setVoiceTestBusy] = useState(false);
+  const [voiceTestResult, setVoiceTestResult] = useState<CallVoiceSelfTestResult | null>(null);
   const inlineAudioRef = useRef<HTMLAudioElement | null>(null);
   const inlineAudioUrlRef = useRef<string | null>(null);
 
@@ -239,12 +243,17 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
         void refreshState();
       }
     };
+    const onWindowFocus = () => {
+      void refreshState();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onWindowFocus);
     return () => {
       unsubEnded();
       unsubMsgs();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onWindowFocus);
     };
   }, [isOpen, refreshState, stopInlineRecordingPlayback]);
 
@@ -1225,6 +1234,56 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                 </section>
 
                 <section className="space-y-2">
+                  <SectionLabel>Call Voice &amp; Speaker Check</SectionLabel>
+                  <div className="rounded-3xl clay-card p-4 space-y-3">
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
+                        Verify Gemini Call Voice &amp; Speakerphone
+                      </h3>
+                      <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] leading-relaxed">
+                        Plays a live Gemini voice line through your device speaker to verify API
+                        connectivity and call audio routing before your next call.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={voiceTestBusy}
+                      onClick={() => {
+                        haptics.medium();
+                        setVoiceTestBusy(true);
+                        void runCallVoiceSelfTest()
+                          .then((res) => {
+                            setVoiceTestResult(res);
+                          })
+                          .finally(() => {
+                            setVoiceTestBusy(false);
+                          });
+                      }}
+                      className="w-full min-h-[44px] px-4 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <Volume2 size={15} />
+                      <span>{voiceTestBusy ? 'Testing Gemini Call Voice...' : 'Test Call Voice & Speaker'}</span>
+                    </button>
+                    {voiceTestResult && (
+                      <div
+                        className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                          voiceTestResult.ok
+                            ? 'clay-inset text-[#2C6769] dark:text-[#63BEB9]'
+                            : 'clay-inset border border-[#DC5537]/30 text-[#C94B30] dark:text-[#F5A087]'
+                        }`}
+                      >
+                        <p className="font-semibold">{voiceTestResult.message}</p>
+                        <p className="text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E] mt-1">
+                          Voice: {voiceTestResult.voiceName} · API Key:{' '}
+                          {voiceTestResult.hasCustomApiKey ? 'Custom' : 'Server'} · Default Phone:{' '}
+                          {voiceTestResult.dialerRoleHeld ? 'ON' : 'Fallback'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                <section className="space-y-2">
                   <SectionLabel>Required Permissions</SectionLabel>
                   <div className="rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden">
                     {(state?.oem?.checks || []).map((chk) => (
@@ -1244,9 +1303,11 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                           type="button"
                           onClick={() => {
                             haptics.light();
-                            void openOemPermissionScreen(chk.key);
+                            void openOemPermissionScreen(chk.key).then(() => {
+                              window.setTimeout(() => void refreshState(), 900);
+                            });
                           }}
-                          className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                          className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
                             chk.granted
                               ? 'clay-btn-soft text-[#2C6769] dark:text-[#63BEB9]'
                               : 'clay-btn-primary'

@@ -1,6 +1,7 @@
 package com.jarvis.assistant.autopilot
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -38,6 +39,8 @@ data class OemCompatibilityReport(
     val oemFamily: String,
     val guidanceSummary: String,
     val allCriticalReady: Boolean,
+    val defaultPhoneRoleHeld: Boolean = false,
+    val callScreeningRoleHeld: Boolean = false,
     val checks: List<OemPermissionCheckItem>
 ) {
     fun toJsonObject(): JSONObject {
@@ -49,6 +52,8 @@ data class OemCompatibilityReport(
             put("oemFamily", oemFamily)
             put("guidanceSummary", guidanceSummary)
             put("allCriticalReady", allCriticalReady)
+            put("defaultPhoneRoleHeld", defaultPhoneRoleHeld)
+            put("callScreeningRoleHeld", callScreeningRoleHeld)
             val arr = JSONArray()
             checks.forEach { arr.put(it.toJsonObject()) }
             put("checks", arr)
@@ -113,13 +118,27 @@ object OemCompatibilityWizard {
         val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
+        val dialerRoleHeld = JarvisConnectionService.isDialerRoleHeld(appCtx)
+        val screeningRoleHeld = JarvisConnectionService.isCallScreeningRoleHeld(appCtx)
 
         val checks = listOf(
+            OemPermissionCheckItem(
+                key = "default_phone_role",
+                title = "Default Phone App (Recommended)",
+                granted = dialerRoleHeld,
+                description = "Unlocks OS-level incoming auto-answer, instant pickup detection, loud speakerphone routing, and guaranteed call disconnect"
+            ),
+            OemPermissionCheckItem(
+                key = "call_screening_role",
+                title = "Caller ID & Call Screening Role",
+                granted = screeningRoleHeld,
+                description = "Pre-resolves caller telecom circle and language before the first ring"
+            ),
             OemPermissionCheckItem(
                 key = "phone_and_audio",
                 title = "Phone Calls, Outgoing Dialing & Microphone Recording",
                 granted = phonePermsGranted,
-                description = "Works alongside your native Phone app to place outgoing calls, answer ringing calls, and record call audio"
+                description = "Places outgoing calls, answers ringing calls, and captures live call audio"
             ),
             OemPermissionCheckItem(
                 key = "contacts_and_call_log",
@@ -129,15 +148,15 @@ object OemCompatibilityWizard {
             ),
             OemPermissionCheckItem(
                 key = "accessibility_service",
-                title = "JARVIS Accessibility Service (Auto-Scroll & UI)",
+                title = "JARVIS Accessibility Service (Auto-Scroll & Dialer Fallback)",
                 granted = accessibilityEnabled,
-                description = "Scrolls chat threads and enables native pre-answer voice capture"
+                description = "Reads stock dialer timer and controls lockscreen fallback when Default Phone role is off"
             ),
             OemPermissionCheckItem(
                 key = "notification_listener",
-                title = "Notification Listener (Message Auto-Pilot)",
+                title = "Notification Listener (Messages & Call Alerts)",
                 granted = notificationListenerEnabled,
-                description = "Monitors incoming WhatsApp, Telegram, Instagram, and SMS messages"
+                description = "Monitors incoming chats and detects ongoing call chronometer alerts"
             ),
             OemPermissionCheckItem(
                 key = "battery_unrestricted",
@@ -163,6 +182,8 @@ object OemCompatibilityWizard {
             oemFamily = oemFamily,
             guidanceSummary = guidance,
             allCriticalReady = allCritical,
+            defaultPhoneRoleHeld = dialerRoleHeld,
+            callScreeningRoleHeld = screeningRoleHeld,
             checks = checks
         )
     }
@@ -170,6 +191,8 @@ object OemCompatibilityWizard {
     @JvmStatic
     fun openOemScreenByKey(context: Context, screenKey: String): Boolean {
         return when (screenKey.trim().lowercase(Locale.ROOT)) {
+            "default_phone_role", "dialer_role", "dialer" -> openDefaultPhoneRoleRequest(context)
+            "call_screening_role", "screening_role", "call_screening" -> openCallScreeningRoleRequest(context)
             "autostart", "oem_autostart" -> openVendorAutoStartSettings(context)
             "notification_listener", "notifications" -> openNotificationListenerSettings(context)
             "accessibility", "accessibility_service" -> openAccessibilitySettings(context)
@@ -177,6 +200,28 @@ object OemCompatibilityWizard {
             "overlay", "overlay_and_notifications" -> openOverlayPermissionSettings(context)
             else -> openAppDetailsSettings(context)
         }
+    }
+
+    @JvmStatic
+    fun openDefaultPhoneRoleRequest(context: Context): Boolean {
+        if (context is Activity) {
+            if (JarvisConnectionService.requestDialerRoleIfNeeded(context)) {
+                return true
+            }
+        }
+        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        return tryStartIntent(context, intent) || openAppDetailsSettings(context)
+    }
+
+    @JvmStatic
+    fun openCallScreeningRoleRequest(context: Context): Boolean {
+        if (context is Activity) {
+            if (JarvisConnectionService.requestCallScreeningRoleIfNeeded(context)) {
+                return true
+            }
+        }
+        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        return tryStartIntent(context, intent) || openAppDetailsSettings(context)
     }
 
     @JvmStatic

@@ -1,5 +1,5 @@
 import { r as reactExports, j as jsxRuntimeExports, m as motion } from "./vendor-motion-DP5w9-55.js";
-import { S as SPRING_SNAPPY, h as haptics } from "./index-B0NONz9c.js";
+import { S as SPRING_SNAPPY, h as haptics } from "./index-CqpOhrAQ.js";
 import { aI as Minus, ae as Plus } from "./vendor-icons-gne75OZr.js";
 function ClaySegmentedControl({
   value,

@@ -1,5 +1,5 @@
 import "./vendor-firebase-tmRaF8-O.js";
-import { i as isNativeApp, be as requestNativeContactsPermission, bf as listNativePhonebookContacts, bg as learnContactAlias, bh as findLearnedContactAlias, bi as searchNativePhonebookContacts, at as rankContactsForQuery, bj as evaluateContactResolution } from "./index-B0NONz9c.js";
+import { i as isNativeApp, bf as requestNativeContactsPermission, bg as listNativePhonebookContacts, bh as learnContactAlias, bi as findLearnedContactAlias, bj as searchNativePhonebookContacts, at as rankContactsForQuery, bk as evaluateContactResolution } from "./index-CqpOhrAQ.js";
 import "./vendor-motion-DP5w9-55.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-icons-gne75OZr.js";

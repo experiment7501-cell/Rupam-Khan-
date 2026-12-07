@@ -1,7 +1,7 @@
 import { r as reactExports, j as jsxRuntimeExports, A as AnimatePresence, m as motion, R as React } from "./vendor-motion-DP5w9-55.js";
-import { i as isNativeApp, ax as loadAutoPilotState, ay as getAutonomousMessagesFeed, az as loadContactLanguageMemories, aA as subscribeNativeCallEnded, aB as subscribeAutonomousMessages, aC as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aD as openOemPermissionScreen, aE as openNativeAutoPilotSettingsScreen, aF as evaluateVoiceOverrideCommand, aG as controlCallRecordingPlayback, aH as saveAutoPilotConfig, aI as sendAutonomousMessageDraft, aJ as dismissAutonomousMessageDraft, aK as fetchCallRecordingAudioData } from "./index-B0NONz9c.js";
-import { C as ClaySegmentedControl } from "./ClayControls-CfQOFSlD.js";
-import { C as ClaySelect } from "./ClaySelect-C8ATXJc7.js";
+import { i as isNativeApp, ax as loadAutoPilotState, ay as getAutonomousMessagesFeed, az as loadContactLanguageMemories, aA as subscribeNativeCallEnded, aB as subscribeAutonomousMessages, aC as buildPersonalizedCallGreeting, au as MobileBottomSheet, Q as EASE_OUT_EXPO, h as haptics, S as SPRING_SNAPPY, $ as ClayEmptyState, aD as runCallVoiceSelfTest, aE as openOemPermissionScreen, aF as openNativeAutoPilotSettingsScreen, aG as evaluateVoiceOverrideCommand, aH as controlCallRecordingPlayback, aI as saveAutoPilotConfig, aJ as sendAutonomousMessageDraft, aK as dismissAutonomousMessageDraft, aL as fetchCallRecordingAudioData } from "./index-CqpOhrAQ.js";
+import { C as ClaySegmentedControl } from "./ClayControls-DYeEmyJn.js";
+import { C as ClaySelect } from "./ClaySelect-BdS3RCDH.js";
 import { az as SlidersVertical, q as MessageSquare, V as Volume2, aA as User, S as ShieldCheck, aB as Play, n as Send, X, aC as Pause, u as RotateCcw, aD as SkipForward, ar as PhoneCall, T as Trash2, aE as ListChecks, l as Mic, H as ExternalLink, N as Smartphone, aF as ArrowLeft } from "./vendor-icons-gne75OZr.js";
 import "./vendor-genai-CH9seXaF.js";
 import "./vendor-markdown-Ck1ooA-F.js";
@@ -101,6 +101,8 @@ const AutonomousCommunicationSheet = ({
   const [draftEdits, setDraftEdits] = reactExports.useState({});
   const [draftBusyKey, setDraftBusyKey] = reactExports.useState(null);
   const [draftNotice, setDraftNotice] = reactExports.useState(null);
+  const [voiceTestBusy, setVoiceTestBusy] = reactExports.useState(false);
+  const [voiceTestResult, setVoiceTestResult] = reactExports.useState(null);
   const inlineAudioRef = reactExports.useRef(null);
   const inlineAudioUrlRef = reactExports.useRef(null);
   const nativeAndroid = isNativeApp();
@@ -168,12 +170,17 @@ const AutonomousCommunicationSheet = ({
         void refreshState();
       }
     };
+    const onWindowFocus = () => {
+      void refreshState();
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWindowFocus);
     return () => {
       unsubEnded();
       unsubMsgs();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWindowFocus);
     };
   }, [isOpen, refreshState, stopInlineRecordingPlayback]);
   reactExports.useEffect(() => () => stopInlineRecordingPlayback(), [stopInlineRecordingPlayback]);
@@ -1033,6 +1040,55 @@ const AutonomousCommunicationSheet = ({
             ] })
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Call Voice & Speaker Check" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-3xl clay-card p-4 space-y-3", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-0.5", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6]", children: "Verify Gemini Call Voice & Speakerphone" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#6B6259] dark:text-[#A89C8E] leading-relaxed", children: "Plays a live Gemini voice line through your device speaker to verify API connectivity and call audio routing before your next call." })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "button",
+                {
+                  type: "button",
+                  disabled: voiceTestBusy,
+                  onClick: () => {
+                    haptics.medium();
+                    setVoiceTestBusy(true);
+                    void runCallVoiceSelfTest().then((res) => {
+                      setVoiceTestResult(res);
+                    }).finally(() => {
+                      setVoiceTestBusy(false);
+                    });
+                  },
+                  className: "w-full min-h-[44px] px-4 rounded-2xl clay-btn-teal text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(Volume2, { size: 15 }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: voiceTestBusy ? "Testing Gemini Call Voice..." : "Test Call Voice & Speaker" })
+                  ]
+                }
+              ),
+              voiceTestResult && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "div",
+                {
+                  className: `rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${voiceTestResult.ok ? "clay-inset text-[#2C6769] dark:text-[#63BEB9]" : "clay-inset border border-[#DC5537]/30 text-[#C94B30] dark:text-[#F5A087]"}`,
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "font-semibold", children: voiceTestResult.message }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-[11px] font-mono tabular-nums text-[#6B6259] dark:text-[#A89C8E] mt-1", children: [
+                      "Voice: ",
+                      voiceTestResult.voiceName,
+                      " · API Key:",
+                      " ",
+                      voiceTestResult.hasCustomApiKey ? "Custom" : "Server",
+                      " · Default Phone:",
+                      " ",
+                      voiceTestResult.dialerRoleHeld ? "ON" : "Fallback"
+                    ] })
+                  ]
+                }
+              )
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(SectionLabel, { children: "Required Permissions" }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-3xl clay-card divide-y divide-[#1F1B18]/[0.06] dark:divide-[#F4EEE6]/[0.08] overflow-hidden", children: (((_g = state == null ? void 0 : state.oem) == null ? void 0 : _g.checks) || []).map((chk) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "div",
@@ -1049,9 +1105,11 @@ const AutonomousCommunicationSheet = ({
                       type: "button",
                       onClick: () => {
                         haptics.light();
-                        void openOemPermissionScreen(chk.key);
+                        void openOemPermissionScreen(chk.key).then(() => {
+                          window.setTimeout(() => void refreshState(), 900);
+                        });
                       },
-                      className: `min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${chk.granted ? "clay-btn-soft text-[#2C6769] dark:text-[#63BEB9]" : "clay-btn-primary"}`,
+                      className: `min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${chk.granted ? "clay-btn-soft text-[#2C6769] dark:text-[#63BEB9]" : "clay-btn-primary"}`,
                       children: chk.granted ? "Granted" : "Configure"
                     }
                   )

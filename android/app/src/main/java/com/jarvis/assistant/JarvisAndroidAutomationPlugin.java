@@ -6393,7 +6393,7 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void openOemPermissionScreen(PluginCall call) {
-        final Context ctx = getContext();
+        final Context ctx = getActivity() != null ? getActivity() : getContext();
         final String screenKey = call.getString("screenKey", "autostart").trim();
         boolean opened = com.jarvis.assistant.autopilot.OemCompatibilityWizard.openOemScreenByKey(ctx, screenKey);
         JSObject ret = new JSObject();
@@ -6401,6 +6401,37 @@ public class JarvisAndroidAutomationPlugin extends Plugin {
         ret.put("screenKey", screenKey);
         ret.put("message", opened ? "Opened OEM settings screen: " + screenKey : "Unable to open OEM settings screen");
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestHybridTelecomRole(PluginCall call) {
+        final Context ctx = getActivity() != null ? getActivity() : getContext();
+        final String role = call.getString("role", "dialer").trim().toLowerCase(java.util.Locale.ROOT);
+        final String screenKey = "call_screening".equals(role) ? "call_screening_role" : "default_phone_role";
+        boolean opened = com.jarvis.assistant.autopilot.OemCompatibilityWizard.openOemScreenByKey(ctx, screenKey);
+        JSObject ret = new JSObject();
+        ret.put("success", opened);
+        ret.put("role", role);
+        ret.put("defaultPhoneRoleHeld", com.jarvis.assistant.autopilot.JarvisConnectionService.isDialerRoleHeld(getContext()));
+        ret.put("callScreeningRoleHeld", com.jarvis.assistant.autopilot.JarvisConnectionService.isCallScreeningRoleHeld(getContext()));
+        ret.put("message", opened ? "Opened system role prompt for " + role : "Role prompt unavailable on this Android version.");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void runCallVoiceSelfTest(PluginCall call) {
+        final Context ctx = getContext();
+        bgExecutor.execute(() -> {
+            try {
+                org.json.JSONObject result =
+                    com.jarvis.assistant.autopilot.CallerIntelligencePipeline.runLiveCallVoiceSelfTest(ctx);
+                JSObject ret = jsonObjectToJSObject(result);
+                ret.put("success", result.optBoolean("ok", false));
+                call.resolve(ret);
+            } catch (Exception e) {
+                resolveFailure(call, "Call voice self-test error: " + e.getMessage());
+            }
+        });
     }
 
     @PluginMethod

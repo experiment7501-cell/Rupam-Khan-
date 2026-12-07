@@ -360,7 +360,7 @@ class SilentCallRecorder(private val appContext: Context) {
                             }
                             val rms = sqrt(sumSq / readShorts.toDouble())
 
-                            if (rawPeak == 0) {
+                            if (rawPeak <= 4) {
                                 consecutiveZeroReads++
                             } else {
                                 consecutiveZeroReads = 0
@@ -578,6 +578,8 @@ class SilentCallRecorder(private val appContext: Context) {
             if (isExternalHeadsetConnected(audioManager)) {
                 return
             }
+            // Tier 0: OS Telecom HAL speakerphone route when InCallService is bound
+            JarvisInCallService.setSpeakerphoneRoute(true)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val speakerDev = audioManager.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
@@ -591,7 +593,7 @@ class SilentCallRecorder(private val appContext: Context) {
             speakerphoneModifiedByRecorder = true
 
             val maxCallVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-            val targetVol = (maxCallVol * 0.85f).toInt().coerceAtLeast(1)
+            val targetVol = (maxCallVol * 0.95f).toInt().coerceIn(1, maxCallVol.coerceAtLeast(1))
             val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
             if (currentVol < targetVol) {
                 audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
@@ -652,6 +654,7 @@ class SilentCallRecorder(private val appContext: Context) {
 
     fun restoreAcousticRoutingAfterCall() {
         try {
+            JarvisInCallService.setSpeakerphoneRoute(false, forceEvenWithHeadset = true)
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {
@@ -790,8 +793,8 @@ class SilentCallRecorder(private val appContext: Context) {
         private const val ZERO_FRAME_FAILOVER_READS = 25
 
         // Energy VAD thresholds (16-bit PCM RMS)
-        private const val CALLER_SPEECH_RMS_THRESHOLD = 420.0
-        private const val BARGE_IN_RMS_THRESHOLD = 1_650.0
+        private const val CALLER_SPEECH_RMS_THRESHOLD = 340.0
+        private const val BARGE_IN_RMS_THRESHOLD = 1_850.0
         private const val BARGE_IN_MIN_FRAMES = 4 // ~256ms sustained caller speech while JARVIS speaks
         private const val MIN_CALLER_SPEECH_FRAMES = 5 // ~320ms minimum utterance
         private const val END_OF_SPEECH_SILENCE_FRAMES = 14 // ~900ms trailing pause

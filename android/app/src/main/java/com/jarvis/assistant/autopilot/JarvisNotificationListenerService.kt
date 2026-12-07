@@ -432,21 +432,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 .trim()
 
             val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
-            val isDialingOrRingingText = combinedNoCarrier.contains("dialing") ||
-                combinedNoCarrier.contains("dialling") ||
-                combinedNoCarrier.contains("calling") ||
-                combinedNoCarrier.contains("ringing") ||
-                combinedNoCarrier.contains("connecting") ||
-                combinedNoCarrier.contains("incoming call") ||
+            val hasIncomingOrMissedText = combinedNoCarrier.contains("incoming call") ||
                 combinedNoCarrier.contains("incoming voice call") ||
                 combinedNoCarrier.contains("missed call")
+            val isExplicitDialingOrRinging = combinedNoCarrier.contains("dialing") ||
+                combinedNoCarrier.contains("dialling") ||
+                combinedNoCarrier.contains("ringing") ||
+                combinedNoCarrier.contains("connecting") ||
+                hasIncomingOrMissedText
 
             val hasTimerPattern = CALL_TIMER_REGEX.containsMatchIn("$text $subText")
             val isOngoingCall = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
-            val chronometerActive = isOngoingCall &&
-                !isDialingOrRingingText &&
-                ((showChronometer && notification.`when` > 0L) || hasTimerPattern)
-
             val now = System.currentTimeMillis()
 
             // Support Android 12+ Notification.CallStyle PendingIntents directly
@@ -454,20 +450,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val styleDeclineIntent = extractPendingIntentExtra(extras, "android.declineIntent")
             val styleHangUpIntent = extractPendingIntentExtra(extras, "android.hangUpIntent")
 
-            var hasAnswerControl = styleAnswerIntent != null
-            if (!chronometerActive && styleAnswerIntent != null) {
-                cachedIncomingAnswerAction = styleAnswerIntent to now
-            }
-            val endStyleIntent = styleHangUpIntent ?: styleDeclineIntent
-            if (endStyleIntent != null) {
-                cachedCallEndAction = endStyleIntent to now
-            }
-
-            if (chronometerActive) {
-                lastCallConnectedSignalAtMs = now
-                cachedIncomingAnswerAction = null
-                hasAnswerControl = false
-            }
+            var detectedAnswerAction: PendingIntent? = styleAnswerIntent
+            var detectedEndAction: PendingIntent? = styleHangUpIntent ?: styleDeclineIntent
 
             val actions = notification.actions
             if (actions != null) {
@@ -489,13 +473,32 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         label.contains("রিসিভ") || label == "ok"
 
                     if (isEndOrReject) {
-                        cachedCallEndAction = intent to now
+                        detectedEndAction = intent
                     }
-                    if (!chronometerActive && !isEndOrReject && isAnswer) {
-                        cachedIncomingAnswerAction = intent to now
-                        hasAnswerControl = true
+                    if (!isEndOrReject && isAnswer && detectedAnswerAction == null) {
+                        detectedAnswerAction = intent
                     }
                 }
+            }
+
+            if (detectedEndAction != null) {
+                cachedCallEndAction = detectedEndAction to now
+            }
+
+            val hasAnswerControl = detectedAnswerAction != null
+            val hasRunningChronometer = (showChronometer && notification.`when` > 0L) || hasTimerPattern
+            val chronometerActive = isOngoingCall &&
+                !isExplicitDialingOrRinging &&
+                !hasAnswerControl &&
+                hasRunningChronometer
+            val isDialingOrRingingText = isExplicitDialingOrRinging ||
+                (!chronometerActive && combinedNoCarrier.contains("calling"))
+
+            if (chronometerActive) {
+                lastCallConnectedSignalAtMs = now
+                cachedIncomingAnswerAction = null
+            } else if (detectedAnswerAction != null) {
+                cachedIncomingAnswerAction = detectedAnswerAction to now
             }
 
             JarvisCallManager.getInstance(applicationContext).onNativeCallNotificationObserved(
@@ -662,7 +665,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     companion object {
         private val CALL_TIMER_REGEX = Regex("\\b\\d{1,2}:\\d{2}\\b")
         private val CARRIER_CALLING_BADGE_REGEX = Regex(
-            "(wi-?fi|hd|volte|vo-?lte|4g|5g|clear)\\s+calling|calling\\s+via\\s+sim\\s*\\d*",
+            "(video|voice|audio|wi-?fi|hd|volte|vo-?lte|4g|5g|clear|rtt)\\s+calling|calling\\s+via\\s+[^\\n,;]+",
             RegexOption.IGNORE_CASE
         )
         private val NATIVE_DIALER_PACKAGES = setOf(
