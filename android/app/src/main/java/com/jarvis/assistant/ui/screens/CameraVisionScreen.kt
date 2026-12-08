@@ -3,6 +3,8 @@ package com.jarvis.assistant.ui.screens
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,31 +27,37 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.data.LiveConnectionState
@@ -63,9 +70,12 @@ import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.vision.CameraVisionController
 
 /**
- * Fullscreen Live Camera Vision Screen matching `src/components/LiveVisionMode.tsx` 1:1.
- * Edge-to-edge CameraX viewfinder, top/bottom contrast scrims, top status pill,
- * non-blocking 1.2s lens switch pill toast, and 3 circular sculpted controls (`Mute`, `End`, `Ask Photo`).
+ * Exact 1:1 Fullscreen Live Camera Vision Screen matching reference screenshot Image 40:
+ * - Edge-to-edge CameraX viewfinder with top/bottom contrast scrims
+ * - Top bar: 48dp circular warm-white clay Close (left), clean centered white status text,
+ *   and two 48dp circular warm-white clay Torch + Flip buttons (right)
+ * - Non-blocking 1.2s lens switch pill toast
+ * - Bottom frosted warm clay caption card + 3 circular sculpted controls (`Mute` 56dp, `End` 64dp crimson, `Ask Photo` 56dp terracotta aperture)
  */
 @Composable
 fun CameraVisionScreen(
@@ -86,6 +96,12 @@ fun CameraVisionScreen(
 ) {
     val palette = JarvisTheme.clay
     val lifecycleOwner = LocalLifecycleOwner.current
+    var flipSpinTarget by remember { mutableFloatStateOf(0f) }
+    val flipRotation by animateFloatAsState(
+        targetValue = flipSpinTarget,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
+        label = "cameraFlipRotation"
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -149,13 +165,13 @@ fun CameraVisionScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(144.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.68f),
-                            Color.Black.copy(alpha = 0.25f),
+                            Color.Black.copy(alpha = 0.65f),
+                            Color.Black.copy(alpha = 0.22f),
                             Color.Transparent
                         )
                     )
@@ -166,20 +182,20 @@ fun CameraVisionScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(220.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
-                            Color.Black.copy(alpha = 0.86f)
+                            Color.Black.copy(alpha = 0.45f),
+                            Color.Black.copy(alpha = 0.85f)
                         )
                     )
                 )
         )
 
-        // 4. Top Overlay Header Bar (Close X · Status Pill · Torch + Flip Camera)
+        // 4. Top Overlay Header Bar matching Image 40
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -189,13 +205,13 @@ fun CameraVisionScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Top-Left: Circular Close Button
+            // Top-Left: 48dp Circular Warm Clay Close Button
             ClayButtonContainer(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .testTag("camera_close_button"),
                 tone = ClayTone.SOFT,
-                cornerRadius = 22.dp,
+                cornerRadius = 24.dp,
                 onClick = onCloseCamera
             ) {
                 Icon(
@@ -206,15 +222,7 @@ fun CameraVisionScreen(
                 )
             }
 
-            // Top-Center: Clean Single-Line Status Pill
-            val statusDotColor = when {
-                liveState.connectionState.isTerminalError -> Color(0xFFC93B3B)
-                liveState.connectionState == LiveConnectionState.SPEAKING -> Color(0xFF317474)
-                liveState.isConnected -> Color(0xFF2C6E63)
-                liveState.connectionState == LiveConnectionState.CONNECTING ||
-                    liveState.connectionState == LiveConnectionState.RECONNECTING -> Color(0xFFD97706)
-                else -> Color(0xFF2C6E63)
-            }
+            // Top-Center: Clean crisp white status label matching Image 40
             val statusLabel = when {
                 !hasCameraPermission -> "Camera permission needed"
                 liveState.connectionState.isTerminalError -> "Connection error"
@@ -226,45 +234,35 @@ fun CameraVisionScreen(
                 }
                 liveState.isMuted -> "Live Camera · Muted"
                 liveState.isConnected -> "Live Camera · Listening"
-                else -> "Live Camera · Ready"
+                else -> "Connecting camera..."
             }
 
-            Row(
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = Color(0xFFFFFDF9),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .widthIn(max = 210.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xD9191512))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(statusDotColor, CircleShape)
-                )
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = Color(0xFFF6F2EA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+            )
 
-            // Top-Right: Circular Torch Toggle + Circular Camera Flip
+            // Top-Right: 48dp Circular Torch + 48dp Circular Flip Buttons
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ClayButtonContainer(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("camera_torch_button"),
                     tone = if (isTorchOn && !useFrontCamera) ClayTone.PRIMARY else ClayTone.SOFT,
-                    cornerRadius = 22.dp,
+                    cornerRadius = 24.dp,
                     enabled = !useFrontCamera,
                     onClick = onToggleTorch
                 ) {
@@ -276,29 +274,34 @@ fun CameraVisionScreen(
                         },
                         contentDescription = "Toggle Flashlight",
                         tint = if (isTorchOn && !useFrontCamera) Color.White else palette.ink,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
                 ClayButtonContainer(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("camera_flip_button"),
                     tone = ClayTone.SOFT,
-                    cornerRadius = 22.dp,
-                    onClick = onFlipCamera
+                    cornerRadius = 24.dp,
+                    onClick = {
+                        flipSpinTarget += 180f
+                        onFlipCamera()
+                    }
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Cameraswitch,
                         contentDescription = if (useFrontCamera) "Switch to rear camera" else "Switch to front camera",
                         tint = palette.ink,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = flipRotation }
                     )
                 }
             }
         }
 
-        // 5. Non-Blocking Centered Lens Switch Pill Toast ("Front camera" / "Rear camera", 1.2s)
+        // 5. Non-Blocking Centered Lens Switch Pill Toast ("Front camera" / "Rear camera")
         AnimatedVisibility(
             visible = !cameraSwitchNotice.isNullOrBlank(),
             enter = fadeIn(),
@@ -329,14 +332,14 @@ fun CameraVisionScreen(
             }
         }
 
-        // 6. Camera Permission or Terminal Error Center Card
+        // 6. Camera Permission Center Card
         if (!hasCameraPermission) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 320.dp)
-                    .claySurface(palette, cornerRadius = 28.dp)
+                    .claySurface(palette, cornerRadius = 26.dp)
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -361,14 +364,10 @@ fun CameraVisionScreen(
                             .weight(1f)
                             .height(44.dp),
                         tone = ClayTone.SOFT,
-                        cornerRadius = 16.dp,
+                        cornerRadius = 15.dp,
                         onClick = onCloseCamera
                     ) {
-                        Text(
-                            text = "Close",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.ink
-                        )
+                        Text("Close", style = MaterialTheme.typography.labelLarge, color = palette.ink)
                     }
                     ClayButtonContainer(
                         modifier = Modifier
@@ -376,48 +375,42 @@ fun CameraVisionScreen(
                             .height(44.dp)
                             .testTag("camera_grant_permission_button"),
                         tone = ClayTone.PRIMARY,
-                        cornerRadius = 16.dp,
+                        cornerRadius = 15.dp,
                         onClick = onRequestCameraPermission
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Allow",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
+                            Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text("Allow", style = MaterialTheme.typography.labelLarge, color = Color.White)
                         }
                     }
                 }
             }
         }
 
-        // 7. Bottom Captions Overlay + 3 Sculpted Circular Controls (`Mute`, `End`, `Ask Photo`)
+        // 7. Bottom Frosted Caption Card + 3 Circular Sculpted Controls (`Mute`, `End`, `Ask Photo`) matching Image 40
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 104.dp),
+                .padding(start = 24.dp, end = 24.dp, bottom = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (liveState.liveUserTranscript.isNotBlank() || liveState.liveAssistantTranscript.isNotBlank()) {
+                val captionSurface = if (palette.isDark) Color(0xEB231E1A) else Color(0xF0FCFBF8)
+                val captionInk = if (palette.isDark) Color(0xFFF4EEE6) else Color(0xFF1F1B18)
+                val captionSub = if (palette.isDark) Color(0xFFA89C8E) else Color(0xFF6B6259)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xE0191512))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(captionSurface)
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -425,7 +418,7 @@ fun CameraVisionScreen(
                         Text(
                             text = "You: ${liveState.liveUserTranscript}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD4C9BC),
+                            color = captionSub,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -434,7 +427,7 @@ fun CameraVisionScreen(
                         Text(
                             text = liveState.liveAssistantTranscript,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color(0xFFF6F2EA),
+                            color = captionInk,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -442,18 +435,17 @@ fun CameraVisionScreen(
                 }
             }
 
-            // 3 Circular Sculpted Controls Row matching LiveVisionMode.tsx footer
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 360.dp),
+                    .widthIn(max = 320.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Left: Mute / Unmute (56dp circular button)
+                // 1. Left: 56dp Circular Warm Clay Mute Button
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     ClayButtonContainer(
                         modifier = Modifier
@@ -464,7 +456,7 @@ fun CameraVisionScreen(
                         onClick = onToggleMute
                     ) {
                         Icon(
-                            imageVector = if (liveState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                            imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
                             contentDescription = if (liveState.isMuted) "Unmute microphone" else "Mute microphone",
                             tint = if (liveState.isMuted) Color.White else palette.ink,
                             modifier = Modifier.size(21.dp)
@@ -472,15 +464,15 @@ fun CameraVisionScreen(
                     }
                     Text(
                         text = if (liveState.isMuted) "Unmute" else "Mute",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFEAE2D7)
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = Color(0xFFFFFDF9)
                     )
                 }
 
-                // 2. Center: 64dp Crimson-Red End (or Start Live Vision) Button
+                // 2. Center: 64dp Crimson-Red End Button
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     ClayButtonContainer(
                         modifier = Modifier
@@ -500,15 +492,15 @@ fun CameraVisionScreen(
                     }
                     Text(
                         text = "End",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFEAE2D7)
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = Color(0xFFFFFDF9)
                     )
                 }
 
-                // 3. Right: 56dp Terracotta "Ask Photo" Button
+                // 3. Right: 56dp Terracotta Aperture "Ask Photo" Button
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     ClayButtonContainer(
                         modifier = Modifier
@@ -521,16 +513,16 @@ fun CameraVisionScreen(
                         onClick = onCaptureSnapshotToChat
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CameraAlt,
+                            imageVector = Icons.Filled.Camera,
                             contentDescription = "Ask Photo",
                             tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Text(
                         text = "Ask Photo",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFEAE2D7)
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = Color(0xFFFFFDF9)
                     )
                 }
             }

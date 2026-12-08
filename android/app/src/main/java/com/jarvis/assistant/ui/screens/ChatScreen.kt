@@ -1,5 +1,10 @@
 package com.jarvis.assistant.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,16 +32,16 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -60,6 +66,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
@@ -95,6 +102,14 @@ fun ChatScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var editingMessageId by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val pulseTransition = rememberInfiniteTransition(label = "onlineDotPulse")
+    val dotAlpha by pulseTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
+        label = "onlineDotAlpha"
+    )
+
     LaunchedEffect(messages.size, streamingDraft.length) {
         val total = messages.size + if (isStreaming) 1 else 0
         if (total > 0) {
@@ -115,12 +130,12 @@ fun ChatScreen(
             .imePadding()
             .testTag("chat_workspace_root")
     ) {
-        // Minimal Satin Cotton Subheader matching ChatWorkspace.tsx (lines 1106-1148)
+        // Minimal Satin Cotton Subheader matching Image 7 (44dp bar with pulsing teal dot)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp)
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -130,19 +145,23 @@ fun ChatScreen(
                     .clickable(enabled = !hasGeminiApiKey) { onOpenSettings() }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(9.dp)
                         .background(
-                            color = if (isReadyOnline) palette.tealAccentText else palette.terracottaAccentText,
+                            color = (if (isReadyOnline) palette.tealAccentText else palette.terracottaAccentText)
+                                .copy(alpha = if (isReadyOnline) dotAlpha else 1f),
                             shape = CircleShape
                         )
                 )
                 Text(
                     text = statusText,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
                     color = if (isReadyOnline) palette.ink else palette.terracottaAccentText
                 )
             }
@@ -175,93 +194,103 @@ fun ChatScreen(
             }
         }
 
-        HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.5f))
+        HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
 
-        // Message Feed
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (messages.isEmpty() && !isStreaming) {
-                item(key = "chat_empty_state") {
-                    Column(
+        // Message Feed / Empty State matching Image 7
+        if (messages.isEmpty() && !isStreaming) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(bottom = 32.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 56.dp, start = 20.dp, end = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .size(52.dp)
+                            .claySurface(palette, cornerRadius = 16.dp, elevationDp = 4.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .claySurface(palette, cornerRadius = 18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ChatBubbleOutline,
-                                contentDescription = null,
-                                tint = palette.terracottaAccentText,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        Text(
-                            text = "Start a conversation",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.ink,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "Ask anything in Hindi, Bengali, or English, attach photos or videos, or swipe right to use Voice Hub.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.inkMuted,
-                            textAlign = TextAlign.Center
+                        Icon(
+                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
+                    Text(
+                        text = "Start a conversation",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = palette.ink,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Ask anything in Hindi, Bengali, or English, attach photos or videos, or swipe right to use Voice Hub.",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp
+                        ),
+                        color = palette.inkMuted,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
-
-            items(items = messages, key = { it.id }) { msg ->
-                ChatBubbleRow(
-                    message = msg,
-                    isEditing = msg.role == "user" && editingMessageId == msg.id,
-                    isProcessing = isStreaming,
-                    onStartEdit = { editingMessageId = msg.id },
-                    onCancelEdit = { editingMessageId = null },
-                    onCommitEdit = { nextText ->
-                        editingMessageId = null
-                        onEditUserMessage(msg.id, nextText)
-                    },
-                    onRetry = { onRetryAiMessage(msg.id) },
-                    onCopy = {
-                        clipboard.setText(AnnotatedString(msg.text))
-                        onCopiedFeedback()
-                    },
-                    onSpeak = { onSpeakMessage(msg.text) }
-                )
-            }
-
-            if (isStreaming) {
-                item(key = "streaming_assistant_bubble") {
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(items = messages, key = { it.id }) { msg ->
                     ChatBubbleRow(
-                        message = ChatMessageItem(
-                            id = "streaming",
-                            role = "assistant",
-                            text = streamingDraft.ifBlank { "Thinking..." },
-                            isStreaming = true
-                        ),
-                        isEditing = false,
-                        isProcessing = true,
-                        onStartEdit = {},
-                        onCancelEdit = {},
-                        onCommitEdit = {},
-                        onRetry = {},
-                        onCopy = {},
-                        onSpeak = {}
+                        message = msg,
+                        isEditing = msg.role == "user" && editingMessageId == msg.id,
+                        isProcessing = isStreaming,
+                        onStartEdit = { editingMessageId = msg.id },
+                        onCancelEdit = { editingMessageId = null },
+                        onCommitEdit = { nextText ->
+                            editingMessageId = null
+                            onEditUserMessage(msg.id, nextText)
+                        },
+                        onRetry = { onRetryAiMessage(msg.id) },
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(msg.text))
+                            onCopiedFeedback()
+                        },
+                        onSpeak = { onSpeakMessage(msg.text) }
                     )
+                }
+
+                if (isStreaming) {
+                    item(key = "streaming_assistant_bubble") {
+                        ChatBubbleRow(
+                            message = ChatMessageItem(
+                                id = "streaming",
+                                role = "assistant",
+                                text = streamingDraft.ifBlank { "Thinking..." },
+                                isStreaming = true
+                            ),
+                            isEditing = false,
+                            isProcessing = true,
+                            onStartEdit = {},
+                            onCancelEdit = {},
+                            onCommitEdit = {},
+                            onRetry = {},
+                            onCopy = {},
+                            onSpeak = {}
+                        )
+                    }
                 }
             }
         }
@@ -302,33 +331,36 @@ fun ChatScreen(
             }
         }
 
-        // Sculpted Recessed Clay Composer Bar matching ChatComposer in ChatWorkspace.tsx
+        // Sculpted Recessed Clay Composer Bar matching Image 7
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 92.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+            contentAlignment = Alignment.Center
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clayInset(palette, cornerRadius = 26.dp)
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                    .widthIn(max = 448.dp)
+                    .clayInset(palette, cornerRadius = 24.dp)
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // 1. Paperclip Attach button
                 ClayButtonContainer(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .testTag("chat_attach_media_button"),
                     tone = ClayTone.SOFT,
-                    cornerRadius = 16.dp,
+                    cornerRadius = 15.dp,
+                    enforceMinTouchTarget = false,
                     onClick = onOpenCameraTab
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AttachFile,
                         contentDescription = "Attach photo or video",
-                        tint = palette.inkSecondary,
+                        tint = palette.ink,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -336,21 +368,22 @@ fun ChatScreen(
                 // 2. Camera Capture button
                 ClayButtonContainer(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .testTag("chat_camera_attach_button"),
                     tone = ClayTone.SOFT,
-                    cornerRadius = 16.dp,
+                    cornerRadius = 15.dp,
+                    enforceMinTouchTarget = false,
                     onClick = onOpenCameraTab
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CameraAlt,
+                        imageVector = Icons.Outlined.PhotoCamera,
                         contentDescription = "Take photo or record video",
-                        tint = palette.inkSecondary,
+                        tint = palette.ink,
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
-                // 3. Text input with "At Your Service Sir" placeholder
+                // 3. Text input with "At Your Service Sir" placeholder & emerald caret
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -359,15 +392,18 @@ fun ChatScreen(
                     if (inputText.isEmpty()) {
                         Text(
                             text = if (!isOnline) "JARVIS is offline" else "At Your Service Sir",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.inkMuted
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                            color = palette.inkMuted.copy(alpha = 0.78f)
                         )
                     }
                     BasicTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
-                        cursorBrush = SolidColor(Color(0xFF16A34A)),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = palette.ink,
+                            fontSize = 15.sp
+                        ),
+                        cursorBrush = SolidColor(palette.emeraldCaret),
                         maxLines = 4,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -380,15 +416,16 @@ fun ChatScreen(
                 if (!hasPayload) {
                     ClayButtonContainer(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("chat_mic_button"),
                         tone = ClayTone.SOFT,
-                        cornerRadius = 16.dp,
+                        cornerRadius = 15.dp,
+                        enforceMinTouchTarget = false,
                         hapticStyle = HapticStyle.MEDIUM,
                         onClick = onOpenCallTab
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Mic,
+                            imageVector = Icons.Outlined.Mic,
                             contentDescription = "Voice dictation",
                             tint = palette.ink,
                             modifier = Modifier.size(19.dp)
@@ -397,10 +434,11 @@ fun ChatScreen(
                 } else {
                     ClayButtonContainer(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("chat_send_button"),
                         tone = ClayTone.PRIMARY,
-                        cornerRadius = 16.dp,
+                        cornerRadius = 15.dp,
+                        enforceMinTouchTarget = false,
                         enabled = !isStreaming,
                         hapticStyle = HapticStyle.MEDIUM,
                         onClick = {
@@ -449,21 +487,21 @@ private fun ChatBubbleRow(
                 Column(
                     modifier = Modifier
                         .widthIn(min = 240.dp, max = 320.dp)
-                        .claySurface(palette, cornerRadius = 24.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clayInset(palette, cornerRadius = 16.dp)
+                            .clayInset(palette, cornerRadius = 14.dp, focused = true)
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         BasicTextField(
                             value = editDraft,
                             onValueChange = { editDraft = it },
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink),
-                            cursorBrush = SolidColor(palette.terracottaMid),
+                            cursorBrush = SolidColor(palette.emeraldCaret),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -476,6 +514,7 @@ private fun ChatBubbleRow(
                             modifier = Modifier.height(34.dp),
                             tone = ClayTone.SOFT,
                             cornerRadius = 12.dp,
+                            enforceMinTouchTarget = false,
                             onClick = onCancelEdit
                         ) {
                             Text(
@@ -490,6 +529,7 @@ private fun ChatBubbleRow(
                             modifier = Modifier.height(34.dp),
                             tone = ClayTone.PRIMARY,
                             cornerRadius = 12.dp,
+                            enforceMinTouchTarget = false,
                             enabled = editDraft.isNotBlank(),
                             onClick = { onCommitEdit(editDraft) }
                         ) {
@@ -503,18 +543,28 @@ private fun ChatBubbleRow(
                     }
                 }
             } else {
-                ClayButtonContainer(
-                    modifier = Modifier.widthIn(max = 310.dp),
-                    tone = ClayTone.PRIMARY,
-                    cornerRadius = 24.dp,
-                    onClick = {},
-                    contentAlignment = Alignment.CenterStart
+                // Asymmetric Terracotta User Bubble (`rounded-3xl rounded-tr-md`)
+                val userShape = RoundedCornerShape(
+                    topStart = 22.dp,
+                    topEnd = 6.dp,
+                    bottomStart = 22.dp,
+                    bottomEnd = 22.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 310.dp)
+                        .clip(userShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(palette.terracottaTop, palette.terracottaMid, palette.terracottaBottom)
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = message.text,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = Color(0xFFFFFDF9),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        color = Color(0xFFFFFDF9)
                     )
                 }
 
@@ -541,7 +591,7 @@ private fun ChatBubbleRow(
             }
         }
     } else {
-        // Assistant message row with left 32dp clay-card JarvisMark badge
+        // Assistant message row with left 32dp sculpted JarvisMark avatar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Start,
@@ -551,10 +601,10 @@ private fun ChatBubbleRow(
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(32.dp)
-                    .claySurface(palette, cornerRadius = 11.dp),
+                    .claySurface(palette, cornerRadius = 11.dp, elevationDp = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
-                JarvisMarkIcon(size = 18.dp)
+                JarvisMarkIcon(size = 17.dp)
             }
 
             Spacer(Modifier.width(10.dp))
@@ -563,9 +613,16 @@ private fun ChatBubbleRow(
                 modifier = Modifier.widthIn(max = 310.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val aiShape = RoundedCornerShape(
+                    topStart = 6.dp,
+                    topEnd = 22.dp,
+                    bottomStart = 22.dp,
+                    bottomEnd = 22.dp
+                )
                 Column(
                     modifier = Modifier
-                        .claySurface(palette, cornerRadius = 24.dp)
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                        .clip(aiShape)
                         .padding(horizontal = 15.dp, vertical = 13.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -575,7 +632,7 @@ private fun ChatBubbleRow(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .claySoftSurface(palette, cornerRadius = 14.dp)
+                                        .claySoftSurface(palette, cornerRadius = 13.dp)
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)

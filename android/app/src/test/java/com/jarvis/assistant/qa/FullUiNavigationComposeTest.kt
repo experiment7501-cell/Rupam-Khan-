@@ -122,7 +122,7 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("home_settings_button").performClick()
         composeRule.waitForIdle()
         assertEquals(ActiveModalSheet.SETTINGS, vm.activeSheet.value)
-        composeRule.onNodeWithText("Settings & Control Center").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
         // Toggle Calling Mode: FULL_AI_ASSISTANT <-> SMART_DIAL_AND_ANNOUNCE
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("calling_mode_smart_dial"))

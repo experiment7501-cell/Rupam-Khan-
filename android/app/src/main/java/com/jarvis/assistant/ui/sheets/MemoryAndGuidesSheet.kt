@@ -2,6 +2,7 @@ package com.jarvis.assistant.ui.sheets
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,15 +16,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -36,14 +37,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
+import com.jarvis.assistant.ui.theme.ClaySectionLabel
+import com.jarvis.assistant.ui.theme.ClaySegmentedBar
+import com.jarvis.assistant.ui.theme.ClaySheetHeader
+import com.jarvis.assistant.ui.theme.ClayTextField
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+
+private enum class MemorySheetTab {
+    MEMORIES,
+    NAVIGATION
+}
 
 @Composable
 fun MemoryAndGuidesSheet(
@@ -57,7 +72,7 @@ fun MemoryAndGuidesSheet(
     onDeleteGuide: (String) -> Unit
 ) {
     val palette = JarvisTheme.clay
-    var showGuidesTab by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(MemorySheetTab.MEMORIES) }
 
     // Create draft state
     var factDraft by remember { mutableStateOf("") }
@@ -98,7 +113,11 @@ fun MemoryAndGuidesSheet(
             containerColor = palette.canvas,
             shape = RoundedCornerShape(26.dp),
             title = {
-                Text("Edit Memory", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                Text(
+                    text = "Edit Memory",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.ink
+                )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,19 +125,20 @@ fun MemoryAndGuidesSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         MemoryCategory.entries.forEach { cat ->
                             val active = editCategoryDraft == cat
                             ClayButtonContainer(
-                                modifier = Modifier.height(40.dp),
+                                modifier = Modifier.height(38.dp),
                                 tone = if (active) ClayTone.ESPRESSO else ClayTone.SOFT,
                                 cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
                                 onClick = { editCategoryDraft = cat }
                             ) {
                                 Text(
-                                    cat.label,
+                                    text = cat.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (active) Color.White else palette.ink,
                                     modifier = Modifier.padding(horizontal = 10.dp)
@@ -126,11 +146,13 @@ fun MemoryAndGuidesSheet(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    ClayTextField(
                         value = editFactDraft,
                         onValueChange = { editFactDraft = it },
-                        label = { Text("Memory fact") },
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Update persistent memory...",
+                        singleLine = false,
+                        maxLines = 4,
+                        minHeight = 64.dp
                     )
                     ImportanceSelectorRow(
                         importance = editImportanceDraft,
@@ -140,18 +162,25 @@ fun MemoryAndGuidesSheet(
             },
             confirmButton = {
                 ClayButtonContainer(
-                    modifier = Modifier.height(48.dp).testTag("memory_edit_confirm_button"),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("memory_edit_confirm_button"),
                     tone = ClayTone.PRIMARY,
                     cornerRadius = 14.dp,
                     onClick = {
                         if (editFactDraft.isNotBlank()) {
-                            onUpdateMemory(target.id, editFactDraft.trim(), editCategoryDraft, editImportanceDraft)
+                            onUpdateMemory(
+                                target.id,
+                                editFactDraft.trim(),
+                                editCategoryDraft,
+                                editImportanceDraft
+                            )
                             editingMemory = null
                         }
                     }
                 ) {
                     Text(
-                        "Save",
+                        text = "Save",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 18.dp)
@@ -166,7 +195,7 @@ fun MemoryAndGuidesSheet(
                     onClick = { editingMemory = null }
                 ) {
                     Text(
-                        "Cancel",
+                        text = "Cancel",
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.ink,
                         modifier = Modifier.padding(horizontal = 14.dp)
@@ -180,85 +209,82 @@ fun MemoryAndGuidesSheet(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("memory_lazy_list"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Memory Bank & Guides", style = MaterialTheme.typography.titleLarge, color = palette.ink)
-                    Text(
-                        text = "Smart Recall Top-K active · Auto-backed up on edits",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = palette.ink)
-                }
-            }
+            ClaySheetHeader(
+                title = "Memory Bank & Guides",
+                subtitle = "Smart Recall Top-K active · ${memories.size} memories · ${guides.size} guides",
+                onDismiss = onDismiss
+            )
         }
 
+        // Recessed 2-Tab Segmented Switcher matching MemoryBankCard.tsx
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                ClayButtonContainer(
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    tone = if (!showGuidesTab) ClayTone.PRIMARY else ClayTone.SOFT,
-                    cornerRadius = 14.dp,
-                    onClick = { showGuidesTab = false }
-                ) {
-                    Text(
-                        "Memories (${memories.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (!showGuidesTab) Color.White else palette.ink
-                    )
+            ClaySegmentedBar(
+                items = MemorySheetTab.entries,
+                selected = activeTab,
+                onSelect = { activeTab = it },
+                activeLabelColor = if (activeTab == MemorySheetTab.MEMORIES) {
+                    palette.terracottaAccentText
+                } else {
+                    palette.tealAccentText
+                },
+                labelProvider = { tab ->
+                    when (tab) {
+                        MemorySheetTab.MEMORIES -> "Memories (${memories.size})"
+                        MemorySheetTab.NAVIGATION -> "Navigation (${guides.size})"
+                    }
+                },
+                leadingIcon = { tab, _ ->
+                    when (tab) {
+                        MemorySheetTab.MEMORIES -> Icon(
+                            imageVector = Icons.Outlined.Psychology,
+                            contentDescription = null,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        MemorySheetTab.NAVIGATION -> Icon(
+                            imageVector = Icons.Filled.Explore,
+                            contentDescription = null,
+                            tint = palette.tealAccentText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
-                ClayButtonContainer(
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    tone = if (showGuidesTab) ClayTone.TEAL else ClayTone.SOFT,
-                    cornerRadius = 14.dp,
-                    onClick = { showGuidesTab = true }
-                ) {
-                    Text(
-                        "App Guides (${guides.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (showGuidesTab) Color.White else palette.ink
-                    )
-                }
-            }
+            )
         }
 
-        if (!showGuidesTab) {
+        if (activeTab == MemorySheetTab.MEMORIES) {
             // Add New Memory Input Card
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 20.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    ClaySectionLabel(text = "New Persistent Memory")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         MemoryCategory.entries.forEach { cat ->
                             val active = selectedCategory == cat
                             ClayButtonContainer(
-                                modifier = Modifier.height(40.dp),
+                                modifier = Modifier.height(38.dp),
                                 tone = if (active) ClayTone.ESPRESSO else ClayTone.SOFT,
                                 cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
                                 onClick = { selectedCategory = cat }
                             ) {
                                 Text(
-                                    cat.label,
+                                    text = cat.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (active) Color.White else palette.ink,
                                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -266,12 +292,14 @@ fun MemoryAndGuidesSheet(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    ClayTextField(
                         value = factDraft,
                         onValueChange = { factDraft = it },
-                        label = { Text("Add a persistent memory for JARVIS...") },
+                        placeholder = memoryPlaceholderFor(selectedCategory),
+                        inputTestTag = "memory_draft_input",
+                        singleLine = false,
                         maxLines = 3,
-                        modifier = Modifier.fillMaxWidth().testTag("memory_draft_input")
+                        minHeight = 62.dp
                     )
                 }
             }
@@ -281,7 +309,7 @@ fun MemoryAndGuidesSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 20.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -290,9 +318,12 @@ fun MemoryAndGuidesSheet(
                         onSelect = { selectedImportance = it }
                     )
                     ClayButtonContainer(
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("memory_save_button"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("memory_save_button"),
                         tone = ClayTone.PRIMARY,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 15.dp,
                         onClick = {
                             if (factDraft.isNotBlank()) {
                                 onAddMemory(factDraft.trim(), selectedCategory, selectedImportance)
@@ -301,7 +332,11 @@ fun MemoryAndGuidesSheet(
                             }
                         }
                     ) {
-                        Text("Save Memory", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text(
+                            text = "Save Memory",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -309,29 +344,37 @@ fun MemoryAndGuidesSheet(
             // Search + Category Filter Strip
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    ClayTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("Search memories...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.inkMuted) },
+                        placeholder = "Search memories...",
+                        inputTestTag = "memory_search_input",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("memory_search_input")
+                        leading = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ClayButtonContainer(
-                            modifier = Modifier.height(40.dp),
+                            modifier = Modifier.height(38.dp),
                             tone = if (filterCategory == null) ClayTone.TEAL else ClayTone.SOFT,
                             cornerRadius = 12.dp,
+                            enforceMinTouchTarget = false,
                             onClick = { filterCategory = null }
                         ) {
                             Text(
-                                "All (${memories.size})",
+                                text = "All (${memories.size})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (filterCategory == null) Color.White else palette.ink,
                                 modifier = Modifier.padding(horizontal = 12.dp)
@@ -341,13 +384,14 @@ fun MemoryAndGuidesSheet(
                             val active = filterCategory == cat
                             val count = memories.count { it.category == cat }
                             ClayButtonContainer(
-                                modifier = Modifier.height(40.dp),
+                                modifier = Modifier.height(38.dp),
                                 tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
                                 cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
                                 onClick = { filterCategory = if (active) null else cat }
                             ) {
                                 Text(
-                                    "${cat.label} ($count)",
+                                    text = "${cat.label} ($count)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (active) Color.White else palette.ink,
                                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -358,36 +402,103 @@ fun MemoryAndGuidesSheet(
                 }
             }
 
-            items(filteredMemories, key = { it.id }) { mem ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 18.dp)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${mem.category.label.uppercase()} · P${mem.importance}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (mem.importance >= 4) palette.terracottaAccentText else palette.tealAccentText
-                        )
-                        Text(mem.fact, style = MaterialTheme.typography.bodyLarge, color = palette.ink)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                editingMemory = mem
-                                editFactDraft = mem.fact
-                                editCategoryDraft = mem.category
-                                editImportanceDraft = mem.importance.coerceIn(1, 5)
-                            }
+            if (filteredMemories.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 22.dp)
+                            .padding(horizontal = 20.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .claySurface(palette, cornerRadius = 15.dp, elevationDp = 2.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit Memory", tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.Psychology,
+                                contentDescription = null,
+                                tint = palette.terracottaAccentText,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        IconButton(onClick = { onDeleteMemory(mem.id) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete Memory", tint = palette.inkMuted, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = if (memories.isEmpty()) "No memories saved yet" else "No matching memories",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = if (memories.isEmpty()) {
+                                "Tell JARVIS to remember preferences, facts, or routines — or add one above."
+                            } else {
+                                "Try a different search keyword or switch the category filter."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                items(filteredMemories, key = { it.id }) { mem ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 19.dp)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "${mem.category.label.uppercase()} · P${mem.importance}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (mem.importance >= 4) {
+                                    palette.terracottaAccentText
+                                } else {
+                                    palette.tealAccentText
+                                }
+                            )
+                            Text(
+                                text = mem.fact,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.ink
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    editingMemory = mem
+                                    editFactDraft = mem.fact
+                                    editCategoryDraft = mem.category
+                                    editImportanceDraft = mem.importance.coerceIn(1, 5)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Edit Memory",
+                                    tint = palette.inkSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(onClick = { onDeleteMemory(mem.id) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Delete Memory",
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -397,63 +508,126 @@ fun MemoryAndGuidesSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 20.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
+                    ClaySectionLabel(text = "Teach App Navigation")
+                    ClayTextField(
                         value = guideApp,
                         onValueChange = { guideApp = it },
-                        label = { Text("App Name (e.g. WhatsApp)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "App name (e.g. WhatsApp, Instagram)",
+                        singleLine = true
                     )
-                    OutlinedTextField(
+                    ClayTextField(
                         value = guideTrigger,
                         onValueChange = { guideTrigger = it },
-                        label = { Text("When I say...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Task (e.g. Open Saved Reels)",
+                        singleLine = true
                     )
-                    OutlinedTextField(
+                    ClayTextField(
                         value = guideSteps,
                         onValueChange = { guideSteps = it },
-                        label = { Text("Navigation steps for JARVIS") },
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Navigation steps (one per line)",
+                        singleLine = false,
+                        maxLines = 4,
+                        minHeight = 76.dp
                     )
                     ClayButtonContainer(
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                         tone = ClayTone.TEAL,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 15.dp,
                         onClick = {
                             if (guideApp.isNotBlank() && guideSteps.isNotBlank()) {
-                                onAddGuide(guideApp, guideTrigger, guideSteps)
+                                onAddGuide(guideApp.trim(), guideTrigger.trim(), guideSteps.trim())
                                 guideApp = ""
                                 guideTrigger = ""
                                 guideSteps = ""
                             }
                         }
                     ) {
-                        Text("Save Navigation Guide", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text(
+                            text = "Save Navigation Guide",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
                     }
                 }
             }
 
-            items(guides, key = { it.id }) { guide ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 18.dp)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${guide.appName} · ${guide.trigger}", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                        Text(guide.steps, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+            if (guides.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 22.dp)
+                            .padding(horizontal = 20.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .claySurface(palette, cornerRadius = 15.dp, elevationDp = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Explore,
+                                contentDescription = null,
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "No navigation guides yet",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Teach JARVIS step-by-step UI paths inside your favorite apps so screen control works reliably.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted,
+                            textAlign = TextAlign.Center
+                        )
                     }
-                    IconButton(onClick = { onDeleteGuide(guide.id) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete Guide", tint = palette.inkMuted)
+                }
+            } else {
+                items(guides, key = { it.id }) { guide ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 19.dp)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = listOf(guide.appName, guide.trigger)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · "),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.ink
+                            )
+                            Text(
+                                text = guide.steps,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary
+                            )
+                        }
+                        IconButton(onClick = { onDeleteGuide(guide.id) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete Guide",
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -461,6 +635,15 @@ fun MemoryAndGuidesSheet(
 
         item { Spacer(Modifier.height(24.dp)) }
     }
+}
+
+private fun memoryPlaceholderFor(category: MemoryCategory): String = when (category) {
+    MemoryCategory.USER_PROFILE -> "Save a profile detail — preferred name, role, or location"
+    MemoryCategory.PREFERENCES -> "Set a response style — language, tone, or formatting"
+    MemoryCategory.HABITS_ROUTINES -> "Note a recurring routine, schedule, or daily workflow"
+    MemoryCategory.FACTS -> "Record a key fact, project detail, or important reference"
+    MemoryCategory.SAVED -> "Store a saved note, link, or quick reference for JARVIS"
+    MemoryCategory.CORRECTIONS -> "Add a permanent correction JARVIS should always follow"
 }
 
 @Composable
@@ -483,9 +666,10 @@ private fun ImportanceSelectorRow(
             (1..5).forEach { level ->
                 val active = importance == level
                 ClayButtonContainer(
-                    modifier = Modifier.size(width = 40.dp, height = 40.dp),
+                    modifier = Modifier.size(width = 38.dp, height = 38.dp),
                     tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
                     cornerRadius = 11.dp,
+                    enforceMinTouchTarget = false,
                     onClick = { onSelect(level) }
                 ) {
                     Text(

@@ -1,5 +1,8 @@
 package com.jarvis.assistant.ui.components
 
+import android.graphics.Paint as AndroidPaint
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -9,6 +12,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,19 +24,19 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,9 +48,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -55,23 +69,30 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisHaptics
+import com.jarvis.assistant.ui.theme.JarvisMarkIcon
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
+private val orbShadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+    style = AndroidPaint.Style.FILL
+}
+
 /**
- * Signature 3D Terracotta Sculpted Clay Orb (`VoiceHub.tsx` 1:1 restoration).
- *
- * - Recessed circular clay well (`clay-inset`) housing the multi-layered GPU `Canvas` sphere.
- * - Outer concentric breathing rings (`infiniteTransition`).
- * - Main 3D sphere with radial/linear terracotta shading (`#F4845B -> #DF5939 -> #BF3C25`),
- *   top-left specular highlight arc, and 3D bottom lip (`#9A2B19`).
- * - **Idle State**: Crisp white microphone icon + `"Tap to Speak"`.
- * - **Listening State**: Spring expansion (`1.06f`), Crimson-Red morph (`#E85E5E -> #CA3838 -> #A52525`
- *   with `#821B1B` lip), `"Listening"` label, and **5 animated white vertical waveform bars**
- *   driven by live microphone RMS amplitude (with smooth sinusoidal motion when quiet).
- * - **Thinking / Speaking State**: Pulsing Deep Teal halo (`#52A09C -> #21575A`) with
- *   3 bouncing dots (`Thinking`) or 5 equalizer bars (`Speaking`).
+ * Signature 3D Sculpted Clay Voice Orb matching the original Web app & reference screenshots 1:1:
+ * - Cold-launch Boot Intro:
+ *   - Stage 1 (BOOT): Cradle springs 0.86->1.0, sphere springs 0.76->1.0, hairline teal calibration
+ *     arc sweeps 0..360 deg along inner cradle rim, diagonal specular sheen sweeps across sphere,
+ *     core displays concentric white JarvisMarkIcon + "JARVIS".
+ *   - Stage 2 (LOCK): Core smoothly morphs to Mic + "Tap to Speak" while 2 staggered coral/terracotta
+ *     sonar ripple rings expand outward (1.0x -> 1.55x) and dissolve cleanly into the canvas.
+ * - Live States:
+ *   - Idle: Terracotta 3D sphere + white Mic + "Tap to Speak"
+ *   - Listening: Crimson 3D sphere + teal-rimmed cradle + 5 live RMS white bars + "Listening"
+ *   - Connecting / Thinking / Speaking: Deep Teal 3D sphere + 3 pulsing dots / waveform
+ *   - Live Voice Call (`equalizerOnlyMode`): Large 228dp sphere with 8 centered white equalizer bars
  */
 @Composable
 fun JarvisClayOrb(
@@ -79,22 +100,100 @@ fun JarvisClayOrb(
     audioLevelState: State<Float>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 188.dp,
-    isCalibratingIntro: Boolean = false
+    size: Dp = 196.dp,
+    isCalibratingIntro: Boolean = false,
+    bootIntroPhase: BootIntroPhase = if (isCalibratingIntro) BootIntroPhase.BOOT else BootIntroPhase.DONE,
+    equalizerOnlyMode: Boolean = false
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val isListening = connectionState == LiveConnectionState.LISTENING ||
-        connectionState == LiveConnectionState.CONNECTED ||
-        connectionState == LiveConnectionState.OFFLINE_FALLBACK
-    val isSpeaking = connectionState == LiveConnectionState.SPEAKING
-    val isThinking = connectionState == LiveConnectionState.THINKING ||
-        connectionState == LiveConnectionState.CONNECTING ||
-        connectionState == LiveConnectionState.RECONNECTING ||
-        isCalibratingIntro
+    val isBootCalibrating = bootIntroPhase == BootIntroPhase.BOOT
+    val isIntroActive = bootIntroPhase.isIntroActive
+
+    val isListening = !isIntroActive && (
+        connectionState == LiveConnectionState.LISTENING ||
+            connectionState == LiveConnectionState.CONNECTED ||
+            connectionState == LiveConnectionState.OFFLINE_FALLBACK
+        )
+    val isSpeaking = !isIntroActive && connectionState == LiveConnectionState.SPEAKING
+    val isThinking = !isIntroActive && (
+        connectionState == LiveConnectionState.THINKING ||
+            connectionState == LiveConnectionState.CONNECTING ||
+            connectionState == LiveConnectionState.RECONNECTING
+        )
+
+    // Cold-launch entrance & calibration choreography animatables
+    val startedInBoot = remember { bootIntroPhase == BootIntroPhase.BOOT }
+    val cradleScale = remember { Animatable(if (startedInBoot) 0.86f else 1f) }
+    val cradleAlpha = remember { Animatable(if (startedInBoot) 0f else 1f) }
+    val sphereIntroScale = remember { Animatable(if (startedInBoot) 0.76f else 1f) }
+    val sphereIntroOffsetY = remember { Animatable(if (startedInBoot) 4f else 0f) }
+    val calibrationSweep = remember { Animatable(0f) }
+    val calibrationAlpha = remember { Animatable(if (startedInBoot) 0.85f else 0f) }
+    val specularSweep = remember { Animatable(-1.4f) }
+    val specularAlpha = remember { Animatable(0f) }
+    val sonarRipple1 = remember { Animatable(0f) }
+    val sonarRipple2 = remember { Animatable(0f) }
+
+    // Stage 1: Boot wake-up entrance, teal calibration arc sweep, and diagonal specular sheen pass
+    LaunchedEffect(startedInBoot) {
+        if (!startedInBoot) return@LaunchedEffect
+        launch {
+            cradleAlpha.animateTo(1f, tween(durationMillis = 420, easing = EaseOutExpo))
+        }
+        launch {
+            cradleScale.animateTo(
+                1f,
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow)
+            )
+        }
+        launch {
+            sphereIntroScale.animateTo(
+                1f,
+                spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+        launch {
+            sphereIntroOffsetY.animateTo(
+                0f,
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+        // Precision hairline teal calibration arc sweeps 0 -> 360 deg over 790ms, then fades cleanly
+        launch {
+            calibrationSweep.animateTo(1f, tween(durationMillis = 795, easing = EaseOutExpo))
+            calibrationAlpha.animateTo(0f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+        }
+        // Soft diagonal specular highlight sweep across terracotta sphere (delay 400ms, duration 720ms)
+        launch {
+            delay(400L)
+            launch {
+                specularSweep.animateTo(1.4f, tween(durationMillis = 720, easing = EaseOutExpo))
+            }
+            launch {
+                specularAlpha.animateTo(0.44f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+                specularAlpha.animateTo(0f, tween(durationMillis = 440, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
+    // Stage 2 (LOCK): Fire dual staggered coral/terracotta concentric sonar ripples
+    LaunchedEffect(bootIntroPhase) {
+        if (bootIntroPhase == BootIntroPhase.LOCK && startedInBoot) {
+            launch {
+                sonarRipple1.snapTo(0.001f)
+                sonarRipple1.animateTo(1f, tween(durationMillis = 880, easing = EaseOutExpo))
+            }
+            launch {
+                delay(140L)
+                sonarRipple2.snapTo(0.001f)
+                sonarRipple2.animateTo(1f, tween(durationMillis = 880, easing = EaseOutExpo))
+            }
+        }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "jarvisClayOrbMotion")
     val breathPhase by infiniteTransition.animateFloat(
@@ -110,15 +209,15 @@ fun JarvisClayOrb(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100),
+            animation = tween(durationMillis = 1050),
             repeatMode = RepeatMode.Restart
         ),
         label = "orbWavePhase"
     )
 
     val targetScale = when {
-        isPressed -> 0.95f
-        isListening || isSpeaking -> 1.05f
+        isPressed && !isBootCalibrating -> 0.955f
+        isListening || isSpeaking -> 1.035f
         else -> 1.0f
     }
     val springScale by animateFloatAsState(
@@ -130,44 +229,53 @@ fun JarvisClayOrb(
         label = "orbSpringScale"
     )
 
-    // Exact colors matching `VoiceHub.tsx` and `src/index.css`
+    // Exact sphere tones matching Images 12, 32, 34, 36 & VoiceHub.tsx (stays signature Terracotta during boot intro)
     val sphereTop: Color
     val sphereMid: Color
     val sphereBottom: Color
     val sphereLip: Color
-    val ringColor: Color
+    val shadowTone: Color
+    val cradleRingColor: Color
 
     when {
-        isListening -> {
-            // Active Listening -> Crimson-Red clay-btn-danger morph (#E85E5E -> #CA3838 -> #A52525)
-            sphereTop = palette.dangerTop
-            sphereMid = palette.dangerMid
-            sphereBottom = palette.dangerBottom
-            sphereLip = palette.dangerBevel
-            ringColor = palette.dangerMid
-        }
-        isSpeaking || isThinking -> {
-            // Thinking / Speaking -> Deep Teal clay-btn-teal morph (#52A09C -> #327676 -> #21575A)
-            sphereTop = palette.tealTop
-            sphereMid = palette.tealMid
-            sphereBottom = palette.tealBottom
-            sphereLip = palette.tealBevel
-            ringColor = palette.tealTop
-        }
-        else -> {
-            // Idle / Ready -> Signature Terracotta clay-btn-primary (#F4845B -> #DF5939 -> #BF3C25)
+        equalizerOnlyMode && connectionState == LiveConnectionState.RECONNECTING -> {
             sphereTop = palette.terracottaTop
             sphereMid = palette.terracottaMid
             sphereBottom = palette.terracottaBottom
             sphereLip = palette.terracottaBevel
-            ringColor = palette.terracottaMid
+            shadowTone = Color(0x52A8331E)
+            cradleRingColor = palette.terracottaMid.copy(alpha = 0.22f)
+        }
+        isListening -> {
+            sphereTop = palette.dangerTop
+            sphereMid = palette.dangerMid
+            sphereBottom = palette.dangerBottom
+            sphereLip = palette.dangerBevel
+            shadowTone = Color(0x52991F1F)
+            cradleRingColor = palette.tealMid.copy(alpha = 0.42f)
+        }
+        isSpeaking || isThinking -> {
+            sphereTop = palette.tealTop
+            sphereMid = palette.tealMid
+            sphereBottom = palette.tealBottom
+            sphereLip = palette.tealBevel
+            shadowTone = Color(0x52174245)
+            cradleRingColor = palette.tealMid.copy(alpha = 0.34f)
+        }
+        else -> {
+            sphereTop = palette.terracottaTop
+            sphereMid = palette.terracottaMid
+            sphereBottom = palette.terracottaBottom
+            sphereLip = palette.terracottaBevel
+            shadowTone = Color(0x52A8331E)
+            cradleRingColor = palette.terracottaMid.copy(alpha = 0.16f)
         }
     }
 
     val centerLabel = when {
-        isCalibratingIntro -> "Calibrating"
-        connectionState == LiveConnectionState.CONNECTING -> "Connecting"
-        connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting"
+        isBootCalibrating -> "JARVIS"
+        !isIntroActive && connectionState == LiveConnectionState.CONNECTING -> "Connecting"
+        !isIntroActive && connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting"
         isThinking -> "Thinking"
         isSpeaking -> "Speaking"
         isListening -> "Listening"
@@ -175,212 +283,398 @@ fun JarvisClayOrb(
     }
 
     val a11yDescription = when {
+        isBootCalibrating -> "JARVIS is calibrating"
         isListening -> "JARVIS is listening. Tap to stop."
         isSpeaking -> "JARVIS is speaking. Tap to interrupt."
         isThinking -> "JARVIS is thinking."
         else -> "Tap to speak to JARVIS"
     }
 
+    val sonarStrokeColor = if (palette.isDark) Color(0xFFF38660) else Color(0xFFDC5537)
+    val calibrationArcColor = if (palette.isDark) Color(0xFF63BEB9) else Color(0xFF2C6769)
+
+    // Outer unclipped wrapper allows the dual 1.55x coral sonar ripples to radiate freely into the canvas
     Box(
-        modifier = modifier
-            .size(size)
-            .testTag("jarvis_clay_orb")
-            .semantics { contentDescription = a11yDescription }
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button
-            ) {
-                JarvisHaptics.perform(context, HapticStyle.MEDIUM)
-                onClick()
-            },
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    val rms = audioLevelState.value.coerceIn(0f, 1f)
-                    val s = springScale + (rms * 0.06f)
-                    scaleX = s
-                    scaleY = s
-                }
+        // Dual Concentric Sonar Ripple Canvas (unclipped, radiates cleanly to 1.55x perimeter)
+        if (sonarRipple1.value > 0f && sonarRipple1.value < 1f ||
+            sonarRipple2.value > 0f && sonarRipple2.value < 1f
         ) {
-            val rms = audioLevelState.value.coerceIn(0f, 1f)
-            val center = Offset(this.size.width / 2f, this.size.height / 2f)
-            val wellRadius = this.size.minDimension * 0.48f
-            val sphereRadius = this.size.minDimension * 0.365f
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val baseRadius = this.size.minDimension * 0.45f
 
-            // 1. Outer concentric breathing rings (orb-halo-ring-1 & orb-halo-ring-2)
-            val ring1Radius = wellRadius * (0.93f + breathPhase * 0.06f + rms * 0.08f)
-            drawCircle(
-                color = ringColor.copy(alpha = (0.18f + (1f - breathPhase) * 0.14f).coerceIn(0.06f, 0.36f)),
-                radius = ring1Radius,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-
-            val ring2Radius = wellRadius * (0.84f + (1f - breathPhase) * 0.07f + rms * 0.10f)
-            drawCircle(
-                color = ringColor.copy(alpha = (0.24f + breathPhase * 0.14f).coerceIn(0.08f, 0.42f)),
-                radius = ring2Radius,
-                center = center,
-                style = Stroke(width = 2.dp.toPx())
-            )
-
-            // 2. Recessed circular clay well (clay-inset housing)
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(palette.insetTop, palette.insetBottom),
-                    startY = center.y - wellRadius * 0.86f,
-                    endY = center.y + wellRadius * 0.86f
-                ),
-                radius = wellRadius * 0.84f,
-                center = center
-            )
-            drawCircle(
-                color = palette.insetBorder,
-                radius = wellRadius * 0.84f,
-                center = center,
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-
-            // 3. Soft directional ambient shadow under the 3D sphere
-            drawCircle(
-                color = palette.cardAmbientShadow,
-                radius = sphereRadius * 0.98f,
-                center = Offset(center.x, center.y + 7.dp.toPx())
-            )
-
-            // 4. Sculpted 3D bottom lip bevel (#9A2B19 / #821B1B / #173F42)
-            val lipOffset = if (isPressed) 1.5.dp.toPx() else 4.dp.toPx()
-            drawCircle(
-                color = sphereLip,
-                radius = sphereRadius,
-                center = Offset(center.x, center.y + lipOffset)
-            )
-
-            // 5. Main 3D Sculpted Sphere with radial + linear terracotta/crimson/teal shading
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(sphereTop, sphereMid, sphereBottom),
-                    start = Offset(center.x - sphereRadius * 0.65f, center.y - sphereRadius * 0.75f),
-                    end = Offset(center.x + sphereRadius * 0.65f, center.y + sphereRadius * 0.85f)
-                ),
-                radius = sphereRadius,
-                center = center
-            )
-
-            // 6. Top-left specular catchlight highlight arc
-            val highlightCenter = Offset(
-                x = center.x - sphereRadius * 0.28f,
-                y = center.y - sphereRadius * 0.32f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x70FFF6EE), Color.Transparent),
-                    center = highlightCenter,
-                    radius = sphereRadius * 0.62f
-                ),
-                radius = sphereRadius * 0.62f,
-                center = highlightCenter
-            )
-
-            // Crisp inner top highlight rim
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0x66FFE8DA), Color.Transparent),
-                    startY = center.y - sphereRadius,
-                    endY = center.y
-                ),
-                radius = sphereRadius - 1.dp.toPx(),
-                center = center,
-                style = Stroke(width = 1.4.dp.toPx())
-            )
-        }
-
-        // Foreground Icon / Equalizer Waveform + Label inside the 3D Orb
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        ) {
-            when {
-                isListening || isSpeaking -> {
-                    // 5 Animated White Vertical Waveform Bars driven by live RMS + smooth sinusoidal fallback
-                    Canvas(
-                        modifier = Modifier
-                            .size(width = 44.dp, height = 28.dp)
-                            .testTag("orb_waveform_bars")
-                    ) {
-                        val rms = audioLevelState.value.coerceIn(0f, 1f)
-                        val barCount = 5
-                        val barWidth = 4.dp.toPx()
-                        val spacing = 4.5.dp.toPx()
-                        val totalWidth = barCount * barWidth + (barCount - 1) * spacing
-                        val startX = (this.size.width - totalWidth) / 2f
-                        val maxBarHeight = this.size.height
-                        val minBarHeight = 6.dp.toPx()
-                        val phaseMultipliers = floatArrayOf(0.55f, 0.85f, 1.0f, 0.80f, 0.60f)
-
-                        for (i in 0 until barCount) {
-                            val idleWave = ((sin(wavePhase + i * 0.85f) + 1f) * 0.5f)
-                            val energy = (idleWave * 0.38f + rms * 0.82f) * phaseMultipliers[i]
-                            val barH = (minBarHeight + (maxBarHeight - minBarHeight) * energy.coerceIn(0.15f, 1f))
-                            val left = startX + i * (barWidth + spacing)
-                            val top = (maxBarHeight - barH) / 2f
-                            drawRoundRect(
-                                color = Color.White,
-                                topLeft = Offset(left, top),
-                                size = Size(barWidth, barH),
-                                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-                            )
-                        }
+                val p1 = sonarRipple1.value
+                if (p1 > 0f && p1 < 1f) {
+                    val alpha1 = if (p1 < 0.16f) {
+                        (p1 / 0.16f) * 0.46f
+                    } else {
+                        (1f - (p1 - 0.16f) / 0.84f).coerceIn(0f, 1f) * 0.46f
                     }
+                    val radius1 = baseRadius * (0.94f + p1 * 0.56f)
+                    drawCircle(
+                        color = sonarStrokeColor.copy(alpha = alpha1),
+                        radius = radius1,
+                        center = center,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
                 }
-                isThinking -> {
-                    // 3 Bouncing White Dots for Thinking / Calibrating / Connecting
-                    Canvas(
-                        modifier = Modifier
-                            .size(width = 36.dp, height = 24.dp)
-                            .testTag("orb_thinking_dots")
-                    ) {
-                        val dotRadius = 3.6.dp.toPx()
-                        val gap = 10.dp.toPx()
-                        val cx = this.size.width / 2f
-                        val cy = this.size.height / 2f
-                        for (i in -1..1) {
-                            val bounce = sin(wavePhase + (i + 1) * 0.9f) * 4.dp.toPx()
-                            drawCircle(
-                                color = Color.White,
-                                radius = dotRadius,
-                                center = Offset(cx + i * gap, cy + bounce)
-                            )
-                        }
+
+                val p2 = sonarRipple2.value
+                if (p2 > 0f && p2 < 1f) {
+                    val alpha2 = if (p2 < 0.18f) {
+                        (p2 / 0.18f) * 0.34f
+                    } else {
+                        (1f - (p2 - 0.18f) / 0.82f).coerceIn(0f, 1f) * 0.34f
                     }
-                }
-                else -> {
-                    Icon(
-                        imageVector = if (isSpeaking) Icons.Filled.VolumeUp else Icons.Filled.Mic,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
+                    val radius2 = baseRadius * (0.96f + p2 * 0.62f)
+                    drawCircle(
+                        color = sonarStrokeColor.copy(alpha = alpha2),
+                        radius = radius2,
+                        center = center,
+                        style = Stroke(width = 1.4.dp.toPx())
                     )
                 }
             }
+        }
 
-            Spacer(Modifier.height(7.dp))
+        // Clipped interactive orb cradle & sphere
+        Box(
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = cradleScale.value
+                    scaleY = cradleScale.value
+                    alpha = cradleAlpha.value
+                }
+                .testTag("jarvis_clay_orb")
+                .semantics { contentDescription = a11yDescription }
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button
+                ) {
+                    if (isBootCalibrating) return@clickable
+                    JarvisHaptics.perform(context, HapticStyle.MEDIUM)
+                    onClick()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer {
+                        val rms = audioLevelState.value.coerceIn(0f, 1f)
+                        val s = springScale + (rms * 0.045f)
+                        scaleX = s
+                        scaleY = s
+                    }
+            ) {
+                val rms = audioLevelState.value.coerceIn(0f, 1f)
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val outerHaloRadius = this.size.minDimension * 0.485f
+                val wellRadius = this.size.minDimension * 0.445f
+                val baseSphereRadius = this.size.minDimension * 0.345f
+                val sphereRadius = baseSphereRadius * sphereIntroScale.value
+                val sphereCenter = Offset(center.x, center.y + sphereIntroOffsetY.value.dp.toPx())
 
-            Text(
-                text = centerLabel,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp
-                ),
-                color = Color.White
-            )
+                // 1. Delicate outer ambient embossed ring
+                drawCircle(
+                    color = cradleRingColor.copy(alpha = (0.28f + breathPhase * 0.16f).coerceIn(0.12f, 0.55f)),
+                    radius = outerHaloRadius * (0.97f + breathPhase * 0.025f + rms * 0.03f),
+                    center = center,
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+
+                // 2. Recessed circular clay well (clay-inset cradle)
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(palette.insetTop, palette.insetBottom),
+                        startY = center.y - wellRadius,
+                        endY = center.y + wellRadius
+                    ),
+                    radius = wellRadius,
+                    center = center
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(palette.insetShadow, Color.Transparent),
+                        startY = center.y - wellRadius,
+                        endY = center.y
+                    ),
+                    radius = wellRadius,
+                    center = center,
+                    style = Stroke(width = 4.dp.toPx())
+                )
+                drawCircle(
+                    color = if (isListening || isThinking) cradleRingColor else palette.insetBorder,
+                    radius = wellRadius,
+                    center = center,
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+
+                // 2B. Precision Hairline Teal Calibration Sweep Arc around the inner well rim (Stage 1)
+                if (calibrationAlpha.value > 0.01f && calibrationSweep.value > 0.005f) {
+                    val arcRadius = wellRadius - 6.dp.toPx()
+                    drawArc(
+                        color = calibrationArcColor.copy(alpha = calibrationAlpha.value * 0.62f),
+                        startAngle = -90f,
+                        sweepAngle = 360f * calibrationSweep.value,
+                        useCenter = false,
+                        topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+                        size = Size(arcRadius * 2f, arcRadius * 2f),
+                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                // 3. True diffused Gaussian ambient shadow beneath the 3D sphere
+                val lipOffset = if (isPressed && !isBootCalibrating) 1.5.dp.toPx() else 4.2.dp.toPx()
+                drawIntoCanvas { canvas ->
+                    orbShadowPaint.color = sphereLip.toArgb()
+                    orbShadowPaint.setShadowLayer(
+                        16.dp.toPx(),
+                        0f,
+                        9.dp.toPx(),
+                        shadowTone.toArgb()
+                    )
+                    canvas.nativeCanvas.drawCircle(
+                        sphereCenter.x,
+                        sphereCenter.y + lipOffset * 0.6f,
+                        sphereRadius * 0.96f,
+                        orbShadowPaint
+                    )
+                    orbShadowPaint.clearShadowLayer()
+                }
+
+                // 4. Sculpted 3D bottom bevel lip
+                drawCircle(
+                    color = sphereLip,
+                    radius = sphereRadius,
+                    center = Offset(sphereCenter.x, sphereCenter.y + lipOffset)
+                )
+
+                // 5. Plush 3-stop sculpted sphere face
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(sphereTop, sphereMid, sphereBottom),
+                        start = Offset(sphereCenter.x - sphereRadius * 0.55f, sphereCenter.y - sphereRadius * 0.85f),
+                        end = Offset(sphereCenter.x + sphereRadius * 0.55f, sphereCenter.y + sphereRadius * 0.9f)
+                    ),
+                    radius = sphereRadius,
+                    center = sphereCenter
+                )
+
+                // 6. Soft upper-left porcelain specular bloom
+                val highlightCenter = Offset(
+                    x = sphereCenter.x - sphereRadius * 0.24f,
+                    y = sphereCenter.y - sphereRadius * 0.34f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x60FFF6EE), Color.Transparent),
+                        center = highlightCenter,
+                        radius = sphereRadius * 0.68f
+                    ),
+                    radius = sphereRadius * 0.68f,
+                    center = highlightCenter
+                )
+
+                // 6B. Diagonal Specular Sheen Pass during Boot Calibration (VoiceHub.tsx:698-710)
+                if (specularAlpha.value > 0.01f) {
+                    val sphereClip = Path().apply {
+                        addOval(
+                            androidx.compose.ui.geometry.Rect(
+                                left = sphereCenter.x - sphereRadius,
+                                top = sphereCenter.y - sphereRadius,
+                                right = sphereCenter.x + sphereRadius,
+                                bottom = sphereCenter.y + sphereRadius
+                            )
+                        )
+                    }
+                    clipPath(sphereClip) {
+                        val bandW = sphereRadius * 0.9f
+                        val sweepX = sphereCenter.x + specularSweep.value * sphereRadius * 1.4f
+                        rotate(degrees = -14f, pivot = sphereCenter) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = specularAlpha.value),
+                                        Color.Transparent
+                                    ),
+                                    startX = sweepX - bandW / 2f,
+                                    endX = sweepX + bandW / 2f
+                                ),
+                                topLeft = Offset(sweepX - bandW / 2f, sphereCenter.y - sphereRadius * 1.4f),
+                                size = Size(bandW, sphereRadius * 2.8f)
+                            )
+                        }
+                    }
+                }
+
+                // 7. Crisp inner top specular rim
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0x70FFEBE0), Color.Transparent),
+                        startY = sphereCenter.y - sphereRadius,
+                        endY = sphereCenter.y
+                    ),
+                    radius = sphereRadius - 1.dp.toPx(),
+                    center = sphereCenter,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+            }
+
+            // Foreground Icon / Equalizer Waveform + Label inside the 3D Orb
+            if (equalizerOnlyMode) {
+                Canvas(
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 38.dp)
+                        .testTag("orb_waveform_bars")
+                ) {
+                    val rms = audioLevelState.value.coerceIn(0f, 1f)
+                    val barCount = 8
+                    val barWidth = 5.dp.toPx()
+                    val spacing = 6.dp.toPx()
+                    val totalWidth = barCount * barWidth + (barCount - 1) * spacing
+                    val startX = (this.size.width - totalWidth) / 2f
+                    val maxBarHeight = this.size.height
+                    val minBarHeight = 10.dp.toPx()
+                    val isActiveAudio = isListening || isSpeaking
+
+                    for (i in 0 until barCount) {
+                        val wave = ((sin(wavePhase + i * 0.7f) + 1f) * 0.5f)
+                        val energy = if (isActiveAudio) {
+                            (wave * 0.35f + rms * 0.85f).coerceIn(0.18f, 1f)
+                        } else {
+                            0.12f
+                        }
+                        val barH = minBarHeight + (maxBarHeight - minBarHeight) * energy
+                        val left = startX + i * (barWidth + spacing)
+                        val top = (maxBarHeight - barH) / 2f
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(left, top),
+                            size = Size(barWidth, barH),
+                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                        )
+                    }
+                }
+            } else {
+                val coreMode = when {
+                    isBootCalibrating -> "BOOT_MARK"
+                    isListening || isSpeaking -> "WAVE"
+                    isThinking -> "THINKING"
+                    else -> "MIC"
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = coreMode,
+                        transitionSpec = {
+                            (fadeIn(tween(220, easing = EaseOutExpo)) +
+                                scaleIn(initialScale = 0.84f, animationSpec = tween(220, easing = EaseOutExpo))) togetherWith
+                                (fadeOut(tween(160)) + scaleOut(targetScale = 0.86f, animationSpec = tween(160)))
+                        },
+                        label = "orbCoreIconCrossfade"
+                    ) { mode ->
+                        when (mode) {
+                            "BOOT_MARK" -> {
+                                JarvisMarkIcon(
+                                    size = 30.dp,
+                                    tint = Color(0xFFFFFDF9)
+                                )
+                            }
+                            "WAVE" -> {
+                                Canvas(
+                                    modifier = Modifier
+                                        .size(width = 48.dp, height = 28.dp)
+                                        .testTag("orb_waveform_bars")
+                                ) {
+                                    val rms = audioLevelState.value.coerceIn(0f, 1f)
+                                    val barCount = 5
+                                    val barWidth = 4.5.dp.toPx()
+                                    val spacing = 5.dp.toPx()
+                                    val totalWidth = barCount * barWidth + (barCount - 1) * spacing
+                                    val startX = (this.size.width - totalWidth) / 2f
+                                    val maxBarHeight = this.size.height
+                                    val minBarHeight = 7.dp.toPx()
+                                    val phaseMultipliers = floatArrayOf(0.45f, 0.72f, 0.90f, 1.0f, 0.82f)
+
+                                    for (i in 0 until barCount) {
+                                        val idleWave = ((sin(wavePhase + i * 0.85f) + 1f) * 0.5f)
+                                        val energy = (idleWave * 0.42f + rms * 0.80f) * phaseMultipliers[i]
+                                        val barH = minBarHeight + (maxBarHeight - minBarHeight) * energy.coerceIn(0.18f, 1f)
+                                        val left = startX + i * (barWidth + spacing)
+                                        val top = (maxBarHeight - barH) / 2f
+                                        drawRoundRect(
+                                            color = Color.White,
+                                            topLeft = Offset(left, top),
+                                            size = Size(barWidth, barH),
+                                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                                        )
+                                    }
+                                }
+                            }
+                            "THINKING" -> {
+                                Canvas(
+                                    modifier = Modifier
+                                        .size(width = 42.dp, height = 22.dp)
+                                        .testTag("orb_thinking_dots")
+                                ) {
+                                    val dotRadius = 3.8.dp.toPx()
+                                    val gap = 12.dp.toPx()
+                                    val cx = this.size.width / 2f
+                                    val cy = this.size.height / 2f
+                                    for (i in -1..1) {
+                                        val pulse = ((sin(wavePhase + (i + 1) * 1.1f) + 1f) * 0.5f)
+                                        drawCircle(
+                                            color = Color.White.copy(alpha = 0.48f + pulse * 0.52f),
+                                            radius = dotRadius * (0.88f + pulse * 0.22f),
+                                            center = Offset(cx + i * gap, cy)
+                                        )
+                                    }
+                                }
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    AnimatedContent(
+                        targetState = centerLabel,
+                        transitionSpec = {
+                            fadeIn(tween(200, easing = EaseOutExpo)) togetherWith fadeOut(tween(150))
+                        },
+                        label = "orbCoreLabelCrossfade"
+                    ) { labelText ->
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = if (labelText == "JARVIS") 1.1.sp else 0.1.sp
+                            ),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -11,13 +11,42 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.R
+
+/**
+ * Bundled Google Fonts matching the original Warm Cotton & Sculpted 3D Clay Web/PWA 1:1:
+ * - Bricolage Grotesque: display headings, greetings, sheet titles, JARVIS wordmark
+ * - Plus Jakarta Sans: body copy, buttons, toggles, labels
+ * - JetBrains Mono: tabular timers, counts, package IDs, telemetry pills
+ */
+val PlusJakartaFontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold)
+)
+
+val BricolageFontFamily = FontFamily(
+    Font(R.font.bricolage_grotesque_semibold, FontWeight.Normal),
+    Font(R.font.bricolage_grotesque_semibold, FontWeight.Medium),
+    Font(R.font.bricolage_grotesque_semibold, FontWeight.SemiBold),
+    Font(R.font.bricolage_grotesque_bold, FontWeight.Bold)
+)
+
+val JetBrainsMonoFontFamily = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.Bold)
+)
 
 /**
  * Exact Warm Cotton (Light) & Warm Espresso (Dark) Sculpted 3D Clay Design Tokens
- * mirrored 1:1 from `src/index.css`.
+ * mirrored 1:1 from the reference screenshots and `src/index.css`.
  */
 @Immutable
 data class JarvisClayPalette(
@@ -82,27 +111,27 @@ val LightClayPalette = JarvisClayPalette(
     surface = Color(0xFFFCFBF8),
     cardTop = Color(0xFFFFFDF9),
     cardBottom = Color(0xFFF7F2E9),
-    cardBorder = Color(0xC7FFFFFF),
-    cardHighlightTop = Color(0xF0FFFFFF),
-    cardAmbientShadow = Color(0x24664F39),
+    cardBorder = Color(0xD8FFFFFF),
+    cardHighlightTop = Color(0xF5FFFFFF),
+    cardAmbientShadow = Color(0x28664F39),
     softTop = Color(0xFFFFFDFB),
     softBottom = Color(0xFFEDE5D8),
     softBevel = Color(0xFFD6CBBB),
     insetTop = Color(0xFFECE5D9),
     insetBottom = Color(0xFFF4EFE6),
     insetBorder = Color(0x2EA48D72),
-    insetShadow = Color(0x216E5842),
+    insetShadow = Color(0x246E5842),
     switchOffTop = Color(0xFFD9CFC0),
     switchOffBottom = Color(0xFFE5DDD0),
     switchOffBorder = Color(0x578A7660),
-    dockTop = Color(0xF5FFFDF9),
-    dockBottom = Color(0xF5F0E8DB),
-    dockLensTop = Color(0xEBFFFFFF),
-    dockLensBottom = Color(0xE0FFFCF6),
+    dockTop = Color(0xF7FFFDF9),
+    dockBottom = Color(0xF7F1E9DC),
+    dockLensTop = Color(0xF5FFFFFF),
+    dockLensBottom = Color(0xEBFFFCF6),
     ink = Color(0xFF1F1B18),
     inkSecondary = Color(0xFF5E544B),
     inkMuted = Color(0xFF6B6259),
-    divider = Color(0x101F1B18),
+    divider = Color(0x121F1B18),
     terracottaTop = Color(0xFFF4845B),
     terracottaMid = Color(0xFFDF5939),
     terracottaBottom = Color(0xFFBF3C25),
@@ -137,8 +166,8 @@ val DarkClayPalette = JarvisClayPalette(
     cardTop = Color(0xFF27211C),
     cardBottom = Color(0xFF1E1916),
     cardBorder = Color(0x17FFF0E0),
-    cardHighlightTop = Color(0x14FFF2E2),
-    cardAmbientShadow = Color(0x85000000),
+    cardHighlightTop = Color(0x16FFF2E2),
+    cardAmbientShadow = Color(0x94000000),
     softTop = Color(0xFF352D26),
     softBottom = Color(0xFF211B17),
     softBevel = Color(0xFF120E0B),
@@ -151,8 +180,8 @@ val DarkClayPalette = JarvisClayPalette(
     switchOffBorder = Color(0x29FFF0E0),
     dockTop = Color(0xFA28221D),
     dockBottom = Color(0xFC1A1612),
-    dockLensTop = Color(0xDB3E342C),
-    dockLensBottom = Color(0xD6362D26),
+    dockLensTop = Color(0xE03E342C),
+    dockLensBottom = Color(0xDB362D26),
     ink = Color(0xFFF4EEE6),
     inkSecondary = Color(0xFFC9BEB0),
     inkMuted = Color(0xFFA89C8E),
@@ -186,66 +215,66 @@ val LocalJarvisClayPalette = staticCompositionLocalOf { LightClayPalette }
 
 val JarvisTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = BricolageFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = BricolageFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.4).sp
+        fontSize = 25.sp,
+        lineHeight = 31.sp,
+        letterSpacing = (-0.45).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = BricolageFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 25.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.25).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.15).sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.5.sp,
         lineHeight = 19.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 16.5.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 16.sp
+        fontSize = 13.5.sp,
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.6.sp
+        letterSpacing = 0.7.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,

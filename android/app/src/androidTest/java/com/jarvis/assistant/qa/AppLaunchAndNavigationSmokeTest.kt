@@ -88,7 +88,7 @@ class AppLaunchAndNavigationSmokeTest {
         composeRule.onNodeWithTag("home_settings_button").performClick()
         waitForTag("settings_lazy_list")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Settings & Control Center").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("calling_mode_smart_dial"))
         composeRule.onNodeWithTag("calling_mode_smart_dial").performClick()

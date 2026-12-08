@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#191512</color>
-    <color name="colorPrimaryDark">#13100E</color>
+    <color name="colorPrimary">#171412</color>
+    <color name="colorPrimaryDark">#120F0E</color>
     <color name="colorAccent">#F07A5B</color>
-    <color name="cottonBackground">#191512</color>
+    <color name="cottonBackground">#171412</color>
     <color name="cursorEmerald">#22C55E</color>
     <color name="cursorHighlightEmerald">#4022C55E</color>
 </resources>

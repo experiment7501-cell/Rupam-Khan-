@@ -3,8 +3,12 @@ package com.jarvis.assistant.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,17 +21,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -51,9 +56,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.components.ActiveTimersBar
+import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
 import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
 import com.jarvis.assistant.ui.components.LiveCallBanner
+import com.jarvis.assistant.ui.components.rememberBootIntroPhase
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
 import com.jarvis.assistant.ui.screens.HomeHubScreen
@@ -64,10 +71,12 @@ import com.jarvis.assistant.ui.sheets.MemoryAndGuidesSheet
 import com.jarvis.assistant.ui.sheets.RemindersSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
+import com.jarvis.assistant.ui.theme.ClaySheetHeader
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import com.jarvis.assistant.ui.theme.JarvisTheme
-import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -116,6 +125,9 @@ fun JarvisApp(
     val callPlaybackState by viewModel.callPlaybackState.collectAsStateWithLifecycle()
     val diagnosticsState by viewModel.diagnosticsState.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+
+    // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
+    val bootIntroPhase = rememberBootIntroPhase()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val pagerState = rememberPagerState(
@@ -199,7 +211,8 @@ fun JarvisApp(
                             pendingRemindersCount = reminders.count { !it.completed },
                             onNavigateHome = { viewModel.selectTab(MainTab.HOME) },
                             onToggleTheme = viewModel::toggleLightDarkTheme,
-                            onOpenSheet = viewModel::openSheet
+                            onOpenSheet = viewModel::openSheet,
+                            bootIntroPhase = bootIntroPhase
                         )
 
                         ActiveTimersBar(
@@ -253,7 +266,8 @@ fun JarvisApp(
                                         viewModel.selectTab(MainTab.CHAT)
                                         viewModel.sendChatMessage(prompt)
                                     },
-                                    onQuickTimer = viewModel::scheduleActiveTimer
+                                    onQuickTimer = viewModel::scheduleActiveTimer,
+                                    bootIntroPhase = bootIntroPhase
                                 )
                             } else {
                                 ChatScreen(
@@ -347,13 +361,40 @@ fun JarvisApp(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen so bottom camera controls are unobstructed)
-            if (selectedTab != MainTab.CAMERA) {
+            // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen & during Stage 1/2 intro)
+            AnimatedVisibility(
+                visible = selectedTab != MainTab.CAMERA && bootIntroPhase.isSecondaryUiVisible,
+                enter = fadeIn(tween(320, easing = EaseOutExpo)) +
+                    slideInVertically(tween(320, easing = EaseOutExpo)) { it / 2 },
+                exit = fadeOut(tween(160)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
                 GlassCottonDock(
                     selectedTab = selectedTab,
                     isLiveCallActive = liveState.isActive,
-                    onTabSelected = viewModel::selectTab,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    onTabSelected = viewModel::selectTab
+                )
+            }
+
+            // Dedicated Full-Screen Reminders Page Overlay matching RemindersPage.tsx on Mobile
+            AnimatedVisibility(
+                visible = activeSheet == ActiveModalSheet.REMINDERS,
+                enter = fadeIn(tween(220, easing = EaseOutExpo)) +
+                    slideInVertically(tween(260, easing = EaseOutExpo)) { it / 8 },
+                exit = fadeOut(tween(180)) +
+                    slideOutVertically(tween(220)) { it / 8 },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                RemindersSheet(
+                    reminders = reminders,
+                    batteryOptimizationIgnored = permissions.batteryOptimizationIgnored,
+                    onRequestBatteryUnrestricted = {
+                        viewModel.deviceController.openAndroidSettingsScreen("battery")
+                    },
+                    onDismiss = viewModel::dismissSheet,
+                    onAddReminder = { title, notes -> viewModel.addReminder(title, notes) },
+                    onToggleReminder = viewModel::toggleReminder,
+                    onDeleteReminder = viewModel::deleteReminder
                 )
             }
 
@@ -366,13 +407,14 @@ fun JarvisApp(
                     .padding(top = 68.dp, start = 16.dp, end = 16.dp)
             )
 
-            // Modal Bottom Sheets
-            if (activeSheet != ActiveModalSheet.NONE) {
+            // Sculpted Modal Bottom Sheets (all sheets except dedicated full-screen Reminders)
+            if (activeSheet != ActiveModalSheet.NONE && activeSheet != ActiveModalSheet.REMINDERS) {
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 ModalBottomSheet(
                     onDismissRequest = viewModel::dismissSheet,
                     sheetState = sheetState,
-                    containerColor = palette.canvas
+                    containerColor = palette.canvas,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                 ) {
                     when (activeSheet) {
                         ActiveModalSheet.SETTINGS -> SettingsSheet(
@@ -383,6 +425,8 @@ fun JarvisApp(
                             diagnosticsState = diagnosticsState,
                             apiKeyValidationStatus = apiKeyValidationStatus,
                             isValidatingApiKey = isValidatingApiKey,
+                            memories = memories,
+                            guides = guides,
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
@@ -390,6 +434,8 @@ fun JarvisApp(
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = viewModel::testGeminiCallVoice,
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
+                            onAddMemory = viewModel::addMemory,
+                            onAddGuide = viewModel::addNavigationGuide,
                             onRunDiagnostics = viewModel::runHardwareSelfCheck,
                             onCopyDiagnosticsReport = {
                                 viewModel.showToast("Diagnostic JSON copied to clipboard.")
@@ -441,18 +487,6 @@ fun JarvisApp(
                             onDeleteMemory = viewModel::deleteMemory,
                             onAddGuide = viewModel::addNavigationGuide,
                             onDeleteGuide = viewModel::deleteNavigationGuide
-                        )
-
-                        ActiveModalSheet.REMINDERS -> RemindersSheet(
-                            reminders = reminders,
-                            batteryOptimizationIgnored = permissions.batteryOptimizationIgnored,
-                            onRequestBatteryUnrestricted = {
-                                viewModel.deviceController.openAndroidSettingsScreen("battery")
-                            },
-                            onDismiss = viewModel::dismissSheet,
-                            onAddReminder = { title, notes -> viewModel.addReminder(title, notes) },
-                            onToggleReminder = viewModel::toggleReminder,
-                            onDeleteReminder = viewModel::deleteReminder
                         )
 
                         ActiveModalSheet.AUTONOMOUS_COMM -> AutonomousCommSheet(
@@ -513,6 +547,7 @@ fun JarvisApp(
                             }
                         )
 
+                        ActiveModalSheet.REMINDERS,
                         ActiveModalSheet.NONE -> Unit
                     }
                 }
@@ -529,50 +564,21 @@ private fun ConversationHistorySheet(
     onClearHistory: () -> Unit
 ) {
     val palette = JarvisTheme.clay
-    val timeFormatter = remember { SimpleDateFormat("MMM d, hh:mm a", Locale.US) }
+    val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.US) }
+    val entryLabel = if (messages.size == 1) "entry" else "entries"
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Conversation History", style = MaterialTheme.typography.titleLarge, color = palette.ink)
-                    Text(
-                        text = "${messages.size} saved turns on device",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (messages.isNotEmpty()) {
-                        ClayButtonContainer(
-                            modifier = Modifier.height(38.dp),
-                            tone = ClayTone.SOFT,
-                            cornerRadius = 12.dp,
-                            onClick = onClearHistory
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = palette.dangerMid, modifier = Modifier.padding(end = 2.dp))
-                                Text("Clear", style = MaterialTheme.typography.labelSmall, color = palette.ink)
-                            }
-                        }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close History", tint = palette.ink)
-                    }
-                }
-            }
+            ClaySheetHeader(
+                title = "Conversation History",
+                subtitle = "${messages.size} saved $entryLabel on this device",
+                onDismiss = onDismiss,
+                closeContentDescription = "Close History"
+            )
         }
 
         if (messages.isEmpty()) {
@@ -580,24 +586,33 @@ private fun ConversationHistorySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 20.dp)
-                        .padding(24.dp),
+                        .padding(horizontal = 16.dp, vertical = 34.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("No conversation history yet", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                    Text("Start a voice or text conversation with JARVIS.", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                    Text(
+                        text = "No saved conversations yet",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Your messages are cached locally so you can review them even offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         } else {
-            items(messages.reversed(), key = { it.id }) { msg ->
+            items(messages.reversed().take(40), key = { it.id }) { msg ->
                 val isUser = msg.role == "user"
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 18.dp)
+                        .claySoftSurface(palette, cornerRadius = 18.dp)
                         .clickable(onClick = onOpenChat)
-                        .padding(14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
@@ -608,21 +623,52 @@ private fun ConversationHistorySheet(
                         Text(
                             text = if (isUser) "You" else "JARVIS",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isUser) palette.terracottaAccentText else palette.tealAccentText
+                            color = palette.ink
                         )
                         Text(
                             text = timeFormatter.format(Date(msg.timestampMs)),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
                             color = palette.inkMuted
                         )
                     }
                     Text(
                         text = msg.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.ink,
-                        maxLines = 3,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(4.dp))
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    tone = ClayTone.DANGER,
+                    cornerRadius = 16.dp,
+                    onClick = onClearHistory
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Clear All History",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }
