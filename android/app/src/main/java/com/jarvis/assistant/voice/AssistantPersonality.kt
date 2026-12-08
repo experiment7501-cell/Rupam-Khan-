@@ -15,6 +15,11 @@ import org.json.JSONObject
 object AssistantPersonality {
 
     const val LIVE_MODEL_ID = "models/gemini-4-live"
+    val LIVE_MODEL_CANDIDATES = listOf(
+        "models/gemini-4-live",
+        "models/gemini-2.0-flash-live-001",
+        "models/gemini-live-2.5-flash-preview"
+    )
     const val LIVE_VOICE_NAME = "Puck"
     const val PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
     const val FALLBACK_CHAT_MODEL = "gemini-3.1-flash-lite"

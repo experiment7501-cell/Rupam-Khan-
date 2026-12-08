@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -32,14 +33,17 @@ interface GeminiLiveCallbacks {
 
 /**
  * Pure-Kotlin OkHttp WebSocket client for Gemini Live (`BidiGenerateContent`).
- * Direct Gemini API key connection (`models/gemini-4-live`, prebuilt voice `"Puck"`),
- * supporting bidirectional PCM audio, live JPEG camera/screen frames, transcriptions,
- * instant barge-in signals, function-calling roundtrips, and exponential backoff reconnect.
+ * Implements a finite connection state machine:
+ * - Immediate `AUTH_ERROR` on empty/short/401/403 API keys (zero infinite reconnect loops).
+ * - Immediate `QUOTA_ERROR` on 429 / RESOURCE_EXHAUSTED responses.
+ * - Automatic Live model ID fallback (`models/gemini-4-live` -> `models/gemini-2.0-flash-live-001` -> `models/gemini-live-2.5-flash-preview`) if a model is rejected on setup.
+ * - Bounded exponential backoff (`1s -> 2s -> 4s -> 8s`, max 4 attempts) for transient network drops, transitioning to `NETWORK_ERROR`.
  */
 class GeminiLiveClient(
     private val callbacks: GeminiLiveCallbacks,
     private val infiniteReconnectForCall: Boolean = false,
-    private val wsUrlOverride: String? = null
+    private val wsUrlOverride: String? = null,
+    private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val okHttp = OkHttpClient.Builder()
@@ -54,6 +58,7 @@ class GeminiLiveClient(
     private val intentionallyClosed = AtomicBoolean(true)
     private val setupComplete = AtomicBoolean(false)
     private val reconnectAttempts = AtomicInteger(0)
+    private val modelCandidateIndex = AtomicInteger(0)
     private var reconnectJob: Job? = null
 
     @Volatile
@@ -68,6 +73,12 @@ class GeminiLiveClient(
     @Volatile
     private var activeWebSearchEnabled: Boolean = true
 
+    val isSetupComplete: Boolean
+        get() = setupComplete.get()
+
+    val currentReconnectAttempt: Int
+        get() = reconnectAttempts.get()
+
     fun connect(
         apiKey: String,
         systemInstruction: String,
@@ -76,9 +87,12 @@ class GeminiLiveClient(
     ) {
         val cleanKey = apiKey.trim()
         if (cleanKey.length < 20) {
+            intentionallyClosed.set(true)
+            setupComplete.set(false)
+            reconnectJob?.cancel()
             callbacks.onStateChanged(
-                LiveConnectionState.ERROR,
-                "Add your Gemini API Key in Settings to start a live voice call."
+                LiveConnectionState.AUTH_ERROR,
+                "Gemini API key required. Tap to configure in Settings."
             )
             return
         }
@@ -90,6 +104,7 @@ class GeminiLiveClient(
         intentionallyClosed.set(false)
         setupComplete.set(false)
         reconnectAttempts.set(0)
+        modelCandidateIndex.set(0)
         reconnectJob?.cancel()
 
         openSocketInternal()
@@ -165,13 +180,18 @@ class GeminiLiveClient(
         } catch (_: Exception) {
         }
         setupComplete.set(false)
+        val attempt = reconnectAttempts.get()
         callbacks.onStateChanged(
-            if (reconnectAttempts.get() > 0) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING
+            if (attempt > 0) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING,
+            if (attempt > 0) "Reconnecting ($attempt/$maxReconnectAttempts)..." else "Connecting to Gemini Live..."
         )
 
         val url = wsUrlOverride?.takeIf { it.isNotBlank() }
             ?: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$activeApiKey"
         val req = Request.Builder().url(url).build()
+
+        val selectedModel = AssistantPersonality.LIVE_MODEL_CANDIDATES
+            .getOrElse(modelCandidateIndex.get()) { AssistantPersonality.LIVE_MODEL_ID }
 
         webSocket = okHttp.newWebSocket(
             req,
@@ -181,11 +201,11 @@ class GeminiLiveClient(
                         ws.cancel()
                         return
                     }
-                    reconnectAttempts.set(0)
                     val setupPayload = buildSetupPayload(
                         systemInstruction = activeSystemInstruction,
                         functionDeclarations = activeFunctionDeclarations,
-                        webSearchEnabled = activeWebSearchEnabled
+                        webSearchEnabled = activeWebSearchEnabled,
+                        modelId = selectedModel
                     )
                     ws.send(setupPayload.toString())
                 }
@@ -205,47 +225,134 @@ class GeminiLiveClient(
                 }
 
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                    setupComplete.set(false)
-                    if (!intentionallyClosed.get()) {
-                        scheduleReconnect("Connection closed ($code): $reason")
-                    }
-                }
+                    val wasSetup = setupComplete.getAndSet(false)
+                    if (intentionallyClosed.get()) return
 
-                override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                    setupComplete.set(false)
-                    val httpCode = response?.code ?: 0
-                    if (httpCode in listOf(400, 401, 403)) {
+                    val lowerReason = reason.lowercase()
+                    if (isAuthFailureReason(code, lowerReason)) {
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
-                            LiveConnectionState.ERROR,
-                            "Gemini API key rejected (HTTP $httpCode). Check Settings."
+                            LiveConnectionState.AUTH_ERROR,
+                            "Invalid Gemini API key. Tap to update your key in Settings."
                         )
                         return
                     }
-                    if (!intentionallyClosed.get()) {
-                        scheduleReconnect(t.message ?: "Network error")
+                    if (isQuotaFailureReason(code, lowerReason)) {
+                        intentionallyClosed.set(true)
+                        callbacks.onStateChanged(
+                            LiveConnectionState.QUOTA_ERROR,
+                            "Gemini API quota or rate limit reached. Wait a moment and retry."
+                        )
+                        return
                     }
+                    if (!wasSetup && isModelRejectedReason(code, lowerReason)) {
+                        val nextIdx = modelCandidateIndex.incrementAndGet()
+                        if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
+                            openSocketInternal()
+                            return
+                        } else {
+                            intentionallyClosed.set(true)
+                            callbacks.onStateChanged(
+                                LiveConnectionState.ERROR,
+                                "Gemini Live model unavailable for this API key ($reason)."
+                            )
+                            return
+                        }
+                    }
+
+                    scheduleReconnect("Connection closed ($code): $reason")
+                }
+
+                override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                    val wasSetup = setupComplete.getAndSet(false)
+                    if (intentionallyClosed.get()) return
+
+                    val httpCode = response?.code ?: 0
+                    val errMsg = (t.message ?: "").lowercase()
+                    if (httpCode in listOf(400, 401, 403) || isAuthFailureReason(httpCode, errMsg)) {
+                        intentionallyClosed.set(true)
+                        callbacks.onStateChanged(
+                            LiveConnectionState.AUTH_ERROR,
+                            "Gemini API key rejected${if (httpCode > 0) " (HTTP $httpCode)" else ""}. Check Settings."
+                        )
+                        return
+                    }
+                    if (httpCode == 429 || isQuotaFailureReason(httpCode, errMsg)) {
+                        intentionallyClosed.set(true)
+                        callbacks.onStateChanged(
+                            LiveConnectionState.QUOTA_ERROR,
+                            "Gemini API rate limit reached (HTTP 429). Please retry shortly."
+                        )
+                        return
+                    }
+                    if (!wasSetup && (httpCode == 404 || errMsg.contains("not found"))) {
+                        val nextIdx = modelCandidateIndex.incrementAndGet()
+                        if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
+                            openSocketInternal()
+                            return
+                        } else {
+                            intentionallyClosed.set(true)
+                            callbacks.onStateChanged(
+                                LiveConnectionState.ERROR,
+                                "Gemini Live endpoint not found (HTTP 404)."
+                            )
+                            return
+                        }
+                    }
+
+                    scheduleReconnect(t.message ?: "Network error")
                 }
             }
         )
     }
 
+    private fun isAuthFailureReason(code: Int, lowerText: String): Boolean {
+        return code in listOf(401, 403) ||
+            lowerText.contains("api_key_invalid") ||
+            lowerText.contains("api key not valid") ||
+            lowerText.contains("invalid api key") ||
+            lowerText.contains("permission_denied") ||
+            lowerText.contains("unauthenticated") ||
+            lowerText.contains("401") ||
+            lowerText.contains("403")
+    }
+
+    private fun isQuotaFailureReason(code: Int, lowerText: String): Boolean {
+        return code == 429 ||
+            lowerText.contains("resource_exhausted") ||
+            lowerText.contains("quota") ||
+            lowerText.contains("rate limit") ||
+            lowerText.contains("429")
+    }
+
+    private fun isModelRejectedReason(code: Int, lowerText: String): Boolean {
+        return code in listOf(1007, 1008, 404) &&
+            (lowerText.isBlank() ||
+                lowerText.contains("model") ||
+                lowerText.contains("not found") ||
+                lowerText.contains("not supported") ||
+                lowerText.contains("invalid argument"))
+    }
+
     private fun scheduleReconnect(reason: String) {
         val attempt = reconnectAttempts.incrementAndGet()
-        if (!infiniteReconnectForCall && attempt > 5) {
+        if (!infiniteReconnectForCall && attempt > maxReconnectAttempts) {
             intentionallyClosed.set(true)
-            callbacks.onStateChanged(LiveConnectionState.ERROR, "Unable to reconnect: $reason")
+            callbacks.onStateChanged(
+                LiveConnectionState.NETWORK_ERROR,
+                "Unable to connect after $maxReconnectAttempts attempts ($reason)."
+            )
             return
         }
         val statusMsg = if (infiniteReconnectForCall) {
             "Reconnecting Live audio (attempt $attempt)..."
         } else {
-            "Reconnecting ($attempt/5)..."
+            "Reconnecting ($attempt/$maxReconnectAttempts)..."
         }
         callbacks.onStateChanged(LiveConnectionState.RECONNECTING, statusMsg)
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            val backoffMs = (1_200L * (1 shl (attempt - 1).coerceAtMost(4))).coerceAtMost(15_000L)
+            val backoffMs = (1_000L * (1 shl (attempt - 1).coerceAtMost(3))).coerceAtMost(8_000L)
             delay(backoffMs)
             if (!intentionallyClosed.get()) {
                 openSocketInternal()
@@ -260,8 +367,28 @@ class GeminiLiveClient(
             return
         }
 
+        val errObj = msg.optJSONObject("error")
+        if (errObj != null) {
+            val code = errObj.optInt("code", 0)
+            val errMessage = errObj.optString("message", "Gemini Live error")
+            val lower = errMessage.lowercase()
+            if (isAuthFailureReason(code, lower)) {
+                intentionallyClosed.set(true)
+                ws.close(1000, "Auth error")
+                callbacks.onStateChanged(LiveConnectionState.AUTH_ERROR, errMessage)
+                return
+            }
+            if (isQuotaFailureReason(code, lower)) {
+                intentionallyClosed.set(true)
+                ws.close(1000, "Quota error")
+                callbacks.onStateChanged(LiveConnectionState.QUOTA_ERROR, errMessage)
+                return
+            }
+        }
+
         if (msg.has("setupComplete")) {
             setupComplete.set(true)
+            reconnectAttempts.set(0)
             callbacks.onStateChanged(LiveConnectionState.LISTENING, "Live connected")
             return
         }
@@ -353,10 +480,44 @@ class GeminiLiveClient(
     }
 
     companion object {
+        const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 4
+
+        /**
+         * Performs a fast HTTP validation of a user-entered Gemini API key for the
+         * "Save & Test Key" action in Settings.
+         */
+        suspend fun validateApiKey(
+            apiKey: String,
+            baseUrl: String = "https://generativelanguage.googleapis.com"
+        ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+            val clean = apiKey.trim()
+            if (clean.length < 20) {
+                return@withContext false to "API key is too short (must start with AIza...)"
+            }
+            val client = OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+            val url = "${baseUrl.trimEnd('/')}/v1beta/models?pageSize=1&key=$clean"
+            try {
+                client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+                    when {
+                        resp.isSuccessful -> true to "Valid & Ready"
+                        resp.code in listOf(400, 401, 403) -> false to "Invalid API key (HTTP ${resp.code})"
+                        resp.code == 429 -> true to "Valid key (rate-limited HTTP 429)"
+                        else -> false to "Validation error (HTTP ${resp.code})"
+                    }
+                }
+            } catch (e: Exception) {
+                false to "Network unreachable (${e.message ?: "check internet"})"
+            }
+        }
+
         fun buildSetupPayload(
             systemInstruction: String,
             functionDeclarations: JSONArray,
-            webSearchEnabled: Boolean
+            webSearchEnabled: Boolean,
+            modelId: String = AssistantPersonality.LIVE_MODEL_ID
         ): JSONObject {
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
@@ -370,7 +531,7 @@ class GeminiLiveClient(
                 put(
                     "setup",
                     JSONObject().apply {
-                        put("model", AssistantPersonality.LIVE_MODEL_ID)
+                        put("model", modelId)
                         put(
                             "generationConfig",
                             JSONObject().apply {

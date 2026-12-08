@@ -58,8 +58,8 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         val vm = viewModel()
 
-        // 1. Home Hub renders Warm Cotton controls & 4-tab dock
-        composeRule.onNodeWithText("J.A.R.V.I.S.").assertIsDisplayed()
+        // 1. Home Hub renders Warm Cotton controls, top header bar & 4-tab dock
+        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
         composeRule.onNodeWithTag("home_settings_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_torch_button").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
@@ -75,7 +75,6 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("dock_tab_chat").performClick()
         composeRule.waitForIdle()
         assertEquals(MainTab.CHAT, vm.selectedTab.value)
-        composeRule.onNodeWithText("JARVIS Chat").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_message_input").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_mic_button").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_camera_attach_button").assertIsDisplayed()
@@ -99,16 +98,17 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         assertEquals(!initialCaptions, vm.liveState.value.captionsVisible)
 
-        // 4. Navigate to Camera Vision tab -> verify torch, FPS, expand, and return Home
+        // 4. Navigate to Camera Vision tab -> verify fullscreen controls (close, torch, flip, end, ask photo) and return Home
         composeRule.onNodeWithTag("dock_tab_camera").performClick()
         composeRule.waitForIdle()
         assertEquals(MainTab.CAMERA, vm.selectedTab.value)
-        composeRule.onNodeWithTag("camera_fps_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_close_button").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_torch_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_flip_button").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_toggle_live_vision_button").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_snapshot_to_chat_button").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("dock_tab_home").performClick()
+        composeRule.onNodeWithTag("camera_close_button").performClick()
         composeRule.waitForIdle()
         assertEquals(MainTab.HOME, vm.selectedTab.value)
     }

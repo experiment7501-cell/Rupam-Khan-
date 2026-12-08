@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui.sheets
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,11 +25,15 @@ import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -36,10 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,13 +49,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupSnapshotInfo
 import com.jarvis.assistant.data.CallingMode
@@ -67,6 +72,7 @@ import com.jarvis.assistant.data.JarvisThemeMode
 import com.jarvis.assistant.data.VoiceEnginePreference
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
+import com.jarvis.assistant.ui.theme.ClaySwitch
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
@@ -84,12 +90,15 @@ fun SettingsSheet(
     permissions: DevicePermissionsHealth,
     rotatingSnapshots: List<BackupSnapshotInfo>,
     diagnosticsState: HardwareDiagnosticsState = HardwareDiagnosticsState(),
+    apiKeyValidationStatus: String = "",
+    isValidatingApiKey: Boolean = false,
     onDismiss: () -> Unit,
     onOpenSubSheet: (ActiveModalSheet) -> Unit,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
     onSetCallingMode: (CallingMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onTestVoice: () -> Unit,
+    onPreviewVoiceEngine: (VoiceEnginePreference) -> Unit = { onTestVoice() },
     onRunDiagnostics: () -> Unit = {},
     onCopyDiagnosticsReport: () -> String = { "" },
     onExportBackupFile: () -> Unit,
@@ -110,13 +119,16 @@ fun SettingsSheet(
     var apiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var bridgeUrlDraft by remember(settings.pcBridgeUrl) { mutableStateOf(settings.pcBridgeUrl) }
     var bridgeTokenDraft by remember(settings.pcBridgeToken) { mutableStateOf(settings.pcBridgeToken) }
+    var pcBridgeExpanded by remember {
+        mutableStateOf(settings.pcBridgeAutoConnect || companionStatus.connected)
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_lazy_list"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Sheet Header
         item {
@@ -136,7 +148,11 @@ fun SettingsSheet(
             }
         }
 
-        // Quick Modules Row
+        // Section 1: DIRECTORY & COMMUNICATION
+        item {
+            SettingsSectionLabel("DIRECTORY & COMMUNICATION")
+        }
+
         item {
             Column(
                 modifier = Modifier
@@ -145,43 +161,100 @@ fun SettingsSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Directory & Intelligence", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                // Google Contacts Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clayInset(palette, cornerRadius = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Contacts, null, tint = palette.terracottaAccentText, modifier = Modifier.size(18.dp))
+                        }
+                        Column {
+                            Text("Google Contacts", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                            Text("Phonebook sync & spoken nicknames", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                        }
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier.height(44.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        onClick = { onOpenSubSheet(ActiveModalSheet.CONTACTS) }
+                    ) {
+                        Text("Open", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 14.dp))
+                    }
+                }
+
+                // Autonomous Communication Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clayInset(palette, cornerRadius = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.SupportAgent, null, tint = palette.tealAccentText, modifier = Modifier.size(18.dp))
+                        }
+                        Column {
+                            Text("Autonomous Communication", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                            Text("AI Calls, Messaging Auto-Pilot & Audio Vault", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                        }
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier.height(44.dp),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 12.dp,
+                        onClick = { onOpenSubSheet(ActiveModalSheet.AUTONOMOUS_COMM) }
+                    ) {
+                        Text("Open", style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp))
+                    }
+                }
+
+                // Reminders & Memory Quick Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ClayButtonContainer(
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
                         tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = { onOpenSubSheet(ActiveModalSheet.CONTACTS) }
+                        cornerRadius = 12.dp,
+                        onClick = { onOpenSubSheet(ActiveModalSheet.REMINDERS) }
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Contacts, null, tint = palette.ink, modifier = Modifier.size(18.dp))
-                            Text("Contacts", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                            Icon(Icons.Filled.Notifications, null, tint = palette.ink, modifier = Modifier.size(16.dp))
+                            Text("Reminders", style = MaterialTheme.typography.labelLarge, color = palette.ink)
                         }
                     }
                     ClayButtonContainer(
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
                         tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 12.dp,
                         onClick = { onOpenSubSheet(ActiveModalSheet.MEMORY_AND_GUIDES) }
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Psychology, null, tint = palette.ink, modifier = Modifier.size(18.dp))
-                            Text("Memories", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                            Icon(Icons.Filled.Psychology, null, tint = palette.ink, modifier = Modifier.size(16.dp))
+                            Text("Memory Bank", style = MaterialTheme.typography.labelLarge, color = palette.ink)
                         }
-                    }
-                }
-                ClayButtonContainer(
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    tone = ClayTone.TEAL,
-                    cornerRadius = 14.dp,
-                    onClick = { onOpenSubSheet(ActiveModalSheet.AUTONOMOUS_COMM) }
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.SupportAgent, null, tint = Color.White, modifier = Modifier.size(19.dp))
-                        Text("Autonomous Calls, Auto-Pilot & Audio Vault", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     }
                 }
             }
@@ -241,7 +314,11 @@ fun SettingsSheet(
             }
         }
 
-        // Direct Gemini API Key Card
+        // Section 2: SYSTEM & API (Direct Gemini API Key)
+        item {
+            SettingsSectionLabel("SYSTEM & API")
+        }
+
         item {
             Column(
                 modifier = Modifier
@@ -250,9 +327,37 @@ fun SettingsSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Key, null, tint = palette.terracottaAccentText, modifier = Modifier.size(20.dp))
-                    Text("Gemini API Key (Direct Mode)", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Key, null, tint = palette.terracottaAccentText, modifier = Modifier.size(20.dp))
+                        Text("Gemini API Key (Direct Mode)", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                    }
+                    val statusBadge = when {
+                        isValidatingApiKey -> "Validating..." to palette.inkSecondary
+                        apiKeyValidationStatus.isNotBlank() -> apiKeyValidationStatus to (
+                            if (apiKeyValidationStatus.contains("Invalid", ignoreCase = true) ||
+                                apiKeyValidationStatus.contains("Removed", ignoreCase = true)
+                            ) palette.dangerMid else palette.tealAccentText
+                            )
+                        settings.hasGeminiApiKey -> "Valid & Ready" to palette.tealAccentText
+                        else -> "Required" to palette.terracottaAccentText
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.insetTop)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = statusBadge.first,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = statusBadge.second
+                        )
+                    }
                 }
                 Text(
                     text = if (settings.hasGeminiApiKey) {
@@ -285,7 +390,11 @@ fun SettingsSheet(
                     cornerRadius = 14.dp,
                     onClick = { onSaveApiKey(apiKeyDraft) }
                 ) {
-                    Text("Save Key", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    Text(
+                        text = if (isValidatingApiKey) "Validating..." else "Save Key",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
                 }
                 ClayButtonContainer(
                     modifier = Modifier.height(48.dp),
@@ -301,7 +410,11 @@ fun SettingsSheet(
             }
         }
 
-        // Language & Theme Selector
+        // Section 3: PREFERENCES (Appearance, Language, Toggles, Haptics)
+        item {
+            SettingsSectionLabel("PREFERENCES")
+        }
+
         item {
             Column(
                 modifier = Modifier
@@ -310,27 +423,7 @@ fun SettingsSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Assistant Language", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    AssistantLanguage.entries.forEach { lang ->
-                        val active = settings.language == lang
-                        ClayButtonContainer(
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
-                            cornerRadius = 14.dp,
-                            onClick = { onUpdateSettings { it.copy(language = lang) } }
-                        ) {
-                            Text(
-                                text = lang.nativeLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) Color.White else palette.ink
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(4.dp))
-                Text("Surface Theme", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                Text("Appearance", style = MaterialTheme.typography.titleMedium, color = palette.ink)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     JarvisThemeMode.entries.forEach { mode ->
                         val active = settings.themeMode == mode
@@ -348,56 +441,36 @@ fun SettingsSheet(
                         }
                     }
                 }
-            }
-        }
 
-        // Voice Engine & Behavior Toggles
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Voice, Capabilities & Haptics", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-
+                Spacer(Modifier.height(4.dp))
+                Text("Response Language", style = MaterialTheme.typography.titleMedium, color = palette.ink)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    VoiceEnginePreference.entries.forEach { ve ->
-                        val active = settings.voiceEngine == ve
+                    AssistantLanguage.entries.forEach { lang ->
+                        val active = settings.language == lang
                         ClayButtonContainer(
                             modifier = Modifier.weight(1f).height(48.dp),
-                            tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                            tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
                             cornerRadius = 14.dp,
-                            onClick = { onUpdateSettings { it.copy(voiceEngine = ve) } }
+                            onClick = { onUpdateSettings { it.copy(language = lang) } }
                         ) {
                             Text(
-                                text = if (ve == VoiceEnginePreference.GEMINI_AI) "Gemini Voice" else "Device TTS",
+                                text = lang.nativeLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (active) Color.White else palette.ink
                             )
                         }
                     }
                 }
-
-                ClayButtonContainer(
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 14.dp,
-                    onClick = onTestVoice
-                ) {
-                    Text("Test Live Gemini Voice Speaker", style = MaterialTheme.typography.labelLarge, color = palette.ink)
-                }
             }
         }
 
-        // Individual Behavior Toggle Items (compact items guarantee clean scroll-into-view)
+        // Individual Behavior Toggle Items using Sculpted 3D ClaySwitch
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 SettingsToggleRow("Keep Screen Awake", settings.keepAwake, "settings_toggle_keep_awake") { v ->
                     onUpdateSettings { it.copy(keepAwake = v) }
@@ -409,9 +482,9 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                SettingsToggleRow("Background Live Voice", settings.allTimeBgVoice, "settings_toggle_bg_voice") { v ->
+                SettingsToggleRow("All-Time Background Voice", settings.allTimeBgVoice, "settings_toggle_bg_voice") { v ->
                     onUpdateSettings { it.copy(allTimeBgVoice = v) }
                 }
             }
@@ -421,9 +494,9 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                SettingsToggleRow("Google Web Search", settings.webSearchEnabled, "settings_toggle_web_search") { v ->
+                SettingsToggleRow("Web Search Grounding", settings.webSearchEnabled, "settings_toggle_web_search") { v ->
                     onUpdateSettings { it.copy(webSearchEnabled = v) }
                 }
             }
@@ -433,9 +506,9 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                SettingsToggleRow("Android Hardware Tools", settings.hardwareToolsEnabled, "settings_toggle_hardware_tools") { v ->
+                SettingsToggleRow("Device Hardware Tools", settings.hardwareToolsEnabled, "settings_toggle_hardware_tools") { v ->
                     onUpdateSettings { it.copy(hardwareToolsEnabled = v) }
                 }
             }
@@ -445,9 +518,9 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                SettingsToggleRow("Long-Term Memory Bank", settings.memoryEnabled, "settings_toggle_memory") { v ->
+                SettingsToggleRow("Auto-Save Memory", settings.memoryEnabled, "settings_toggle_memory") { v ->
                     onUpdateSettings { it.copy(memoryEnabled = v) }
                 }
             }
@@ -457,7 +530,7 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 SettingsToggleRow("Spoken Chat Replies", settings.spokenRepliesEnabled, "settings_toggle_spoken_replies") { v ->
                     onUpdateSettings { it.copy(spokenRepliesEnabled = v) }
@@ -469,7 +542,7 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 SettingsToggleRow("Auto Screen Vision", settings.autoScreenVisionEnabled, "settings_toggle_auto_vision") { v ->
                     onUpdateSettings { it.copy(autoScreenVisionEnabled = v) }
@@ -481,10 +554,10 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 18.dp)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SettingsToggleRow("Tactile Clay Haptics", settings.hapticsEnabled, "settings_toggle_haptics") { v ->
+                SettingsToggleRow("Tactile Haptics", settings.hapticsEnabled, "settings_toggle_haptics") { v ->
                     onUpdateSettings { it.copy(hapticsEnabled = v) }
                 }
                 if (settings.hapticsEnabled) {
@@ -508,7 +581,11 @@ fun SettingsSheet(
             }
         }
 
-        // Local PC Companion MCP Bridge Card
+        // Section 4: VOICE (3 Voice Engines + Preview)
+        item {
+            SettingsSectionLabel("VOICE")
+        }
+
         item {
             Column(
                 modifier = Modifier
@@ -517,64 +594,65 @@ fun SettingsSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Computer, null, tint = palette.tealAccentText, modifier = Modifier.size(20.dp))
-                    Text("Local PC Companion Bridge", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                }
-                val pcSubtitle = if (companionStatus.connected) {
-                    buildString {
-                        append("Online")
-                        if (companionStatus.hostname.isNotBlank()) append(" · ${companionStatus.hostname}")
-                        if (companionStatus.version.isNotBlank()) append(" (v${companionStatus.version})")
-                        append(" · ${companionStatus.toolCount} MCP tools · ${companionStatus.latencyMs}ms")
-                        if (companionStatus.activeToolName.isNotBlank()) {
-                            append("\nExecuting: ${companionStatus.activeToolName}")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Voice Engine", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                    ClayButtonContainer(
+                        modifier = Modifier.height(36.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        onClick = { onPreviewVoiceEngine(settings.voiceEngine) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.VolumeUp, null, tint = palette.tealAccentText, modifier = Modifier.size(15.dp))
+                            Text("Preview", style = MaterialTheme.typography.labelSmall, color = palette.ink)
                         }
                     }
-                } else {
-                    companionStatus.lastError.ifBlank { "Offline · Run jarvis_os_bridge.py on your PC" }
                 }
-                Text(
-                    text = pcSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (companionStatus.connected) palette.tealAccentText else palette.inkMuted
-                )
-                SettingsToggleRow("Auto-Connect & 15s Heartbeat", settings.pcBridgeAutoConnect) { enabled ->
-                    onTogglePcAutoConnect(enabled)
-                }
-                OutlinedTextField(
-                    value = bridgeUrlDraft,
-                    onValueChange = { bridgeUrlDraft = it },
-                    label = { Text("Bridge URL (e.g. http://192.168.1.10:8765)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = bridgeTokenDraft,
-                    onValueChange = { bridgeTokenDraft = it },
-                    label = { Text("X-Bridge-Token (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                VoiceEnginePreference.entries.forEach { ve ->
+                    val active = settings.voiceEngine == ve
                     ClayButtonContainer(
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        tone = ClayTone.TEAL,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
                         cornerRadius = 14.dp,
-                        onClick = { onSavePcBridge(bridgeUrlDraft, bridgeTokenDraft) }
+                        onClick = { onUpdateSettings { it.copy(voiceEngine = ve) } }
                     ) {
-                        Text("Save & Connect", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier.height(48.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = onTestPcBridge
-                    ) {
-                        Text("Ping", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 18.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ve.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) Color.White else palette.ink
+                            )
+                            Text(
+                                text = ve.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) Color.White.copy(alpha = 0.85f) else palette.inkMuted
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // Section 5: MEMORY & DATA VAULT
+        item {
+            SettingsSectionLabel("MEMORY & DATA VAULT")
         }
 
         // 1-Tap JSON Backup & Rotating Auto-Backup Vault (SAF + Clipboard + 5 Snapshots)
@@ -679,6 +757,100 @@ fun SettingsSheet(
                                     color = palette.tealAccentText,
                                     modifier = Modifier.padding(horizontal = 12.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local PC Companion MCP Bridge Card (Collapsible, Off by default on Android)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Computer, null, tint = palette.tealAccentText, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("Local PC Companion Bridge", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                            Text(
+                                text = if (companionStatus.connected) "Online · ${companionStatus.hostname}" else "Optional desktop MCP bridge",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (companionStatus.connected) palette.tealAccentText else palette.inkMuted
+                            )
+                        }
+                    }
+                    IconButton(onClick = { pcBridgeExpanded = !pcBridgeExpanded }) {
+                        Icon(
+                            imageVector = if (pcBridgeExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = "Toggle PC Bridge Settings",
+                            tint = palette.ink
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = pcBridgeExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val pcSubtitle = if (companionStatus.connected) {
+                            buildString {
+                                append("Online")
+                                if (companionStatus.hostname.isNotBlank()) append(" · ${companionStatus.hostname}")
+                                if (companionStatus.version.isNotBlank()) append(" (v${companionStatus.version})")
+                                append(" · ${companionStatus.toolCount} MCP tools · ${companionStatus.latencyMs}ms")
+                                if (companionStatus.activeToolName.isNotBlank()) {
+                                    append("\nExecuting: ${companionStatus.activeToolName}")
+                                }
+                            }
+                        } else {
+                            companionStatus.lastError.ifBlank { "Offline · Run jarvis_os_bridge.py on your PC" }
+                        }
+                        Text(
+                            text = pcSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (companionStatus.connected) palette.tealAccentText else palette.inkMuted
+                        )
+                        SettingsToggleRow("Auto-Connect & 15s Heartbeat", settings.pcBridgeAutoConnect) { enabled ->
+                            onTogglePcAutoConnect(enabled)
+                        }
+                        OutlinedTextField(
+                            value = bridgeUrlDraft,
+                            onValueChange = { bridgeUrlDraft = it },
+                            label = { Text("Bridge URL (e.g. http://192.168.1.10:8765)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = bridgeTokenDraft,
+                            onValueChange = { bridgeTokenDraft = it },
+                            label = { Text("X-Bridge-Token (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ClayButtonContainer(
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                tone = ClayTone.TEAL,
+                                cornerRadius = 14.dp,
+                                onClick = { onSavePcBridge(bridgeUrlDraft, bridgeTokenDraft) }
+                            ) {
+                                Text("Save & Connect", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier.height(48.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 14.dp,
+                                onClick = onTestPcBridge
+                            ) {
+                                Text("Ping", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 18.dp))
                             }
                         }
                     }
@@ -821,8 +993,39 @@ fun SettingsSheet(
             DiagnosticProbeRow(probe = probe)
         }
 
+        // About Footer Card matching SettingsSheetContent.tsx
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clayInset(palette, cornerRadius = 16.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "JARVIS v4.4 · Powered by Gemini 4 & 4 Live",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.inkMuted
+                )
+            }
+        }
+
         item { Spacer(Modifier.height(24.dp)) }
     }
+}
+
+@Composable
+private fun SettingsSectionLabel(title: String) {
+    val palette = JarvisTheme.clay
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.4.sp
+        ),
+        color = palette.inkMuted,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+    )
 }
 
 @Composable
@@ -916,7 +1119,7 @@ private fun SettingsToggleRow(
             style = MaterialTheme.typography.bodyLarge,
             color = palette.ink
         )
-        Switch(
+        ClaySwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier
@@ -951,12 +1154,17 @@ private fun PermissionHealthRow(
         }
         if (!granted) {
             ClayButtonContainer(
-                modifier = Modifier.height(48.dp),
+                modifier = Modifier.height(44.dp),
                 tone = ClayTone.SOFT,
                 cornerRadius = 12.dp,
                 onClick = onAction
             ) {
-                Text("Enable", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 12.dp))
+                Text(
+                    text = "Grant",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.terracottaAccentText,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
             }
         }
     }

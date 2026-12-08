@@ -22,6 +22,7 @@ import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
 import com.jarvis.assistant.calling.bridge.NativeCallHudState
 import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupSnapshotInfo
 import com.jarvis.assistant.data.BackupVaultManager
@@ -77,6 +78,7 @@ enum class ActiveModalSheet {
     NONE,
     SETTINGS,
     CONTACTS,
+    HISTORY,
     MEMORY_AND_GUIDES,
     REMINDERS,
     AUTONOMOUS_COMM
@@ -166,6 +168,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _cameraLensFacingFront = MutableStateFlow(false)
+    val cameraLensFacingFront: StateFlow<Boolean> = _cameraLensFacingFront.asStateFlow()
+
+    private val _cameraSwitchNotice = MutableStateFlow<String?>(null)
+    val cameraSwitchNotice: StateFlow<String?> = _cameraSwitchNotice.asStateFlow()
+
+    private val _apiKeyValidationStatus = MutableStateFlow("")
+    val apiKeyValidationStatus: StateFlow<String> = _apiKeyValidationStatus.asStateFlow()
+
+    private val _isValidatingApiKey = MutableStateFlow(false)
+    val isValidatingApiKey: StateFlow<Boolean> = _isValidatingApiKey.asStateFlow()
+
+    private val _activeTimers = MutableStateFlow<List<ActiveTimerItem>>(emptyList())
+    val activeTimers: StateFlow<List<ActiveTimerItem>> = _activeTimers.asStateFlow()
+
     private val _recentRecordings = MutableStateFlow<List<CallRecordingEntity>>(emptyList())
     val recentRecordings: StateFlow<List<CallRecordingEntity>> = _recentRecordings.asStateFlow()
 
@@ -226,20 +243,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         object : GeminiLiveCallbacks {
             override fun onStateChanged(state: LiveConnectionState, detail: String) {
                 _liveState.update { cur ->
+                    val reconnectAttemptParsed = if (state == LiveConnectionState.RECONNECTING) {
+                        Regex("""\((\d+)/\d+\)""").find(detail)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cur.reconnectAttempt
+                    } else 0
                     cur.copy(
                         connectionState = state,
-                        errorMessage = if (state == LiveConnectionState.ERROR) detail else "",
+                        errorMessage = if (state.isTerminalError) detail else "",
                         activeToolStatus = if (state == LiveConnectionState.THINKING) detail else "",
+                        reconnectAttempt = reconnectAttemptParsed,
                         sessionStartedAtMs = if (state == LiveConnectionState.LISTENING && cur.sessionStartedAtMs == 0L) {
                             System.currentTimeMillis()
-                        } else if (state == LiveConnectionState.IDLE) {
+                        } else if (state == LiveConnectionState.IDLE || state.isTerminalError) {
                             0L
                         } else {
                             cur.sessionStartedAtMs
                         }
                     )
                 }
-                if (state == LiveConnectionState.ERROR && detail.isNotBlank()) {
+                if (state.isTerminalError && detail.isNotBlank()) {
+                    voiceSessionRequested.set(false)
+                    audioEngine.stop()
+                    JarvisLiveForegroundService.stop(appContext)
                     showToast(detail)
                 }
             }
@@ -500,12 +524,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             voiceSessionRequested.set(false)
             _liveState.update {
                 it.copy(
-                    connectionState = LiveConnectionState.ERROR,
-                    errorMessage = "Enter your Gemini API Key in Settings to connect JARVIS Live."
+                    connectionState = LiveConnectionState.AUTH_ERROR,
+                    errorMessage = "Gemini API key required. Tap to configure in Settings."
                 )
             }
             openSheet(ActiveModalSheet.SETTINGS)
-            showToast("Add your Gemini API Key in Settings first.")
+            showToast("Gemini API key required. Tap to configure in Settings.")
             return
         }
 
@@ -520,7 +544,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 offlineLocaleTag = "",
                 liveUserTranscript = "",
                 liveAssistantTranscript = "",
-                errorMessage = ""
+                errorMessage = "",
+                reconnectAttempt = 0
             )
         }
 
@@ -589,6 +614,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 isOfflineFallback = false,
                 offlineLocaleTag = "",
                 activeToolStatus = "",
+                reconnectAttempt = 0,
                 sessionStartedAtMs = 0L
             )
         }
@@ -604,8 +630,26 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _liveState.update { it.copy(captionsVisible = !it.captionsVisible) }
     }
 
+    fun flipCameraLens() {
+        val nextFront = !_cameraLensFacingFront.value
+        if (nextFront && _isTorchOnSafe()) {
+            torchController.setTorch(false)
+        }
+        _cameraLensFacingFront.value = nextFront
+        val label = if (nextFront) "Front camera" else "Rear camera"
+        _cameraSwitchNotice.value = label
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200L)
+            if (_cameraSwitchNotice.value == label) {
+                _cameraSwitchNotice.value = null
+            }
+        }
+    }
+
+    private fun _isTorchOnSafe(): Boolean = isTorchOn.value
+
     fun onCameraFrameCaptured(base64Jpeg: String) {
-        if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+        if (_liveState.value.isConnected && !_liveState.value.isOfflineFallback) {
             liveClient.sendVisionJpegFrame(base64Jpeg)
         }
     }
@@ -613,11 +657,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun captureSnapshotToChat() {
         cameraVisionController.captureSnapshotBase64 { b64 ->
             if (!b64.isNullOrBlank()) {
-                _pendingImageBase64.value = b64
-                _selectedTab.value = MainTab.CHAT
-                showToast("Snapshot attached to Chat.")
+                if (_liveState.value.isConnected && !_liveState.value.isOfflineFallback) {
+                    liveClient.sendVisionJpegFrame(b64)
+                    liveClient.sendUserTextTurn("Please inspect the photo I just captured and tell me what you see.")
+                    showToast("Photo sent to active Gemini Live session.")
+                } else {
+                    _pendingImageBase64.value = b64
+                    _selectedTab.value = MainTab.CHAT
+                    showToast("Photo attached to Chat.")
+                }
             } else {
-                showToast("Unable to capture snapshot.")
+                showToast("Unable to capture photo.")
             }
         }
     }
@@ -724,7 +774,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun speakReply(text: String) {
         val currentSettings = settings.value
-        if (currentSettings.voiceEngine == VoiceEnginePreference.DEVICE_TTS || !currentSettings.hasGeminiApiKey) {
+        if (currentSettings.voiceEngine != VoiceEnginePreference.GEMINI_AI || !currentSettings.hasGeminiApiKey) {
             offlineTts.speak(text, currentSettings.language)
             return
         }
@@ -741,6 +791,35 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
+        val lang = settings.value.language
+        val honorific = autoPilotConfig.value.userName.ifBlank { autoPilotConfig.value.userHonorific.ifBlank { "Sir" } }
+        val sample = when (lang) {
+            AssistantLanguage.ENGLISH -> "Good day, $honorific. I am JARVIS, at your service."
+            AssistantLanguage.BENGLISH -> "Nomoshkar $honorific. Ami JARVIS, aapnar shebay prostut."
+            AssistantLanguage.HINGLISH -> "Namaste $honorific. Main JARVIS hoon, aapki seva mein haazir."
+        }
+        if (engine != VoiceEnginePreference.GEMINI_AI || !settings.value.hasGeminiApiKey) {
+            offlineTts.speak(sample, lang)
+            showToast("Playing ${engine.label} preview.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val spoke = try {
+                CallerIntelligencePipeline.getInstance(appContext)
+                    .speakAndAwaitCompletion(sample, lang.bcp47)
+            } catch (_: Exception) {
+                false
+            }
+            if (!spoke) {
+                offlineTts.speak(sample, lang)
+            }
+            withContext(Dispatchers.Main) {
+                showToast("Playing ${engine.label} preview.")
+            }
+        }
+    }
+
     fun clearChatHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             vault.clearChatHistory()
@@ -748,14 +827,59 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun editUserMessage(messageId: String, updatedText: String) {
+        val clean = updatedText.trim()
+        if (clean.isEmpty() || _isChatStreaming.value) return
+        sendChatMessage(clean)
+    }
+
+    fun retryAiMessage(messageId: String) {
+        if (_isChatStreaming.value) return
+        val lastUserMsg = vault.chatMessages.value.lastOrNull { it.role == "user" }?.text ?: return
+        sendChatMessage(lastUserMsg)
+    }
+
+    fun scheduleActiveTimer(durationSeconds: Int, label: String) {
+        val safeSec = durationSeconds.coerceAtLeast(1)
+        val newTimer = ActiveTimerItem(
+            id = "tmr_${UUID.randomUUID().toString().take(8)}",
+            label = label.ifBlank { "Focus Timer" },
+            durationSec = safeSec,
+            endsAtMs = System.currentTimeMillis() + safeSec * 1000L,
+            completed = false
+        )
+        _activeTimers.update { list -> list + newTimer }
+        showToast("Timer started: ${newTimer.label}")
+    }
+
+    fun markTimersCompleted(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        _activeTimers.update { list ->
+            list.map { if (it.id in idSet) it.copy(completed = true) else it }
+        }
+        showToast("Timer finished!")
+    }
+
+    fun dismissActiveTimer(id: String) {
+        _activeTimers.update { list -> list.filterNot { it.id == id } }
+    }
+
     // ── Settings, Memory, Guides, Contacts, Reminders & Backup ──────────────
 
     fun setLanguage(language: AssistantLanguage) {
         settingsStore.update { it.copy(language = language) }
+        showToast("Language switched to ${language.displayLabel}")
     }
 
     fun setThemeMode(mode: JarvisThemeMode) {
         settingsStore.update { it.copy(themeMode = mode) }
+    }
+
+    fun toggleLightDarkTheme() {
+        val current = settings.value.themeMode
+        val next = if (current == JarvisThemeMode.DARK) JarvisThemeMode.LIGHT else JarvisThemeMode.DARK
+        settingsStore.update { it.copy(themeMode = next) }
     }
 
     fun setVoiceEngine(engine: VoiceEnginePreference) {
@@ -779,8 +903,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveGeminiApiKey(key: String) {
-        settingsStore.update { it.copy(geminiApiKey = key.trim()) }
-        showToast(if (key.trim().isEmpty()) "Gemini API key cleared." else "Gemini API key saved locally.")
+        val clean = key.trim()
+        settingsStore.update { it.copy(geminiApiKey = clean) }
+        if (clean.isEmpty()) {
+            _apiKeyValidationStatus.value = ""
+            showToast("Gemini API key cleared.")
+            return
+        }
+        _isValidatingApiKey.value = true
+        _apiKeyValidationStatus.value = "Validating key..."
+        showToast("Gemini API key saved locally.")
+        viewModelScope.launch {
+            val (ok, msg) = GeminiLiveClient.validateApiKey(clean)
+            _isValidatingApiKey.value = false
+            _apiKeyValidationStatus.value = msg
+            if (!ok && !msg.startsWith("Network unreachable")) {
+                showToast(msg)
+            }
+        }
     }
 
     fun updatePcBridgeConfig(url: String, token: String) {

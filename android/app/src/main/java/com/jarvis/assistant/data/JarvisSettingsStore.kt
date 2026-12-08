@@ -87,7 +87,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     voiceEngine = VoiceEnginePreference.fromWire(prefs[Keys.VOICE_ENGINE]),
                     callingMode = CallingMode.fromWire(prefs[Keys.CALLING_MODE]),
                     keepAwake = prefs[Keys.KEEP_AWAKE] ?: true,
-                    allTimeBgVoice = prefs[Keys.ALL_TIME_BG_VOICE] ?: true,
+                    allTimeBgVoice = prefs[Keys.ALL_TIME_BG_VOICE] ?: false,
                     webSearchEnabled = prefs[Keys.WEB_SEARCH] ?: true,
                     hardwareToolsEnabled = prefs[Keys.HARDWARE_TOOLS] ?: true,
                     memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
@@ -98,7 +98,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     pcBridgeUrl = prefs[Keys.PC_BRIDGE_URL]?.trim()?.ifEmpty { "http://127.0.0.1:8765" }
                         ?: "http://127.0.0.1:8765",
                     pcBridgeToken = prefs[Keys.PC_BRIDGE_TOKEN]?.trim().orEmpty(),
-                    pcBridgeAutoConnect = prefs[Keys.PC_BRIDGE_AUTO_CONNECT] ?: true,
+                    pcBridgeAutoConnect = prefs[Keys.PC_BRIDGE_AUTO_CONNECT] ?: false,
                     contactsSyncedAtMs = prefs[Keys.CONTACTS_SYNCED_AT] ?: 0L,
                     lastAutoBackupAtMs = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
                     firstLaunchMigrationCompleted = prefs[Keys.MIGRATION_COMPLETED] ?: false

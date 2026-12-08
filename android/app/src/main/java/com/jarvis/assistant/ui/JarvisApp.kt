@@ -1,29 +1,58 @@
 package com.jarvis.assistant.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.MainTab
+import com.jarvis.assistant.ui.components.ActiveTimersBar
 import com.jarvis.assistant.ui.components.GlassCottonDock
+import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
 import com.jarvis.assistant.ui.components.LiveCallBanner
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
@@ -34,9 +63,15 @@ import com.jarvis.assistant.ui.sheets.ContactsSheet
 import com.jarvis.assistant.ui.sheets.MemoryAndGuidesSheet
 import com.jarvis.assistant.ui.sheets.RemindersSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
+import com.jarvis.assistant.ui.theme.ClayButtonContainer
+import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +89,12 @@ fun JarvisApp(
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val audioLevelState = viewModel.audioLevelFlow.collectAsStateWithLifecycle()
     val isTorchOn by viewModel.isTorchOn.collectAsStateWithLifecycle()
+    val cameraLensFacingFront by viewModel.cameraLensFacingFront.collectAsStateWithLifecycle()
+    val cameraSwitchNotice by viewModel.cameraSwitchNotice.collectAsStateWithLifecycle()
+    val apiKeyValidationStatus by viewModel.apiKeyValidationStatus.collectAsStateWithLifecycle()
+    val isValidatingApiKey by viewModel.isValidatingApiKey.collectAsStateWithLifecycle()
+    val activeTimers by viewModel.activeTimers.collectAsStateWithLifecycle()
+    val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
     val streamingDraft by viewModel.streamingAssistantDraft.collectAsStateWithLifecycle()
@@ -77,6 +118,30 @@ fun JarvisApp(
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val pagerState = rememberPagerState(
+        initialPage = if (selectedTab == MainTab.CHAT) 1 else 0,
+        pageCount = { 2 }
+    )
+
+    // Sync selectedTab -> pagerState when dock tabs are clicked
+    LaunchedEffect(selectedTab) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        when (selectedTab) {
+            MainTab.HOME -> if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+            MainTab.CHAT -> if (pagerState.currentPage != 1) pagerState.scrollToPage(1)
+            else -> Unit
+        }
+    }
+
+    // Sync user swipe on HorizontalPager -> selectedTab
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && (selectedTab == MainTab.HOME || selectedTab == MainTab.CHAT)) {
+            val targetTab = if (pagerState.settledPage == 1) MainTab.CHAT else MainTab.HOME
+            if (selectedTab != targetTab) {
+                viewModel.selectTab(targetTab)
+            }
+        }
+    }
 
     LaunchedEffect(statusToast) {
         val msg = statusToast
@@ -84,10 +149,6 @@ fun JarvisApp(
             snackbarHostState.showSnackbar(msg)
             viewModel.clearToast()
         }
-    }
-
-    LaunchedEffect(selectedTab) {
-        snackbarHostState.currentSnackbarData?.dismiss()
     }
 
     // Predictive Back handling keeping active voice/screen vision alive in background
@@ -106,6 +167,19 @@ fun JarvisApp(
 
     JarvisClayTheme(themeMode = settings.themeMode.wireValue) {
         val palette = JarvisTheme.clay
+        val view = LocalView.current
+
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as? Activity)?.window ?: return@SideEffect
+                val insetsController = WindowCompat.getInsetsController(window, view)
+                val useDarkStatusIcons = !palette.isDark && selectedTab != MainTab.CAMERA
+                insetsController.isAppearanceLightStatusBars = useDarkStatusIcons
+                insetsController.isAppearanceLightNavigationBars = useDarkStatusIcons
+            }
+        }
+
+        val isPagerWorkspace = selectedTab == MainTab.HOME || selectedTab == MainTab.CHAT
 
         Box(
             modifier = Modifier
@@ -113,56 +187,98 @@ fun JarvisApp(
                 .cottonCanvasBackground(palette)
         ) {
             AnimatedContent(
-                targetState = selectedTab,
+                targetState = isPagerWorkspace to selectedTab,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
+                contentKey = { (isWorkspace, tab) -> if (isWorkspace) "WORKSPACE_PAGER" else tab.name },
                 label = "jarvisMainTabTransition"
-            ) { tab ->
-                when (tab) {
-                    MainTab.HOME -> HomeHubScreen(
-                        settings = settings,
-                        liveState = liveState,
-                        audioLevelState = audioLevelState,
-                        isTorchOn = isTorchOn,
-                        companionStatus = companionStatus,
-                        screenVisionState = screenVisionState,
-                        pendingRemindersCount = reminders.count { !it.completed },
-                        memoriesCount = memories.size,
-                        contactsCount = contacts.size,
-                        onOrbTap = {
-                            if (liveState.isActive) {
-                                viewModel.selectTab(MainTab.CALL)
+            ) { (isWorkspace, tab) ->
+                if (isWorkspace) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        JarvisTopHeaderBar(
+                            selectedTab = selectedTab,
+                            pendingRemindersCount = reminders.count { !it.completed },
+                            onNavigateHome = { viewModel.selectTab(MainTab.HOME) },
+                            onToggleTheme = viewModel::toggleLightDarkTheme,
+                            onOpenSheet = viewModel::openSheet
+                        )
+
+                        ActiveTimersBar(
+                            timers = activeTimers,
+                            onMarkCompleted = viewModel::markTimersCompleted,
+                            onDismiss = viewModel::dismissActiveTimer
+                        )
+
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 0,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) { page ->
+                            if (page == 0) {
+                                HomeHubScreen(
+                                    settings = settings,
+                                    userName = autoPilotConfig.userHonorific.ifBlank {
+                                        autoPilotConfig.userName.ifBlank { "Sir" }
+                                    },
+                                    permissions = permissions,
+                                    liveState = liveState,
+                                    audioLevelState = audioLevelState,
+                                    isTorchOn = isTorchOn,
+                                    companionStatus = companionStatus,
+                                    screenVisionState = screenVisionState,
+                                    pendingRemindersCount = reminders.count { !it.completed },
+                                    memoriesCount = memories.size,
+                                    contactsCount = contacts.size,
+                                    onOrbTap = {
+                                        if (!permissions.recordAudio) {
+                                            onRequestRuntimePermissions()
+                                        } else if (liveState.isActive) {
+                                            viewModel.stopLiveSession()
+                                        } else {
+                                            viewModel.startLiveSession(withCamera = false)
+                                        }
+                                    },
+                                    onToggleAllTimeVoice = {
+                                        val next = !settings.allTimeBgVoice
+                                        viewModel.settingsStore.update { it.copy(allTimeBgVoice = next) }
+                                    },
+                                    onSelectTab = viewModel::selectTab,
+                                    onOpenSheet = viewModel::openSheet,
+                                    onToggleTorch = {
+                                        val (_, msg) = viewModel.torchController.toggle()
+                                        viewModel.showToast(msg)
+                                    },
+                                    onQuickPrompt = { prompt ->
+                                        viewModel.selectTab(MainTab.CHAT)
+                                        viewModel.sendChatMessage(prompt)
+                                    },
+                                    onQuickTimer = viewModel::scheduleActiveTimer
+                                )
                             } else {
-                                viewModel.selectTab(MainTab.CALL)
+                                ChatScreen(
+                                    messages = chatMessages,
+                                    isStreaming = isChatStreaming,
+                                    streamingDraft = streamingDraft,
+                                    hasPendingImage = pendingImage != null,
+                                    isOnline = isNetworkOnline,
+                                    hasGeminiApiKey = settings.hasGeminiApiKey,
+                                    onSendMessage = viewModel::sendChatMessage,
+                                    onEditUserMessage = viewModel::editUserMessage,
+                                    onRetryAiMessage = viewModel::retryAiMessage,
+                                    onSpeakMessage = viewModel::speakReply,
+                                    onClearHistory = viewModel::clearChatHistory,
+                                    onClearPendingImage = viewModel::clearPendingAttachment,
+                                    onOpenCameraTab = { viewModel.selectTab(MainTab.CAMERA) },
+                                    onOpenCallTab = { viewModel.selectTab(MainTab.CALL) },
+                                    onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
+                                    onCopiedFeedback = { viewModel.showToast("Copied to clipboard.") }
+                                )
                             }
-                        },
-                        onSelectTab = viewModel::selectTab,
-                        onOpenSheet = viewModel::openSheet,
-                        onToggleTorch = {
-                            val (_, msg) = viewModel.torchController.toggle()
-                            viewModel.showToast(msg)
-                        },
-                        onQuickPrompt = { prompt ->
-                            viewModel.selectTab(MainTab.CHAT)
-                            viewModel.sendChatMessage(prompt)
                         }
-                    )
-
-                    MainTab.CHAT -> ChatScreen(
-                        messages = chatMessages,
-                        isStreaming = isChatStreaming,
-                        streamingDraft = streamingDraft,
-                        hasPendingImage = pendingImage != null,
-                        onSendMessage = viewModel::sendChatMessage,
-                        onSpeakMessage = viewModel::speakReply,
-                        onClearHistory = viewModel::clearChatHistory,
-                        onClearPendingImage = viewModel::clearPendingAttachment,
-                        onOpenCameraTab = { viewModel.selectTab(MainTab.CAMERA) },
-                        onOpenCallTab = { viewModel.selectTab(MainTab.CALL) },
-                        onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
-                        onCopiedFeedback = { viewModel.showToast("Copied to clipboard.") }
-                    )
-
-                    MainTab.CALL -> LiveVoiceScreen(
+                    }
+                } else if (tab == MainTab.CALL) {
+                    LiveVoiceScreen(
                         liveState = liveState,
                         screenVisionState = screenVisionState,
                         language = settings.language,
@@ -184,13 +300,16 @@ fun JarvisApp(
                                 onRequestScreenShare()
                             }
                         },
-                        onSwitchToCamera = { viewModel.selectTab(MainTab.CAMERA) }
+                        onSwitchToCamera = { viewModel.selectTab(MainTab.CAMERA) },
+                        onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) }
                     )
-
-                    MainTab.CAMERA -> CameraVisionScreen(
+                } else {
+                    CameraVisionScreen(
                         hasCameraPermission = permissions.camera,
                         liveState = liveState,
                         isTorchOn = isTorchOn,
+                        useFrontCamera = cameraLensFacingFront,
+                        cameraSwitchNotice = cameraSwitchNotice,
                         cameraController = viewModel.cameraVisionController,
                         onRequestCameraPermission = onRequestRuntimePermissions,
                         onFrameForGemini = viewModel::onCameraFrameCaptured,
@@ -207,6 +326,14 @@ fun JarvisApp(
                             val (_, msg) = viewModel.torchController.toggle()
                             viewModel.showToast(msg)
                         },
+                        onFlipCamera = viewModel::flipCameraLens,
+                        onToggleMute = viewModel::toggleLiveMute,
+                        onCloseCamera = {
+                            if (liveState.isActive) {
+                                viewModel.stopLiveSession()
+                            }
+                            viewModel.selectTab(MainTab.HOME)
+                        },
                         onCaptureSnapshotToChat = viewModel::captureSnapshotToChat
                     )
                 }
@@ -220,13 +347,15 @@ fun JarvisApp(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            // Floating 4-Tab Sculpted Cotton Dock
-            GlassCottonDock(
-                selectedTab = selectedTab,
-                isLiveCallActive = liveState.isActive,
-                onTabSelected = viewModel::selectTab,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen so bottom camera controls are unobstructed)
+            if (selectedTab != MainTab.CAMERA) {
+                GlassCottonDock(
+                    selectedTab = selectedTab,
+                    isLiveCallActive = liveState.isActive,
+                    onTabSelected = viewModel::selectTab,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
 
             // Snackbar feedback anchored below top headers so it never blocks bottom call/chat/camera controls
             SnackbarHost(
@@ -252,12 +381,15 @@ fun JarvisApp(
                             permissions = permissions,
                             rotatingSnapshots = rotatingSnapshots,
                             diagnosticsState = diagnosticsState,
+                            apiKeyValidationStatus = apiKeyValidationStatus,
+                            isValidatingApiKey = isValidatingApiKey,
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
                             onSetCallingMode = viewModel::setCallingMode,
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = viewModel::testGeminiCallVoice,
+                            onPreviewVoiceEngine = viewModel::previewVoiceEngine,
                             onRunDiagnostics = viewModel::runHardwareSelfCheck,
                             onCopyDiagnosticsReport = {
                                 viewModel.showToast("Diagnostic JSON copied to clipboard.")
@@ -313,6 +445,10 @@ fun JarvisApp(
 
                         ActiveModalSheet.REMINDERS -> RemindersSheet(
                             reminders = reminders,
+                            batteryOptimizationIgnored = permissions.batteryOptimizationIgnored,
+                            onRequestBatteryUnrestricted = {
+                                viewModel.deviceController.openAndroidSettingsScreen("battery")
+                            },
                             onDismiss = viewModel::dismissSheet,
                             onAddReminder = { title, notes -> viewModel.addReminder(title, notes) },
                             onToggleReminder = viewModel::toggleReminder,
@@ -327,6 +463,7 @@ fun JarvisApp(
                             playbackState = callPlaybackState,
                             incomingChats = incomingChats,
                             onDismiss = viewModel::dismissSheet,
+                            onBackToSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                             onReconnectBridge = {
                                 viewModel.phoneBridgeClient.reconnectBridge()
                                 viewModel.refreshAutonomousCommData()
@@ -363,10 +500,133 @@ fun JarvisApp(
                             onDeleteRecording = viewModel::deleteRecording
                         )
 
+                        ActiveModalSheet.HISTORY -> ConversationHistorySheet(
+                            messages = chatMessages,
+                            onDismiss = viewModel::dismissSheet,
+                            onOpenChat = {
+                                viewModel.dismissSheet()
+                                viewModel.selectTab(MainTab.CHAT)
+                            },
+                            onClearHistory = {
+                                viewModel.clearChatHistory()
+                                viewModel.dismissSheet()
+                            }
+                        )
+
                         ActiveModalSheet.NONE -> Unit
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConversationHistorySheet(
+    messages: List<ChatMessageItem>,
+    onDismiss: () -> Unit,
+    onOpenChat: () -> Unit,
+    onClearHistory: () -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val timeFormatter = remember { SimpleDateFormat("MMM d, hh:mm a", Locale.US) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Conversation History", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                    Text(
+                        text = "${messages.size} saved turns on device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (messages.isNotEmpty()) {
+                        ClayButtonContainer(
+                            modifier = Modifier.height(38.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 12.dp,
+                            onClick = onClearHistory
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = palette.dangerMid, modifier = Modifier.padding(end = 2.dp))
+                                Text("Clear", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                            }
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close History", tint = palette.ink)
+                    }
+                }
+            }
+        }
+
+        if (messages.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 20.dp)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("No conversation history yet", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                    Text("Start a voice or text conversation with JARVIS.", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
+            }
+        } else {
+            items(messages.reversed(), key = { it.id }) { msg ->
+                val isUser = msg.role == "user"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 18.dp)
+                        .clickable(onClick = onOpenChat)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isUser) "You" else "JARVIS",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isUser) palette.terracottaAccentText else palette.tealAccentText
+                        )
+                        Text(
+                            text = timeFormatter.format(Date(msg.timestampMs)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted
+                        )
+                    }
+                    Text(
+                        text = msg.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.ink,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }

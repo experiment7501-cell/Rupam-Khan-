@@ -439,4 +439,36 @@ class PipelineAndBridgeIntegrationTest {
             mockPc.shutdown()
         }
     }
+
+    @Test
+    fun geminiLiveClient_haltsImmediatelyOnMissingKeyWithoutInfiniteReconnectLoop() {
+        val states = CopyOnWriteArrayList<LiveConnectionState>()
+        val client = GeminiLiveClient(
+            callbacks = object : GeminiLiveCallbacks {
+                override fun onStateChanged(state: LiveConnectionState, detail: String) {
+                    states.add(state)
+                }
+                override fun onAudioOutput(pcm24kBytes: ByteArray) = Unit
+                override fun onBargeInInterrupted() = Unit
+                override fun onUserTranscript(text: String) = Unit
+                override fun onAssistantTranscript(text: String, turnComplete: Boolean) = Unit
+                override suspend fun onToolCall(toolName: String, args: JSONObject): JSONObject = JSONObject()
+            }
+        )
+        try {
+            client.connect(
+                apiKey = "   ",
+                systemInstruction = "Be concise",
+                functionDeclarations = org.json.JSONArray()
+            )
+            assertEquals(listOf(LiveConnectionState.AUTH_ERROR), states)
+            assertFalse(states.contains(LiveConnectionState.RECONNECTING))
+
+            val defSettings = JarvisSettings()
+            assertFalse(defSettings.pcBridgeAutoConnect)
+            assertFalse(defSettings.allTimeBgVoice)
+        } finally {
+            client.shutdown()
+        }
+    }
 }

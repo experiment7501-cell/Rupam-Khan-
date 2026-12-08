@@ -40,22 +40,28 @@ enum class JarvisThemeMode(val wireValue: String, val label: String) {
     }
 }
 
-enum class VoiceEnginePreference(val wireValue: String, val label: String) {
-    GEMINI_AI("gemini", "Gemini AI Voice (Puck)"),
-    DEVICE_TTS("device", "Offline Device TTS");
+enum class VoiceEnginePreference(val wireValue: String, val label: String, val subtitle: String) {
+    GEMINI_AI("gemini", "JARVIS Original (Gemini AI)", "Natural neural voice (Puck) powered by Gemini"),
+    OFFLINE_NEURAL("offline_neural", "Offline Neural", "Low-latency local neural synthesis"),
+    DEVICE_TTS("device", "System Voice", "Standard Android Text-to-Speech engine");
 
     companion object {
         fun fromWire(raw: String?): VoiceEnginePreference {
-            return if (raw?.trim()?.lowercase() == "device") DEVICE_TTS else GEMINI_AI
+            return when (raw?.trim()?.lowercase()) {
+                "device", "system" -> DEVICE_TTS
+                "offline_neural", "neural" -> OFFLINE_NEURAL
+                else -> GEMINI_AI
+            }
         }
     }
 }
 
 enum class MemoryCategory(val wireValue: String, val label: String) {
-    USER_PROFILE("user_profile", "User Profile"),
+    USER_PROFILE("user_profile", "Profile"),
     PREFERENCES("preferences", "Preferences"),
-    HABITS_ROUTINES("habits_routines", "Habits & Routines"),
+    HABITS_ROUTINES("habits_routines", "Routines"),
     FACTS("facts", "Facts"),
+    SAVED("saved", "Saved"),
     CORRECTIONS("corrections", "Corrections");
 
     companion object {
@@ -75,7 +81,13 @@ enum class LiveConnectionState {
     THINKING,
     RECONNECTING,
     OFFLINE_FALLBACK,
-    ERROR
+    AUTH_ERROR,
+    QUOTA_ERROR,
+    NETWORK_ERROR,
+    ERROR;
+
+    val isTerminalError: Boolean
+        get() = this == AUTH_ERROR || this == QUOTA_ERROR || this == NETWORK_ERROR || this == ERROR
 }
 
 enum class MainTab(val route: String, val label: String) {
@@ -116,7 +128,7 @@ data class JarvisSettings(
     val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_AI,
     val callingMode: CallingMode = CallingMode.FULL_AI_ASSISTANT,
     val keepAwake: Boolean = true,
-    val allTimeBgVoice: Boolean = true,
+    val allTimeBgVoice: Boolean = false,
     val webSearchEnabled: Boolean = true,
     val hardwareToolsEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
@@ -126,7 +138,7 @@ data class JarvisSettings(
     val hapticsIntensity: Float = 0.72f,
     val pcBridgeUrl: String = "http://127.0.0.1:8765",
     val pcBridgeToken: String = "",
-    val pcBridgeAutoConnect: Boolean = true,
+    val pcBridgeAutoConnect: Boolean = false,
     val contactsSyncedAtMs: Long = 0L,
     val lastAutoBackupAtMs: Long = 0L,
     val firstLaunchMigrationCompleted: Boolean = false
@@ -206,6 +218,15 @@ data class ReminderItem(
 )
 
 @Immutable
+data class ActiveTimerItem(
+    val id: String,
+    val label: String,
+    val durationSec: Int,
+    val endsAtMs: Long,
+    val completed: Boolean = false
+)
+
+@Immutable
 data class BackupSnapshotInfo(
     val fileName: String,
     val timestampMs: Long,
@@ -249,10 +270,18 @@ data class LiveSessionUiState(
     val liveAssistantTranscript: String = "",
     val activeToolStatus: String = "",
     val errorMessage: String = "",
+    val reconnectAttempt: Int = 0,
+    val reconnectMaxAttempts: Int = 4,
     val sessionStartedAtMs: Long = 0L
 ) {
     val isActive: Boolean
-        get() = connectionState != LiveConnectionState.IDLE && connectionState != LiveConnectionState.ERROR
+        get() = connectionState != LiveConnectionState.IDLE && !connectionState.isTerminalError
+
+    val isConnected: Boolean
+        get() = connectionState == LiveConnectionState.CONNECTED ||
+            connectionState == LiveConnectionState.LISTENING ||
+            connectionState == LiveConnectionState.SPEAKING ||
+            connectionState == LiveConnectionState.THINKING
 }
 
 @Immutable
@@ -307,4 +336,3 @@ data class HardwareDiagnosticsState(
         )
     }
 }
-

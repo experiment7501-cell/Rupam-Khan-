@@ -1,6 +1,12 @@
 package com.jarvis.assistant.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,54 +18,98 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.CompanionStatus
+import com.jarvis.assistant.data.DevicePermissionsHealth
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.ActiveModalSheet
-import com.jarvis.assistant.ui.components.SculptedClayOrb
+import com.jarvis.assistant.ui.components.JarvisClayOrb
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.clayInset
+import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.vision.ScreenVisionState
+import kotlinx.coroutines.delay
+
+private enum class LaunchIntroPhase {
+    BOOT,
+    LOCK,
+    READY,
+    DONE
+}
+
+private data class QuickCommandSuggestion(
+    val label: String,
+    val prompt: String,
+    val timerSeconds: Int? = null,
+    val timerLabel: String? = null
+)
+
+private val DEFAULT_QUICK_COMMANDS = listOf(
+    QuickCommandSuggestion(
+        label = "Today’s top tech headlines",
+        prompt = "Summarize today’s top 3 technology news stories concisely."
+    ),
+    QuickCommandSuggestion(
+        label = "Check my current location",
+        prompt = "Where am I right now? Use my device location."
+    ),
+    QuickCommandSuggestion(
+        label = "Set a 5 minute focus timer",
+        prompt = "Set a 5 minute timer labeled Focus Session.",
+        timerSeconds = 300,
+        timerLabel = "Focus Session"
+    )
+)
 
 @Composable
 fun HomeHubScreen(
     settings: JarvisSettings,
+    userName: String,
+    permissions: DevicePermissionsHealth,
     liveState: LiveSessionUiState,
     audioLevelState: State<Float>,
     isTorchOn: Boolean,
@@ -69,386 +119,547 @@ fun HomeHubScreen(
     memoriesCount: Int,
     contactsCount: Int,
     onOrbTap: () -> Unit,
+    onToggleAllTimeVoice: () -> Unit,
     onSelectTab: (MainTab) -> Unit,
     onOpenSheet: (ActiveModalSheet) -> Unit,
     onToggleTorch: () -> Unit,
-    onQuickPrompt: (String) -> Unit
+    onQuickPrompt: (String) -> Unit,
+    onQuickTimer: (Int, String) -> Unit = { _, _ -> }
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
+    val displayUserName = userName.trim().ifBlank { "Sir" }
+
+    // 3-Beat Cold-Launch Choreography matching JarvisLaunchIntro.tsx + VoiceHub.tsx
+    var introPhase by rememberSaveable { mutableStateOf(LaunchIntroPhase.BOOT) }
+    LaunchedEffect(Unit) {
+        if (introPhase != LaunchIntroPhase.DONE) {
+            delay(55L)
+            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+            delay(725L)
+            introPhase = LaunchIntroPhase.LOCK
+            JarvisHaptics.perform(context, HapticStyle.MEDIUM)
+            delay(380L)
+            introPhase = LaunchIntroPhase.READY
+            delay(790L)
+            introPhase = LaunchIntroPhase.DONE
+        }
+    }
+
+    val cardsAlpha by animateFloatAsState(
+        targetValue = if (introPhase == LaunchIntroPhase.BOOT) 0.55f else 1f,
+        animationSpec = tween(durationMillis = 320),
+        label = "homeCardsRevealAlpha"
+    )
+
+    val showPermissionWarning = settings.allTimeBgVoice &&
+        (!permissions.recordAudio || !permissions.batteryOptimizationIgnored)
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 108.dp),
+            .testTag("home_hub_list"),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 112.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top Header Bar
-        item(key = "home_header") {
-            Row(
+        // 1. Top Status Row: Centered "Enable All-Time Voice" Pill + Flashlight Quick Action
+        item(key = "all_time_voice_pill_row") {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
-                    Text(
-                        text = "J.A.R.V.I.S.",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = palette.ink
-                    )
-                    Text(
-                        text = "${settings.language.nativeLabel} · Pure Native AI",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val isAllTimeActive = settings.allTimeBgVoice
                     ClayButtonContainer(
                         modifier = Modifier
-                            .size(48.dp)
+                            .height(38.dp)
+                            .testTag("home_all_time_voice_pill"),
+                        tone = if (isAllTimeActive) ClayTone.TEAL else ClayTone.SOFT,
+                        cornerRadius = 19.dp,
+                        onClick = onToggleAllTimeVoice
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(
+                                        color = if (isAllTimeActive) Color(0xFF4ADE80) else palette.inkMuted,
+                                        shape = CircleShape
+                                    )
+                            )
+                            Icon(
+                                imageVector = if (isAllTimeActive) Icons.Filled.Mic else Icons.Filled.MicOff,
+                                contentDescription = null,
+                                tint = if (isAllTimeActive) Color.White else palette.inkSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isAllTimeActive) "All-Time Listening" else "Enable All-Time Voice",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isAllTimeActive) Color.White else palette.ink
+                            )
+                        }
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .size(38.dp)
                             .testTag("home_torch_button"),
                         tone = if (isTorchOn) ClayTone.PRIMARY else ClayTone.SOFT,
-                        cornerRadius = 16.dp,
+                        cornerRadius = 19.dp,
                         onClick = onToggleTorch
                     ) {
                         Icon(
                             imageVector = if (isTorchOn) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
                             contentDescription = "Toggle Flashlight",
-                            tint = if (isTorchOn) Color.White else palette.ink,
-                            modifier = Modifier.size(20.dp)
+                            tint = if (isTorchOn) Color.White else palette.inkSecondary,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
+                }
 
-                    ClayButtonContainer(
+                // Subtle Amber Permission/Battery Banner (only when All-Time Voice is enabled & permission missing)
+                AnimatedVisibility(
+                    visible = showPermissionWarning,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("home_settings_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 16.dp,
-                        onClick = { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.warningSurface)
+                            .clickable { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Open Settings",
-                            tint = palette.ink,
-                            modifier = Modifier.size(21.dp)
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = palette.warningInk,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Mic or battery permission needed for 24/7 voice · Tap to fix",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.warningInk
                         )
                     }
                 }
             }
         }
 
-        // Direct Gemini API Key Setup Guidance Banner
-        if (!settings.hasGeminiApiKey) {
-            item(key = "api_key_banner") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Key,
-                        contentDescription = null,
-                        tint = palette.terracottaAccentText,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Connect Your Gemini API Key",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.ink
-                        )
-                        Text(
-                            text = "Direct native mode uses your local key for ultra-low-latency Live Voice & Chat.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.inkSecondary
-                        )
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("setup_api_key_button"),
-                        tone = ClayTone.PRIMARY,
-                        cornerRadius = 14.dp,
-                        onClick = { onOpenSheet(ActiveModalSheet.SETTINGS) }
-                    ) {
-                        Text(
-                            text = "Set Key",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Hero Sculpted 3D Clay Orb Card
-        item(key = "orb_hero_card") {
+        // 2. Greeting Headline + Animated Status Subtitle (VoiceHub.tsx 1:1)
+        item(key = "greeting_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 30.dp)
-                    .padding(vertical = 22.dp, horizontal = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .clayInset(palette, cornerRadius = 14.dp)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    val badgeText = when (liveState.connectionState) {
-                        LiveConnectionState.IDLE -> "TAP ORB FOR LIVE VOICE"
-                        LiveConnectionState.CONNECTING -> "CONNECTING GEMINI LIVE..."
-                        LiveConnectionState.LISTENING -> "LISTENING · BARGE-IN READY"
-                        LiveConnectionState.SPEAKING -> "J.A.R.V.I.S. SPEAKING"
-                        LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "EXECUTING TOOL..." }
-                        LiveConnectionState.RECONNECTING -> "RECONNECTING..."
-                        LiveConnectionState.CONNECTED -> "CONNECTED"
-                        LiveConnectionState.OFFLINE_FALLBACK -> "OFFLINE VOICE · ${liveState.offlineLocaleTag.ifBlank { settings.language.bcp47 }}"
-                        LiveConnectionState.ERROR -> "VOICE DISCONNECTED"
-                    }
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            liveState.connectionState == LiveConnectionState.OFFLINE_FALLBACK -> palette.warningInk
-                            liveState.isActive -> palette.tealAccentText
-                            else -> palette.inkMuted
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                SculptedClayOrb(
-                    connectionState = liveState.connectionState,
-                    audioLevelState = audioLevelState,
-                    onClick = onOrbTap,
-                    size = 192.dp
+                Text(
+                    text = "Good to see you, $displayUserName",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = palette.ink,
+                    textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(8.dp))
+                val subtitleText = when {
+                    introPhase == LaunchIntroPhase.BOOT -> "Calibrating voice engine..."
+                    introPhase == LaunchIntroPhase.LOCK -> "Systems online, $displayUserName"
+                    liveState.connectionState.isTerminalError -> {
+                        liveState.errorMessage.ifBlank { "API key required — tap to configure in Settings" }
+                    }
+                    liveState.connectionState == LiveConnectionState.CONNECTING -> "Connecting Gemini Live..."
+                    liveState.connectionState == LiveConnectionState.RECONNECTING -> {
+                        "Reconnecting (${liveState.reconnectAttempt.coerceAtLeast(1)}/${liveState.reconnectMaxAttempts})..."
+                    }
+                    liveState.connectionState == LiveConnectionState.LISTENING -> "Listening to your voice"
+                    liveState.connectionState == LiveConnectionState.THINKING -> {
+                        liveState.activeToolStatus.ifBlank { "Thinking..." }
+                    }
+                    liveState.connectionState == LiveConnectionState.SPEAKING -> "Speaking..."
+                    liveState.isOfflineFallback -> "Offline voice ready (${settings.language.nativeLabel})"
+                    else -> "Ready when you are"
+                }
+
+                val subtitleColor = when {
+                    liveState.connectionState.isTerminalError -> palette.terracottaAccentText
+                    liveState.connectionState == LiveConnectionState.LISTENING -> palette.terracottaAccentText
+                    liveState.connectionState == LiveConnectionState.SPEAKING ||
+                        liveState.connectionState == LiveConnectionState.THINKING -> palette.tealAccentText
+                    else -> palette.inkMuted
+                }
 
                 Text(
-                    text = when {
-                        liveState.liveAssistantTranscript.isNotBlank() -> liveState.liveAssistantTranscript
-                        liveState.isOfflineFallback -> "Offline mode active · Auto-resumes Gemini Live when online"
-                        liveState.isActive -> "Speak naturally in ${settings.language.displayLabel}"
-                        else -> "How can I assist you today?"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.ink,
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = subtitleColor,
+                    textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                if (screenVisionState.active) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Screen Vision live · ${screenVisionState.framesStreamed} delta frames streamed",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.terracottaAccentText
-                    )
-                }
-
-                if (companionStatus.connected) {
-                    Spacer(Modifier.height(6.dp))
-                    val hostPrefix = companionStatus.hostname.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
-                    val toolRunning = companionStatus.activeToolName.takeIf { it.isNotBlank() }
-                    Text(
-                        text = if (toolRunning != null) {
-                            "PC Companion running: $toolRunning"
-                        } else {
-                            "PC Online · $hostPrefix${companionStatus.toolCount} MCP tools (${companionStatus.latencyMs}ms)"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (toolRunning != null) palette.terracottaAccentText else palette.tealAccentText
-                    )
-                }
             }
         }
 
-        // Primary Action Grid (2x2)
-        item(key = "primary_actions_grid") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HomeActionTile(
-                        title = "Voice Call",
-                        subtitle = if (liveState.isActive) "Active session" else "Gemini Live Puck",
-                        icon = Icons.Filled.Call,
-                        tone = if (liveState.isActive) ClayTone.TEAL else ClayTone.PRIMARY,
-                        onClick = { onSelectTab(MainTab.CALL) },
-                        modifier = Modifier.weight(1f).testTag("home_card_voice_call")
-                    )
-                    HomeActionTile(
-                        title = "Live Camera",
-                        subtitle = "CameraX Vision",
-                        icon = Icons.Filled.Videocam,
-                        tone = ClayTone.TEAL,
-                        onClick = { onSelectTab(MainTab.CAMERA) },
-                        modifier = Modifier.weight(1f).testTag("home_card_live_camera")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HomeActionTile(
-                        title = "Reminders",
-                        subtitle = "$pendingRemindersCount pending",
-                        icon = Icons.Filled.Alarm,
-                        tone = ClayTone.SOFT,
-                        onClick = { onOpenSheet(ActiveModalSheet.REMINDERS) },
-                        modifier = Modifier.weight(1f).testTag("home_card_reminders")
-                    )
-                    HomeActionTile(
-                        title = "Auto-Pilot",
-                        subtitle = "Calls & Audio Vault",
-                        icon = Icons.Filled.SupportAgent,
-                        tone = ClayTone.SOFT,
-                        onClick = { onOpenSheet(ActiveModalSheet.AUTONOMOUS_COMM) },
-                        modifier = Modifier.weight(1f).testTag("home_card_autopilot")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HomeActionTile(
-                        title = "Smart Contacts",
-                        subtitle = "$contactsCount saved",
-                        icon = Icons.Filled.Contacts,
-                        tone = ClayTone.SOFT,
-                        onClick = { onOpenSheet(ActiveModalSheet.CONTACTS) },
-                        modifier = Modifier.weight(1f).testTag("home_card_contacts")
-                    )
-                    HomeActionTile(
-                        title = "Memory Bank",
-                        subtitle = "$memoriesCount memories",
-                        icon = Icons.Filled.Psychology,
-                        tone = ClayTone.SOFT,
-                        onClick = { onOpenSheet(ActiveModalSheet.MEMORY_AND_GUIDES) },
-                        modifier = Modifier.weight(1f).testTag("home_card_memory")
-                    )
-                }
-            }
-        }
+        // 3. Central 3D Sculpted Clay Orb & Recessed Well (JarvisClayOrb)
+        item(key = "hero_clay_orb") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                JarvisClayOrb(
+                    connectionState = liveState.connectionState,
+                    audioLevelState = audioLevelState,
+                    onClick = onOrbTap,
+                    size = 196.dp,
+                    isCalibratingIntro = introPhase == LaunchIntroPhase.BOOT
+                )
 
-        // Quick Starter Prompts Strip
-        item(key = "quick_prompts") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Quick Commands",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.ink
-                )
-                val prompts = listOf(
-                    "Check my battery & device status",
-                    "Turn on the flashlight",
-                    "Show my pending reminders",
-                    "Open WhatsApp",
-                    "Summarize what you remember about me"
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    prompts.forEachIndexed { idx, prompt ->
+                // Live Speech / Latest Reply Card when active
+                if (liveState.liveUserTranscript.isNotBlank() || liveState.liveAssistantTranscript.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 24.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (liveState.liveUserTranscript.isNotBlank()) {
+                            Text(
+                                text = "“${liveState.liveUserTranscript}”",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (liveState.liveAssistantTranscript.isNotBlank()) {
+                            Text(
+                                text = liveState.liveAssistantTranscript,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = palette.ink,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Missing API Key Setup Prompt Card (compact & actionable)
+                if (!settings.hasGeminiApiKey) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySoftSurface(palette, cornerRadius = 20.dp)
+                            .clickable { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Add your Gemini API key in Settings for Live Voice & Chat",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
                         ClayButtonContainer(
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("quick_prompt_$idx"),
-                            tone = ClayTone.SOFT,
-                            cornerRadius = 18.dp,
-                            hapticStyle = HapticStyle.LIGHT,
-                            onClick = { onQuickPrompt(prompt) }
+                                .height(34.dp)
+                                .testTag("setup_api_key_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 12.dp,
+                            onClick = { onOpenSheet(ActiveModalSheet.SETTINGS) }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Text(
+                                text = "Configure",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Swipe left for keyboard chat, or launch a live session below",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // 4. Primary Action Cards Grid (Voice Call + Live Camera side-by-side, Reminders full-width)
+        item(key = "voice_hub_action_cards") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(cardsAlpha),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 2-Column Row: Deep Teal Voice Call + Warm Cream Live Camera
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Left: Deep Teal Voice Call Card (`clay-btn-teal`)
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(84.dp)
+                            .testTag("home_card_voice_call"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 24.dp,
+                        onClick = { onSelectTab(MainTab.CALL) },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = palette.terracottaAccentText,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Filled.Call,
+                                    contentDescription = "Voice Call",
+                                    tint = Color(0xFFFFFDF9),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Voice Call",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFFFFDF9),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = prompt,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = palette.ink
+                                    text = if (liveState.isConnected) "Active session" else "Live audio",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xD9FFFDF9),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Right: Warm Cream Live Camera Card (`clay-btn-soft` with terracotta badge)
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(84.dp)
+                            .testTag("home_card_live_camera"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 24.dp,
+                        onClick = { onSelectTab(MainTab.CAMERA) },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clayInset(palette, cornerRadius = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Videocam,
+                                    contentDescription = "Live Camera",
+                                    tint = palette.terracottaAccentText,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Live Camera",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Visual assist",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
                 }
+
+                // Full-Width Reminders Card (`clay-btn-soft`)
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .testTag("home_card_reminders"),
+                    tone = ClayTone.SOFT,
+                    cornerRadius = 24.dp,
+                    onClick = { onOpenSheet(ActiveModalSheet.REMINDERS) },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clayInset(palette, cornerRadius = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Alarm,
+                                    contentDescription = "Reminders",
+                                    tint = palette.tealAccentText,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Reminders",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (pendingRemindersCount > 0) {
+                                        "$pendingRemindersCount scheduled alert${if (pendingRemindersCount == 1) "" else "s"}"
+                                    } else {
+                                        "Scheduled alerts & alarms"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (pendingRemindersCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.tealMid.copy(alpha = 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "$pendingRemindersCount upcoming",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.tealAccentText
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
-    }
-}
 
-@Composable
-private fun HomeActionTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    tone: ClayTone,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = JarvisTheme.clay
-    val isDarkFace = tone != ClayTone.SOFT
-    val primaryText = if (isDarkFace) Color(0xFFFFFDF9) else palette.ink
-    val secondaryText = if (isDarkFace) Color(0xD9FFFDF9) else palette.inkMuted
-
-    ClayButtonContainer(
-        modifier = modifier.height(92.dp),
-        tone = tone,
-        cornerRadius = 24.dp,
-        hapticStyle = HapticStyle.LIGHT,
-        onClick = onClick,
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = primaryText,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        // 5. Full-Width Quick Command Rows (Zero Truncation, Trailing Chevron, Immediate Execution)
+        item(key = "quick_command_rows") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(cardsAlpha),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DEFAULT_QUICK_COMMANDS.forEachIndexed { idx, item ->
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_prompt_$idx"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 20.dp,
+                        hapticStyle = HapticStyle.LIGHT,
+                        onClick = {
+                            if (item.timerSeconds != null && item.timerLabel != null) {
+                                onQuickTimer(item.timerSeconds, item.timerLabel)
+                            }
+                            onQuickPrompt(item.prompt)
+                        },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = palette.ink,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

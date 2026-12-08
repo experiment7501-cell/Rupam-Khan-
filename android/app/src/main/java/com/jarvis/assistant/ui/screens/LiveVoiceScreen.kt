@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,8 +19,10 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ClosedCaptionDisabled
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Videocam
@@ -37,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.jarvis.assistant.data.AssistantLanguage
@@ -64,7 +68,8 @@ fun LiveVoiceScreen(
     onToggleMute: () -> Unit,
     onToggleCaptions: () -> Unit,
     onToggleScreenVision: () -> Unit,
-    onSwitchToCamera: () -> Unit
+    onSwitchToCamera: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -91,12 +96,12 @@ fun LiveVoiceScreen(
         val compactWidth = maxWidth < 360.dp
         val horizontalPad = if (compactWidth) 12.dp else 20.dp
         val orbSize = when {
-            maxHeight < 520.dp -> 112.dp
-            maxHeight < 660.dp -> 168.dp
-            else -> 236.dp
+            maxHeight < 520.dp -> 120.dp
+            maxHeight < 660.dp -> 172.dp
+            else -> 212.dp
         }
         val secondaryBtnSize = if (compactWidth) 48.dp else 56.dp
-        val primaryBtnSize = if (compactWidth) 58.dp else 68.dp
+        val primaryBtnSize = if (compactWidth) 58.dp else 66.dp
 
         Column(
             modifier = Modifier
@@ -132,14 +137,19 @@ fun LiveVoiceScreen(
                             LiveConnectionState.LISTENING -> "Listening · $timerLabel"
                             LiveConnectionState.SPEAKING -> "Speaking · $timerLabel"
                             LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Running tool..." }
-                            LiveConnectionState.RECONNECTING -> "Reconnecting..."
+                            LiveConnectionState.RECONNECTING -> {
+                                "Reconnecting (${liveState.reconnectAttempt.coerceAtLeast(1)}/${liveState.reconnectMaxAttempts})..."
+                            }
                             LiveConnectionState.CONNECTED -> "Connected · $timerLabel"
                             LiveConnectionState.OFFLINE_FALLBACK -> "Offline (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }}) · Auto-resumes Live"
+                            LiveConnectionState.AUTH_ERROR -> "API key required"
+                            LiveConnectionState.QUOTA_ERROR -> "Rate limit reached"
+                            LiveConnectionState.NETWORK_ERROR -> "Connection lost"
                             LiveConnectionState.ERROR -> liveState.errorMessage.ifBlank { "Disconnected" }
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = when {
-                            liveState.connectionState == LiveConnectionState.ERROR -> palette.dangerMid
+                            liveState.connectionState.isTerminalError -> palette.dangerMid
                             liveState.connectionState == LiveConnectionState.OFFLINE_FALLBACK -> palette.warningInk
                             liveState.isActive -> palette.tealAccentText
                             else -> palette.inkMuted
@@ -149,14 +159,14 @@ fun LiveVoiceScreen(
                 if (screenVisionState.active) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Screen Vision Active · ${screenVisionState.framesStreamed} frames (${screenVisionState.screenWidth}x${screenVisionState.screenHeight})",
+                        text = "Screen Vision Active · ${screenVisionState.framesStreamed} frames",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.terracottaAccentText
                     )
                 }
             }
 
-            // Center Orb + Live Captions inside flexible scrollable region so bottom controls never clip
+            // Center Orb + Terminal Error Card or Live Captions
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -170,12 +180,98 @@ fun LiveVoiceScreen(
                     connectionState = liveState.connectionState,
                     audioLevelState = audioLevelState,
                     onClick = {
-                        if (liveState.isActive) onToggleMute() else onStartLive()
+                        when {
+                            liveState.connectionState == LiveConnectionState.AUTH_ERROR -> onOpenSettings()
+                            liveState.isActive -> onToggleMute()
+                            else -> onStartLive()
+                        }
                     },
                     size = orbSize
                 )
 
-                if (liveState.captionsVisible) {
+                if (liveState.connectionState.isTerminalError) {
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 360.dp)
+                            .claySurface(palette, cornerRadius = 26.dp)
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Voice call unavailable",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = liveState.errorMessage.ifBlank {
+                                "Please verify your Gemini API key in Settings or check your connection."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("live_error_configure_key_button"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 16.dp,
+                                onClick = onOpenSettings
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Key,
+                                        contentDescription = null,
+                                        tint = palette.terracottaAccentText,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "API Key",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.ink
+                                    )
+                                }
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("live_error_retry_button"),
+                                tone = ClayTone.PRIMARY,
+                                cornerRadius = 16.dp,
+                                onClick = onStartLive
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (liveState.captionsVisible) {
                     Spacer(Modifier.height(if (compactHeight) 8.dp else 14.dp))
                     Column(
                         modifier = Modifier
@@ -219,8 +315,8 @@ fun LiveVoiceScreen(
                     modifier = Modifier
                         .size(secondaryBtnSize)
                         .testTag("live_mute_button"),
-                    tone = if (liveState.isMuted) ClayTone.ESPRESSO else ClayTone.SOFT,
-                    cornerRadius = 20.dp,
+                    tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
+                    cornerRadius = 28.dp,
                     enabled = liveState.isActive,
                     onClick = onToggleMute
                 ) {
@@ -236,7 +332,7 @@ fun LiveVoiceScreen(
                         .size(secondaryBtnSize)
                         .testTag("live_screen_vision_button"),
                     tone = if (liveState.screenVisionActive) ClayTone.TEAL else ClayTone.SOFT,
-                    cornerRadius = 20.dp,
+                    cornerRadius = 28.dp,
                     onClick = onToggleScreenVision
                 ) {
                     Icon(
@@ -252,7 +348,7 @@ fun LiveVoiceScreen(
                         .size(primaryBtnSize)
                         .testTag("live_call_toggle_button"),
                     tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
-                    cornerRadius = 24.dp,
+                    cornerRadius = 33.dp,
                     hapticStyle = HapticStyle.MEDIUM,
                     onClick = {
                         if (liveState.isActive) onStopLive() else onStartLive()
@@ -262,7 +358,7 @@ fun LiveVoiceScreen(
                         imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Call,
                         contentDescription = if (liveState.isActive) "End Live Call" else "Start Live Call",
                         tint = Color.White,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
 
@@ -271,7 +367,7 @@ fun LiveVoiceScreen(
                         .size(secondaryBtnSize)
                         .testTag("live_captions_button"),
                     tone = if (liveState.captionsVisible) ClayTone.SOFT else ClayTone.ESPRESSO,
-                    cornerRadius = 20.dp,
+                    cornerRadius = 28.dp,
                     onClick = onToggleCaptions
                 ) {
                     Icon(
@@ -286,7 +382,7 @@ fun LiveVoiceScreen(
                         .size(secondaryBtnSize)
                         .testTag("live_camera_switch_button"),
                     tone = ClayTone.SOFT,
-                    cornerRadius = 20.dp,
+                    cornerRadius = 28.dp,
                     onClick = onSwitchToCamera
                 ) {
                     Icon(
