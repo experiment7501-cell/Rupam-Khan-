@@ -121,7 +121,8 @@ class JarvisLiveForegroundService : Service() {
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var typeMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -146,7 +147,8 @@ class JarvisLiveForegroundService : Service() {
             try {
                 startForeground(NOTIFICATION_ID, notification, typeMask)
             } catch (_: Exception) {
-                val safeMask = if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                val safeMask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 ) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE

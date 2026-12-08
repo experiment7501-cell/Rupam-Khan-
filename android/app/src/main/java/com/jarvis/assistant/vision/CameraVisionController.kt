@@ -139,6 +139,22 @@ class CameraVisionController(private val appContext: Context) {
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    fun bindIfNeeded(
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView,
+        useFrontCamera: Boolean,
+        onJpegFrame: (String) -> Unit
+    ) {
+        if (_isUsingFrontCamera.value != useFrontCamera || !_isBound.value) {
+            bind(
+                lifecycleOwner = lifecycleOwner,
+                previewView = previewView,
+                useFrontCamera = useFrontCamera,
+                onJpegFrame = onJpegFrame
+            )
+        }
+    }
+
     fun unbind() {
         torchController.attachCameraXControl(null)
         runCatching { cameraProvider?.unbindAll() }

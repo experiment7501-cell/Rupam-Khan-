@@ -65,6 +65,7 @@ android {
         checkReleaseBuilds true
         htmlReport true
         xmlReport true
+        textReport true
         disable 'GradleDependency', 'NewerVersionAvailable', 'ObsoleteLintCustomCheck'
     }
 

@@ -208,7 +208,12 @@ class SilentCallRecorder(private val appContext: Context) {
     private fun resolveRecordingsDirectory(): File? {
         val candidates = mutableListOf<File>()
         try {
-            val extRec = appContext.getExternalFilesDir(Environment.DIRECTORY_RECORDINGS)
+            val recordingsDirType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Environment.DIRECTORY_RECORDINGS
+            } else {
+                Environment.DIRECTORY_MUSIC
+            }
+            val extRec = appContext.getExternalFilesDir(recordingsDirType)
             if (extRec != null) {
                 candidates.add(File(extRec, "JARVIS_Calls"))
             }

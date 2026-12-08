@@ -27,6 +27,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -722,6 +723,11 @@ private long screenshotStartedAtMs = 0L;
             return;
         }
 
+        captureScreenshotApi30(now, sw, sh, callback);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private void captureScreenshotApi30(long now, int sw, int sh, @NonNull ScreenshotCallback callback) {
         screenshotInFlight = true;
         screenshotStartedAtMs = now;
         try {

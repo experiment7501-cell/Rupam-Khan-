@@ -255,14 +255,12 @@ fun CameraVisionScreen(
                         }
                     },
                     update = { previewView ->
-                        if (cameraController.isUsingFrontCamera.value != useFrontCamera || !cameraController.isBound.value) {
-                            cameraController.bind(
-                                lifecycleOwner = lifecycleOwner,
-                                previewView = previewView,
-                                useFrontCamera = useFrontCamera,
-                                onJpegFrame = onFrameForGemini
-                            )
-                        }
+                        cameraController.bindIfNeeded(
+                            lifecycleOwner = lifecycleOwner,
+                            previewView = previewView,
+                            useFrontCamera = useFrontCamera,
+                            onJpegFrame = onFrameForGemini
+                        )
                     },
                     modifier = Modifier
                         .fillMaxSize()

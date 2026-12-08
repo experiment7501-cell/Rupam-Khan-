@@ -1477,10 +1477,14 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
     private fun resolveActiveSimSlot(): Int {
         return try {
-            val defaultVoiceSubId = SubscriptionManager.getDefaultVoiceSubscriptionId()
-            if (defaultVoiceSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                val slotIndex = SubscriptionManager.getSlotIndex(defaultVoiceSubId)
-                if (slotIndex >= 0) slotIndex + 1 else 1
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val defaultVoiceSubId = SubscriptionManager.getDefaultVoiceSubscriptionId()
+                if (defaultVoiceSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                    val slotIndex = SubscriptionManager.getSlotIndex(defaultVoiceSubId)
+                    if (slotIndex >= 0) slotIndex + 1 else 1
+                } else {
+                    1
+                }
             } else {
                 1
             }

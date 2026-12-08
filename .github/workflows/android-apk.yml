@@ -124,7 +124,19 @@ jobs:
 
       - name: "Gate 2: Android Lint Static Analysis (:app:lintRelease)"
         working-directory: android
-        run: ./gradlew :app:lintRelease --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:lintRelease --no-daemon
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            echo "=== FULL ANDROID LINT RELEASE REPORT ==="
+            if [ -f app/build/reports/lint-results-release.txt ]; then
+              cat app/build/reports/lint-results-release.txt
+            elif [ -f app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt ]; then
+              cat app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+            fi
+            exit $STATUS
+          fi
 
       - name: Upload Lint Report on Failure
         if: failure()

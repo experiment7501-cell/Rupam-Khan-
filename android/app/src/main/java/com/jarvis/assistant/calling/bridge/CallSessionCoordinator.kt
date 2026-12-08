@@ -861,8 +861,13 @@ class CallSessionCoordinator private constructor(private val appContext: Context
 
     private fun resolveCallWavFile(phoneNumber: String): File {
         val cleanNum = phoneNumber.replace(Regex("[^0-9A-Za-z+]"), "_").ifEmpty { "unknown" }
+        val recordingsDirType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Environment.DIRECTORY_RECORDINGS
+        } else {
+            Environment.DIRECTORY_MUSIC
+        }
         val baseDir = runCatching {
-            appContext.getExternalFilesDir(Environment.DIRECTORY_RECORDINGS)?.let { File(it, "JARVIS_Calls") }
+            appContext.getExternalFilesDir(recordingsDirType)?.let { File(it, "JARVIS_Calls") }
         }.getOrNull() ?: File(appContext.filesDir, "jarvis_recordings")
         if (!baseDir.exists()) baseDir.mkdirs()
         return File(baseDir, "jarvis_call_${cleanNum}_${System.currentTimeMillis()}.wav")

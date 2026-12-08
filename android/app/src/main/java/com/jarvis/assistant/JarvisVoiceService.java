@@ -292,7 +292,7 @@ public class JarvisVoiceService extends Service {
         }
         Notification notification = buildNotification(statusText);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasMicPerm) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPerm) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
