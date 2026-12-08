@@ -288,7 +288,57 @@ class NativeDeviceController(private val appContext: Context) {
 
             "telegram", "tg" -> {
                 if (a11y != null) {
-                    val outcome = a11y.sendTelegramVerified(recipientName, phoneNumber, message)
+                    val cleanRecipient = recipientName.trim()
+                    val cleanPhone = phoneNumber.trim()
+                    val phoneDigits = cleanPhone.filter { it.isDigit() }
+                    val isExplicitHandle = cleanRecipient.startsWith("@")
+                    val hasDirectPhone = !isExplicitHandle && phoneDigits.length >= 10
+
+                    var launchedDirectResolve = false
+                    if (isExplicitHandle) {
+                        val handle = cleanRecipient.trimStart('@').trim()
+                        if (handle.isNotEmpty()) {
+                            launchedDirectResolve = runCatching {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("tg://resolve?domain=${Uri.encode(handle)}")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                appContext.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                        }
+                    } else if (hasDirectPhone) {
+                        val intlDigits = if (phoneDigits.length == 10) "91$phoneDigits" else phoneDigits
+                        launchedDirectResolve = runCatching {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("tg://resolve?phone=$intlDigits")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            appContext.startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                    }
+
+                    if (!launchedDirectResolve) {
+                        val launchRes = launchApp("telegram")
+                        if (!launchRes.first) {
+                            return launchRes
+                        }
+                    }
+
+                    val extraCandidates = listOfNotNull(cleanPhone.takeIf { it.isNotEmpty() })
+                    val outcome = a11y.sendTelegramVerified(
+                        /* rawRecipient = */ cleanRecipient,
+                        /* extraCandidates = */ extraCandidates,
+                        /* message = */ message,
+                        /* autoSend = */ true,
+                        /* isPhoneLookup = */ launchedDirectResolve && hasDirectPhone,
+                        /* isExplicitHandle = */ launchedDirectResolve && isExplicitHandle
+                    )
                     outcome.success to outcome.message
                 } else {
                     launchApp("telegram")
@@ -306,7 +356,18 @@ class NativeDeviceController(private val appContext: Context) {
 
             "facebook", "fb", "messenger" -> {
                 if (a11y != null) {
-                    val outcome = a11y.sendFacebookVerified(recipientName, message)
+                    val launchRes = launchApp("facebook")
+                    if (!launchRes.first) {
+                        return launchRes
+                    }
+                    val cleanPhone = phoneNumber.trim()
+                    val extraCandidates = listOfNotNull(cleanPhone.takeIf { it.isNotEmpty() })
+                    val outcome = a11y.sendFacebookVerified(
+                        /* rawRecipient = */ recipientName.trim(),
+                        /* extraCandidates = */ extraCandidates,
+                        /* message = */ message,
+                        /* autoSend = */ true
+                    )
                     outcome.success to outcome.message
                 } else {
                     launchApp("facebook")

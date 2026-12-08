@@ -651,10 +651,10 @@ class JarvisVaultDatabase private constructor(context: Context) :
                 val cv = ContentValues().apply {
                     put("id", r.id)
                     put("title", r.title)
-                    if (r.dueAtMs != null) cv.put("due_at_ms", r.dueAtMs) else cv.putNull("due_at_ms")
-                    cv.put("completed", if (r.completed) 1 else 0)
-                    cv.put("notes", r.notes)
-                    cv.put("created_at_ms", r.createdAtMs)
+                    if (r.dueAtMs != null) put("due_at_ms", r.dueAtMs) else putNull("due_at_ms")
+                    put("completed", if (r.completed) 1 else 0)
+                    put("notes", r.notes)
+                    put("created_at_ms", r.createdAtMs)
                 }
                 db.insertWithOnConflict("reminders", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
