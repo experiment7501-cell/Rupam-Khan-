@@ -917,10 +917,7 @@ public class JarvisVoiceService extends Service {
     private Notification buildNotification(String contentText) {
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
+        final int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pendingOpen = PendingIntent.getActivity(this, 0, openAppIntent, flags);
 
         Intent listenNowIntent = new Intent(this, JarvisVoiceService.class);

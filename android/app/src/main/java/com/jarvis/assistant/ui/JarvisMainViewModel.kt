@@ -449,7 +449,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
         if (tab == MainTab.CALL && !_liveState.value.isActive) {
-            startLiveSession(withCamera = false)
+            if (settings.value.hasGeminiApiKey) {
+                startLiveSession(withCamera = false)
+            } else {
+                showToast("Add your Gemini API Key in Settings, or tap Call to start offline.")
+            }
         }
     }
 
@@ -762,7 +766,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         settingsStore.update { it.copy(callingMode = mode) }
         autoPilotConfigRepo.setCallingMode(mode)
         refreshAutonomousCommData()
-        showToast("Calling Mode: ${mode.label}")
+        showToast("Calling Mode: ${mode.displayLabel}")
     }
 
     fun takeOverActiveAiCall() {
@@ -1001,30 +1005,30 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             val cur = briefingManager.stateFlow.value
             if (cur.activeRecordingId == recordingId && cur.isPlaying) {
-                briefingManager.handlePlaybackAction(action = "pause")
+                briefingManager.handlePlaybackAction(actionRaw = "pause")
             } else if (cur.activeRecordingId == recordingId && cur.isPaused) {
-                briefingManager.handlePlaybackAction(action = "resume")
+                briefingManager.handlePlaybackAction(actionRaw = "resume")
             } else {
-                briefingManager.handlePlaybackAction(action = "play", targetRecordingId = recordingId)
+                briefingManager.handlePlaybackAction(actionRaw = "play", targetRecordingId = recordingId)
             }
         }
     }
 
     fun seekRecordingTo(positionSec: Int) {
         viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(action = "seek", seekSec = positionSec)
+            briefingManager.handlePlaybackAction(actionRaw = "seek", seekSec = positionSec)
         }
     }
 
     fun setRecordingSpeed(speed: Float) {
         viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(action = "speed", speed = speed)
+            briefingManager.handlePlaybackAction(actionRaw = "speed", speed = speed)
         }
     }
 
     fun toggleRecordingOutputRoute() {
         viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(action = "route")
+            briefingManager.handlePlaybackAction(actionRaw = "route")
         }
     }
 
@@ -1065,13 +1069,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun stopRecordingPlayback() {
         viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(action = "stop")
+            briefingManager.handlePlaybackAction(actionRaw = "stop")
         }
     }
 
     fun deleteRecording(recordingId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(action = "delete", targetRecordingId = recordingId)
+            briefingManager.handlePlaybackAction(actionRaw = "delete", targetRecordingId = recordingId)
             _recentRecordings.value = autonomousDb.getRecentCalls(40)
         }
     }
