@@ -81,6 +81,9 @@ class CameraVisionController(private val appContext: Context) {
     @Volatile
     private var onFrameBase64: ((String) -> Unit)? = null
 
+    @Volatile
+    private var lastUnavailableLens: Boolean? = null
+
     fun bind(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -102,6 +105,12 @@ class CameraVisionController(private val appContext: Context) {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
+                }
+
+                if (!provider.hasCamera(selector)) {
+                    lastUnavailableLens = useFrontCamera
+                    _isBound.value = false
+                    return@addListener
                 }
 
                 val preview = Preview.Builder().build().also {
@@ -130,10 +139,12 @@ class CameraVisionController(private val appContext: Context) {
                     analysis
                 )
                 boundCamera = camera
+                lastUnavailableLens = null
                 _zoomRatio.value = 1f
                 _isBound.value = true
                 torchController.attachCameraXControl(if (useFrontCamera) null else camera.cameraControl)
             } catch (_: Exception) {
+                lastUnavailableLens = useFrontCamera
                 _isBound.value = false
             }
         }, ContextCompat.getMainExecutor(appContext))
@@ -145,6 +156,7 @@ class CameraVisionController(private val appContext: Context) {
         useFrontCamera: Boolean,
         onJpegFrame: (String) -> Unit
     ) {
+        if (lastUnavailableLens == useFrontCamera && !_isBound.value) return
         if (_isUsingFrontCamera.value != useFrontCamera || !_isBound.value) {
             bind(
                 lifecycleOwner = lifecycleOwner,
@@ -160,6 +172,7 @@ class CameraVisionController(private val appContext: Context) {
         runCatching { cameraProvider?.unbindAll() }
         boundCamera = null
         imageCapture = null
+        lastUnavailableLens = null
         _isBound.value = false
     }
 

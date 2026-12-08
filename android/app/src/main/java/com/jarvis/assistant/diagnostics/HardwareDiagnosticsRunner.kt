@@ -152,7 +152,7 @@ class HardwareDiagnosticsRunner(
             var peakRms = 0.0
 
             while (System.currentTimeMillis() < deadline) {
-                val read = recorder.read(buf, 0, buf.size)
+                val read = recorder.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
                 if (read > 0) {
                     totalSamples += read
                     var sumSq = 0.0
@@ -162,6 +162,8 @@ class HardwareDiagnosticsRunner(
                     }
                     val rms = sqrt(sumSq / read.toDouble())
                     if (rms > peakRms) peakRms = rms
+                } else if (read == 0) {
+                    Thread.sleep(20L)
                 } else {
                     break
                 }

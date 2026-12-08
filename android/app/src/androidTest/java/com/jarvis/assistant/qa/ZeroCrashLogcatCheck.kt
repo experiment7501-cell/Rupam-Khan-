@@ -1,16 +1,22 @@
 package com.jarvis.assistant.qa
 
+import android.Manifest
+import android.os.Build
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.rule.GrantPermissionRule
 import com.jarvis.assistant.MainActivity
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -18,14 +24,23 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Layer 2 Zero-Crash Logcat & Uncaught Exception Guard:
- * Walks all tabs and modal sheets under an active UncaughtExceptionHandler monitor
- * and scans logcat to guarantee zero FATAL EXCEPTION / ANR / uncaught coroutine crashes.
+ * Walks all tabs (including fullscreen Camera Vision exit) and modal sheets under an active
+ * UncaughtExceptionHandler monitor and scans logcat to guarantee zero FATAL EXCEPTION / ANR crashes.
  */
 @RunWith(AndroidJUnit4::class)
 class ZeroCrashLogcatCheck {
 
+    private val permissionRule: GrantPermissionRule = GrantPermissionRule.grant(*runtimePermissionsForApi())
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val rules: RuleChain = RuleChain.outerRule(permissionRule).around(composeRule)
+
+    private fun waitForTag(tag: String, timeoutMs: Long = 15_000L) {
+        composeRule.waitUntil(timeoutMillis = timeoutMs) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test
     fun traverseAllScreensAndSheets_producesZeroFatalExceptionsOrAnrs() {
@@ -37,14 +52,22 @@ class ZeroCrashLogcatCheck {
         }
 
         try {
+            waitForTag("dock_tab_home")
             composeRule.waitForIdle()
             val vm = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
 
-            // Traverse dock tabs
-            listOf("dock_tab_chat", "dock_tab_call", "dock_tab_camera", "dock_tab_home").forEach { tag ->
-                composeRule.onNodeWithTag(tag).performClick()
+            // Traverse dock tabs (CameraVisionScreen is fullscreen and exits via camera_close_button)
+            listOf("dock_tab_chat", "dock_tab_call", "dock_tab_camera").forEach { tag ->
+                waitForTag(tag)
+                composeRule.onNodeWithTag(tag).assertIsDisplayed().performClick()
                 composeRule.waitForIdle()
             }
+
+            waitForTag("camera_close_button")
+            composeRule.onNodeWithTag("camera_close_button").assertIsDisplayed().performClick()
+            waitForTag("dock_tab_home")
+            composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
 
             // Open and dismiss every modal sheet
             listOf(
@@ -52,7 +75,8 @@ class ZeroCrashLogcatCheck {
                 ActiveModalSheet.CONTACTS,
                 ActiveModalSheet.MEMORY_AND_GUIDES,
                 ActiveModalSheet.REMINDERS,
-                ActiveModalSheet.AUTONOMOUS_COMM
+                ActiveModalSheet.AUTONOMOUS_COMM,
+                ActiveModalSheet.HISTORY
             ).forEach { sheet ->
                 composeRule.runOnUiThread { vm.openSheet(sheet) }
                 composeRule.waitForIdle()
@@ -97,4 +121,19 @@ class ZeroCrashLogcatCheck {
         }
         return matches
     }
+
+    companion object {
+        private fun runtimePermissionsForApi(): Array<String> = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_CALL_LOG)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
 }
+
