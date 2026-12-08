@@ -59,13 +59,14 @@ class EndCallPolicyGuard(
             // Count distinct non-trivial caller turns (avoid double-counting incremental ASR prefixes)
             val isIncrementalExtension = lastCallerUtterance.isNotEmpty() &&
                 clean.startsWith(lastCallerUtterance, ignoreCase = true)
-            if (!isIncrementalExtension && clean.any { it.isLetterOrDigit() }) {
+            val isNewValidTurn = !isIncrementalExtension && clean.any { it.isLetterOrDigit() }
+            if (isNewValidTurn) {
                 validCallerTurnCount++
-            }
-            lastCallerUtterance = clean
-            if (hasExplicitGoodbyePhrase(clean)) {
+                explicitGoodbyeIntent = hasExplicitGoodbyePhrase(clean)
+            } else if (hasExplicitGoodbyePhrase(clean)) {
                 explicitGoodbyeIntent = true
             }
+            lastCallerUtterance = clean
         }
     }
 

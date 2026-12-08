@@ -1,6 +1,7 @@
 package com.jarvis.assistant.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -79,188 +82,219 @@ fun LiveVoiceScreen(
 
     val timerLabel = String.format(Locale.US, "%02d:%02d", elapsedSec / 60L, elapsedSec % 60L)
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 104.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top Status Pill
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "JARVIS Live Voice",
-                style = MaterialTheme.typography.headlineMedium,
-                color = palette.ink
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .clayInset(palette, cornerRadius = 16.dp)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (liveState.connectionState) {
-                        LiveConnectionState.IDLE -> "Ready · ${language.displayLabel}"
-                        LiveConnectionState.CONNECTING -> "Connecting to Gemini Live..."
-                        LiveConnectionState.LISTENING -> "Listening · $timerLabel"
-                        LiveConnectionState.SPEAKING -> "Speaking · $timerLabel"
-                        LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Running tool..." }
-                        LiveConnectionState.RECONNECTING -> "Reconnecting..."
-                        LiveConnectionState.CONNECTED -> "Connected · $timerLabel"
-                        LiveConnectionState.OFFLINE_FALLBACK -> "Offline (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }}) · Auto-resumes Live"
-                        LiveConnectionState.ERROR -> liveState.errorMessage.ifBlank { "Disconnected" }
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = when {
-                        liveState.connectionState == LiveConnectionState.ERROR -> palette.dangerMid
-                        liveState.connectionState == LiveConnectionState.OFFLINE_FALLBACK -> palette.warningInk
-                        liveState.isActive -> palette.tealAccentText
-                        else -> palette.inkMuted
-                    }
-                )
-            }
-            if (screenVisionState.active) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Screen Vision Active · ${screenVisionState.framesStreamed} frames (${screenVisionState.screenWidth}x${screenVisionState.screenHeight})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.terracottaAccentText
-                )
-            }
+        val compactHeight = maxHeight < 560.dp
+        val compactWidth = maxWidth < 360.dp
+        val horizontalPad = if (compactWidth) 12.dp else 20.dp
+        val orbSize = when {
+            maxHeight < 520.dp -> 112.dp
+            maxHeight < 660.dp -> 168.dp
+            else -> 236.dp
         }
+        val secondaryBtnSize = if (compactWidth) 48.dp else 56.dp
+        val primaryBtnSize = if (compactWidth) 58.dp else 68.dp
 
-        // Center 120Hz Sculpted Clay Orb
-        SculptedClayOrb(
-            connectionState = liveState.connectionState,
-            audioLevelState = audioLevelState,
-            onClick = {
-                if (liveState.isActive) onToggleMute() else onStartLive()
-            },
-            size = 236.dp
-        )
-
-        // Live Captions Card
-        if (liveState.captionsVisible) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 24.dp)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (liveState.liveUserTranscript.isNotBlank()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = if (compactHeight) 8.dp else 14.dp,
+                    bottom = if (compactHeight) 96.dp else 104.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Status Pill
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "JARVIS Live Voice",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = palette.ink
+                )
+                Spacer(Modifier.height(if (compactHeight) 4.dp else 6.dp))
+                Row(
+                    modifier = Modifier
+                        .clayInset(palette, cornerRadius = 16.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "You: ${liveState.liveUserTranscript}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
-                        maxLines = 2
+                        text = when (liveState.connectionState) {
+                            LiveConnectionState.IDLE -> "Ready · ${language.displayLabel}"
+                            LiveConnectionState.CONNECTING -> "Connecting to Gemini Live..."
+                            LiveConnectionState.LISTENING -> "Listening · $timerLabel"
+                            LiveConnectionState.SPEAKING -> "Speaking · $timerLabel"
+                            LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Running tool..." }
+                            LiveConnectionState.RECONNECTING -> "Reconnecting..."
+                            LiveConnectionState.CONNECTED -> "Connected · $timerLabel"
+                            LiveConnectionState.OFFLINE_FALLBACK -> "Offline (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }}) · Auto-resumes Live"
+                            LiveConnectionState.ERROR -> liveState.errorMessage.ifBlank { "Disconnected" }
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = when {
+                            liveState.connectionState == LiveConnectionState.ERROR -> palette.dangerMid
+                            liveState.connectionState == LiveConnectionState.OFFLINE_FALLBACK -> palette.warningInk
+                            liveState.isActive -> palette.tealAccentText
+                            else -> palette.inkMuted
+                        }
                     )
                 }
-                Text(
-                    text = liveState.liveAssistantTranscript.ifBlank {
-                        if (liveState.isActive) {
-                            "Speak anytime — JARVIS supports instant interruption."
-                        } else {
-                            "Tap Call below to start a live bidirectional voice session."
-                        }
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.ink,
-                    textAlign = TextAlign.Start,
-                    maxLines = 4
-                )
-            }
-        }
-
-        // Sculpted 3D Call Controls Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ClayButtonContainer(
-                modifier = Modifier
-                    .size(56.dp)
-                    .testTag("live_mute_button"),
-                tone = if (liveState.isMuted) ClayTone.ESPRESSO else ClayTone.SOFT,
-                cornerRadius = 20.dp,
-                enabled = liveState.isActive,
-                onClick = onToggleMute
-            ) {
-                Icon(
-                    imageVector = if (liveState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                    contentDescription = if (liveState.isMuted) "Unmute" else "Mute",
-                    tint = if (liveState.isMuted) Color.White else palette.ink
-                )
-            }
-
-            ClayButtonContainer(
-                modifier = Modifier
-                    .size(56.dp)
-                    .testTag("live_screen_vision_button"),
-                tone = if (liveState.screenVisionActive) ClayTone.TEAL else ClayTone.SOFT,
-                cornerRadius = 20.dp,
-                onClick = onToggleScreenVision
-            ) {
-                Icon(
-                    imageVector = if (liveState.screenVisionActive) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
-                    contentDescription = "Toggle Screen Vision",
-                    tint = if (liveState.screenVisionActive) Color.White else palette.ink
-                )
-            }
-
-            // Primary Start / End Call Button
-            ClayButtonContainer(
-                modifier = Modifier
-                    .size(68.dp)
-                    .testTag("live_call_toggle_button"),
-                tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
-                cornerRadius = 26.dp,
-                hapticStyle = HapticStyle.MEDIUM,
-                onClick = {
-                    if (liveState.isActive) onStopLive() else onStartLive()
+                if (screenVisionState.active) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Screen Vision Active · ${screenVisionState.framesStreamed} frames (${screenVisionState.screenWidth}x${screenVisionState.screenHeight})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.terracottaAccentText
+                    )
                 }
-            ) {
-                Icon(
-                    imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Call,
-                    contentDescription = if (liveState.isActive) "End Live Call" else "Start Live Call",
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp)
-                )
             }
 
-            ClayButtonContainer(
+            // Center Orb + Live Captions inside flexible scrollable region so bottom controls never clip
+            Column(
                 modifier = Modifier
-                    .size(56.dp)
-                    .testTag("live_captions_button"),
-                tone = if (liveState.captionsVisible) ClayTone.SOFT else ClayTone.ESPRESSO,
-                cornerRadius = 20.dp,
-                onClick = onToggleCaptions
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = if (compactHeight) 6.dp else 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly
             ) {
-                Icon(
-                    imageVector = if (liveState.captionsVisible) Icons.Filled.ClosedCaption else Icons.Filled.ClosedCaptionDisabled,
-                    contentDescription = "Toggle Captions",
-                    tint = if (liveState.captionsVisible) palette.ink else Color.White
+                SculptedClayOrb(
+                    connectionState = liveState.connectionState,
+                    audioLevelState = audioLevelState,
+                    onClick = {
+                        if (liveState.isActive) onToggleMute() else onStartLive()
+                    },
+                    size = orbSize
                 )
+
+                if (liveState.captionsVisible) {
+                    Spacer(Modifier.height(if (compactHeight) 8.dp else 14.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 24.dp)
+                            .padding(if (compactHeight) 12.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (liveState.liveUserTranscript.isNotBlank()) {
+                            Text(
+                                text = "You: ${liveState.liveUserTranscript}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted,
+                                maxLines = 2
+                            )
+                        }
+                        Text(
+                            text = liveState.liveAssistantTranscript.ifBlank {
+                                if (liveState.isActive) {
+                                    "Speak anytime — JARVIS supports instant interruption."
+                                } else {
+                                    "Tap Call below to start a live bidirectional voice session."
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.ink,
+                            textAlign = TextAlign.Start,
+                            maxLines = if (compactHeight) 2 else 4
+                        )
+                    }
+                }
             }
 
-            ClayButtonContainer(
-                modifier = Modifier
-                    .size(56.dp)
-                    .testTag("live_camera_switch_button"),
-                tone = ClayTone.SOFT,
-                cornerRadius = 20.dp,
-                onClick = onSwitchToCamera
+            // Sculpted 3D Call Controls Bar (always visible above dock)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Videocam,
-                    contentDescription = "Switch to Camera Vision",
-                    tint = palette.ink
-                )
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(secondaryBtnSize)
+                        .testTag("live_mute_button"),
+                    tone = if (liveState.isMuted) ClayTone.ESPRESSO else ClayTone.SOFT,
+                    cornerRadius = 20.dp,
+                    enabled = liveState.isActive,
+                    onClick = onToggleMute
+                ) {
+                    Icon(
+                        imageVector = if (liveState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        contentDescription = if (liveState.isMuted) "Unmute" else "Mute",
+                        tint = if (liveState.isMuted) Color.White else palette.ink
+                    )
+                }
+
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(secondaryBtnSize)
+                        .testTag("live_screen_vision_button"),
+                    tone = if (liveState.screenVisionActive) ClayTone.TEAL else ClayTone.SOFT,
+                    cornerRadius = 20.dp,
+                    onClick = onToggleScreenVision
+                ) {
+                    Icon(
+                        imageVector = if (liveState.screenVisionActive) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
+                        contentDescription = "Toggle Screen Vision",
+                        tint = if (liveState.screenVisionActive) Color.White else palette.ink
+                    )
+                }
+
+                // Primary Start / End Call Button
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(primaryBtnSize)
+                        .testTag("live_call_toggle_button"),
+                    tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
+                    cornerRadius = 24.dp,
+                    hapticStyle = HapticStyle.MEDIUM,
+                    onClick = {
+                        if (liveState.isActive) onStopLive() else onStartLive()
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Call,
+                        contentDescription = if (liveState.isActive) "End Live Call" else "Start Live Call",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(secondaryBtnSize)
+                        .testTag("live_captions_button"),
+                    tone = if (liveState.captionsVisible) ClayTone.SOFT else ClayTone.ESPRESSO,
+                    cornerRadius = 20.dp,
+                    onClick = onToggleCaptions
+                ) {
+                    Icon(
+                        imageVector = if (liveState.captionsVisible) Icons.Filled.ClosedCaption else Icons.Filled.ClosedCaptionDisabled,
+                        contentDescription = "Toggle Captions",
+                        tint = if (liveState.captionsVisible) palette.ink else Color.White
+                    )
+                }
+
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(secondaryBtnSize)
+                        .testTag("live_camera_switch_button"),
+                    tone = ClayTone.SOFT,
+                    cornerRadius = 20.dp,
+                    onClick = onSwitchToCamera
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = "Switch to Camera Vision",
+                        tint = palette.ink
+                    )
+                }
             }
         }
     }

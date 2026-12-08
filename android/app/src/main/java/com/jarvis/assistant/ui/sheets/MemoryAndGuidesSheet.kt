@@ -232,7 +232,7 @@ fun MemoryAndGuidesSheet(
         }
 
         if (!showGuidesTab) {
-            // Add New Memory Card
+            // Add New Memory Input Card
             item {
                 Column(
                     modifier = Modifier
@@ -268,8 +268,21 @@ fun MemoryAndGuidesSheet(
                         value = factDraft,
                         onValueChange = { factDraft = it },
                         label = { Text("Add a persistent memory for JARVIS...") },
+                        maxLines = 3,
                         modifier = Modifier.fillMaxWidth().testTag("memory_draft_input")
                     )
+                }
+            }
+
+            // Recall Priority & Save Action Card (separate compact item for reliable scroll-into-view)
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 20.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     ImportanceSelectorRow(
                         importance = selectedImportance,
                         onSelect = { selectedImportance = it }

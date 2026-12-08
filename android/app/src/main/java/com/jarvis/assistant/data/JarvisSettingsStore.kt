@@ -14,11 +14,15 @@ import com.jarvis.assistant.ui.theme.JarvisHaptics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 
 private val Context.jarvisCoreSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "jarvis_native_settings_v1"
@@ -32,6 +36,9 @@ private val Context.jarvisCoreSettingsDataStore: DataStore<Preferences> by prefe
 class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateLock = Any()
+    private val persistMutex = Mutex()
+    private val pendingWrites = AtomicInteger(0)
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -96,11 +103,27 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     lastAutoBackupAtMs = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
                     firstLaunchMigrationCompleted = prefs[Keys.MIGRATION_COMPLETED] ?: false
                 )
-                _settings.value = loaded
-                applySideEffects(loaded)
+                val applied = synchronized(stateLock) {
+                    if (pendingWrites.get() == 0) {
+                        _settings.value = loaded
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (applied) {
+                    applySideEffects(loaded)
+                }
             }
         }
     }
+
+    private fun normalize(s: JarvisSettings): JarvisSettings = s.copy(
+        geminiApiKey = s.geminiApiKey.trim(),
+        hapticsIntensity = s.hapticsIntensity.coerceIn(0.1f, 1.0f),
+        pcBridgeUrl = s.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
+        pcBridgeToken = s.pcBridgeToken.trim()
+    )
 
     private fun applySideEffects(s: JarvisSettings) {
         JarvisHaptics.updateConfig(s.hapticsEnabled, s.hapticsIntensity)
@@ -113,33 +136,41 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     }
 
     fun update(transform: (JarvisSettings) -> JarvisSettings) {
-        val next = transform(_settings.value).let {
-            it.copy(
-                geminiApiKey = it.geminiApiKey.trim(),
-                hapticsIntensity = it.hapticsIntensity.coerceIn(0.1f, 1.0f),
-                pcBridgeUrl = it.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
-                pcBridgeToken = it.pcBridgeToken.trim()
-            )
+        val next = synchronized(stateLock) {
+            val updated = normalize(transform(_settings.value))
+            _settings.value = updated
+            pendingWrites.incrementAndGet()
+            updated
         }
-        _settings.value = next
         applySideEffects(next)
         scope.launch {
-            persist(next)
+            try {
+                persistMutex.withLock {
+                    val latest = synchronized(stateLock) { _settings.value }
+                    persist(latest)
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
         }
     }
 
     suspend fun updateAndPersist(transform: (JarvisSettings) -> JarvisSettings): JarvisSettings {
-        val next = transform(_settings.value).let {
-            it.copy(
-                geminiApiKey = it.geminiApiKey.trim(),
-                hapticsIntensity = it.hapticsIntensity.coerceIn(0.1f, 1.0f),
-                pcBridgeUrl = it.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
-                pcBridgeToken = it.pcBridgeToken.trim()
-            )
+        val next = synchronized(stateLock) {
+            val updated = normalize(transform(_settings.value))
+            _settings.value = updated
+            pendingWrites.incrementAndGet()
+            updated
         }
-        _settings.value = next
         applySideEffects(next)
-        persist(next)
+        try {
+            persistMutex.withLock {
+                val latest = synchronized(stateLock) { _settings.value }
+                persist(latest)
+            }
+        } finally {
+            pendingWrites.decrementAndGet()
+        }
         return next
     }
 
@@ -173,9 +204,20 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         private var INSTANCE: JarvisSettingsStore? = null
 
         fun getInstance(context: Context): JarvisSettingsStore {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: JarvisSettingsStore(context.applicationContext).also {
-                    INSTANCE = it
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    cur?.scope?.cancel()
+                    JarvisSettingsStore(appCtx).also {
+                        INSTANCE = it
+                    }
                 }
             }
         }

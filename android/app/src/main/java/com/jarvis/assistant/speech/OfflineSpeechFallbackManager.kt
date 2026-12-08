@@ -277,10 +277,8 @@ class OfflineSpeechFallbackManager(
 
     @androidx.annotation.VisibleForTesting
     internal fun simulateConnectivityChangeForTest(isOnline: Boolean) {
-        if (_isOnline.value != isOnline) {
-            _isOnline.value = isOnline
-            callbacks.onConnectivityChanged(isOnline)
-        }
+        _isOnline.value = isOnline
+        callbacks.onConnectivityChanged(isOnline)
     }
 
     fun startOfflineLoop(language: AssistantLanguage, announceSwitch: Boolean = true) {

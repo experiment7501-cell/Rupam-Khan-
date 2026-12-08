@@ -208,7 +208,18 @@ fun AutonomousCommSheet(
                         )
                     }
                 }
+            }
+        }
 
+        // Autonomous Call & Messaging Auto-Pilot Controls Card
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 20.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

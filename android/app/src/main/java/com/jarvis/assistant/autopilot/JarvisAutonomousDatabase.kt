@@ -635,9 +635,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
         @JvmStatic
         fun getInstance(context: Context): JarvisAutonomousDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: JarvisAutonomousDatabase(context.applicationContext).also {
-                    INSTANCE = it
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    runCatching { cur?.close() }
+                    JarvisAutonomousDatabase(appCtx).also {
+                        INSTANCE = it
+                    }
                 }
             }
         }

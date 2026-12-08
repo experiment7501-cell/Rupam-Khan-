@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -183,8 +184,18 @@ fun SettingsSheet(
                         Text("Autonomous Calls, Auto-Pilot & Audio Vault", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     }
                 }
+            }
+        }
 
-                Spacer(Modifier.height(4.dp))
+        // Calling Mode Card (separate compact item for reliable scroll-into-view)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Calling Mode (Jarvis-Dialer Sync)", style = MaterialTheme.typography.titleMedium, color = palette.ink)
                 Text(
                     text = if (settings.callingMode == CallingMode.FULL_AI_ASSISTANT) {
@@ -262,26 +273,30 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .testTag("settings_api_key_input")
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ClayButtonContainer(
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("settings_save_api_key"),
-                        tone = ClayTone.PRIMARY,
-                        cornerRadius = 14.dp,
-                        onClick = { onSaveApiKey(apiKeyDraft) }
-                    ) {
-                        Text("Save Key", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            }
+        }
+
+        // Direct Gemini API Key Action Row
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                ClayButtonContainer(
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("settings_save_api_key"),
+                    tone = ClayTone.PRIMARY,
+                    cornerRadius = 14.dp,
+                    onClick = { onSaveApiKey(apiKeyDraft) }
+                ) {
+                    Text("Save Key", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                }
+                ClayButtonContainer(
+                    modifier = Modifier.height(48.dp),
+                    tone = ClayTone.SOFT,
+                    cornerRadius = 14.dp,
+                    onClick = {
+                        apiKeyDraft = ""
+                        onSaveApiKey("")
                     }
-                    ClayButtonContainer(
-                        modifier = Modifier.height(48.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = {
-                            apiKeyDraft = ""
-                            onSaveApiKey("")
-                        }
-                    ) {
-                        Text("Clear", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 16.dp))
-                    }
+                ) {
+                    Text("Clear", style = MaterialTheme.typography.labelLarge, color = palette.ink, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
         }
@@ -373,32 +388,105 @@ fun SettingsSheet(
                 ) {
                     Text("Test Live Gemini Voice Speaker", style = MaterialTheme.typography.labelLarge, color = palette.ink)
                 }
+            }
+        }
 
+        // Individual Behavior Toggle Items (compact items guarantee clean scroll-into-view)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Keep Screen Awake", settings.keepAwake, "settings_toggle_keep_awake") { v ->
                     onUpdateSettings { it.copy(keepAwake = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Background Live Voice", settings.allTimeBgVoice, "settings_toggle_bg_voice") { v ->
                     onUpdateSettings { it.copy(allTimeBgVoice = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Google Web Search", settings.webSearchEnabled, "settings_toggle_web_search") { v ->
                     onUpdateSettings { it.copy(webSearchEnabled = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Android Hardware Tools", settings.hardwareToolsEnabled, "settings_toggle_hardware_tools") { v ->
                     onUpdateSettings { it.copy(hardwareToolsEnabled = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Long-Term Memory Bank", settings.memoryEnabled, "settings_toggle_memory") { v ->
                     onUpdateSettings { it.copy(memoryEnabled = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Spoken Chat Replies", settings.spokenRepliesEnabled, "settings_toggle_spoken_replies") { v ->
                     onUpdateSettings { it.copy(spokenRepliesEnabled = v) }
                 }
+            }
+        }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
                 SettingsToggleRow("Auto Screen Vision", settings.autoScreenVisionEnabled, "settings_toggle_auto_vision") { v ->
                     onUpdateSettings { it.copy(autoScreenVisionEnabled = v) }
                 }
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 SettingsToggleRow("Tactile Clay Haptics", settings.hapticsEnabled, "settings_toggle_haptics") { v ->
                     onUpdateSettings { it.copy(hapticsEnabled = v) }
                 }
-
                 if (settings.hapticsEnabled) {
                     val pct = (settings.hapticsIntensity * 100f).roundToInt().coerceIn(10, 100)
                     Text(
@@ -726,13 +814,11 @@ fun SettingsSheet(
                         }
                     }
                 }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    diagnosticsState.probes.forEach { probe ->
-                        DiagnosticProbeRow(probe = probe)
-                    }
-                }
             }
+        }
+
+        items(diagnosticsState.probes, key = { it.id }) { probe ->
+            DiagnosticProbeRow(probe = probe)
         }
 
         item { Spacer(Modifier.height(24.dp)) }

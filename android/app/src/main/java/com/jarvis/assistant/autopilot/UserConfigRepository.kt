@@ -13,6 +13,7 @@ import com.jarvis.assistant.data.CallingMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -571,9 +572,20 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
         @JvmStatic
         fun getInstance(context: Context): UserConfigRepository {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: UserConfigRepository(context.applicationContext).also {
-                    INSTANCE = it
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    cur?.scope?.cancel()
+                    UserConfigRepository(appCtx).also {
+                        INSTANCE = it
+                    }
                 }
             }
         }

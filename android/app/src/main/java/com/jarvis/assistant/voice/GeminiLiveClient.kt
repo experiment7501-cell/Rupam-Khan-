@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -98,12 +99,26 @@ class GeminiLiveClient(
         intentionallyClosed.set(true)
         setupComplete.set(false)
         reconnectJob?.cancel()
+        reconnectJob = null
+        val activeWs = webSocket
+        webSocket = null
         try {
-            webSocket?.close(1000, "User ended session")
+            activeWs?.close(1000, "User ended session")
         } catch (_: Exception) {
         }
-        webSocket = null
+        try {
+            activeWs?.cancel()
+        } catch (_: Exception) {
+        }
+        okHttp.dispatcher.cancelAll()
+        okHttp.connectionPool.evictAll()
         callbacks.onStateChanged(LiveConnectionState.IDLE)
+    }
+
+    fun shutdown() {
+        disconnect()
+        scope.cancel()
+        okHttp.dispatcher.executorService.shutdown()
     }
 
     fun sendPcmAudioChunk(pcm16kMono: ByteArray) {
@@ -162,6 +177,10 @@ class GeminiLiveClient(
             req,
             object : WebSocketListener() {
                 override fun onOpen(ws: WebSocket, response: Response) {
+                    if (intentionallyClosed.get()) {
+                        ws.cancel()
+                        return
+                    }
                     reconnectAttempts.set(0)
                     val setupPayload = buildSetupPayload(
                         systemInstruction = activeSystemInstruction,
@@ -172,10 +191,12 @@ class GeminiLiveClient(
                 }
 
                 override fun onMessage(ws: WebSocket, text: String) {
+                    if (intentionallyClosed.get()) return
                     handleServerMessage(ws, text)
                 }
 
                 override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                    if (intentionallyClosed.get()) return
                     handleServerMessage(ws, bytes.utf8())
                 }
 

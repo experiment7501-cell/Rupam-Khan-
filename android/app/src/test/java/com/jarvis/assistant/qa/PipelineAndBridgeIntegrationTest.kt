@@ -70,13 +70,19 @@ class PipelineAndBridgeIntegrationTest {
         val toolResponseLatch = CountDownLatch(1)
         val reconnectOpenLatch = CountDownLatch(2)
         val receivedPayloads = CopyOnWriteArrayList<String>()
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
         var openCount = 0
 
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
                     openCount += 1
                     reconnectOpenLatch.countDown()
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -105,8 +111,13 @@ class PipelineAndBridgeIntegrationTest {
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
                     openCount += 1
                     reconnectOpenLatch.countDown()
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -158,7 +169,8 @@ class PipelineAndBridgeIntegrationTest {
             assertTrue("Client did not auto-reconnect", reconnectOpenLatch.await(8, TimeUnit.SECONDS))
             assertTrue(states.contains(LiveConnectionState.RECONNECTING))
         } finally {
-            client.disconnect()
+            client.shutdown()
+            serverSockets.forEach { ws -> runCatching { ws.cancel() } }
             server.shutdown()
         }
     }

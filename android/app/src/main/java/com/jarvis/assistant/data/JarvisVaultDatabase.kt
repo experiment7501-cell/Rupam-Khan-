@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,8 +21,8 @@ import java.util.UUID
  * Stores Chat History, Memory Bank, Navigation Guides, Smart Contacts, Spoken Contact Aliases,
  * and Reminders with zero main-thread blocking and reactive StateFlows for Compose UI.
  */
-class JarvisVaultDatabase private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+class JarvisVaultDatabase private constructor(private val appContext: Context) :
+    SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -709,9 +710,21 @@ class JarvisVaultDatabase private constructor(context: Context) :
         private var INSTANCE: JarvisVaultDatabase? = null
 
         fun getInstance(context: Context): JarvisVaultDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: JarvisVaultDatabase(context.applicationContext).also {
-                    INSTANCE = it
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    cur?.ioScope?.cancel()
+                    runCatching { cur?.close() }
+                    JarvisVaultDatabase(appCtx).also {
+                        INSTANCE = it
+                    }
                 }
             }
         }
