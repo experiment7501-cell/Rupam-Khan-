@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.jarvis.assistant.data.CallingMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +48,7 @@ data class UserPersonalizationConfig(
     val autoPilotEnabled: Boolean = false,
     val messagingMode: MessagingAutoPilotMode = MessagingAutoPilotMode.FULL_AUTONOMOUS,
     val callAssistantEnabled: Boolean = false,
+    val callingMode: CallingMode = CallingMode.FULL_AI_ASSISTANT,
     val pickupDelaySeconds: Int = 6,
     val callFilterMode: String = "all", // "all" | "unknown_only" | "contacts_only" | "vip_exclude"
     val vipExcludedNumbers: Set<String> = emptySet(),
@@ -113,6 +115,7 @@ data class UserPersonalizationConfig(
             put("autoPilotEnabled", autoPilotEnabled)
             put("messagingMode", messagingMode.wireValue)
             put("callAssistantEnabled", callAssistantEnabled)
+            put("callingMode", callingMode.wireValue)
             put("pickupDelaySeconds", pickupDelaySeconds.coerceIn(3, 15))
             put("callFilterMode", callFilterMode)
             put("vipExcludedNumbers", JSONArray(vipExcludedNumbers.toList()))
@@ -246,6 +249,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val AUTO_PILOT_ENABLED = booleanPreferencesKey("auto_pilot_enabled")
         val MESSAGING_MODE = stringPreferencesKey("messaging_mode")
         val CALL_ASSISTANT_ENABLED = booleanPreferencesKey("call_assistant_enabled")
+        val CALLING_MODE = stringPreferencesKey("calling_mode")
         val PICKUP_DELAY_SECONDS = intPreferencesKey("pickup_delay_seconds")
         val CALL_FILTER_MODE = stringPreferencesKey("call_filter_mode")
         val VIP_EXCLUDED_NUMBERS = stringSetPreferencesKey("vip_excluded_numbers")
@@ -284,6 +288,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoPilotMode.fromWire(it) }
                         ?: _configFlow.value.messagingMode,
                     callAssistantEnabled = prefs[Keys.CALL_ASSISTANT_ENABLED] ?: _configFlow.value.callAssistantEnabled,
+                    callingMode = prefs[Keys.CALLING_MODE]?.let { CallingMode.fromWire(it) }
+                        ?: _configFlow.value.callingMode,
                     pickupDelaySeconds = (prefs[Keys.PICKUP_DELAY_SECONDS] ?: _configFlow.value.pickupDelaySeconds).coerceIn(3, 15),
                     callFilterMode = UserPersonalizationConfig.normalizeCallFilterMode(
                         prefs[Keys.CALL_FILTER_MODE] ?: _configFlow.value.callFilterMode
@@ -340,6 +346,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 autoPilotEnabled = syncPrefs.getBoolean("auto_pilot_enabled", false),
                 messagingMode = MessagingAutoPilotMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
                 callAssistantEnabled = syncPrefs.getBoolean("call_assistant_enabled", false),
+                callingMode = CallingMode.fromWire(syncPrefs.getString("calling_mode", "full_ai_assistant")),
                 pickupDelaySeconds = syncPrefs.getInt("pickup_delay_seconds", 6).coerceIn(3, 15),
                 callFilterMode = UserPersonalizationConfig.normalizeCallFilterMode(
                     syncPrefs.getString("call_filter_mode", "all")
@@ -375,6 +382,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("auto_pilot_enabled", cfg.autoPilotEnabled)
                 .putString("messaging_mode", cfg.messagingMode.wireValue)
                 .putBoolean("call_assistant_enabled", cfg.callAssistantEnabled)
+                .putString("calling_mode", cfg.callingMode.wireValue)
                 .putInt("pickup_delay_seconds", cfg.pickupDelaySeconds.coerceIn(3, 15))
                 .putString("call_filter_mode", cfg.callFilterMode)
                 .putStringSet("vip_excluded_numbers", HashSet(cfg.vipExcludedNumbers))
@@ -464,10 +472,15 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         )
     }
 
+    fun setCallingMode(mode: CallingMode) {
+        updateAutoPilotControls(callingMode = mode)
+    }
+
     fun updateAutoPilotControls(
         autoPilotEnabled: Boolean? = null,
         messagingMode: MessagingAutoPilotMode? = null,
         callAssistantEnabled: Boolean? = null,
+        callingMode: CallingMode? = null,
         pickupDelaySeconds: Int? = null,
         callFilterMode: String? = null,
         vipExcludedNumbers: Set<String>? = null,
@@ -479,6 +492,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val nextAutoPilot = autoPilotEnabled ?: cur.autoPilotEnabled
         val nextMode = messagingMode ?: cur.messagingMode
         val nextCall = callAssistantEnabled ?: cur.callAssistantEnabled
+        val nextCallingMode = callingMode ?: cur.callingMode
         val nextDelay = (pickupDelaySeconds ?: cur.pickupDelaySeconds).coerceIn(3, 15)
         val nextFilter = callFilterMode?.let { UserPersonalizationConfig.normalizeCallFilterMode(it) }
             ?: cur.callFilterMode
@@ -499,6 +513,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             autoPilotEnabled = nextAutoPilot,
             messagingMode = nextMode,
             callAssistantEnabled = nextCall,
+            callingMode = nextCallingMode,
             pickupDelaySeconds = nextDelay,
             callFilterMode = nextFilter,
             vipExcludedNumbers = nextVip,
@@ -515,6 +530,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 prefs[Keys.AUTO_PILOT_ENABLED] = nextAutoPilot
                 prefs[Keys.MESSAGING_MODE] = nextMode.wireValue
                 prefs[Keys.CALL_ASSISTANT_ENABLED] = nextCall
+                prefs[Keys.CALLING_MODE] = nextCallingMode.wireValue
                 prefs[Keys.PICKUP_DELAY_SECONDS] = nextDelay
                 prefs[Keys.CALL_FILTER_MODE] = nextFilter
                 prefs[Keys.VIP_EXCLUDED_NUMBERS] = nextVip

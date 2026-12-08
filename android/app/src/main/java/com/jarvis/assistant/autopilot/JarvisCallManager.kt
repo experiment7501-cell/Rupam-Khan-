@@ -15,6 +15,9 @@ import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
 import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
+import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
+import com.jarvis.assistant.data.CallingMode
+import com.jarvis.assistant.data.JarvisSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,6 +159,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     private val silentRecorder = SilentCallRecorder(appContext)
     private val intelligencePipeline = CallerIntelligencePipeline.getInstance(appContext)
     private val database = JarvisAutonomousDatabase.getInstance(appContext)
+    private val sessionCoordinator by lazy { CallSessionCoordinator.getInstance(appContext) }
 
     private var ringCountdownJob: Job? = null
     private var outboundRingTimeoutJob: Job? = null
@@ -349,14 +353,34 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         )
         intelligencePipeline.preWarmLanguageProfile(geo.languageCode)
 
+        val effectiveMode = if (cfg.callingMode != CallingMode.FULL_AI_ASSISTANT ||
+            JarvisSettingsStore.getInstance(appContext).current.callingMode != CallingMode.FULL_AI_ASSISTANT
+        ) {
+            CallingMode.SMART_DIAL_AND_ANNOUNCE
+        } else {
+            CallingMode.FULL_AI_ASSISTANT
+        }
+
+        val normalizedNumber = geo.normalizedNumber.ifEmpty { cleanNumber }
+        sessionCoordinator.onIncomingRinging(
+            callId = cleanCallId,
+            phoneNumber = normalizedNumber,
+            callerName = resolvedName,
+            simSlot = normalizedSimSlot,
+            languageCode = geo.languageCode,
+            telecomCircle = geo.telecomCircle
+        )
+
         val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
         val readiness = bridgeClient.getAiReadinessBreakdownJson()
         val aiReady = readiness.optBoolean("isAiReady", false)
         val filterAllowed = shouldAutoAnswerIncomingCall(cleanNumber, resolvedName, cfg)
-        val shouldAutoAnswer = aiReady && filterAllowed
+        val shouldAutoAnswer = (effectiveMode == CallingMode.FULL_AI_ASSISTANT) && aiReady && filterAllowed
         val delaySeconds = cfg.pickupDelaySeconds.coerceIn(3, 15)
 
         val statusDiagnostic = when {
+            effectiveMode == CallingMode.SMART_DIAL_AND_ANNOUNCE ->
+                "Smart Dial & Announce active — caller announced aloud; answer directly on phone."
             !cfg.effectiveCallAssistantActive -> ""
             !aiReady -> "AI Auto-Answer paused (${readiness.optString("reason", "not ready")}) — ringing normally."
             !filterAllowed -> "Caller filtered by '${cfg.callFilterMode}' rule — ringing normally."
@@ -374,7 +398,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                 },
                 aiActivityState = if (shouldAutoAnswer) "RESOLVING_REGION" else "WAITING_FOR_ANSWER",
                 callerName = resolvedName,
-                phoneNumber = geo.normalizedNumber.ifEmpty { cleanNumber },
+                phoneNumber = normalizedNumber,
                 telecomCircle = geo.telecomCircle,
                 preSetLanguage = geo.languageCode,
                 preSetLanguageLabel = geo.languageLabel,
@@ -388,12 +412,10 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             )
         )
 
+        // STATE_RINGING non-interference: zero WakeLock/mic/focus while ringing.
         if (!shouldAutoAnswer) {
             return
         }
-
-        acquireCallWakeLock()
-        JarvisAutonomousCallService.ensureRunning(appContext)
 
         ringCountdownJob = scope.launch {
             for (remaining in delaySeconds downTo 1) {
@@ -415,7 +437,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             executeBridgeAnswerAndStartAiSession(
                 callId = activeBridgeCallId.ifEmpty { cleanCallId },
                 callerName = latest.callerName.ifEmpty { resolvedName },
-                phoneNumber = latest.phoneNumber.ifEmpty { geo.normalizedNumber.ifEmpty { cleanNumber } },
+                phoneNumber = latest.phoneNumber.ifEmpty { normalizedNumber },
                 simSlot = latest.simSlot
             )
         }
@@ -566,47 +588,49 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             return
         }
 
-        acquireCallWakeLock()
-        JarvisAutonomousCallService.ensureRunning(appContext)
-        JarvisVoiceService.setPhoneCallActive(appContext, true)
-
         scope.launch {
             val cur = _runtimeState.value
             val cleanPhone = phoneNumber.trim().ifEmpty { cur.phoneNumber.ifEmpty { "Unknown Number" } }
             val resolvedName = contactName.trim().ifEmpty {
                 cur.callerName.ifEmpty { resolveContactDisplayName(cleanPhone) }
             }
-            val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-            configureInCommunicationSpeakerphone(true)
-            bridgeClient.setSpeakerphone(true)
-            bridgeClient.setMuted(false)
-            if (callId.isNotEmpty()) {
-                bridgeClient.startRecording(callId)
-            }
-            val recStarted = silentRecorder.startPreAnswerRecording(cleanPhone)
-            silentRecorder.reassertCallSpeakerRouting()
+            val effectiveCallId = callId.ifEmpty { cur.callId.ifEmpty { "call_${System.currentTimeMillis()}" } }
+            val started = sessionCoordinator.onAiCallActive(
+                callId = effectiveCallId,
+                phoneNumber = cleanPhone,
+                callerName = resolvedName,
+                direction = "INBOUND",
+                conversationGoal = cur.conversationGoal,
+                languageCode = cur.preSetLanguage,
+                telecomCircle = cur.telecomCircle,
+                simSlot = cur.simSlot
+            )
 
             emitRuntimeState(
                 cur.copy(
-                    callId = callId.ifEmpty { cur.callId },
-                    stage = AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE,
-                    aiActivityState = "SPEAKING",
+                    callId = effectiveCallId,
+                    stage = if (started) {
+                        AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE
+                    } else {
+                        AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER
+                    },
+                    aiActivityState = if (started) "SPEAKING" else "USER_CONTROL",
                     callerName = resolvedName,
                     phoneNumber = cleanPhone,
                     countdownRemainingSec = 0,
-                    isSilentRecordingActive = recStarted,
-                    speakerphoneActive = true,
+                    isSilentRecordingActive = started,
+                    speakerphoneActive = started,
+                    isTakenOverByUser = !started,
                     voiceDiagnosticMessage = ""
                 )
             )
-            startActiveBidirectionalConversationLoop()
         }
     }
 
     /**
      * AIDL Callback #3: Invoked by `JarvisPhoneBridgeClient` when user taps "Manual Takeover"
      * in `JARVIS Phone` or in JARVIS AI Assistant.
-     * MUST immediately mute/stop Gemini Live voice output and release audio focus within <150ms!
+     * MUST immediately mute/stop Gemini Live voice output and release audio focus within <100ms!
      */
     fun onBridgeUserManualTakeover(callId: String) {
         if (callId.isNotBlank()) {
@@ -618,7 +642,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     /**
      * AIDL Callback #4: Invoked by `JarvisPhoneBridgeClient` when user taps "Handover to JARVIS"
      * during an active call inside `JARVIS Phone`.
-     * Immediately starts Gemini Live voice session on speakerphone with MODE_IN_COMMUNICATION.
+     * Immediately starts Pure Native Gemini Live voice session on speakerphone with MODE_IN_COMMUNICATION.
      */
     fun onBridgeAiHandoverRequested(
         callId: String,
@@ -643,27 +667,29 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             phoneNumberRaw = cleanPhone,
             explicitLanguageOverride = null
         )
-        intelligencePipeline.resetAbortState()
-        intelligencePipeline.preWarmLanguageProfile(geo.languageCode)
-
-        acquireCallWakeLock()
-        JarvisAutonomousCallService.ensureRunning(appContext)
-        JarvisVoiceService.setPhoneCallActive(appContext, true)
 
         scope.launch {
-            val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-            configureInCommunicationSpeakerphone(true)
-            bridgeClient.setSpeakerphone(true)
-            bridgeClient.setMuted(false)
-            bridgeClient.startRecording(cleanCallId)
-            val recStarted = silentRecorder.startPreAnswerRecording(cleanPhone)
-            silentRecorder.reassertCallSpeakerRouting()
+            val started = sessionCoordinator.onAiCallActive(
+                callId = cleanCallId,
+                phoneNumber = geo.normalizedNumber.ifEmpty { cleanPhone },
+                callerName = resolvedName,
+                direction = cur.direction.ifEmpty { "INBOUND" },
+                conversationGoal = cur.conversationGoal,
+                languageCode = geo.languageCode,
+                telecomCircle = geo.telecomCircle,
+                simSlot = cur.simSlot
+            )
+            conversationLoopStartedFlag.set(started)
 
             emitRuntimeState(
                 cur.copy(
                     callId = cleanCallId,
-                    stage = AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE,
-                    aiActivityState = "SPEAKING",
+                    stage = if (started) {
+                        AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE
+                    } else {
+                        AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER
+                    },
+                    aiActivityState = if (started) "SPEAKING" else "USER_CONTROL",
                     callerName = resolvedName,
                     phoneNumber = geo.normalizedNumber.ifEmpty { cleanPhone },
                     telecomCircle = geo.telecomCircle,
@@ -671,15 +697,13 @@ class JarvisCallManager private constructor(private val appContext: Context) {
                     preSetLanguageLabel = geo.languageLabel,
                     detectedLanguage = geo.languageCode,
                     detectedLanguageLabel = geo.languageLabel,
-                    isTakenOverByUser = false,
-                    isSilentRecordingActive = recStarted,
-                    speakerphoneActive = true,
+                    isTakenOverByUser = !started,
+                    isSilentRecordingActive = started,
+                    speakerphoneActive = started,
                     countdownRemainingSec = 0,
                     voiceDiagnosticMessage = ""
                 )
             )
-            conversationLoopStartedFlag.set(true)
-            startActiveBidirectionalConversationLoop()
         }
     }
 
@@ -886,32 +910,35 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         outboundRingTimeoutJob = null
 
         scope.launch {
-            delay(250L)
-            if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
-                return@launch
-            }
-            JarvisVoiceService.setPhoneCallActive(appContext, true)
-            delay(150L)
+            delay(200L)
             if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
                 return@launch
             }
             val cur = _runtimeState.value
-            val bridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-            configureInCommunicationSpeakerphone(true)
-            bridgeClient.setSpeakerphone(true)
-            if (activeBridgeCallId.isNotEmpty()) {
-                bridgeClient.startRecording(activeBridgeCallId)
-            }
-            val recStarted = silentRecorder.startPreAnswerRecording(cur.phoneNumber)
-            silentRecorder.reassertCallSpeakerRouting()
+            val started = sessionCoordinator.onAiCallActive(
+                callId = activeBridgeCallId.ifEmpty { cur.callId.ifEmpty { "out_${System.currentTimeMillis()}" } },
+                phoneNumber = cur.phoneNumber,
+                callerName = cur.callerName,
+                direction = "OUTBOUND",
+                conversationGoal = cur.conversationGoal,
+                languageCode = cur.preSetLanguage,
+                telecomCircle = cur.telecomCircle,
+                simSlot = cur.simSlot
+            )
             emitRuntimeState(
                 _runtimeState.value.copy(
-                    isSilentRecordingActive = recStarted,
-                    speakerphoneActive = true,
+                    stage = if (started) {
+                        AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE
+                    } else {
+                        AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER
+                    },
+                    aiActivityState = if (started) "SPEAKING" else "USER_CONTROL",
+                    isSilentRecordingActive = started,
+                    speakerphoneActive = started,
+                    isTakenOverByUser = !started,
                     voiceDiagnosticMessage = ""
                 )
             )
-            startActiveBidirectionalConversationLoop()
         }
     }
 
@@ -925,7 +952,6 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         val callId = activeBridgeCallId.ifEmpty { cur.callId.ifEmpty { "call_${System.currentTimeMillis()}" } }
 
         isCallRingingOrActiveFlag.set(true)
-        acquireCallWakeLock()
         scope.launch {
             executeBridgeAnswerAndStartAiSession(
                 callId = callId,
@@ -938,15 +964,19 @@ class JarvisCallManager private constructor(private val appContext: Context) {
     }
 
     /**
-     * Immediately aborts Gemini Live speech/session within <150ms and releases audio focus
+     * Immediately aborts Gemini Live speech/session within <100ms and releases audio focus
      * so the user takes over the active call seamlessly.
      */
     fun takeOverActiveCall(): AutonomousCallRuntimeState {
         takenOverByUserFlag.set(true)
         ringCountdownJob?.cancel()
         ringCountdownJob = null
+        outboundRingTimeoutJob?.cancel()
+        outboundRingTimeoutJob = null
         conversationSessionJob?.cancel()
         conversationSessionJob = null
+
+        sessionCoordinator.triggerHumanTakeover(activeBridgeCallId)
         intelligencePipeline.abortAllActiveCallWork()
         silentRecorder.setJarvisSpeakingState(false)
 
@@ -966,6 +996,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         }
         configureInCommunicationSpeakerphone(false)
         JarvisVoiceService.setPhoneCallActive(appContext, false)
+        releaseCallWakeLock()
 
         val next = _runtimeState.value.copy(
             stage = AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER,
@@ -995,6 +1026,8 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         conversationSessionJob?.cancel()
         conversationSessionJob = null
         intelligencePipeline.abortAllActiveCallWork()
+
+        sessionCoordinator.onCallDisconnected(activeBridgeCallId, outcome = "COMPLETED")
         disconnectCallProgrammatically()
 
         val preStoppedRecording = if (silentRecorder.isCurrentlyRecording()) {
@@ -1085,36 +1118,34 @@ class JarvisCallManager private constructor(private val appContext: Context) {
             return
         }
 
-        emitRuntimeState(
-            _runtimeState.value.copy(
-                stage = AutonomousCallLifecycleStage.PRE_ANSWER_SILENT_RECORDING
-            )
+        val cur = _runtimeState.value
+        val started = sessionCoordinator.onAiCallActive(
+            callId = callId,
+            phoneNumber = phoneNumber,
+            callerName = callerName,
+            direction = cur.direction.ifEmpty { "INBOUND" },
+            conversationGoal = cur.conversationGoal,
+            languageCode = cur.preSetLanguage,
+            telecomCircle = cur.telecomCircle,
+            simSlot = simSlot
         )
-        bridgeClient.setSpeakerphone(true)
-        bridgeClient.startRecording(callId)
-        val recorderStarted = silentRecorder.startPreAnswerRecording(phoneNumber)
-        silentRecorder.reassertCallSpeakerRouting()
+        conversationLoopStartedFlag.set(started)
 
         emitRuntimeState(
             _runtimeState.value.copy(
-                isSilentRecordingActive = recorderStarted,
-                speakerphoneActive = true,
+                stage = if (started) {
+                    AutonomousCallLifecycleStage.AI_CONVERSATION_ACTIVE
+                } else {
+                    AutonomousCallLifecycleStage.TAKEN_OVER_BY_USER
+                },
+                aiActivityState = if (started) "SPEAKING" else "USER_CONTROL",
+                isSilentRecordingActive = started,
+                speakerphoneActive = started,
+                isTakenOverByUser = !started,
+                countdownRemainingSec = 0,
                 voiceDiagnosticMessage = ""
             )
         )
-
-        delay(200L)
-        if (!isCallRingingOrActiveFlag.get() || takenOverByUserFlag.get()) {
-            handleCallEndedOrMissed("COMPLETED")
-            return
-        }
-        bridgeClient.setSpeakerphone(true)
-        configureInCommunicationSpeakerphone(true)
-        silentRecorder.reassertCallSpeakerRouting()
-
-        if (!conversationLoopStartedFlag.getAndSet(true)) {
-            startActiveBidirectionalConversationLoop()
-        }
     }
 
     private fun startActiveBidirectionalConversationLoop() {
@@ -1198,6 +1229,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
         conversationSessionJob?.cancel()
         conversationSessionJob = null
         intelligencePipeline.abortAllActiveCallWork()
+        sessionCoordinator.onCallDisconnected(activeBridgeCallId, outcome = callOutcome)
 
         val wasHandledOrRecorded = autoAnsweredOrDialedByJarvis.getAndSet(false) ||
             silentRecorder.isCurrentlyRecording() ||

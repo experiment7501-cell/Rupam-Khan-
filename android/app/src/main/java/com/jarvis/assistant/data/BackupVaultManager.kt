@@ -1,0 +1,577 @@
+package com.jarvis.assistant.data
+
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+data class BackupPayloadSnapshot(
+    val settingsPatch: (JarvisSettings) -> JarvisSettings,
+    val memories: List<MemoryItem>,
+    val guides: List<NavigationGuideItem>,
+    val chats: List<ChatMessageItem>,
+    val contacts: List<ContactRecord>,
+    val aliases: List<ContactAliasRecord>,
+    val reminders: List<ReminderItem>,
+    val totalItemsImported: Int
+)
+
+/**
+ * 100% Schema-Compatible `JARVIS_AI_ASSISTANT` `version: 2` Backup/Restore Manager & First-Launch
+ * In-Place APK Upgrade Auto-Migrator.
+ *
+ * Preserves full interoperability with the Web/PWA & previous WebView APK backups
+ * (`JARVIS_AutoBackup_Vault.json`) and supports Android Storage Access Framework (SAF).
+ */
+object BackupVaultManager {
+
+    const val BACKUP_APP_ID = "JARVIS_AI_ASSISTANT"
+    const val BACKUP_VERSION = 2
+    const val AUTO_BACKUP_FILENAME = "JARVIS_AutoBackup_Vault.json"
+
+    fun buildBackupJson(
+        settings: JarvisSettings,
+        memories: List<MemoryItem>,
+        guides: List<NavigationGuideItem>,
+        chats: List<ChatMessageItem>,
+        contacts: List<ContactRecord>,
+        aliases: List<ContactAliasRecord>,
+        reminders: List<ReminderItem>
+    ): String {
+        val storage = JSONObject()
+
+        val memArr = JSONArray()
+        memories.forEach { m ->
+            memArr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("category", m.category.wireValue)
+                    put("content", m.fact) // Primary Web PWA jarvis_memory_bank_v2 field
+                    put("fact", m.fact)    // Backwards-compatible native field
+                    put("importance", m.importance.coerceIn(1, 5))
+                    put("confidence", m.confidence.toDouble())
+                    put("createdAt", m.createdAtMs)
+                    put("updatedAt", m.updatedAtMs)
+                }
+            )
+        }
+        storage.put("jarvis_memory_bank_v2", memArr.toString())
+
+        val guideArr = JSONArray()
+        guides.forEach { g ->
+            guideArr.put(
+                JSONObject().apply {
+                    put("id", g.id)
+                    put("appName", g.appName)
+                    put("trigger", g.trigger)
+                    put("steps", g.steps)
+                    put("updatedAt", g.updatedAtMs)
+                }
+            )
+        }
+        storage.put("jarvis_navigation_guides_v1", guideArr.toString())
+
+        val chatArr = JSONArray()
+        chats.takeLast(120).forEach { c ->
+            chatArr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("role", c.role)
+                    put("text", c.text)
+                    put("timestamp", c.timestampMs)
+                }
+            )
+        }
+        storage.put("jarvis_chat_history_v1", chatArr.toString())
+
+        val contactsArr = JSONArray()
+        contacts.forEach { ct ->
+            contactsArr.put(
+                JSONObject().apply {
+                    put("id", ct.id)
+                    put("name", ct.name)
+                    put("phone", ct.phone)
+                    put("nickname", ct.nickname)
+                    put("notes", ct.notes)
+                    if (ct.photoUri.isNotBlank()) put("photoUri", ct.photoUri)
+                    put("source", ct.source)
+                    put("updatedAt", ct.updatedAtMs)
+                }
+            )
+        }
+        storage.put("jarvis_contacts_vault_v1", contactsArr.toString())
+        if (settings.contactsSyncedAtMs > 0L) {
+            storage.put("jarvis_contacts_synced_v1", "true")
+        }
+
+        val aliasesArr = JSONArray()
+        aliases.forEach { a ->
+            aliasesArr.put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("alias", a.alias)
+                    put("targetName", a.targetName)
+                    put("phone", a.phone)
+                    put("updatedAt", a.updatedAtMs)
+                }
+            )
+        }
+        storage.put("jarvis_spoken_contact_aliases_v1", aliasesArr.toString())
+
+        val remindersArr = JSONArray()
+        reminders.forEach { r ->
+            remindersArr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("title", r.title)
+                    if (r.dueAtMs != null) put("dueAt", r.dueAtMs)
+                    put("completed", r.completed)
+                    put("notes", r.notes)
+                    put("createdAt", r.createdAtMs)
+                }
+            )
+        }
+        storage.put("jarvis_reminders_v1", remindersArr.toString())
+
+        val settingsObj = JSONObject().apply {
+            put("keepAwake", settings.keepAwake)
+            put("allTimeBgVoice", settings.allTimeBgVoice)
+            put("webSearch", settings.webSearchEnabled)
+            put("hardwareTools", settings.hardwareToolsEnabled)
+            put("memoryEnabled", settings.memoryEnabled)
+            put("spokenReplies", settings.spokenRepliesEnabled)
+            put("voiceEngine", settings.voiceEngine.wireValue)
+            put("callingMode", settings.callingMode.wireValue)
+            put("theme", settings.themeMode.wireValue)
+        }
+        storage.put("jarvis_settings_v5", settingsObj.toString())
+        storage.put("jarvis_assistant_language_v1", settings.language.wireValue)
+        storage.put("jarvis_calling_mode_v1", settings.callingMode.wireValue)
+        storage.put("jarvis_theme_v1", settings.themeMode.wireValue)
+        storage.put("jarvis_auto_screen_vision_v1", settings.autoScreenVisionEnabled.toString())
+        storage.put("jarvis_haptics_enabled_v1", settings.hapticsEnabled.toString())
+        storage.put("jarvis_haptics_intensity_v1", settings.hapticsIntensity.toString())
+        if (settings.geminiApiKey.isNotBlank()) {
+            storage.put("jarvis_custom_gemini_api_key", settings.geminiApiKey)
+        }
+        storage.put("jarvis_local_bridge_url_v1", settings.pcBridgeUrl)
+        storage.put("jarvis_local_bridge_autoconnect_v1", settings.pcBridgeAutoConnect.toString())
+        if (settings.pcBridgeToken.isNotBlank()) {
+            storage.put("jarvis_local_bridge_token_v1", settings.pcBridgeToken)
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val statsObj = JSONObject().apply {
+            put("memories", memories.size)
+            put("guides", guides.size)
+            put("chats", chats.takeLast(120).size)
+            put("contacts", contacts.size)
+            put("aliases", aliases.size)
+            put("reminders", reminders.size)
+            put("storageKeys", storage.length())
+        }
+
+        val root = JSONObject().apply {
+            put("app", BACKUP_APP_ID)
+            put("version", BACKUP_VERSION)
+            put("exportedAt", formatIsoUtc(nowMs))
+            put("exportedAtMs", nowMs)
+            put("platform", "android_pure_native")
+            put("stats", statsObj)
+            put("storage", storage)
+        }
+        return root.toString(2)
+    }
+
+    fun parseBackupJson(rawJson: String): BackupPayloadSnapshot {
+        val root = JSONObject(rawJson)
+        val storage = root.optJSONObject("storage") ?: root
+
+        val memories = parseMemoriesArray(extractArray(storage, "jarvis_memory_bank_v2"))
+        val guides = parseGuidesArray(extractArray(storage, "jarvis_navigation_guides_v1"))
+        val chats = parseChatsArray(extractArray(storage, "jarvis_chat_history_v1"))
+        val contacts = (
+            parseContactsArray(extractArray(storage, "jarvis_contacts_vault_v1")) +
+                parseContactsArray(extractArray(storage, "jarvis_local_contacts_v1"))
+            ).distinctBy { ContactResolver.normalizeDigits(it.phone).ifEmpty { it.id } }
+        val aliases = parseAliasesArray(extractArray(storage, "jarvis_spoken_contact_aliases_v1"))
+        val reminders = parseRemindersArray(extractArray(storage, "jarvis_reminders_v1"))
+
+        val settingsObj = extractObject(storage, "jarvis_settings_v5")
+        val langRaw = storage.optString("jarvis_assistant_language_v1", "")
+        val callingModeRaw = storage.optString(
+            "jarvis_calling_mode_v1",
+            settingsObj?.optString("callingMode", "") ?: ""
+        )
+        val themeRaw = storage.optString("jarvis_theme_v1", settingsObj?.optString("theme", "") ?: "")
+        val apiKeyRaw = storage.optString("jarvis_custom_gemini_api_key", "").trim()
+        val bridgeUrlRaw = storage.optString("jarvis_local_bridge_url_v1", "").trim()
+        val bridgeTokenRaw = storage.optString("jarvis_local_bridge_token_v1", "").trim()
+        val bridgeAutoRaw = storage.optString("jarvis_local_bridge_autoconnect_v1", "")
+        val autoVisionRaw = storage.optString("jarvis_auto_screen_vision_v1", "")
+        val hapticsEnabledRaw = storage.optString("jarvis_haptics_enabled_v1", "")
+        val hapticsIntensityRaw = storage.optString("jarvis_haptics_intensity_v1", "")
+
+        val patch: (JarvisSettings) -> JarvisSettings = { cur ->
+            cur.copy(
+                language = if (langRaw.isNotBlank()) AssistantLanguage.fromWire(langRaw) else cur.language,
+                themeMode = if (themeRaw.isNotBlank()) JarvisThemeMode.fromWire(themeRaw) else cur.themeMode,
+                geminiApiKey = apiKeyRaw.ifBlank { cur.geminiApiKey },
+                voiceEngine = settingsObj?.optString("voiceEngine", "")?.takeIf { it.isNotBlank() }
+                    ?.let { VoiceEnginePreference.fromWire(it) } ?: cur.voiceEngine,
+                callingMode = callingModeRaw.takeIf { it.isNotBlank() }
+                    ?.let { CallingMode.fromWire(it) } ?: cur.callingMode,
+                keepAwake = settingsObj?.optBoolean("keepAwake", cur.keepAwake) ?: cur.keepAwake,
+                allTimeBgVoice = settingsObj?.optBoolean("allTimeBgVoice", cur.allTimeBgVoice) ?: cur.allTimeBgVoice,
+                webSearchEnabled = settingsObj?.optBoolean("webSearch", cur.webSearchEnabled) ?: cur.webSearchEnabled,
+                hardwareToolsEnabled = settingsObj?.optBoolean("hardwareTools", cur.hardwareToolsEnabled)
+                    ?: cur.hardwareToolsEnabled,
+                memoryEnabled = settingsObj?.optBoolean("memoryEnabled", cur.memoryEnabled) ?: cur.memoryEnabled,
+                spokenRepliesEnabled = settingsObj?.optBoolean("spokenReplies", cur.spokenRepliesEnabled)
+                    ?: cur.spokenRepliesEnabled,
+                autoScreenVisionEnabled = autoVisionRaw.toBooleanStrictOrNull() ?: cur.autoScreenVisionEnabled,
+                hapticsEnabled = hapticsEnabledRaw.toBooleanStrictOrNull() ?: cur.hapticsEnabled,
+                hapticsIntensity = hapticsIntensityRaw.toFloatOrNull()?.coerceIn(0.1f, 1.0f) ?: cur.hapticsIntensity,
+                pcBridgeUrl = bridgeUrlRaw.ifBlank { cur.pcBridgeUrl },
+                pcBridgeToken = bridgeTokenRaw.ifBlank { cur.pcBridgeToken },
+                pcBridgeAutoConnect = bridgeAutoRaw.toBooleanStrictOrNull() ?: cur.pcBridgeAutoConnect
+            )
+        }
+
+        val count = memories.size + guides.size + chats.size + contacts.size + aliases.size + reminders.size
+        return BackupPayloadSnapshot(
+            settingsPatch = patch,
+            memories = memories,
+            guides = guides,
+            chats = chats,
+            contacts = contacts,
+            aliases = aliases,
+            reminders = reminders,
+            totalItemsImported = count
+        )
+    }
+
+    /**
+     * Writes an internal rotating auto-backup snapshot (keeps latest 5 snapshots in app storage)
+     * plus mirrors the latest JSON to `getExternalFilesDir(null)/JARVIS_AutoBackup_Vault.json`.
+     */
+    fun writeAutoBackupSnapshot(
+        context: Context,
+        settings: JarvisSettings,
+        vault: JarvisVaultDatabase
+    ): Boolean {
+        return try {
+            val json = buildBackupJson(
+                settings = settings,
+                memories = vault.memories.value,
+                guides = vault.navigationGuides.value,
+                chats = vault.chatMessages.value,
+                contacts = vault.contacts.value,
+                aliases = vault.contactAliases.value,
+                reminders = vault.reminders.value
+            )
+            val internalFile = File(context.filesDir, AUTO_BACKUP_FILENAME)
+            internalFile.writeText(json, Charsets.UTF_8)
+
+            // Rotating snapshots (keep latest 5)
+            val backupDir = File(context.filesDir, "jarvis_backups").apply { mkdirs() }
+            val stamped = File(backupDir, "jarvis_vault_${System.currentTimeMillis()}.json")
+            stamped.writeText(json, Charsets.UTF_8)
+            val allBackups = backupDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            allBackups.drop(5).forEach { runCatching { it.delete() } }
+
+            context.getExternalFilesDir(null)?.let { extDir ->
+                runCatching { File(extDir, AUTO_BACKUP_FILENAME).writeText(json, Charsets.UTF_8) }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun listRotatingSnapshots(context: Context): List<BackupSnapshotInfo> {
+        val backupDir = File(context.filesDir, "jarvis_backups")
+        if (!backupDir.exists()) return emptyList()
+        return backupDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.take(5)
+            ?.map { f ->
+                BackupSnapshotInfo(
+                    fileName = f.name,
+                    timestampMs = f.lastModified(),
+                    sizeBytes = f.length()
+                )
+            }
+            .orEmpty()
+    }
+
+    suspend fun restoreRotatingSnapshot(
+        context: Context,
+        fileName: String,
+        settingsStore: JarvisSettingsStore,
+        vault: JarvisVaultDatabase
+    ): Int {
+        val backupDir = File(context.filesDir, "jarvis_backups")
+        val target = File(backupDir, fileName)
+        if (!target.exists() || !target.canonicalPath.startsWith(backupDir.canonicalPath)) return -1
+        val raw = target.readText(Charsets.UTF_8)
+        return importFromRawJson(raw, settingsStore, vault)
+    }
+
+    private fun formatIsoUtc(epochMs: Long): String {
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return sdf.format(java.util.Date(epochMs))
+    }
+
+    fun exportToDocumentUri(
+        context: Context,
+        uri: Uri,
+        settings: JarvisSettings,
+        vault: JarvisVaultDatabase
+    ): Boolean {
+        return try {
+            val json = buildBackupJson(
+                settings = settings,
+                memories = vault.memories.value,
+                guides = vault.navigationGuides.value,
+                chats = vault.chatMessages.value,
+                contacts = vault.contacts.value,
+                aliases = vault.contactAliases.value,
+                reminders = vault.reminders.value
+            )
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: return false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun importFromDocumentUri(
+        context: Context,
+        uri: Uri,
+        settingsStore: JarvisSettingsStore,
+        vault: JarvisVaultDatabase
+    ): Int {
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+            ?.use { it.readText() }
+            ?: return 0
+        return importFromRawJson(raw, settingsStore, vault)
+    }
+
+    suspend fun importFromRawJson(
+        rawJson: String,
+        settingsStore: JarvisSettingsStore,
+        vault: JarvisVaultDatabase
+    ): Int {
+        val snapshot = parseBackupJson(rawJson)
+        settingsStore.updateAndPersist(snapshot.settingsPatch)
+        vault.mergeBulkSnapshot(
+            memories = snapshot.memories,
+            guides = snapshot.guides,
+            chats = snapshot.chats,
+            contacts = snapshot.contacts,
+            aliases = snapshot.aliases,
+            reminders = snapshot.reminders
+        )
+        return snapshot.totalItemsImported
+    }
+
+    /**
+     * Runs once on first launch after an in-place APK upgrade from the previous WebView build.
+     * Checks existing `JARVIS_AutoBackup_Vault.json` locations and legacy SharedPreferences
+     * (`CapWebViewSettings`) and non-destructively merges data into the Pure Native vault.
+     */
+    suspend fun runFirstLaunchMigrationIfNeeded(
+        context: Context,
+        settingsStore: JarvisSettingsStore,
+        vault: JarvisVaultDatabase
+    ): Int {
+        if (settingsStore.current.firstLaunchMigrationCompleted) return 0
+        var imported = 0
+
+        // 1. Preserve legacy API key from CallerIntelligencePipeline (`CapWebViewSettings`)
+        val legacyKey = CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(context)
+        if (legacyKey.isNotBlank() && settingsStore.current.geminiApiKey.isBlank()) {
+            settingsStore.updateAndPersist { it.copy(geminiApiKey = legacyKey) }
+        }
+
+        // 2. Scan known previous-APK backup vault files
+        val candidateFiles = buildList {
+            add(File(context.filesDir, AUTO_BACKUP_FILENAME))
+            context.getExternalFilesDir(null)?.let { add(File(it, AUTO_BACKUP_FILENAME)) }
+            runCatching {
+                val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (downloads != null) add(File(downloads, AUTO_BACKUP_FILENAME))
+            }
+        }
+
+        for (file in candidateFiles) {
+            try {
+                if (file.exists() && file.canRead() && file.length() > 16L) {
+                    val raw = file.readText(Charsets.UTF_8)
+                    if (raw.contains("storage") || raw.contains("jarvis_memory_bank_v2")) {
+                        imported += importFromRawJson(raw, settingsStore, vault)
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        settingsStore.updateAndPersist { it.copy(firstLaunchMigrationCompleted = true) }
+        return imported
+    }
+
+    private fun extractArray(storage: JSONObject, key: String): JSONArray {
+        val raw = storage.opt(key) ?: return JSONArray()
+        return when (raw) {
+            is JSONArray -> raw
+            is String -> try {
+                if (raw.trim().startsWith("[")) JSONArray(raw) else JSONArray()
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            else -> JSONArray()
+        }
+    }
+
+    private fun extractObject(storage: JSONObject, key: String): JSONObject? {
+        val raw = storage.opt(key) ?: return null
+        return when (raw) {
+            is JSONObject -> raw
+            is String -> try {
+                if (raw.trim().startsWith("{")) JSONObject(raw) else null
+            } catch (_: Exception) {
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun parseMemoriesArray(arr: JSONArray): List<MemoryItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val fact = o.optString("content", o.optString("fact", "")).trim()
+            if (fact.isEmpty()) continue
+            val now = System.currentTimeMillis()
+            val updated = o.optLong("updatedAt", now).takeIf { it > 0L } ?: now
+            val created = o.optLong("createdAt", updated).takeIf { it > 0L } ?: updated
+            val importance = o.optInt("importance", 3).coerceIn(1, 5)
+            add(
+                MemoryItem(
+                    id = o.optString("id", "mem_${UUID.randomUUID().toString().take(8)}"),
+                    category = MemoryCategory.fromWire(o.optString("category", "facts")),
+                    fact = fact,
+                    confidence = o.optDouble("confidence", 0.9).toFloat().coerceIn(0.1f, 1.0f),
+                    importance = importance,
+                    createdAtMs = created,
+                    updatedAtMs = updated
+                )
+            )
+        }
+    }
+
+    private fun parseGuidesArray(arr: JSONArray): List<NavigationGuideItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val appName = o.optString("appName", "").trim()
+            val steps = o.optString("steps", "").trim()
+            if (appName.isEmpty() && steps.isEmpty()) continue
+            add(
+                NavigationGuideItem(
+                    id = o.optString("id", "guide_${UUID.randomUUID().toString().take(8)}"),
+                    appName = appName.ifEmpty { "App" },
+                    trigger = o.optString("trigger", ""),
+                    steps = steps,
+                    updatedAtMs = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+
+    private fun parseChatsArray(arr: JSONArray): List<ChatMessageItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val text = o.optString("text", o.optString("content", "")).trim()
+            if (text.isEmpty()) continue
+            val roleRaw = o.optString("role", "assistant").lowercase()
+            val role = if (roleRaw == "user") "user" else "assistant"
+            add(
+                ChatMessageItem(
+                    id = o.optString("id", "chat_${UUID.randomUUID().toString().take(8)}"),
+                    role = role,
+                    text = text,
+                    timestampMs = o.optLong("timestamp", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+
+    private fun parseContactsArray(arr: JSONArray): List<ContactRecord> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name", o.optString("displayName", "")).trim()
+            val phone = o.optString("phone", o.optString("phoneNumber", "")).trim()
+            if (name.isEmpty() && phone.isEmpty()) continue
+            add(
+                ContactRecord(
+                    id = o.optString("id", "ct_${UUID.randomUUID().toString().take(8)}"),
+                    name = name.ifEmpty { phone },
+                    phone = phone,
+                    nickname = o.optString("nickname", "").trim(),
+                    notes = o.optString("notes", "").trim(),
+                    photoUri = o.optString("photoUri", "").trim(),
+                    source = o.optString("source", "backup"),
+                    updatedAtMs = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+
+    private fun parseAliasesArray(arr: JSONArray): List<ContactAliasRecord> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val alias = o.optString("alias", "").trim()
+            val target = o.optString("targetName", o.optString("contactName", "")).trim()
+            if (alias.isEmpty() || target.isEmpty()) continue
+            add(
+                ContactAliasRecord(
+                    id = o.optString("id", "alias_${UUID.randomUUID().toString().take(8)}"),
+                    alias = alias,
+                    targetName = target,
+                    phone = o.optString("phone", "").trim(),
+                    updatedAtMs = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+
+    private fun parseRemindersArray(arr: JSONArray): List<ReminderItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title", o.optString("text", "")).trim()
+            if (title.isEmpty()) continue
+            val dueRaw = o.optLong("dueAt", -1L)
+            add(
+                ReminderItem(
+                    id = o.optString("id", "rem_${UUID.randomUUID().toString().take(8)}"),
+                    title = title,
+                    dueAtMs = if (dueRaw > 0L) dueRaw else null,
+                    completed = o.optBoolean("completed", false),
+                    notes = o.optString("notes", "").trim(),
+                    createdAtMs = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+}

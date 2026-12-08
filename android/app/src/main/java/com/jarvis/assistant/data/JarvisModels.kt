@@ -1,0 +1,310 @@
+package com.jarvis.assistant.data
+
+import androidx.compose.runtime.Immutable
+
+enum class AssistantLanguage(
+    val wireValue: String,
+    val displayLabel: String,
+    val nativeLabel: String,
+    val bcp47: String
+) {
+    HINGLISH("hinglish", "Hindi / Hinglish", "हिन्दी", "hi-IN"),
+    BENGLISH("benglish", "Bengali / Benglish", "বাংলা", "bn-IN"),
+    ENGLISH("english", "English", "English", "en-IN");
+
+    companion object {
+        fun fromWire(raw: String?): AssistantLanguage {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return when {
+                clean.startsWith("bn") || clean.contains("beng") -> BENGLISH
+                clean.startsWith("en") -> ENGLISH
+                else -> HINGLISH
+            }
+        }
+    }
+}
+
+enum class JarvisThemeMode(val wireValue: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Warm Cotton"),
+    DARK("dark", "Warm Espresso");
+
+    companion object {
+        fun fromWire(raw: String?): JarvisThemeMode {
+            return when (raw?.trim()?.lowercase()) {
+                "light" -> LIGHT
+                "dark" -> DARK
+                else -> SYSTEM
+            }
+        }
+    }
+}
+
+enum class VoiceEnginePreference(val wireValue: String, val label: String) {
+    GEMINI_AI("gemini", "Gemini AI Voice (Puck)"),
+    DEVICE_TTS("device", "Offline Device TTS");
+
+    companion object {
+        fun fromWire(raw: String?): VoiceEnginePreference {
+            return if (raw?.trim()?.lowercase() == "device") DEVICE_TTS else GEMINI_AI
+        }
+    }
+}
+
+enum class MemoryCategory(val wireValue: String, val label: String) {
+    USER_PROFILE("user_profile", "User Profile"),
+    PREFERENCES("preferences", "Preferences"),
+    HABITS_ROUTINES("habits_routines", "Habits & Routines"),
+    FACTS("facts", "Facts"),
+    CORRECTIONS("corrections", "Corrections");
+
+    companion object {
+        fun fromWire(raw: String?): MemoryCategory {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: FACTS
+        }
+    }
+}
+
+enum class LiveConnectionState {
+    IDLE,
+    CONNECTING,
+    CONNECTED,
+    LISTENING,
+    SPEAKING,
+    THINKING,
+    RECONNECTING,
+    OFFLINE_FALLBACK,
+    ERROR
+}
+
+enum class MainTab(val route: String, val label: String) {
+    HOME("home", "Home"),
+    CHAT("chat", "Chat"),
+    CALL("call", "Call"),
+    CAMERA("camera", "Camera")
+}
+
+enum class CallingMode(val wireValue: String, val displayLabel: String, val subtitle: String) {
+    FULL_AI_ASSISTANT(
+        wireValue = "full_ai_assistant",
+        displayLabel = "Full AI Assistant",
+        subtitle = "Auto-answers via JARVIS Phone with half-duplex Gemini Live + 1-tap Take Over"
+    ),
+    SMART_DIAL_AND_ANNOUNCE(
+        wireValue = "smart_dial_and_announce",
+        displayLabel = "Smart Dial & Announce",
+        subtitle = "Zero-conflict mode: announces caller name once while ringing, never auto-answers"
+    );
+
+    companion object {
+        fun fromWire(raw: String?): CallingMode {
+            return if (raw?.trim()?.equals("smart_dial_and_announce", ignoreCase = true) == true) {
+                SMART_DIAL_AND_ANNOUNCE
+            } else {
+                FULL_AI_ASSISTANT
+            }
+        }
+    }
+}
+
+@Immutable
+data class JarvisSettings(
+    val language: AssistantLanguage = AssistantLanguage.HINGLISH,
+    val themeMode: JarvisThemeMode = JarvisThemeMode.LIGHT,
+    val geminiApiKey: String = "",
+    val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_AI,
+    val callingMode: CallingMode = CallingMode.FULL_AI_ASSISTANT,
+    val keepAwake: Boolean = true,
+    val allTimeBgVoice: Boolean = true,
+    val webSearchEnabled: Boolean = true,
+    val hardwareToolsEnabled: Boolean = true,
+    val memoryEnabled: Boolean = true,
+    val spokenRepliesEnabled: Boolean = true,
+    val autoScreenVisionEnabled: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val hapticsIntensity: Float = 0.72f,
+    val pcBridgeUrl: String = "http://127.0.0.1:8765",
+    val pcBridgeToken: String = "",
+    val pcBridgeAutoConnect: Boolean = true,
+    val contactsSyncedAtMs: Long = 0L,
+    val lastAutoBackupAtMs: Long = 0L,
+    val firstLaunchMigrationCompleted: Boolean = false
+) {
+    val hasGeminiApiKey: Boolean
+        get() = geminiApiKey.trim().length >= 20
+}
+
+@Immutable
+data class ToolLogEntry(
+    val name: String,
+    val summary: String,
+    val success: Boolean = true,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class ChatMessageItem(
+    val id: String,
+    val role: String, // "user" | "assistant" | "system"
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val isStreaming: Boolean = false,
+    val attachmentBase64: String? = null,
+    val toolLogs: List<ToolLogEntry> = emptyList()
+)
+
+@Immutable
+data class MemoryItem(
+    val id: String,
+    val category: MemoryCategory = MemoryCategory.FACTS,
+    val fact: String,
+    val confidence: Float = 0.9f,
+    val importance: Int = 3, // 1..5 matching Web PWA jarvis_memory_bank_v2
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class NavigationGuideItem(
+    val id: String,
+    val appName: String,
+    val trigger: String,
+    val steps: String,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class ContactRecord(
+    val id: String,
+    val name: String,
+    val phone: String,
+    val nickname: String = "",
+    val notes: String = "",
+    val photoUri: String = "",
+    val source: String = "local", // "device_sync" | "local" | "backup"
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class ContactAliasRecord(
+    val id: String,
+    val alias: String,
+    val targetName: String,
+    val phone: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class ReminderItem(
+    val id: String,
+    val title: String,
+    val dueAtMs: Long? = null,
+    val completed: Boolean = false,
+    val notes: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class BackupSnapshotInfo(
+    val fileName: String,
+    val timestampMs: Long,
+    val sizeBytes: Long
+)
+
+@Immutable
+data class CompanionToolSchema(
+    val name: String,
+    val description: String,
+    val inputSchemaJson: String = "{}"
+)
+
+@Immutable
+data class CompanionStatus(
+    val connected: Boolean = false,
+    val checking: Boolean = false,
+    val url: String = "http://127.0.0.1:8765",
+    val version: String = "",
+    val platform: String = "",
+    val hostname: String = "",
+    val latencyMs: Long = 0L,
+    val toolCount: Int = 0,
+    val tools: List<CompanionToolSchema> = emptyList(),
+    val autoConnectActive: Boolean = false,
+    val activeToolName: String = "",
+    val lastHeartbeatMs: Long = 0L,
+    val lastError: String = ""
+)
+
+@Immutable
+data class LiveSessionUiState(
+    val connectionState: LiveConnectionState = LiveConnectionState.IDLE,
+    val isMuted: Boolean = false,
+    val captionsVisible: Boolean = true,
+    val screenVisionActive: Boolean = false,
+    val cameraVisionActive: Boolean = false,
+    val isOfflineFallback: Boolean = false,
+    val offlineLocaleTag: String = "",
+    val liveUserTranscript: String = "",
+    val liveAssistantTranscript: String = "",
+    val activeToolStatus: String = "",
+    val errorMessage: String = "",
+    val sessionStartedAtMs: Long = 0L
+) {
+    val isActive: Boolean
+        get() = connectionState != LiveConnectionState.IDLE && connectionState != LiveConnectionState.ERROR
+}
+
+@Immutable
+data class DevicePermissionsHealth(
+    val recordAudio: Boolean = false,
+    val camera: Boolean = false,
+    val contacts: Boolean = false,
+    val callPhone: Boolean = false,
+    val notifications: Boolean = true,
+    val accessibilityEnabled: Boolean = false,
+    val notificationListenerEnabled: Boolean = false,
+    val overlayAllowed: Boolean = false,
+    val writeSettingsAllowed: Boolean = false,
+    val batteryOptimizationIgnored: Boolean = false,
+    val dndPolicyAccess: Boolean = false,
+    val screenShareRunning: Boolean = false
+)
+
+enum class DiagnosticStatus {
+    IDLE,
+    RUNNING,
+    PASS,
+    WARN,
+    FAIL
+}
+
+@Immutable
+data class HardwareDiagnosticProbe(
+    val id: String,
+    val title: String,
+    val status: DiagnosticStatus = DiagnosticStatus.IDLE,
+    val detail: String = "Ready to test",
+    val metricLabel: String = "",
+    val latencyMs: Long = 0L
+)
+
+@Immutable
+data class HardwareDiagnosticsState(
+    val isRunning: Boolean = false,
+    val lastRunAtMs: Long = 0L,
+    val probes: List<HardwareDiagnosticProbe> = defaultProbes(),
+    val lastReportJson: String = ""
+) {
+    companion object {
+        fun defaultProbes(): List<HardwareDiagnosticProbe> = listOf(
+            HardwareDiagnosticProbe("mic_capture", "Microphone RMS Signal"),
+            HardwareDiagnosticProbe("hardware_torch", "Hardware Flashlight / Torch"),
+            HardwareDiagnosticProbe("accessibility_service", "Accessibility Automation"),
+            HardwareDiagnosticProbe("dialer_aidl_bridge", "Jarvis-Dialer AIDL Bridge"),
+            HardwareDiagnosticProbe("room_vault_storage", "Vault DB & Auto-Backup"),
+            HardwareDiagnosticProbe("pc_companion", "PC Companion Bridge")
+        )
+    }
+}
+

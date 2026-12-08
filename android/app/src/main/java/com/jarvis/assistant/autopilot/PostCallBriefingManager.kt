@@ -8,9 +8,16 @@ import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -63,8 +70,10 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
 
     private val database = JarvisAutonomousDatabase.getInstance(appContext)
     private val configRepo = UserConfigRepository.getInstance(appContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var mediaPlayer: MediaPlayer? = null
+    private var positionTickerJob: Job? = null
     private var currentQueueIndex: Int = 0
 
     private val _stateFlow = MutableStateFlow(CallBriefingPlaybackState())
@@ -148,6 +157,7 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
                 try {
                     if (mediaPlayer?.isPlaying == true) {
                         mediaPlayer?.pause()
+                        stopPositionTicker()
                         _stateFlow.value = _stateFlow.value.copy(
                             isPlaying = false,
                             isPaused = true,
@@ -166,6 +176,7 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
                             isPlaying = true,
                             isPaused = false
                         )
+                        startPositionTicker()
                     } else {
                         val first = queue.firstOrNull()
                         if (first != null) startAudioPlayback(first)
@@ -415,6 +426,11 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
                 currentPositionSec = resumeFromSec,
                 totalDurationSec = (mp.duration / 1000).coerceAtLeast(recording.durationSeconds)
             )
+            if (autoPlay) {
+                startPositionTicker()
+            } else {
+                stopPositionTicker()
+            }
         } catch (_: Exception) {
             releasePlayer()
             database.markCallBriefed(recording.id)
@@ -428,7 +444,45 @@ class PostCallBriefingManager private constructor(private val appContext: Contex
         }
     }
 
+    private fun startPositionTicker() {
+        positionTickerJob?.cancel()
+        positionTickerJob = scope.launch {
+            while (isActive) {
+                val mp = mediaPlayer ?: break
+                val playing = try {
+                    mp.isPlaying
+                } catch (_: Exception) {
+                    false
+                }
+                if (!playing) break
+                val curSec = try {
+                    (mp.currentPosition / 1000).coerceAtLeast(0)
+                } catch (_: Exception) {
+                    _stateFlow.value.currentPositionSec
+                }
+                val totalSec = try {
+                    (mp.duration / 1000).coerceAtLeast(_stateFlow.value.totalDurationSec)
+                } catch (_: Exception) {
+                    _stateFlow.value.totalDurationSec
+                }
+                if (curSec != _stateFlow.value.currentPositionSec || totalSec != _stateFlow.value.totalDurationSec) {
+                    _stateFlow.value = _stateFlow.value.copy(
+                        currentPositionSec = curSec,
+                        totalDurationSec = totalSec
+                    )
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun stopPositionTicker() {
+        positionTickerJob?.cancel()
+        positionTickerJob = null
+    }
+
     private fun releasePlayer() {
+        stopPositionTicker()
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {

@@ -1,0 +1,351 @@
+package com.jarvis.assistant.voice
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.Process
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+
+/**
+ * Ultra-low-latency native full-duplex PCM audio engine for Gemini Live:
+ * - Capture: 16kHz 16-bit PCM mono (`VOICE_COMMUNICATION` with hardware AEC/NS/AGC)
+ * - Playback: 24kHz 16-bit PCM mono (`PERFORMANCE_MODE_LOW_LATENCY`, dedicated writer thread)
+ * - Instant `<40ms` barge-in (`interruptPlayback()`)
+ * - Lock-free normalized RMS `audioLevelFlow` (0f..1f) feeding the 120Hz `SculptedClayOrb`
+ */
+class NativeAudioEngine(private val appContext: Context) {
+
+    private val running = AtomicBoolean(false)
+    private val muted = AtomicBoolean(false)
+    private val aiSpeaking = AtomicBoolean(false)
+
+    private val _audioLevelFlow = MutableStateFlow(0f)
+    val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
+
+    private val playbackQueue = LinkedBlockingQueue<ByteArray>(96)
+
+    @Volatile
+    private var audioRecord: AudioRecord? = null
+
+    @Volatile
+    private var audioTrack: AudioTrack? = null
+
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
+
+    private var captureThread: Thread? = null
+    private var playbackThread: Thread? = null
+    private var focusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var pcmCaptureCallback: ((ByteArray) -> Unit)? = null
+
+    fun setMuted(isMuted: Boolean) {
+        muted.set(isMuted)
+        if (isMuted && !aiSpeaking.get()) {
+            _audioLevelFlow.value = 0f
+        }
+    }
+
+    fun isMuted(): Boolean = muted.get()
+
+    fun isRunning(): Boolean = running.get()
+
+    @SuppressLint("MissingPermission")
+    fun start(onPcmChunkCaptured: (ByteArray) -> Unit): Boolean {
+        if (running.getAndSet(true)) {
+            pcmCaptureCallback = onPcmChunkCaptured
+            return true
+        }
+        pcmCaptureCallback = onPcmChunkCaptured
+        playbackQueue.clear()
+        requestAudioFocus()
+
+        val minRecBuf = AudioRecord.getMinBufferSize(
+            CAPTURE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(3200)
+
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                CAPTURE_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minRecBuf * 2
+            )
+        } catch (_: Exception) {
+            null
+        }
+
+        if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+            record?.release()
+            running.set(false)
+            abandonAudioFocus()
+            return false
+        }
+
+        audioRecord = record
+        attachHardwareEffects(record.audioSessionId)
+
+        val minPlayBuf = AudioTrack.getMinBufferSize(
+            PLAYBACK_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4800)
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        val format = AudioFormat.Builder()
+            .setSampleRate(PLAYBACK_SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .build()
+
+        val trackBuilder = AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(minPlayBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+
+        val track = try {
+            trackBuilder.build()
+        } catch (_: Exception) {
+            null
+        }
+        if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+            track?.release()
+            stop()
+            return false
+        }
+        audioTrack = track
+        track.play()
+
+        captureThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val chunkBytes = ByteArray(CAPTURE_CHUNK_BYTES)
+            try {
+                record.startRecording()
+                while (running.get()) {
+                    val read = record.read(chunkBytes, 0, chunkBytes.size)
+                    if (read > 0) {
+                        if (!muted.get()) {
+                            val slice = chunkBytes.copyOf(read)
+                            if (!aiSpeaking.get()) {
+                                val rms = computeNormalizedRms(slice)
+                                _audioLevelFlow.value = (_audioLevelFlow.value * 0.55f + rms * 0.45f).coerceIn(0f, 1f)
+                            }
+                            pcmCaptureCallback?.invoke(slice)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, "JarvisPcmCapture").apply {
+            isDaemon = true
+            start()
+        }
+
+        playbackThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            try {
+                while (running.get()) {
+                    val pcm = playbackQueue.poll(60L, TimeUnit.MILLISECONDS)
+                    if (pcm == null) {
+                        if (aiSpeaking.get() && playbackQueue.isEmpty()) {
+                            aiSpeaking.set(false)
+                        }
+                        continue
+                    }
+                    val activeTrack = audioTrack ?: break
+                    aiSpeaking.set(true)
+                    val rms = computeNormalizedRms(pcm)
+                    _audioLevelFlow.value = (_audioLevelFlow.value * 0.45f + rms * 0.55f).coerceIn(0f, 1f)
+                    if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        runCatching { activeTrack.play() }
+                    }
+                    activeTrack.write(pcm, 0, pcm.size)
+                }
+            } catch (_: Exception) {
+            } finally {
+                aiSpeaking.set(false)
+            }
+        }, "JarvisPcmPlayback").apply {
+            isDaemon = true
+            start()
+        }
+
+        return true
+    }
+
+    fun enqueuePlaybackPcm(pcm24kMono: ByteArray) {
+        if (!running.get() || pcm24kMono.isEmpty()) return
+        if (!playbackQueue.offer(pcm24kMono)) {
+            playbackQueue.poll()
+            playbackQueue.offer(pcm24kMono)
+        }
+    }
+
+    /**
+     * Instant barge-in flush (<40ms) when the user interrupts JARVIS mid-sentence.
+     */
+    fun interruptPlayback() {
+        playbackQueue.clear()
+        aiSpeaking.set(false)
+        val track = audioTrack ?: return
+        try {
+            track.pause()
+            track.flush()
+            track.play()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        aiSpeaking.set(false)
+        pcmCaptureCallback = null
+        playbackQueue.clear()
+        _audioLevelFlow.value = 0f
+
+        try {
+            captureThread?.interrupt()
+            playbackThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        captureThread = null
+        playbackThread = null
+
+        releaseHardwareEffects()
+
+        try {
+            audioRecord?.stop()
+            audioRecord?.release()
+        } catch (_: Exception) {
+        }
+        audioRecord = null
+
+        try {
+            audioTrack?.pause()
+            audioTrack?.flush()
+            audioTrack?.stop()
+            audioTrack?.release()
+        } catch (_: Exception) {
+        }
+        audioTrack = null
+
+        abandonAudioFocus()
+    }
+
+    private fun attachHardwareEffects(sessionId: Int) {
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (AutomaticGainControl.isAvailable()) {
+                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseHardwareEffects() {
+        runCatching { aec?.release() }
+        runCatching { ns?.release() }
+        runCatching { agc?.release() }
+        aec = null
+        ns = null
+        agc = null
+    }
+
+    private fun requestAudioFocus() {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                focusRequest?.let { am.requestAudioFocus(it) }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            }
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+        }
+        focusRequest = null
+    }
+
+    companion object {
+        const val CAPTURE_SAMPLE_RATE = 16_000
+        const val PLAYBACK_SAMPLE_RATE = 24_000
+        // ~40ms frame at 16kHz 16-bit mono = 1280 bytes
+        const val CAPTURE_CHUNK_BYTES = 1280
+
+        fun computeNormalizedRms(pcm16Le: ByteArray): Float {
+            if (pcm16Le.size < 2) return 0f
+            var sumSq = 0.0
+            var samples = 0
+            var i = 0
+            while (i + 1 < pcm16Le.size) {
+                val lo = pcm16Le[i].toInt() and 0xFF
+                val hi = pcm16Le[i + 1].toInt() shl 8
+                val sample = (hi or lo).toShort().toDouble() / 32768.0
+                sumSq += sample * sample
+                samples++
+                i += 2
+            }
+            if (samples == 0) return 0f
+            val rms = sqrt(sumSq / samples)
+            return (rms * 3.8).toFloat().coerceIn(0f, 1f)
+        }
+    }
+}

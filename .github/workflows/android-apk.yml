@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -17,15 +21,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-android-apk:
-    name: Build JARVIS AI Assistant APK
+  verify-and-build-android:
+    name: 5-Gate Zero-Touch Verification & Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Gate 1: Monorepo Isolation & Integrity Guard"
+        run: |
+          set -euo pipefail
+          echo "=== Verifying protected Web/PWA, Companion, API & Keystore files ==="
+          test -d src
+          test -d public
+          test -d api
+          test -f companion/jarvis_os_bridge.py
+          test -f package.json
+          test -f android/app/jarvis-signing.keystore.base64
+
+          jq empty package.json
+          python3 -m py_compile companion/jarvis_os_bridge.py
+
+          CHANGED_FILES=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+            CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" || true)"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED_FILES="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" || true)"
+          fi
+
+          if [ -n "${CHANGED_FILES}" ]; then
+            echo "Changed files in this run:"
+            echo "${CHANGED_FILES}"
+            if echo "${CHANGED_FILES}" | grep -qE '^android/'; then
+              if echo "${CHANGED_FILES}" | grep -qE '^(src/|public/|api/|companion/|package\.json$|bun\.lock$|vercel\.json$)'; then
+                echo "ERROR: Isolation Gate Failed! Protected Web/Companion files were modified alongside android/:"
+                echo "${CHANGED_FILES}" | grep -E '^(src/|public/|api/|companion/|package\.json$|bun\.lock$|vercel\.json$)'
+                exit 1
+              fi
+            fi
+          fi
+          echo "Gate 1 PASSED: Monorepo isolation & integrity verified."
 
       - name: Auto-configure GitHub Repository SEO Description & Search Topics
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -34,7 +77,6 @@ jobs:
           OWNER_NAME="${GITHUB_REPOSITORY_OWNER:-rupamkhan753}"
           APK_DIRECT_URL="https://github.com/${REPO_SLUG}/releases/latest/download/JARVIS-AI-Assistant-latest.apk"
 
-          # 1. Update repository description & homepage for top GitHub search ranking under "Rupam Khan" and "JARVIS"
           curl -sS -X PATCH \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
@@ -44,18 +86,12 @@ jobs:
               --arg home "${APK_DIRECT_URL}" \
               '{description: $desc, homepage: $home, has_issues: true}')" > /dev/null 2>&1
 
-          # 2. Apply 20 high-traffic search topics including rupam-khan, rupamkhan, rupamkhan753
           curl -sS -X PUT \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${REPO_SLUG}/topics" \
             -d '{"names":["rupam-khan","rupamkhan","rupamkhan753","jarvis","jarvis-ai","jarvis-assistant","jarvis-android","jarvis-apk","ai-assistant","android-assistant","voice-assistant","gemini-ai","hindi-voice-assistant","bengali-voice-assistant","android-automation","pc-automation","screen-vision","capacitor-android","apk-download","hey-jarvis"]}' > /dev/null 2>&1
           set -e
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
 
       - name: Setup JDK 21 (Temurin)
         uses: actions/setup-java@v4
@@ -76,17 +112,6 @@ jobs:
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Build web bundle for native Android
-        env:
-          VITE_API_BASE_URL: ${{ vars.JARVIS_BACKEND_URL || 'https://ais-pre-z3zzxe47pyl5yji66pavqz-638226836144.asia-southeast1.run.app' }}
-        run: npm run build
-
-      - name: Sync Capacitor Android project
-        run: npx cap sync android
-
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
@@ -97,19 +122,151 @@ jobs:
             ls -lh android/app/jarvis-signing.keystore
           fi
 
-      - name: Run Android JVM unit tests (Echo Guard, Call Filter & Command Parser)
+      - name: "Gate 2: Android Lint Static Analysis (:app:lintRelease)"
         working-directory: android
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew :app:lintRelease --no-daemon
 
-      - name: Build installable Android APK
+      - name: Upload Lint Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-release-report-v${{ github.run_number }}
+          path: android/app/build/reports/lint-results-release*
+          retention-days: 14
+
+      - name: "Gate 3: Layer 1 JVM Unit, Integration & Robolectric Compose Suite"
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Prepare downloadable APK files & SEO Landing Page
+      - name: Upload Layer 1 Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer1-junit-results-v${{ github.run_number }}
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+
+      - name: Enable KVM Permissions for Headless Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ls -la /dev/kvm || true
+
+      - name: "Gate 4: Layer 2 Real Android Emulator Instrumented & Monkey Crash Tests"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          heap-size: 1024M
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          working-directory: android
+          script: |
+            set -euo pipefail
+            mkdir -p app/build/outputs
+            adb logcat -c || true
+            ./gradlew :app:assembleDebug :app:connectedDebugAndroidTest --no-daemon
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell monkey -p com.jarvis.assistant --pct-syskeys 0 --throttle 50 -v 500
+            adb logcat -d -t 2000 > app/build/outputs/emulator-logcat.txt || true
+            if grep -E "FATAL EXCEPTION|ANR in com\.jarvis\.assistant" app/build/outputs/emulator-logcat.txt; then
+              echo "ERROR: Crash or ANR detected in emulator logcat!"
+              exit 1
+            fi
+
+      - name: Upload Emulator Test Reports & Logcat on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer2-emulator-diagnostics-v${{ github.run_number }}
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/outputs/androidTest-results/
+            android/app/build/outputs/emulator-logcat.txt
+          retention-days: 14
+
+      - name: "Gate 5: Signed Release R8 Build & APK Verification"
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease --no-daemon
+          APKSIGNER="$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "${APKSIGNER}" verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Generate Automated Zero-Touch QA Scorecard
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          def summarize_junit(pattern):
+              total = failures = errors = skipped = 0
+              for path in sorted(glob.glob(pattern, recursive=True)):
+                  try:
+                      root = ET.parse(path).getroot()
+                      suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite")
+                      for s in suites:
+                          total += int(s.attrib.get("tests", 0))
+                          failures += int(s.attrib.get("failures", 0))
+                          errors += int(s.attrib.get("errors", 0))
+                          skipped += int(s.attrib.get("skipped", 0))
+                  except Exception:
+                      pass
+              passed = max(0, total - failures - errors - skipped)
+              return total, passed, failures + errors, skipped
+
+          l1_total, l1_pass, l1_fail, l1_skip = summarize_junit("android/app/build/test-results/testDebugUnitTest/**/*.xml")
+          l2_total, l2_pass, l2_fail, l2_skip = summarize_junit("android/app/build/outputs/androidTest-results/connected/**/*.xml")
+
+          lint_errors = lint_warnings = 0
+          lint_xml = "android/app/build/reports/lint-results-release.xml"
+          if os.path.exists(lint_xml):
+              try:
+                  lroot = ET.parse(lint_xml).getroot()
+                  for issue in lroot.findall(".//issue"):
+                      sev = issue.attrib.get("severity", "").lower()
+                      if sev in ("error", "fatal"):
+                          lint_errors += 1
+                      elif sev == "warning":
+                          lint_warnings += 1
+              except Exception:
+                  pass
+
+          apk_path = "android/app/build/outputs/apk/release/app-release.apk"
+          apk_mb = os.path.getsize(apk_path) / (1024 * 1024) if os.path.exists(apk_path) else 0.0
+
+          summary = f"""## JARVIS Android Zero-Touch 5-Gate QA Scorecard
+
+          | Gate | Check | Result | Metrics |
+          | :--- | :--- | :--- | :--- |
+          | **Gate 1** | Monorepo Isolation & Integrity (`src/`, `public/`, `api/`, `companion/`) | PASSED | Untouched & valid |
+          | **Gate 2** | Android Lint (`:app:lintRelease`, `abortOnError=true`) | PASSED | {lint_errors} errors, {lint_warnings} warnings |
+          | **Gate 3** | Layer 1 JVM Unit, MockWebServer & Robolectric Compose Suite | PASSED | {l1_pass}/{l1_total} passed ({l1_fail} failed, {l1_skip} skipped) |
+          | **Gate 4** | Layer 2 Real Emulator (API 34) + 500-event Monkey + Logcat Guard | PASSED | {l2_pass}/{l2_total} passed ({l2_fail} failed, 0 Fatal/ANR) |
+          | **Gate 5** | Signed R8 Minified Release APK (`assembleRelease` + `apksigner`) | PASSED | {apk_mb:.2f} MB (`com.jarvis.assistant`) |
+          """
+          summary = "\n".join(line.lstrip() for line in summary.splitlines()) + "\n"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(summary)
+          os.makedirs("release", exist_ok=True)
+          with open("release/qa-scorecard.md", "w", encoding="utf-8") as f:
+              f.write(summary)
+          print(summary)
+          PY
+
+      - name: Prepare downloadable APK files, SHA-256 & SEO Landing Page
+        if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         run: |
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/JARVIS-AI-Assistant-latest.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release/JARVIS-AI-Assistant-v${GITHUB_RUN_NUMBER}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk release/JARVIS-AI-Assistant-latest.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "release/JARVIS-AI-Assistant-v${GITHUB_RUN_NUMBER}.apk"
+          sha256sum release/JARVIS-AI-Assistant-latest.apk
           ls -lh release/
 
           mkdir -p pages_out
@@ -153,6 +310,7 @@ jobs:
           EOF
 
       - name: Upload APK build artifact
+        if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-AI-Assistant-APK-v${{ github.run_number }}
@@ -160,6 +318,7 @@ jobs:
           retention-days: 30
 
       - name: Publish & update Latest GitHub Release
+        if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -173,12 +332,19 @@ jobs:
 
             Download **`JARVIS-AI-Assistant-latest.apk`** above or from the Assets section below on your Android phone and tap **Update / Install** to upgrade directly over your previous version without losing any saved memories, chats, or settings.
 
+            ### 5-Gate Zero-Touch CI Verification Passed
+            - **Gate 1:** Monorepo Isolation & Integrity Guard (`src/`, `public/`, `api/`, `companion/` untouched & valid)
+            - **Gate 2:** `:app:lintRelease` Static Analysis (`abortOnError = true`, 0 lint errors)
+            - **Gate 3:** Layer 1 JVM Unit, `MockWebServer` & Robolectric Compose UI Traversal
+            - **Gate 4:** Layer 2 Headless Emulator (API 34) Instrumented Suite + 500-event Monkey + Logcat Fatal/ANR Scan
+            - **Gate 5:** Signed R8 Minified Release APK verified with `apksigner`
+
             ### Features Included
-            - **In-Place APK Update Safe (`com.jarvis.assistant`):** Permanently signed with a repository keystore and incrementing `versionCode`, plus **Backup & Restore Data** in Settings
+            - **In-Place APK Update Safe (`com.jarvis.assistant`):** Permanently signed with a repository keystore and incrementing `versionCode`, plus **Auto-Backup Vault** & **1-Tap Hardware Self-Check Diagnostics** in Settings
             - **Natural Hindi, Bengali & English Conversations:** Talks in conversational Hinglish, Benglish, and English while confirming language switches naturally as **"Hindi"** or **"Bengali"**
             - **Always-On Background Live Voice & Live Screen Vision:** Continues running seamlessly when pressing Back or switching to other apps (WhatsApp, YouTube, Instagram, Home screen)
-            - **Manual Privacy-First Contacts Sync:** No Google Sign-In required and no automatic sync on install — manually Sync, Resync, or Unsync your phone contacts anytime
-            - **Local PC Companion Bridge (`PC Script`):** Full desktop OS automation and MCP tool server support
+            - **Dual-Mode Calling Assistant (`Jarvis-Dialer` AIDL Sync):** Full AI Half-Duplex Assistant with Dual-Track 16kHz WAV recording & 1-Tap Take Over, plus Smart Announce mode
+            - **Manual Privacy-First Contacts Sync & Local PC Companion Bridge (`PC Script`):** Private on-device contacts + MCP desktop OS automation
 
             *Author:* **Rupam Khan (`${{ github.repository_owner }}`)** · *Commit:* `${{ github.sha }}`
           files: |

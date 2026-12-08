@@ -1,0 +1,157 @@
+package com.jarvis.assistant.phase2
+
+import com.jarvis.assistant.automation.AccessibilityTreePruner
+import com.jarvis.assistant.automation.RawUiNode
+import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.data.BackupVaultManager
+import com.jarvis.assistant.data.CallingMode
+import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.ContactRecord
+import com.jarvis.assistant.data.ContactResolver
+import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.MemoryCategory
+import com.jarvis.assistant.data.MemoryItem
+import com.jarvis.assistant.data.MemoryRecallEngine
+import com.jarvis.assistant.speech.OfflineCommandRouter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JarvisPhase2Test {
+
+    @Test
+    fun accessibilityTreePruner_dropsOffscreenAndLayoutWrappersAndPrioritizesInteractive() {
+        val raw = listOf(
+            RawUiNode(0, "", "", "", "android.widget.FrameLayout", false, false, false, false, false, 0, 0, 1080, 2400),
+            RawUiNode(1, "Hidden", "", "", "android.widget.TextView", false, false, false, false, false, 0, 2500, 1080, 2600),
+            RawUiNode(2, "ZeroSize", "", "", "android.widget.TextView", false, false, false, false, false, 10, 10, 10, 10),
+            RawUiNode(3, "Send", "Send", "com.whatsapp:id/send_btn", "android.widget.ImageButton", true, false, false, false, false, 900, 1800, 1040, 1920),
+            RawUiNode(4, "Send", "Send", "com.whatsapp:id/send_btn", "android.widget.ImageButton", true, false, false, false, false, 902, 1802, 1040, 1920),
+            RawUiNode(5, "Type a message", "", "com.whatsapp:id/entry", "android.widget.EditText", true, true, false, true, false, 100, 1800, 880, 1920)
+        )
+
+        val pruned = AccessibilityTreePruner.prune("com.whatsapp", 1080, 2400, raw)
+        assertEquals(2, pruned.nodes.size)
+        val first = pruned.nodes[0]
+        assertEquals("send_btn", first.resIdSuffix)
+        assertEquals("", first.desc) // deduped equal text/desc
+        assertTrue(first.flags.contains("C"))
+        assertEquals("entry", pruned.nodes[1].resIdSuffix)
+        assertTrue(pruned.nodes[1].flags.contains("E"))
+
+        val json = pruned.toCompactJson()
+        assertTrue(json.getBoolean("ok"))
+        assertEquals(6, json.getInt("rawNodeCount"))
+        assertEquals(2, json.getInt("elementCount"))
+    }
+
+    @Test
+    fun memoryRecallEngine_prioritizesQueryOverlapAndHighImportanceProfile() {
+        val memories = listOf(
+            MemoryItem("1", MemoryCategory.FACTS, "Likes black coffee every morning", 0.9f, importance = 2, updatedAtMs = 1000L),
+            MemoryItem("2", MemoryCategory.USER_PROFILE, "Rupam lives in Kolkata and speaks Bengali and Hindi", 1.0f, importance = 5, updatedAtMs = 900L),
+            MemoryItem("3", MemoryCategory.PREFERENCES, "Preferred IDE theme is dark mode", 0.8f, importance = 3, updatedAtMs = 1200L),
+            MemoryItem("4", MemoryCategory.CORRECTIONS, "Always address user as Rupam Sir on work calls", 0.95f, importance = 4, updatedAtMs = 1500L)
+        )
+
+        val kolkataRecall = MemoryRecallEngine.recallTopK(memories, query = "Kolkata mein weather kaisa hai?", maxResults = 2)
+        assertEquals(2, kolkataRecall.size)
+        assertEquals("2", kolkataRecall.first().id)
+
+        val workCallRecall = MemoryRecallEngine.recallTopK(memories, query = "work calls pe kya bolna hai", maxResults = 2)
+        assertEquals("4", workCallRecall.first().id)
+    }
+
+    @Test
+    fun pcCompanionClient_extractsScreenshotAndSanitizesPayloadForLlm() {
+        val mcpWithImage = """
+            {
+              "jsonrpc": "2.0",
+              "id": 42,
+              "result": {
+                "isError": false,
+                "content": [
+                  {"type": "text", "text": "Captured primary display (1920x1080)"},
+                  {"type": "image", "data": "/9j/4AAQSkZJRgABAQ==", "mimeType": "image/jpeg"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val outcome = PcCompanionClient.parseMcpCallOutcome(mcpWithImage)
+        assertNotNull(outcome)
+        assertTrue(outcome!!.responseJson.getBoolean("ok"))
+        assertTrue(outcome.responseJson.getBoolean("imageForwardedToVision"))
+        assertEquals("/9j/4AAQSkZJRgABAQ==", outcome.screenshotBase64)
+
+        val legacyWithBlob = """
+            {"ok": true, "message": "Done", "inlineImageBase64": "AAAA1234", "data": {"inlineImageBase64": "AAAA1234"}}
+        """.trimIndent()
+        val legacyOutcome = PcCompanionClient.parseLegacyExecuteOutcome(legacyWithBlob)
+        assertEquals("AAAA1234", legacyOutcome.screenshotBase64)
+        assertFalse(legacyOutcome.responseJson.has("inlineImageBase64"))
+        assertTrue(legacyOutcome.responseJson.getBoolean("imageForwardedToVision"))
+    }
+
+    @Test
+    fun offlineCommandRouter_parsesEnglishHinglishAndBenglishHardwareIntents() {
+        val torchOn = OfflineCommandRouter.parse("Jarvis flashlight on karo", AssistantLanguage.HINGLISH)
+        assertNotNull(torchOn)
+        assertEquals("toggle_flashlight", torchOn!!.toolName)
+        assertTrue(torchOn.args.getBoolean("enabled"))
+
+        val torchOff = OfflineCommandRouter.parse("টর্চ বন্ধ করো", AssistantLanguage.BENGLISH)
+        assertNotNull(torchOff)
+        assertEquals("toggle_flashlight", torchOff!!.toolName)
+        assertFalse(torchOff.args.getBoolean("enabled"))
+
+        val callMom = OfflineCommandRouter.parse("Maa ko call karo", AssistantLanguage.HINGLISH)
+        assertNotNull(callMom)
+        assertEquals("make_phone_call", callMom!!.toolName)
+        assertEquals("Maa", callMom.args.getString("recipient"))
+
+        val openApp = OfflineCommandRouter.parse("WhatsApp kholo", AssistantLanguage.HINGLISH)
+        assertNotNull(openApp)
+        assertEquals("open_app", openApp!!.toolName)
+        assertEquals("WhatsApp", openApp.args.getString("app_name"))
+    }
+
+    @Test
+    fun contactResolver_resolvesFuzzyTyposAndBengaliHindiTransliterationVariants() {
+        val contacts = listOf(
+            ContactRecord("1", "Roopam Banerjee", "+919830011223", nickname = "Rups"),
+            ContactRecord("2", "Aniruddha Ghosh", "+919874455667")
+        )
+        val aliases = listOf(
+            ContactAliasRecord("al1", "Didi", "Aniruddha Ghosh", "+919874455667")
+        )
+
+        val phoneticVariant = ContactResolver.resolve("Rupam Banerji", contacts, aliases)
+        assertTrue(phoneticVariant.isNotEmpty())
+        assertEquals("1", phoneticVariant.first().contact.id)
+
+        val typoVariant = ContactResolver.resolve("Anirudha", contacts, aliases)
+        assertTrue(typoVariant.isNotEmpty())
+        assertEquals("2", typoVariant.first().contact.id)
+    }
+
+    @Test
+    fun backupVault_preservesCallingModeAcrossV2RoundTrip() {
+        val settings = JarvisSettings(callingMode = CallingMode.SMART_DIAL_AND_ANNOUNCE)
+        val json = BackupVaultManager.buildBackupJson(
+            settings = settings,
+            memories = emptyList(),
+            guides = emptyList(),
+            chats = emptyList(),
+            contacts = emptyList(),
+            aliases = emptyList(),
+            reminders = emptyList()
+        )
+        val parsed = BackupVaultManager.parseBackupJson(json)
+        val restored = parsed.settingsPatch(JarvisSettings())
+        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, restored.callingMode)
+    }
+}

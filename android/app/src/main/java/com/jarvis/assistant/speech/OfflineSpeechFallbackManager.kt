@@ -1,0 +1,433 @@
+package com.jarvis.assistant.speech
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.voice.OfflineTtsManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class OfflineToolIntent(
+    val toolName: String,
+    val args: JSONObject,
+    val spokenPrefix: String = ""
+)
+
+/**
+ * Pure-Kotlin, JVM-testable Offline Multilingual Command Router (Hindi/Hinglish, Bengali/Benglish, English).
+ * Allows JARVIS to keep executing local Android hardware commands, calling contacts, and saving
+ * reminders/memories even when internet connectivity drops mid-session.
+ */
+object OfflineCommandRouter {
+
+    fun parse(utterance: String, language: AssistantLanguage): OfflineToolIntent? {
+        val raw = utterance.trim()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase(Locale.ROOT)
+
+        // 1. Flashlight / Torch
+        if (lower.containsAny("flashlight", "torch", "टॉर्च", "फ्लैशलाइट", "টর্চ", "ফ্ল্যাশলাইট")) {
+            val turnOff = lower.containsAny("off", "band", "बंद", "বন্ধ", "close", "stop")
+            return OfflineToolIntent(
+                toolName = "toggle_flashlight",
+                args = JSONObject().put("enabled", !turnOff)
+            )
+        }
+
+        // 2. Volume control
+        if (lower.containsAny("volume", "आवाज़", "आवाज", "ভলিউম", "সাউন্ড")) {
+            val explicitPct = Regex("(\\d{1,3})").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val pct = when {
+                explicitPct != null -> explicitPct.coerceIn(0, 100)
+                lower.containsAny("mute", "silent", "zero", "जीरो", "শূন্য") -> 0
+                lower.containsAny("full", "max", "ज़्यादा", "বেশি", "up", "increase", "बढ़ाओ", "বাড়াও") -> 85
+                lower.containsAny("low", "down", "decrease", "कम", "কমাও") -> 25
+                else -> 60
+            }
+            return OfflineToolIntent(
+                toolName = "set_volume",
+                args = JSONObject().put("stream", "media").put("level_percent", pct)
+            )
+        }
+
+        // 3. Brightness control
+        if (lower.containsAny("brightness", "रोशनी", "ब्राइटनेस", "ব্রাইটনেস", "আলো")) {
+            val explicitPct = Regex("(\\d{1,3})").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val pct = when {
+                explicitPct != null -> explicitPct.coerceIn(5, 100)
+                lower.containsAny("full", "max", "high", "बढ़ाओ", "বাড়াও") -> 90
+                lower.containsAny("low", "dim", "कम", "কমাও") -> 20
+                else -> 60
+            }
+            return OfflineToolIntent(
+                toolName = "set_brightness",
+                args = JSONObject().put("level_percent", pct)
+            )
+        }
+
+        // 4. Do Not Disturb
+        if (lower.containsAny("do not disturb", "dnd", "डीएनडी")) {
+            val disable = lower.containsAny("off", "disable", "band", "बंद", "বন্ধ")
+            return OfflineToolIntent(
+                toolName = "set_dnd",
+                args = JSONObject().put("enabled", !disable)
+            )
+        }
+
+        // 5. Battery & Device Status
+        if (lower.containsAny("battery", "status", "बैटरी", "ব্যাটারি")) {
+            return OfflineToolIntent(
+                toolName = "get_device_status",
+                args = JSONObject()
+            )
+        }
+
+        // 6. Call a contact / nickname
+        val callPrefixes = listOf("call ", "phone ", "dial ", "कॉल ", "फ़ोन ", "কল ")
+        for (prefix in callPrefixes) {
+            if (lower.startsWith(prefix)) {
+                val target = raw.substring(prefix.length)
+                    .replace(Regex("(?i)\\b(ko|ke|karo|koro|lagao|daao)\\b"), "")
+                    .trim()
+                if (target.isNotEmpty()) {
+                    return OfflineToolIntent(
+                        toolName = "make_phone_call",
+                        args = JSONObject().put("recipient", target)
+                    )
+                }
+            }
+        }
+        if (lower.containsAny("ko call", "ke call", "को कॉल", "কে কল")) {
+            val target = raw.substringBefore("ko call").substringBefore("ke call")
+                .substringBefore("को कॉल").substringBefore("কে কল").trim()
+            if (target.isNotEmpty()) {
+                return OfflineToolIntent(
+                    toolName = "make_phone_call",
+                    args = JSONObject().put("recipient", target)
+                )
+            }
+        }
+
+        // 7. Open an app
+        val openPrefixes = listOf("open ", "launch ", "start ", "खोलो ", "খোলো ")
+        for (prefix in openPrefixes) {
+            if (lower.startsWith(prefix)) {
+                val app = raw.substring(prefix.length).trim()
+                if (app.isNotEmpty()) {
+                    return OfflineToolIntent(
+                        toolName = "open_app",
+                        args = JSONObject().put("app_name", app)
+                    )
+                }
+            }
+        }
+        if (lower.endsWith(" kholo") || lower.endsWith(" खोलो") || lower.endsWith(" খোলো")) {
+            val app = raw.replace(Regex("(?i)\\s+(kholo|खोलो|খোলো)$"), "").trim()
+            if (app.isNotEmpty()) {
+                return OfflineToolIntent(
+                    toolName = "open_app",
+                    args = JSONObject().put("app_name", app)
+                )
+            }
+        }
+
+        // 8. Reminder
+        if (lower.startsWith("remind me") || lower.startsWith("reminder ") ||
+            lower.containsAny("याद दिलाना", "মনে করিয়ে দিও")
+        ) {
+            val title = raw.replace(Regex("(?i)^(remind me to|remind me|reminder)\\s*"), "").trim()
+            if (title.isNotEmpty()) {
+                return OfflineToolIntent(
+                    toolName = "manage_reminder",
+                    args = JSONObject().put("action", "create").put("title", title)
+                )
+            }
+        }
+
+        // 9. Save quick memory offline
+        if (lower.startsWith("remember ") || lower.startsWith("yaad rakhna ") || lower.startsWith("mone rakho ")) {
+            val fact = raw.replace(Regex("(?i)^(remember that|remember|yaad rakhna|mone rakho)\\s*"), "").trim()
+            if (fact.isNotEmpty()) {
+                return OfflineToolIntent(
+                    toolName = "save_memory",
+                    args = JSONObject().put("content", fact).put("category", "facts").put("importance", 3)
+                )
+            }
+        }
+
+        return null
+    }
+
+    fun buildLocalizedOfflineFallbackReply(utterance: String, language: AssistantLanguage): String {
+        val lower = utterance.lowercase(Locale.ROOT)
+        if (lower.containsAny("time", "समय", "সময়", "baj", "কটা")) {
+            val timeStr = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+            return when (language) {
+                AssistantLanguage.HINGLISH -> "Abhi samay $timeStr hai."
+                AssistantLanguage.BENGLISH -> "Ekhon shomoy $timeStr."
+                AssistantLanguage.ENGLISH -> "It is currently $timeStr."
+            }
+        }
+        return when (language) {
+            AssistantLanguage.HINGLISH ->
+                "Internet offline hai. Main abhi torch, call, app open, volume, battery aur reminders offline chala sakta hoon. Network aate hi Gemini Live wapas chalu ho jayega."
+            AssistantLanguage.BENGLISH ->
+                "Internet offline ache. Ami ekhon torch, call, app open, volume, battery ar reminder offline-e korte parbo. Network firlei Gemini Live abar chalu hobe."
+            AssistantLanguage.ENGLISH ->
+                "Internet is currently offline. I can still run flashlight, calls, apps, volume, battery status, and reminders locally, and will resume Gemini Live automatically when online."
+        }
+    }
+
+    private fun String.containsAny(vararg needles: String): Boolean = needles.any { this.contains(it) }
+}
+
+interface OfflineSpeechCallbacks {
+    fun onConnectivityChanged(isOnline: Boolean)
+    fun onPartialTranscript(text: String)
+    fun onFinalUtterance(text: String)
+    fun onAudioRms(normalizedLevel: Float)
+    fun onOfflineStatus(status: String)
+}
+
+/**
+ * Resilient Android Connectivity & Multilingual Offline Speech Fallback Manager.
+ *
+ * Monitors validated internet connectivity via `ConnectivityManager.NetworkCallback`.
+ * When internet drops during an active voice session, runs Android's native `SpeechRecognizer`
+ * (`hi-IN` / `bn-IN` / `en-IN`, preferring offline recognition) paired with `OfflineTtsManager`,
+ * and cleanly releases the microphone the moment validated connectivity returns so Gemini Live
+ * can resume automatically.
+ */
+class OfflineSpeechFallbackManager(
+    private val appContext: Context,
+    private val offlineTts: OfflineTtsManager,
+    private val callbacks: OfflineSpeechCallbacks
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectivityManager =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _isFallbackActive = MutableStateFlow(false)
+    val isFallbackActive: StateFlow<Boolean> = _isFallbackActive.asStateFlow()
+
+    private val listeningLoopEnabled = AtomicBoolean(false)
+    private var speechRecognizer: SpeechRecognizer? = null
+
+    @Volatile
+    private var activeLanguage: AssistantLanguage = AssistantLanguage.HINGLISH
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            updateOnlineState()
+        }
+
+        override fun onLost(network: Network) {
+            updateOnlineState()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            updateOnlineState()
+        }
+    }
+
+    init {
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager?.registerNetworkCallback(request, networkCallback)
+        }
+    }
+
+    fun checkCurrentlyOnline(): Boolean {
+        val cm = connectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun updateOnlineState() {
+        val nowOnline = checkCurrentlyOnline()
+        val prev = _isOnline.value
+        if (nowOnline != prev) {
+            _isOnline.value = nowOnline
+            callbacks.onConnectivityChanged(nowOnline)
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun simulateConnectivityChangeForTest(isOnline: Boolean) {
+        if (_isOnline.value != isOnline) {
+            _isOnline.value = isOnline
+            callbacks.onConnectivityChanged(isOnline)
+        }
+    }
+
+    fun startOfflineLoop(language: AssistantLanguage, announceSwitch: Boolean = true) {
+        activeLanguage = language
+        listeningLoopEnabled.set(true)
+        _isFallbackActive.value = true
+
+        if (announceSwitch) {
+            val intro = when (language) {
+                AssistantLanguage.HINGLISH -> "Internet chala gaya hai, offline mode on hai. Boliye."
+                AssistantLanguage.BENGLISH -> "Internet chole geche, offline mode chalu holo. Bolun."
+                AssistantLanguage.ENGLISH -> "Internet dropped. Switched to offline voice mode."
+            }
+            callbacks.onOfflineStatus(intro)
+            offlineTts.speak(intro, language) {
+                if (listeningLoopEnabled.get()) {
+                    scheduleRecognitionStart(delayMs = 250L)
+                }
+            }
+        } else {
+            scheduleRecognitionStart(delayMs = 200L)
+        }
+    }
+
+    fun speakAndContinueListening(replyText: String, language: AssistantLanguage) {
+        activeLanguage = language
+        callbacks.onOfflineStatus(replyText)
+        stopRecognizerOnly()
+        offlineTts.speak(replyText, language) {
+            if (listeningLoopEnabled.get()) {
+                scheduleRecognitionStart(delayMs = 300L)
+            }
+        }
+    }
+
+    fun stopOfflineLoop() {
+        listeningLoopEnabled.set(false)
+        _isFallbackActive.value = false
+        offlineTts.stop()
+        mainHandler.removeCallbacksAndMessages(null)
+        stopRecognizerOnly()
+    }
+
+    fun release() {
+        stopOfflineLoop()
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+    }
+
+    private fun scheduleRecognitionStart(delayMs: Long) {
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.postDelayed({
+            if (!listeningLoopEnabled.get()) return@postDelayed
+            startRecognizerOnMainThread()
+        }, delayMs)
+    }
+
+    private fun startRecognizerOnMainThread() {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            callbacks.onOfflineStatus("Offline speech recognizer unavailable on this device.")
+            return
+        }
+        stopRecognizerOnly()
+        try {
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+            speechRecognizer = recognizer
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    callbacks.onOfflineStatus("Offline listening (${activeLanguage.bcp47})...")
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    callbacks.onAudioRms(normalized)
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    callbacks.onAudioRms(0f)
+                }
+
+                override fun onError(error: Int) {
+                    callbacks.onAudioRms(0f)
+                    if (!listeningLoopEnabled.get()) return
+                    val retryDelay = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 450L
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
+                        else -> 1_400L
+                    }
+                    scheduleRecognitionStart(retryDelay)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    callbacks.onAudioRms(0f)
+                    val heard = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (heard.isNotEmpty()) {
+                        callbacks.onFinalUtterance(heard)
+                    } else if (listeningLoopEnabled.get()) {
+                        scheduleRecognitionStart(450L)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) {
+                        callbacks.onPartialTranscript(partial)
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLanguage.bcp47)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLanguage.bcp47)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            recognizer.startListening(intent)
+        } catch (_: Exception) {
+            if (listeningLoopEnabled.get()) {
+                scheduleRecognitionStart(1_800L)
+            }
+        }
+    }
+
+    private fun stopRecognizerOnly() {
+        mainHandler.post {
+            runCatching {
+                speechRecognizer?.stopListening()
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            }
+            speechRecognizer = null
+        }
+    }
+}

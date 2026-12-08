@@ -1,0 +1,205 @@
+package com.jarvis.assistant.phase1
+
+import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.data.BackupVaultManager
+import com.jarvis.assistant.data.ChatMessageItem
+import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.ContactRecord
+import com.jarvis.assistant.data.ContactResolver
+import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.JarvisThemeMode
+import com.jarvis.assistant.data.MemoryCategory
+import com.jarvis.assistant.data.MemoryItem
+import com.jarvis.assistant.data.NavigationGuideItem
+import com.jarvis.assistant.data.ReminderItem
+import com.jarvis.assistant.data.VoiceEnginePreference
+import com.jarvis.assistant.voice.AssistantPersonality
+import com.jarvis.assistant.voice.GeminiLiveClient
+import com.jarvis.assistant.voice.NativeAudioEngine
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JarvisPureNativePhase1Test {
+
+    @Test
+    fun backupVaultV2_roundTripPreservesAllRecordsAndSettings() {
+        val originalSettings = JarvisSettings(
+            language = AssistantLanguage.BENGLISH,
+            themeMode = JarvisThemeMode.DARK,
+            geminiApiKey = "AIzaSyTestPureNativeKey1234567890",
+            voiceEngine = VoiceEnginePreference.GEMINI_AI,
+            keepAwake = false,
+            hapticsEnabled = true,
+            hapticsIntensity = 0.85f,
+            pcBridgeUrl = "http://192.168.1.44:8765",
+            pcBridgeToken = "secret-token-99"
+        )
+        val memories = listOf(
+            MemoryItem(
+                id = "m1",
+                category = MemoryCategory.USER_PROFILE,
+                fact = "User is Rupam from Kolkata",
+                confidence = 0.95f,
+                importance = 5,
+                updatedAtMs = 1000L
+            )
+        )
+        val guides = listOf(
+            NavigationGuideItem("g1", "WhatsApp", "check status", "Open Updates tab and tap first ring", 2000L)
+        )
+        val chats = listOf(
+            ChatMessageItem("c1", "user", "Hello JARVIS", 3000L),
+            ChatMessageItem("c2", "assistant", "Namaste Rupam Sir!", 3100L)
+        )
+        val contacts = listOf(
+            ContactRecord("ct1", "Sunita Devi", "+919876543210", nickname = "Mom", source = "device_sync")
+        )
+        val aliases = listOf(
+            ContactAliasRecord("al1", "Maa", "Sunita Devi", "+919876543210")
+        )
+        val reminders = listOf(
+            ReminderItem("r1", "Submit quarterly report", dueAtMs = 999999L, completed = false, notes = "Before 6 PM")
+        )
+
+        val json = BackupVaultManager.buildBackupJson(
+            settings = originalSettings,
+            memories = memories,
+            guides = guides,
+            chats = chats,
+            contacts = contacts,
+            aliases = aliases,
+            reminders = reminders
+        )
+
+        val root = JSONObject(json)
+        assertEquals(BackupVaultManager.BACKUP_APP_ID, root.getString("app"))
+        assertEquals(BackupVaultManager.BACKUP_VERSION, root.getInt("version"))
+
+        val parsed = BackupVaultManager.parseBackupJson(json)
+        val restoredSettings = parsed.settingsPatch(JarvisSettings())
+
+        assertEquals(AssistantLanguage.BENGLISH, restoredSettings.language)
+        assertEquals(JarvisThemeMode.DARK, restoredSettings.themeMode)
+        assertEquals("AIzaSyTestPureNativeKey1234567890", restoredSettings.geminiApiKey)
+        assertEquals("http://192.168.1.44:8765", restoredSettings.pcBridgeUrl)
+        assertEquals("secret-token-99", restoredSettings.pcBridgeToken)
+        assertEquals(0.85f, restoredSettings.hapticsIntensity, 0.01f)
+        assertEquals(1, parsed.memories.size)
+        assertEquals("User is Rupam from Kolkata", parsed.memories.first().fact)
+        assertEquals(1, parsed.guides.size)
+        assertEquals(2, parsed.chats.size)
+        assertEquals(1, parsed.contacts.size)
+        assertEquals(1, parsed.aliases.size)
+        assertEquals(1, parsed.reminders.size)
+    }
+
+    @Test
+    fun contactResolver_matchesSpokenAliasesNicknamesAndIndicPhonetics() {
+        val contacts = listOf(
+            ContactRecord("1", "Sunita Devi", "+919876543210", nickname = "Mom"),
+            ContactRecord("2", "Shubham Chatterjee", "+919800001122"),
+            ContactRecord("3", "Rahul Verma", "+919111222333")
+        )
+        val aliases = listOf(
+            ContactAliasRecord("a1", "Maa", "Sunita Devi", "+919876543210")
+        )
+
+        val aliasMatch = ContactResolver.resolve("Maa", contacts, aliases)
+        assertTrue(aliasMatch.isNotEmpty())
+        assertEquals("Sunita Devi", aliasMatch.first().contact.name)
+        assertEquals("spoken_alias", aliasMatch.first().reason)
+
+        val phoneticMatch = ContactResolver.resolve("Subham", contacts, aliases)
+        assertTrue(phoneticMatch.isNotEmpty())
+        assertEquals("Shubham Chatterjee", phoneticMatch.first().contact.name)
+
+        val honorificMatch = ContactResolver.resolve("Rahul bhai", contacts, aliases)
+        assertTrue(honorificMatch.isNotEmpty())
+        assertEquals("Rahul Verma", honorificMatch.first().contact.name)
+    }
+
+    @Test
+    fun pcCompanionClient_parsesHealthAndMcpJsonRpcSchemas() {
+        val health = PcCompanionClient.parseHealthJson(
+            """{"ok":true,"version":"4.4.0","platform":"Windows"}""",
+            "http://127.0.0.1:8765",
+            18L
+        )
+        assertTrue(health.connected)
+        assertEquals("4.4.0", health.version)
+        assertEquals("Windows", health.platform)
+        assertEquals(18L, health.latencyMs)
+
+        val tools = PcCompanionClient.parseMcpToolsListJson(
+            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"open_desktop_app","description":"Open app on PC","inputSchema":{"type":"OBJECT"}}]}}"""
+        )
+        assertEquals(1, tools.size)
+        assertEquals("open_desktop_app", tools.first().name)
+
+        val callOk = PcCompanionClient.parseMcpCallResponse(
+            """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Opened VS Code"}],"isError":false}}"""
+        )
+        assertNotNull(callOk)
+        assertTrue(callOk!!.getBoolean("ok"))
+        assertEquals("Opened VS Code", callOk.getString("message"))
+
+        val callErr = PcCompanionClient.parseMcpCallResponse(
+            """{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Unauthorized token"}}"""
+        )
+        assertNotNull(callErr)
+        assertFalse(callErr!!.getBoolean("ok"))
+    }
+
+    @Test
+    fun geminiLiveClient_buildsValidSetupAndRealtimePayloads() {
+        val prompt = AssistantPersonality.buildSystemInstruction(
+            language = AssistantLanguage.HINGLISH,
+            userName = "Rupam",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
+            isLiveVoice = true
+        )
+        assertTrue(prompt.contains("Hindi"))
+
+        val decls = AssistantPersonality.buildFunctionDeclarations(
+            hardwareToolsEnabled = true,
+            memoryEnabled = true
+        )
+        assertTrue(decls.length() >= 10)
+
+        val setup = GeminiLiveClient.buildSetupPayload(prompt, decls, webSearchEnabled = true)
+        val setupObj = setup.getJSONObject("setup")
+        assertEquals(AssistantPersonality.LIVE_MODEL_ID, setupObj.getString("model"))
+        assertEquals(
+            "Puck",
+            setupObj.getJSONObject("generationConfig")
+                .getJSONObject("speechConfig")
+                .getJSONObject("voiceConfig")
+                .getJSONObject("prebuiltVoiceConfig")
+                .getString("voiceName")
+        )
+
+        val audioMsg = GeminiLiveClient.buildRealtimeAudioPayload("AAAA")
+        assertEquals(
+            "audio/pcm;rate=16000",
+            audioMsg.getJSONObject("realtimeInput").getJSONObject("audio").getString("mimeType")
+        )
+    }
+
+    @Test
+    fun nativeAudioEngine_rmsComputationStaysWithinNormalizedBounds() {
+        val silence = ByteArray(1280) { 0 }
+        assertEquals(0f, NativeAudioEngine.computeNormalizedRms(silence), 0.0001f)
+
+        val loud = ByteArray(1280) { idx -> if (idx % 2 == 0) 0xFF.toByte() else 0x7F.toByte() }
+        val level = NativeAudioEngine.computeNormalizedRms(loud)
+        assertTrue(level in 0.5f..1.0f)
+    }
+}

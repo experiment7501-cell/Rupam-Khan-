@@ -23,6 +23,8 @@ import com.jarvis.assistant.autopilot.JarvisCallManager
 import com.jarvis.assistant.autopilot.PostCallBriefingManager
 import com.jarvis.assistant.autopilot.UserConfigRepository
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
+import com.jarvis.assistant.data.CallingMode
+import com.jarvis.assistant.data.JarvisSettingsStore
 import com.rupam.jarvis.bridge.IJarvisBridgeCallback
 import com.rupam.jarvis.bridge.IJarvisPhoneBridge
 import kotlinx.coroutines.CoroutineScope
@@ -375,6 +377,26 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
 
     fun isBoundAndRegistered(): Boolean = isConnected()
 
+    fun pingBridgeLive(): Pair<Boolean, String> {
+        val installed = isCompanionAppInstalled()
+        if (!installed) return false to "Jarvis-Dialer not installed"
+        val svc = bridgeService
+        if (svc == null || !isServiceBound) {
+            ensureBound(forceReconnect = false)
+            return false to "Bridge installed; awaiting AIDL bind"
+        }
+        val alive = runCatching { svc.asBinder().pingBinder() && svc.asBinder().isBinderAlive }.getOrDefault(false)
+        if (!alive) return false to "AIDL binder dead; reconnecting"
+        val activeState = runCatching { svc.getActiveCallStateJson() }.getOrNull()
+        return if (activeState != null && handshakeAccepted) {
+            true to "AIDL Pong OK (handshake verified)"
+        } else if (handshakeAccepted) {
+            true to "AIDL Pong OK"
+        } else {
+            false to "AIDL bound; pairing handshake pending"
+        }
+    }
+
     fun getConnectionState(): String {
         if (!isCompanionAppInstalled()) {
             connectionState = STATE_APP_NOT_INSTALLED
@@ -571,6 +593,13 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
     @JvmOverloads
     fun evaluateIsAiReadyForCall(callId: String = "", phoneNumber: String = ""): Boolean {
         val cfg = UserConfigRepository.getInstance(appContext).currentConfig
+        val settingsMode = JarvisSettingsStore.getInstance(appContext).current.callingMode
+        val effectiveMode = if (cfg.callingMode != CallingMode.FULL_AI_ASSISTANT || settingsMode != CallingMode.FULL_AI_ASSISTANT) {
+            CallingMode.SMART_DIAL_AND_ANNOUNCE
+        } else {
+            CallingMode.FULL_AI_ASSISTANT
+        }
+        if (effectiveMode != CallingMode.FULL_AI_ASSISTANT) return false
         if (!cfg.effectiveCallAssistantActive) return false
         if (!CallerIntelligencePipeline.isNetworkAvailable(appContext)) return false
         if (!CallerIntelligencePipeline.hasValidGeminiKeyOrAuth(appContext)) return false
@@ -596,13 +625,21 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
 
     fun getAiReadinessBreakdownJson(): JSONObject {
         val cfg = UserConfigRepository.getInstance(appContext).currentConfig
+        val settingsMode = JarvisSettingsStore.getInstance(appContext).current.callingMode
+        val effectiveMode = if (cfg.callingMode != CallingMode.FULL_AI_ASSISTANT || settingsMode != CallingMode.FULL_AI_ASSISTANT) {
+            CallingMode.SMART_DIAL_AND_ANNOUNCE
+        } else {
+            CallingMode.FULL_AI_ASSISTANT
+        }
         val autonomousEnabled = cfg.effectiveCallAssistantActive
         val hasInternet = CallerIntelligencePipeline.isNetworkAvailable(appContext)
         val hasGeminiKey = CallerIntelligencePipeline.hasValidGeminiKeyOrAuth(appContext)
         val in429Cooldown = CallerIntelligencePipeline.isInHttp429Cooldown()
         val cooldownRemainingSec = CallerIntelligencePipeline.getHttp429CooldownRemainingSeconds()
-        val overallReady = autonomousEnabled && hasInternet && hasGeminiKey && !in429Cooldown
+        val overallReady = effectiveMode == CallingMode.FULL_AI_ASSISTANT &&
+            autonomousEnabled && hasInternet && hasGeminiKey && !in429Cooldown
         val reason = when {
+            effectiveMode != CallingMode.FULL_AI_ASSISTANT -> "smart_dial_and_announce_mode"
             !autonomousEnabled -> "autonomous_call_mode_disabled"
             !hasInternet -> "no_active_internet"
             !hasGeminiKey -> "missing_gemini_api_key"
@@ -612,6 +649,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
         return JSONObject().apply {
             put("ready", overallReady)
             put("isAiReady", overallReady)
+            put("callingMode", effectiveMode.wireValue)
             put("autonomousCallModeEnabled", autonomousEnabled)
             put("hasActiveInternet", hasInternet)
             put("hasInternet", hasInternet)
@@ -639,6 +677,7 @@ class JarvisPhoneBridgeClient private constructor(private val appContext: Contex
             put("installed", installed)
             put("appInstalled", installed)
             put("handshakeAccepted", handshakeAccepted)
+            put("callingMode", readiness.optString("callingMode", cfg.callingMode.wireValue))
             put("companionPackage", cfg.companionPackage)
             put("pairingToken", cfg.pairingToken)
             put("statusMessage", lastStatusMessage)

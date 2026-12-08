@@ -68,7 +68,10 @@ data class CallRecordingEntity(
     val conversationGoal: String = "",
     val transcriptJson: String = "[]",
     val callOutcome: String = "COMPLETED",
-    val isBriefed: Boolean = false
+    val isBriefed: Boolean = false,
+    val callerRmsDb: Double = -96.0,
+    val assistantRmsDb: Double = -96.0,
+    val diagnosticsBadge: String = ""
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -94,6 +97,9 @@ data class CallRecordingEntity(
             put("conversationGoal", conversationGoal)
             put("callOutcome", callOutcome)
             put("isBriefed", isBriefed)
+            put("callerRmsDb", callerRmsDb)
+            put("assistantRmsDb", assistantRmsDb)
+            put("diagnosticsBadge", diagnosticsBadge)
             val parsedTranscript = try {
                 JSONArray(transcriptJson.ifEmpty { "[]" })
             } catch (_: Exception) {
@@ -153,7 +159,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 action_items_enc TEXT NOT NULL DEFAULT '[]',
                 transcript_json_enc TEXT NOT NULL DEFAULT '[]',
                 call_outcome TEXT NOT NULL DEFAULT 'COMPLETED',
-                is_briefed INTEGER NOT NULL DEFAULT 0
+                is_briefed INTEGER NOT NULL DEFAULT 0,
+                caller_rms_db REAL NOT NULL DEFAULT -96.0,
+                assistant_rms_db REAL NOT NULL DEFAULT -96.0,
+                diagnostics_badge TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -205,6 +214,19 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 "ALTER TABLE $TABLE_CALLS ADD COLUMN content_uri_enc TEXT NOT NULL DEFAULT ''"
             )
             for (sql in v4Columns) {
+                try {
+                    db.execSQL(sql)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (oldVersion < 5) {
+            val v5Columns = listOf(
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN caller_rms_db REAL NOT NULL DEFAULT -96.0",
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN assistant_rms_db REAL NOT NULL DEFAULT -96.0",
+                "ALTER TABLE $TABLE_CALLS ADD COLUMN diagnostics_badge TEXT NOT NULL DEFAULT ''"
+            )
+            for (sql in v5Columns) {
                 try {
                     db.execSQL(sql)
                 } catch (_: Exception) {
@@ -320,6 +342,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("transcript_json_enc", encryptField(entity.transcriptJson))
             put("call_outcome", entity.callOutcome)
             put("is_briefed", if (entity.isBriefed) 1 else 0)
+            put("caller_rms_db", entity.callerRmsDb)
+            put("assistant_rms_db", entity.assistantRmsDb)
+            put("diagnostics_badge", entity.diagnosticsBadge)
         }
         return writableDatabase.insert(TABLE_CALLS, null, values)
     }
@@ -513,6 +538,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val colGoal = c.getColumnIndex("conversation_goal_enc")
         val colTranscript = c.getColumnIndex("transcript_json_enc")
         val colOutcome = c.getColumnIndex("call_outcome")
+        val colCallerRms = c.getColumnIndex("caller_rms_db")
+        val colAssistantRms = c.getColumnIndex("assistant_rms_db")
+        val colDiagBadge = c.getColumnIndex("diagnostics_badge")
 
         val direction = if (colDirection >= 0) c.getString(colDirection) ?: "INBOUND" else "INBOUND"
         val callType = if (colCallType >= 0) {
@@ -542,7 +570,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             conversationGoal = if (colGoal >= 0) decryptField(c.getString(colGoal) ?: "") else "",
             transcriptJson = if (colTranscript >= 0) decryptField(c.getString(colTranscript) ?: "[]") else "[]",
             callOutcome = if (colOutcome >= 0) c.getString(colOutcome) ?: "COMPLETED" else "COMPLETED",
-            isBriefed = c.getInt(c.getColumnIndexOrThrow("is_briefed")) != 0
+            isBriefed = c.getInt(c.getColumnIndexOrThrow("is_briefed")) != 0,
+            callerRmsDb = if (colCallerRms >= 0) c.getDouble(colCallerRms) else -96.0,
+            assistantRmsDb = if (colAssistantRms >= 0) c.getDouble(colAssistantRms) else -96.0,
+            diagnosticsBadge = if (colDiagBadge >= 0) c.getString(colDiagBadge) ?: "" else ""
         )
     }
 
@@ -595,7 +626,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val TABLE_CALLS = "autonomous_call_recordings"
         private const val TABLE_CONTACT_LANGUAGE = "contact_language_memory"
 
