@@ -459,7 +459,9 @@ class PipelineAndBridgeIntegrationTest {
             client.connect(
                 apiKey = "   ",
                 systemInstruction = "Be concise",
-                functionDeclarations = org.json.JSONArray()
+                functionDeclarations = org.json.JSONArray(),
+                webSearchEnabled = true,
+                visionEnabled = false
             )
             assertEquals(listOf(LiveConnectionState.AUTH_ERROR), states)
             assertFalse(states.contains(LiveConnectionState.RECONNECTING))

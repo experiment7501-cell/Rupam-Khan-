@@ -82,8 +82,9 @@ class GeminiLiveClient(
     fun connect(
         apiKey: String,
         systemInstruction: String,
-        functionDeclarations: JSONArray,
-        webSearchEnabled: Boolean
+        functionDeclarations: JSONArray = JSONArray(),
+        webSearchEnabled: Boolean = true,
+        visionEnabled: Boolean = false
     ) {
         val cleanKey = apiKey.trim()
         if (cleanKey.length < 20) {
@@ -515,8 +516,9 @@ class GeminiLiveClient(
 
         fun buildSetupPayload(
             systemInstruction: String,
-            functionDeclarations: JSONArray,
-            webSearchEnabled: Boolean,
+            functionDeclarations: JSONArray = JSONArray(),
+            webSearchEnabled: Boolean = true,
+            visionEnabled: Boolean = false,
             modelId: String = AssistantPersonality.LIVE_MODEL_ID
         ): JSONObject {
             val toolsArr = JSONArray()

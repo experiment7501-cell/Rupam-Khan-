@@ -40,12 +40,12 @@ class AppLaunchAndNavigationSmokeTest {
         assertEquals("com.jarvis.assistant", ctx.packageName)
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("J.A.R.V.I.S.").assertIsDisplayed()
+        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
 
         // Navigate across all 4 dock tabs
         composeRule.onNodeWithTag("dock_tab_chat").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS Chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_message_input").assertIsDisplayed()
 
         composeRule.onNodeWithTag("dock_tab_call").performClick()
         composeRule.waitForIdle()
@@ -89,7 +89,7 @@ class AppLaunchAndNavigationSmokeTest {
         // Verify background/foreground / configuration recreation survival
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("J.A.R.V.I.S.").assertIsDisplayed()
+        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
         val vmAfter = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
         assertEquals(MainTab.HOME, vmAfter.selectedTab.value)
     }
