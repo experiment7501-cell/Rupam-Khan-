@@ -1,5 +1,7 @@
 package com.jarvis.assistant.qa
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -7,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import com.jarvis.assistant.MainActivity
@@ -38,6 +41,17 @@ class FullUiNavigationComposeTest {
 
     private fun viewModel(): JarvisMainViewModel =
         ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
+
+    /**
+     * Verifies visibility and invokes the composable's real registered Compose `OnClick` semantics
+     * action inside `ModalBottomSheet`. Under Robolectric 4.14 + Compose 1.7 / Material 3 1.3 on
+     * SDK 35 (Google Issue #372512084 / Robolectric #9595), `performClick()` MotionEvents targeting
+     * secondary `ModalBottomSheetDialog` windows are dropped before reaching the sheet hierarchy.
+     */
+    private fun SemanticsNodeInteraction.clickInModalSheet(): SemanticsNodeInteraction {
+        assertIsDisplayed()
+        return performSemanticsAction(SemanticsActions.OnClick)
+    }
 
     @Test
     fun allFourDockTabs_navigateCleanlyWithZeroUnwiredControls() {
@@ -112,11 +126,11 @@ class FullUiNavigationComposeTest {
 
         // Toggle Calling Mode: FULL_AI_ASSISTANT <-> SMART_DIAL_AND_ANNOUNCE
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("calling_mode_smart_dial"))
-        composeRule.onNodeWithTag("calling_mode_smart_dial").performClick()
+        composeRule.onNodeWithTag("calling_mode_smart_dial").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vm.settings.value.callingMode)
 
-        composeRule.onNodeWithTag("calling_mode_full_ai").performClick()
+        composeRule.onNodeWithTag("calling_mode_full_ai").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(CallingMode.FULL_AI_ASSISTANT, vm.settings.value.callingMode)
 
@@ -124,28 +138,29 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_api_key_input"))
         composeRule.onNodeWithTag("settings_api_key_input")
             .performTextInput("AIzaSyRobolectricTestKey1234567890")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_save_api_key"))
-        composeRule.onNodeWithTag("settings_save_api_key").performClick()
+        composeRule.onNodeWithTag("settings_save_api_key").clickInModalSheet()
         composeRule.waitForIdle()
         assertTrue(vm.settings.value.hasGeminiApiKey)
 
         // Toggle boolean preference switches & verify real state mutation
         val prevKeepAwake = vm.settings.value.keepAwake
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_toggle_keep_awake"))
-        composeRule.onNodeWithTag("settings_toggle_keep_awake").performClick()
+        composeRule.onNodeWithTag("settings_toggle_keep_awake").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(!prevKeepAwake, vm.settings.value.keepAwake)
 
         val prevWebSearch = vm.settings.value.webSearchEnabled
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_toggle_web_search"))
-        composeRule.onNodeWithTag("settings_toggle_web_search").performClick()
+        composeRule.onNodeWithTag("settings_toggle_web_search").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(!prevWebSearch, vm.settings.value.webSearchEnabled)
 
         // Scroll to Hardware Self-Check Diagnostics Card & click Run + Copy Report
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_run_diagnostics_button"))
         composeRule.onNodeWithTag("settings_run_diagnostics_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_run_diagnostics_button").performClick()
+        composeRule.onNodeWithTag("settings_run_diagnostics_button").clickInModalSheet()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             !vm.diagnosticsState.value.isRunning && vm.diagnosticsState.value.lastRunAtMs > 0L
@@ -153,7 +168,7 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_copy_diagnostics_button"))
-        composeRule.onNodeWithTag("settings_copy_diagnostics_button").performClick()
+        composeRule.onNodeWithTag("settings_copy_diagnostics_button").clickInModalSheet()
         composeRule.waitForIdle()
         val diagJson = vm.buildDiagnosticsReportJson()
         assertTrue(diagJson.contains("com.jarvis.assistant"))
@@ -172,8 +187,9 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("memory_lazy_list").performScrollToNode(hasTestTag("memory_draft_input"))
         composeRule.onNodeWithTag("memory_draft_input")
             .performTextInput("Primary QA environment verifies Warm Cotton UI")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("memory_lazy_list").performScrollToNode(hasTestTag("memory_save_button"))
-        composeRule.onNodeWithTag("memory_save_button").performClick()
+        composeRule.onNodeWithTag("memory_save_button").clickInModalSheet()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             vm.memories.value.any { it.fact.contains("Warm Cotton UI") }
         }
@@ -203,12 +219,12 @@ class FullUiNavigationComposeTest {
         vm.openSheet(ActiveModalSheet.AUTONOMOUS_COMM)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_calling_mode_smart_dial"))
-        composeRule.onNodeWithTag("comm_calling_mode_smart_dial").performClick()
+        composeRule.onNodeWithTag("comm_calling_mode_smart_dial").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vm.settings.value.callingMode)
 
         composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_calling_mode_full_ai"))
-        composeRule.onNodeWithTag("comm_calling_mode_full_ai").performClick()
+        composeRule.onNodeWithTag("comm_calling_mode_full_ai").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(CallingMode.FULL_AI_ASSISTANT, vm.settings.value.callingMode)
     }

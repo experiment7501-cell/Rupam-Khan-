@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
@@ -83,6 +84,10 @@ fun JarvisApp(
             snackbarHostState.showSnackbar(msg)
             viewModel.clearToast()
         }
+    }
+
+    LaunchedEffect(selectedTab) {
+        snackbarHostState.currentSnackbarData?.dismiss()
     }
 
     // Predictive Back handling keeping active voice/screen vision alive in background
@@ -223,12 +228,13 @@ fun JarvisApp(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // Snackbar feedback above dock
+            // Snackbar feedback anchored below top headers so it never blocks bottom call/chat/camera controls
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp, start = 16.dp, end = 16.dp)
             )
 
             // Modal Bottom Sheets
