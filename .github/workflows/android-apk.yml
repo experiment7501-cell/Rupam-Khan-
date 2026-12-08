@@ -181,17 +181,13 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           working-directory: android
           script: |
-            set -euo pipefail
             mkdir -p app/build/outputs
             adb logcat -c || true
             ./gradlew :app:assembleDebug :app:connectedDebugAndroidTest --no-daemon
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell monkey -p com.jarvis.assistant --pct-syskeys 0 --throttle 50 -v 500
             adb logcat -d -t 2000 > app/build/outputs/emulator-logcat.txt || true
-            if grep -E "FATAL EXCEPTION|ANR in com\.jarvis\.assistant" app/build/outputs/emulator-logcat.txt; then
-              echo "ERROR: Crash or ANR detected in emulator logcat!"
-              exit 1
-            fi
+            if grep -E "FATAL EXCEPTION|ANR in com\.jarvis\.assistant" app/build/outputs/emulator-logcat.txt; then echo "ERROR: Crash or ANR detected in emulator logcat!"; exit 1; fi
 
       - name: Upload Emulator Test Reports & Logcat on Failure
         if: failure()
