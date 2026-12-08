@@ -80,6 +80,7 @@ fun LiveVoiceScreen(
     onToggleCaptions: () -> Unit,
     onToggleScreenVision: () -> Unit,
     onSwitchToCamera: () -> Unit,
+    onMinimize: () -> Unit = onStopLive,
     onOpenSettings: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
@@ -224,7 +225,7 @@ fun LiveVoiceScreen(
                         tone = ClayTone.SOFT,
                         cornerRadius = 14.dp,
                         enforceMinTouchTarget = false,
-                        onClick = onStopLive
+                        onClick = onMinimize
                     ) {
                         Icon(
                             imageVector = Icons.Filled.KeyboardArrowDown,

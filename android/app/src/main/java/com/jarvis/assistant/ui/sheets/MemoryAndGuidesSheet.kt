@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +51,8 @@ import com.jarvis.assistant.ui.theme.ClaySegmentedBar
 import com.jarvis.assistant.ui.theme.ClaySheetHeader
 import com.jarvis.assistant.ui.theme.ClayTextField
 import com.jarvis.assistant.ui.theme.ClayTone
+import com.jarvis.assistant.ui.theme.HapticStyle
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
@@ -72,6 +75,7 @@ fun MemoryAndGuidesSheet(
     onDeleteGuide: (String) -> Unit
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
     var activeTab by remember { mutableStateOf(MemorySheetTab.MEMORIES) }
 
     // Create draft state
@@ -478,6 +482,7 @@ fun MemoryAndGuidesSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = {
+                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
                                     editingMemory = mem
                                     editFactDraft = mem.fact
                                     editCategoryDraft = mem.category
@@ -491,7 +496,12 @@ fun MemoryAndGuidesSheet(
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
-                            IconButton(onClick = { onDeleteMemory(mem.id) }) {
+                            IconButton(
+                                onClick = {
+                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    onDeleteMemory(mem.id)
+                                }
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.Delete,
                                     contentDescription = "Delete Memory",
@@ -620,7 +630,12 @@ fun MemoryAndGuidesSheet(
                                 color = palette.inkSecondary
                             )
                         }
-                        IconButton(onClick = { onDeleteGuide(guide.id) }) {
+                        IconButton(
+                            onClick = {
+                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                onDeleteGuide(guide.id)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
                                 contentDescription = "Delete Guide",

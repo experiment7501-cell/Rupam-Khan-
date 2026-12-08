@@ -41,9 +41,9 @@ enum class JarvisThemeMode(val wireValue: String, val label: String) {
 }
 
 enum class VoiceEnginePreference(val wireValue: String, val label: String, val subtitle: String) {
-    GEMINI_AI("gemini", "JARVIS Original (Gemini AI)", "Natural neural voice (Puck) powered by Gemini"),
-    OFFLINE_NEURAL("offline_neural", "Offline Neural", "Low-latency local neural synthesis"),
-    DEVICE_TTS("device", "System Voice", "Standard Android Text-to-Speech engine");
+    GEMINI_AI("gemini", "JARVIS Original (Gemini AI)", "Authentic Gemini studio voice · Default"),
+    OFFLINE_NEURAL("offline_neural", "Offline Neural", "Runs on device · No API usage"),
+    DEVICE_TTS("device", "System Voice", "Built-in speech · Instant");
 
     companion object {
         fun fromWire(raw: String?): VoiceEnginePreference {
@@ -135,7 +135,7 @@ data class JarvisSettings(
     val spokenRepliesEnabled: Boolean = true,
     val autoScreenVisionEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    val hapticsIntensity: Float = 0.72f,
+    val hapticsIntensity: Float = 0.70f,
     val pcBridgeUrl: String = "http://127.0.0.1:8765",
     val pcBridgeToken: String = "",
     val pcBridgeAutoConnect: Boolean = false,
@@ -297,8 +297,17 @@ data class DevicePermissionsHealth(
     val writeSettingsAllowed: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val dndPolicyAccess: Boolean = false,
-    val screenShareRunning: Boolean = false
-)
+    val screenShareRunning: Boolean = false,
+    val oemSkin: String = "Stock Android"
+) {
+    val coreGrantedCount: Int
+        get() = listOf(
+            accessibilityEnabled,
+            overlayAllowed,
+            writeSettingsAllowed,
+            batteryOptimizationIgnored
+        ).count { it }
+}
 
 enum class DiagnosticStatus {
     IDLE,

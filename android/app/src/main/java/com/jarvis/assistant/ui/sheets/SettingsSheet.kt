@@ -1,6 +1,8 @@
 package com.jarvis.assistant.ui.sheets
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,24 +29,23 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -82,7 +84,6 @@ import com.jarvis.assistant.data.DiagnosticStatus
 import com.jarvis.assistant.data.HardwareDiagnosticProbe
 import com.jarvis.assistant.data.HardwareDiagnosticsState
 import com.jarvis.assistant.data.JarvisSettings
-import com.jarvis.assistant.data.JarvisThemeMode
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
@@ -126,6 +127,9 @@ fun SettingsSheet(
     isValidatingApiKey: Boolean = false,
     memories: List<MemoryItem> = emptyList(),
     guides: List<NavigationGuideItem> = emptyList(),
+    chatsCount: Int = 0,
+    contactsCount: Int = 0,
+    screenShareActive: Boolean = permissions.screenShareRunning,
     onDismiss: () -> Unit,
     onOpenSubSheet: (ActiveModalSheet) -> Unit,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
@@ -134,7 +138,11 @@ fun SettingsSheet(
     onTestVoice: () -> Unit,
     onPreviewVoiceEngine: (VoiceEnginePreference) -> Unit = { onTestVoice() },
     onAddMemory: (String, MemoryCategory, Int) -> Unit = { _, _, _ -> },
+    onDeleteMemory: (String) -> Unit = {},
     onAddGuide: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteGuide: (String) -> Unit = {},
+    onToggleScreenShare: (Boolean) -> Unit = {},
+    onRequestFullScreenShare: () -> Unit = {},
     onRunDiagnostics: () -> Unit = {},
     onCopyDiagnosticsReport: () -> String = { "" },
     onExportBackupFile: () -> Unit,
@@ -160,9 +168,27 @@ fun SettingsSheet(
         mutableStateOf(settings.pcBridgeAutoConnect || companionStatus.connected)
     }
 
+    // Exact v87 collapsible Haptics accordion state
+    var hapticsExpanded by remember { mutableStateOf(false) }
+    val hapticsChevronRotation by animateFloatAsState(
+        targetValue = if (hapticsExpanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "hapticsChevron"
+    )
+    val pcChevronRotation by animateFloatAsState(
+        targetValue = if (pcBridgeExpanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "pcBridgeChevron"
+    )
+
+    // Inline Backup Paste Drawer matching v87 DataBackupRestoreCard
+    var showPasteBackupDrawer by remember { mutableStateOf(false) }
+    var pasteBackupDraft by remember { mutableStateOf("") }
+
     // Inline Memory Bank state
     var memoryTab by remember { mutableStateOf(InlineMemoryTab.MEMORIES) }
     var showAddMemoryDrawer by remember { mutableStateOf(false) }
+    var memoryFilterCategory by remember { mutableStateOf<MemoryCategory?>(null) }
     var memoryDraft by remember { mutableStateOf("") }
     var memoryCategory by remember { mutableStateOf(MemoryCategory.FACTS) }
     var guideAppDraft by remember { mutableStateOf("") }
@@ -170,6 +196,8 @@ fun SettingsSheet(
     var guideStepsDraft by remember { mutableStateOf("") }
 
     val snapshotFormatter = remember { SimpleDateFormat("MMM d · hh:mm a", Locale.US) }
+    val hapticPercent = (settings.hapticsIntensity * 100f).roundToInt().coerceIn(10, 100)
+    val hapticLabel = JarvisHaptics.labelForIntensity(hapticPercent)
 
     LazyColumn(
         modifier = Modifier
@@ -178,7 +206,7 @@ fun SettingsSheet(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Sheet Header matching reference screenshots
+        // Sheet Header matching v87 SettingsSheetContent
         item(key = "settings_header") {
             ClaySheetHeader(
                 title = "Settings",
@@ -189,7 +217,7 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 1: DIRECTORY & COMMUNICATION
+        // SECTION 1: DIRECTORY & COMMUNICATION (Exact v87 order)
         // =====================================================================
         item(key = "sec_directory") {
             ClaySectionLabel("Directory & Communication")
@@ -224,204 +252,77 @@ fun SettingsSheet(
             }
         }
 
-        // Compact Calling Mode Selector (preserved for Gates 3 & 4)
-        item(key = "calling_mode_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Calling Mode",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                    color = palette.ink
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isFullAi = settings.callingMode == CallingMode.FULL_AI_ASSISTANT
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("calling_mode_full_ai"),
-                        tone = if (isFullAi) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        onClick = { onSetCallingMode(CallingMode.FULL_AI_ASSISTANT) }
-                    ) {
-                        Text(
-                            text = "Full AI Assistant",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = if (isFullAi) Color.White else palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("calling_mode_smart_dial"),
-                        tone = if (!isFullAi) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        onClick = { onSetCallingMode(CallingMode.SMART_DIAL_AND_ANNOUNCE) }
-                    ) {
-                        Text(
-                            text = "Smart Dial",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = if (!isFullAi) Color.White else palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = settings.callingMode.subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = palette.inkMuted
-                )
-            }
-        }
-
         // =====================================================================
-        // SECTION 2: PREFERENCES
+        // SECTION 2: PREFERENCES (Exact v87 order — Theme stays in Top Header)
         // =====================================================================
         item(key = "sec_preferences") {
             ClaySectionLabel("Preferences")
         }
 
-        item(key = "preferences_card") {
+        item(key = "preferences_language_card") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 22.dp, elevationDp = 5.dp)
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Two-line Appearance Selector Tiles (zero clipping on 360dp phones)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Appearance",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                        color = palette.ink
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clayInset(palette, cornerRadius = 11.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        val themeChoices = listOf(
-                            Triple(JarvisThemeMode.SYSTEM, "System", Icons.Outlined.BrightnessAuto),
-                            Triple(JarvisThemeMode.LIGHT, "Warm\nCotton", Icons.Outlined.LightMode),
-                            Triple(JarvisThemeMode.DARK, "Warm\nEspresso", Icons.Outlined.DarkMode)
+                        Icon(
+                            imageVector = Icons.Filled.Translate,
+                            contentDescription = null,
+                            tint = palette.tealAccentText,
+                            modifier = Modifier.size(17.dp)
                         )
-                        themeChoices.forEach { (mode, label, icon) ->
-                            val selected = settings.themeMode == mode
-                            ClayButtonContainer(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(66.dp),
-                                tone = if (selected) ClayTone.PRIMARY else ClayTone.SOFT,
-                                cornerRadius = 16.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = {
-                                    onUpdateSettings { it.copy(themeMode = mode) }
-                                }
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = if (selected) Color.White else palette.ink,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 13.5.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                        ),
-                                        color = if (selected) Color.White else palette.ink,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2
-                                    )
-                                }
-                            }
-                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Assistant Language",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Locked strictly to ${settings.language.displayLabel}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = palette.inkMuted
+                        )
                     }
                 }
-
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-
-                // Assistant Language Selector
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val langButtons = listOf(
+                        AssistantLanguage.HINGLISH to "Hinglish",
+                        AssistantLanguage.BENGLISH to "Benglish",
+                        AssistantLanguage.ENGLISH to "English"
+                    )
+                    langButtons.forEach { (lang, shortLabel) ->
+                        val selected = settings.language == lang
+                        ClayButtonContainer(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clayInset(palette, cornerRadius = 11.dp),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .height(42.dp),
+                            tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = { onUpdateSettings { it.copy(language = lang) } }
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Translate,
-                                contentDescription = null,
-                                tint = palette.tealAccentText,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Column {
                             Text(
-                                text = "Assistant Language",
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                                color = palette.ink
+                                text = shortLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                                color = if (selected) Color.White else palette.ink,
+                                maxLines = 1
                             )
-                            Text(
-                                text = "Locked strictly to ${settings.language.displayLabel}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = palette.inkMuted
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val langButtons = listOf(
-                            AssistantLanguage.HINGLISH to "Hindi",
-                            AssistantLanguage.ENGLISH to "English",
-                            AssistantLanguage.BENGLISH to "Bengali"
-                        )
-                        langButtons.forEach { (lang, shortLabel) ->
-                            val selected = settings.language == lang
-                            ClayButtonContainer(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp),
-                                tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
-                                cornerRadius = 14.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = { onUpdateSettings { it.copy(language = lang) } }
-                            ) {
-                                Text(
-                                    text = shortLabel,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                                    color = if (selected) Color.White else palette.ink,
-                                    maxLines = 1
-                                )
-                            }
                         }
                     }
                 }
@@ -464,8 +365,8 @@ fun SettingsSheet(
                 HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
 
                 SettingsToggleRow(
-                    label = "Device Hardware Tools",
-                    subtitle = "Torch, alarms, apps, calls & volume control",
+                    label = "Device Automation",
+                    subtitle = "Control apps, torch, alarms, calls & device settings",
                     checked = settings.hardwareToolsEnabled,
                     tag = "settings_toggle_hardware_tools",
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(hardwareToolsEnabled = checked) } }
@@ -482,7 +383,7 @@ fun SettingsSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SettingsToggleRow(
-                    label = "Personal Memory",
+                    label = "Memory",
                     subtitle = "Remember preferences, habits & facts locally",
                     checked = settings.memoryEnabled,
                     tag = "settings_toggle_memory",
@@ -499,26 +400,67 @@ fun SettingsSheet(
                 )
                 HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
 
-                SettingsToggleRow(
-                    label = "Auto Screen Vision",
-                    subtitle = "Share active screen context during Live Voice",
-                    checked = settings.autoScreenVisionEnabled,
-                    tag = "settings_toggle_auto_vision",
-                    onCheckedChange = { checked -> onUpdateSettings { it.copy(autoScreenVisionEnabled = checked) } }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                // Exact v87 Collapsible Haptics Accordion Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            hapticsExpanded = !hapticsExpanded
+                        }
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "Haptics",
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = if (settings.hapticsEnabled) {
+                                "Vibration intensity · $hapticPercent% ($hapticLabel)"
+                            } else {
+                                "Off · Tap to adjust vibration"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ClaySwitch(
+                            checked = settings.hapticsEnabled,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(hapticsEnabled = checked) }
+                                if (checked) hapticsExpanded = true
+                            },
+                            modifier = Modifier.testTag("settings_toggle_haptics")
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ExpandMore,
+                            contentDescription = if (hapticsExpanded) "Collapse Haptics" else "Expand Haptics",
+                            tint = palette.inkMuted,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(hapticsChevronRotation)
+                        )
+                    }
+                }
 
-                // Tactile Haptics + Expandable Sculpted ClaySlider & Gentle / Balanced / Strong presets
-                SettingsToggleRow(
-                    label = "Tactile Haptics",
-                    subtitle = "Physical clay tap & voice feedback",
-                    checked = settings.hapticsEnabled,
-                    tag = "settings_toggle_haptics",
-                    onCheckedChange = { checked -> onUpdateSettings { it.copy(hapticsEnabled = checked) } }
-                )
-
-                AnimatedVisibility(visible = settings.hapticsEnabled) {
-                    val percent = (settings.hapticsIntensity * 100f).roundToInt().coerceIn(10, 100)
+                AnimatedVisibility(visible = hapticsExpanded && settings.hapticsEnabled) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -532,12 +474,12 @@ fun SettingsSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Haptic Strength",
+                                text = "Vibration intensity",
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
                                 color = palette.inkSecondary
                             )
                             Text(
-                                text = "${JarvisHaptics.labelForIntensity(percent)} · $percent%",
+                                text = "$hapticPercent% · $hapticLabel",
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp
@@ -549,11 +491,13 @@ fun SettingsSheet(
                         ClaySlider(
                             value = settings.hapticsIntensity,
                             onValueChange = { next ->
-                                val clamped = next.coerceIn(0.1f, 1.0f)
-                                onUpdateSettings { it.copy(hapticsIntensity = clamped) }
-                                JarvisHaptics.preview(context, (clamped * 100f).roundToInt())
+                                // Snap to 5% increments (10..100) matching v87 step={5}
+                                val pct = (((next * 100f) / 5f).roundToInt() * 5).coerceIn(10, 100)
+                                val snapped = pct / 100f
+                                onUpdateSettings { it.copy(hapticsIntensity = snapped) }
+                                JarvisHaptics.preview(context, pct)
                             },
-                            valueRange = 0.1f..1.0f,
+                            valueRange = 0.10f..1.00f,
                             accentTone = ClayTone.TEAL
                         )
 
@@ -561,13 +505,14 @@ fun SettingsSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Exact v87 preset values: Gentle (15%), Balanced (55%), Strong (100%)
                             val presets = listOf(
-                                "Gentle" to 0.25f,
-                                "Balanced" to 0.58f,
-                                "Strong" to 0.92f
+                                Triple("Gentle", 15, 0.15f),
+                                Triple("Balanced", 55, 0.55f),
+                                Triple("Strong", 100, 1.00f)
                             )
-                            presets.forEach { (presetLabel, value) ->
-                                val active = kotlin.math.abs(settings.hapticsIntensity - value) < 0.14f
+                            presets.forEach { (presetLabel, pct, value) ->
+                                val active = kotlin.math.abs(hapticPercent - pct) <= 5
                                 ClayButtonContainer(
                                     modifier = Modifier
                                         .weight(1f)
@@ -577,7 +522,7 @@ fun SettingsSheet(
                                     enforceMinTouchTarget = false,
                                     onClick = {
                                         onUpdateSettings { it.copy(hapticsIntensity = value) }
-                                        JarvisHaptics.preview(context, (value * 100f).roundToInt())
+                                        JarvisHaptics.preview(context, pct)
                                     }
                                 ) {
                                     Text(
@@ -594,7 +539,7 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 3: VOICE
+        // SECTION 3: VOICE (Exact v87 VoiceEngineCard parity)
         // =====================================================================
         item(key = "sec_voice") {
             ClaySectionLabel("Voice")
@@ -659,14 +604,15 @@ fun SettingsSheet(
                         VoiceEnginePreference.OFFLINE_NEURAL -> Icons.Filled.GraphicEq
                         VoiceEnginePreference.DEVICE_TTS -> Icons.Filled.RecordVoiceOver
                     }
+                    // Exact v87 VoiceEngineCard: selected item uses recessed clayInset + teal icon tile + teal check
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
                                 if (selected) {
-                                    Modifier.claySoftSurface(palette, cornerRadius = 16.dp)
-                                } else {
                                     Modifier.clayInset(palette, cornerRadius = 16.dp)
+                                } else {
+                                    Modifier.claySoftSurface(palette, cornerRadius = 16.dp)
                                 }
                             )
                             .clip(RoundedCornerShape(16.dp))
@@ -726,13 +672,17 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 4: MEMORY (Inline Sculpted Memory Bank Card matching Images 20-22, 24, 30, 37)
+        // SECTION 4: MEMORY (Exact v87 Inline MemoryBankCard)
         // =====================================================================
         item(key = "sec_memory") {
             ClaySectionLabel("Memory")
         }
 
         item(key = "inline_memory_bank_card") {
+            val filteredMemories = remember(memories, memoryFilterCategory) {
+                if (memoryFilterCategory == null) memories
+                else memories.filter { it.category == memoryFilterCategory }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -810,8 +760,47 @@ fun SettingsSheet(
                     items = InlineMemoryTab.entries,
                     selected = memoryTab,
                     onSelect = { memoryTab = it },
-                    labelProvider = { it.label }
+                    labelProvider = { tab ->
+                        when (tab) {
+                            InlineMemoryTab.MEMORIES -> "Memories (${memories.size})"
+                            InlineMemoryTab.NAVIGATION -> "Navigation (${guides.size})"
+                        }
+                    }
                 )
+
+                // Category filter strip matching v87 MemoryBankCard
+                if (memoryTab == InlineMemoryTab.MEMORIES && memories.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val filterOptions: List<Pair<MemoryCategory?, String>> = listOf(
+                            null to "All",
+                            MemoryCategory.USER_PROFILE to "Profile",
+                            MemoryCategory.PREFERENCES to "Prefs",
+                            MemoryCategory.FACTS to "Facts"
+                        )
+                        filterOptions.forEach { (cat, label) ->
+                            val selected = memoryFilterCategory == cat
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp),
+                                tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { memoryFilterCategory = cat }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = if (selected) Color.White else palette.ink,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
 
                 AnimatedVisibility(visible = showAddMemoryDrawer) {
                     Column(
@@ -929,7 +918,7 @@ fun SettingsSheet(
                     }
                 }
 
-                if (memoryTab == InlineMemoryTab.MEMORIES && memories.isEmpty()) {
+                if (memoryTab == InlineMemoryTab.MEMORIES && filteredMemories.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -962,7 +951,7 @@ fun SettingsSheet(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (memoryTab == InlineMemoryTab.MEMORIES) {
-                            memories.take(3).forEach { mem ->
+                            filteredMemories.take(3).forEach { mem ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -987,6 +976,23 @@ fun SettingsSheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                onDeleteMemory(mem.id)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete memory",
+                                            tint = palette.inkMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -1012,6 +1018,23 @@ fun SettingsSheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                onDeleteGuide(guide.id)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete guide",
+                                            tint = palette.inkMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1043,14 +1066,18 @@ fun SettingsSheet(
             ClaySectionLabel("System & API")
         }
 
-        // 5A. Permission & OEM Health Manager
+        // 5A. Exact v87 Permission & OEM Health Manager (MobileAutomationBridgeCard parity)
         item(key = "permissions_health_card") {
+            val coreCount = permissions.coreGrantedCount
+            val allCoreGranted = coreCount == 4
+            val runtimeGranted = permissions.recordAudio && permissions.camera &&
+                permissions.contacts && permissions.callPhone
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 22.dp, elevationDp = 5.dp)
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1064,15 +1091,15 @@ fun SettingsSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clayInset(palette, cornerRadius = 11.dp),
+                                .size(38.dp)
+                                .clayInset(palette, cornerRadius = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Shield,
                                 contentDescription = null,
                                 tint = palette.tealAccentText,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         Column {
@@ -1082,67 +1109,182 @@ fun SettingsSheet(
                                 color = palette.ink
                             )
                             Text(
-                                text = "Keep voice, screen vision & alarms reliable",
+                                text = "${permissions.oemSkin} · Keep voice, vision & automation reliable",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                color = palette.inkMuted
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (allCoreGranted) palette.tealMid.copy(alpha = 0.16f)
+                                else palette.terracottaMid.copy(alpha = 0.14f)
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "$coreCount/4",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            color = if (allCoreGranted) palette.tealAccentText else palette.terracottaAccentText
+                        )
+                    }
                 }
 
-                PermissionHealthRow(
-                    label = "Microphone, Camera, Phone & Contacts",
-                    granted = permissions.recordAudio && permissions.camera && permissions.contacts && permissions.callPhone,
-                    actionLabel = "Allow",
-                    onAction = onRequestRuntimePermissions
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Accessibility Screen Control",
-                    granted = permissions.accessibilityEnabled,
-                    actionLabel = "Enable",
-                    primaryAction = true,
-                    onAction = { onOpenSystemSettings("accessibility") }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Notification Access",
-                    granted = permissions.notificationListenerEnabled,
-                    actionLabel = "Configure",
-                    onAction = { onOpenSystemSettings("notification_listener") }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Display Over Other Apps",
-                    granted = permissions.overlayAllowed,
-                    actionLabel = "Allow",
-                    onAction = { onOpenSystemSettings("overlay") }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Modify System Settings",
-                    granted = permissions.writeSettingsAllowed,
-                    actionLabel = "Allow",
-                    onAction = { onOpenSystemSettings("write_settings") }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Unrestricted Battery Optimization",
-                    granted = permissions.batteryOptimizationIgnored,
-                    actionLabel = "Allow",
-                    onAction = { onOpenSystemSettings("battery") }
-                )
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                PermissionHealthRow(
-                    label = "Do Not Disturb Control",
-                    granted = permissions.dndPolicyAccess,
-                    actionLabel = "Allow",
-                    onAction = { onOpenSystemSettings("dnd") }
-                )
+                // Inset Well 1: Live Screen Share + Auto Screen Vision in Live Call (exact v87 grouping)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 16.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (screenShareActive) Icons.Filled.ScreenShare else Icons.Filled.StopScreenShare,
+                                contentDescription = null,
+                                tint = if (screenShareActive) palette.tealAccentText else palette.inkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Live Screen Share",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = if (screenShareActive) {
+                                        "Active · Streaming visual context"
+                                    } else {
+                                        "Share screen with JARVIS on demand"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = if (screenShareActive) palette.tealAccentText else palette.inkMuted
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ClayButtonContainer(
+                                modifier = Modifier.height(34.dp),
+                                tone = if (screenShareActive) ClayTone.DANGER else ClayTone.TEAL,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { onToggleScreenShare(!screenShareActive) }
+                            ) {
+                                Text(
+                                    text = if (screenShareActive) "Stop" else "Start",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier.height(34.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = onRequestFullScreenShare
+                            ) {
+                                Text(
+                                    text = "Full",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp),
+                                    color = palette.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                    // Preserves exact testTag `settings_toggle_auto_vision` inside v87 Permission Manager
+                    SettingsToggleRow(
+                        label = "Auto Screen Vision in Live Call",
+                        subtitle = "Automatically share active screen context during Voice Calls",
+                        checked = settings.autoScreenVisionEnabled,
+                        tag = "settings_toggle_auto_vision",
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(autoScreenVisionEnabled = checked) }
+                        }
+                    )
+                }
+
+                // Inset Well 2: Core 4 Permissions + OEM Background Autostart (exact v87 rows)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 16.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PermissionHealthRow(
+                        label = "Screen Control & Vision",
+                        granted = permissions.accessibilityEnabled,
+                        actionLabel = "Enable",
+                        primaryAction = true,
+                        onAction = { onOpenSystemSettings("accessibility") }
+                    )
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    PermissionHealthRow(
+                        label = "Display Over Other Apps",
+                        granted = permissions.overlayAllowed,
+                        actionLabel = "Allow",
+                        onAction = { onOpenSystemSettings("overlay") }
+                    )
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    PermissionHealthRow(
+                        label = "Modify System Settings",
+                        granted = permissions.writeSettingsAllowed,
+                        actionLabel = "Allow",
+                        onAction = { onOpenSystemSettings("write_settings") }
+                    )
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    PermissionHealthRow(
+                        label = "Unrestricted Battery",
+                        granted = permissions.batteryOptimizationIgnored,
+                        actionLabel = "Allow",
+                        onAction = { onOpenSystemSettings("battery") }
+                    )
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    PermissionHealthRow(
+                        label = "OEM Background Autostart (${permissions.oemSkin})",
+                        granted = false,
+                        actionLabel = "Configure",
+                        onAction = { onOpenSystemSettings("oem_autostart") }
+                    )
+                    if (!runtimeGranted) {
+                        HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                        PermissionHealthRow(
+                            label = "Mic, Camera, Phone & Contacts",
+                            granted = false,
+                            actionLabel = "Allow",
+                            onAction = onRequestRuntimePermissions
+                        )
+                    }
+                }
             }
         }
 
-        // 5B. Gemini API Key Card
+        // 5B. Gemini API Key Card (Exact v87 badge: Direct Key / Default)
         item(key = "gemini_api_key_card") {
             Column(
                 modifier = Modifier
@@ -1152,6 +1294,7 @@ fun SettingsSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1175,12 +1318,27 @@ fun SettingsSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = if (settings.hasGeminiApiKey) {
-                                "Configured · Stored locally on this device"
-                            } else {
-                                "Stored locally on this device"
-                            },
+                            text = "Stored locally on this device",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (settings.hasGeminiApiKey) palette.tealMid.copy(alpha = 0.14f)
+                                else palette.insetTop
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (settings.hasGeminiApiKey) "Direct Key" else "Default",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.5.sp
+                            ),
                             color = if (settings.hasGeminiApiKey) palette.tealAccentText else palette.inkMuted
                         )
                     }
@@ -1282,7 +1440,7 @@ fun SettingsSheet(
             }
         }
 
-        // 5C. Backup & Restore Data (APK Safe pill + 2x2 sculpted clay grid)
+        // 5C. Backup & Restore Data (Exact v87 counters + APK Safe pill + Paste Drawer)
         item(key = "backup_restore_card") {
             Column(
                 modifier = Modifier
@@ -1303,8 +1461,11 @@ fun SettingsSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = "Export or restore chats, memories, reminders & settings",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            text = "${memories.size} memories · $chatsCount chats · $contactsCount saved contacts",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp
+                            ),
                             color = palette.inkMuted
                         )
                     }
@@ -1408,23 +1569,71 @@ fun SettingsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(46.dp),
-                        tone = ClayTone.SOFT,
+                        tone = if (showPasteBackupDrawer) ClayTone.TEAL else ClayTone.SOFT,
                         cornerRadius = 14.dp,
                         onClick = {
-                            val pasted = clipboard.getText()?.text.orEmpty()
-                            if (pasted.isNotBlank()) onImportBackupJson(pasted)
+                            val clipText = clipboard.getText()?.text.orEmpty()
+                            if (!showPasteBackupDrawer && clipText.trim().startsWith("{")) {
+                                pasteBackupDraft = clipText
+                            }
+                            showPasteBackupDrawer = !showPasteBackupDrawer
                         }
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.ContentPaste, null, tint = palette.ink, modifier = Modifier.size(15.dp))
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = null,
+                                tint = if (showPasteBackupDrawer) Color.White else palette.ink,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Text(
                                 text = "Paste Backup",
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                color = palette.ink,
+                                color = if (showPasteBackupDrawer) Color.White else palette.ink,
                                 maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showPasteBackupDrawer) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 15.dp)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ClayTextField(
+                            value = pasteBackupDraft,
+                            onValueChange = { pasteBackupDraft = it },
+                            placeholder = "Paste JARVIS backup JSON here...",
+                            monospace = true,
+                            singleLine = false,
+                            maxLines = 4
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 12.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                if (pasteBackupDraft.isNotBlank()) {
+                                    onImportBackupJson(pasteBackupDraft.trim())
+                                    pasteBackupDraft = ""
+                                    showPasteBackupDrawer = false
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Restore Pasted Backup",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
                             )
                         }
                     }
@@ -1484,7 +1693,71 @@ fun SettingsSheet(
             }
         }
 
-        // 5D. Hardware Self-Check Diagnostics Card
+        // 5D. Native Calling Mode Card (Retained under System & API per confirmed Decision 1 & Gates 3/4)
+        item(key = "calling_mode_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Calling Mode",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                    color = palette.ink
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isFullAi = settings.callingMode == CallingMode.FULL_AI_ASSISTANT
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("calling_mode_full_ai"),
+                        tone = if (isFullAi) ClayTone.TEAL else ClayTone.SOFT,
+                        cornerRadius = 15.dp,
+                        onClick = { onSetCallingMode(CallingMode.FULL_AI_ASSISTANT) }
+                    ) {
+                        Text(
+                            text = "Full AI Assistant",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            color = if (isFullAi) Color.White else palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("calling_mode_smart_dial"),
+                        tone = if (!isFullAi) ClayTone.TEAL else ClayTone.SOFT,
+                        cornerRadius = 15.dp,
+                        onClick = { onSetCallingMode(CallingMode.SMART_DIAL_AND_ANNOUNCE) }
+                    ) {
+                        Text(
+                            text = "Smart Dial",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            color = if (!isFullAi) Color.White else palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = settings.callingMode.subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = palette.inkMuted
+                )
+            }
+        }
+
+        // 5E. Hardware Self-Check Diagnostics Card (Retained under System & API per confirmed Decisions 1 & 2)
         item(key = "diagnostics_card") {
             Column(
                 modifier = Modifier
@@ -1586,7 +1859,7 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 6: DESKTOP COMPANION (Collapsible Remote PC Bridge Card)
+        // SECTION 6: DESKTOP COMPANION (Exact v87 Collapsible Remote PC Bridge Card)
         // =====================================================================
         item(key = "sec_desktop") {
             ClaySectionLabel("Desktop Companion")
@@ -1604,7 +1877,10 @@ fun SettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { pcBridgeExpanded = !pcBridgeExpanded },
+                        .clickable {
+                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            pcBridgeExpanded = !pcBridgeExpanded
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1646,9 +1922,12 @@ fun SettingsSheet(
                         }
                     }
                     Icon(
-                        imageVector = if (pcBridgeExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        imageVector = Icons.Filled.ExpandMore,
                         contentDescription = if (pcBridgeExpanded) "Collapse" else "Expand",
-                        tint = palette.inkMuted
+                        tint = palette.inkMuted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(pcChevronRotation)
                     )
                 }
 
@@ -1715,7 +1994,7 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 7: ABOUT
+        // SECTION 7: ABOUT (Exact v87 Official Card & Attribution Copy)
         // =====================================================================
         item(key = "sec_about") {
             ClaySectionLabel("About")
@@ -1727,7 +2006,7 @@ fun SettingsSheet(
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
                     .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
@@ -1738,7 +2017,7 @@ fun SettingsSheet(
                 ) {
                     JarvisMarkIcon(size = 22.dp, tint = Color(0xFFFFFDF9))
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1765,8 +2044,8 @@ fun SettingsSheet(
                         }
                     }
                     Text(
-                        text = "Created by Rupam Khan · Native Kotlin & Gemini Live",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        text = "Created by Rupam Khan. Continuously updated and upgraded by Rupam Khan with new intelligence, voice fluency, and automation capabilities.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
                         color = palette.inkMuted
                     )
                 }

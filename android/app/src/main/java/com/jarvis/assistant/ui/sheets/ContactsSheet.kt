@@ -496,6 +496,45 @@ fun ContactsSheet(
             )
         }
 
+        if (contacts.isNotEmpty() && filtered.isEmpty()) {
+            item(key = "contacts_empty_search") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 22.dp)
+                        .padding(horizontal = 20.dp, vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .claySurface(palette, cornerRadius = 15.dp, elevationDp = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = palette.tealAccentText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = "No matching contacts",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Try a different name, spoken nickname, or phone digits.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
         items(filtered, key = { it.id }) { contact ->
             Row(
                 modifier = Modifier

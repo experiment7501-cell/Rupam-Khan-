@@ -3,6 +3,7 @@ package com.jarvis.assistant.automation
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -61,11 +62,16 @@ class NativeDeviceController(private val appContext: Context) {
             writeSettingsAllowed = Settings.System.canWrite(appContext),
             batteryOptimizationIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false,
             dndPolicyAccess = nm?.isNotificationPolicyAccessGranted ?: false,
-            screenShareRunning = JarvisScreenShareService.isRunning()
+            screenShareRunning = JarvisScreenShareService.isRunning(),
+            oemSkin = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
         )
     }
 
     fun openAndroidSettingsScreen(target: String) {
+        if (target == "oem_autostart") {
+            openOemAutostartSettings()
+            return
+        }
         val intent = when (target) {
             "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             "notification_listener" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
@@ -77,6 +83,40 @@ class NativeDeviceController(private val appContext: Context) {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { appContext.startActivity(intent) }
+    }
+
+    private fun openOemAutostartSettings() {
+        val candidates = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+        )
+        val pm = appContext.packageManager
+        for (component in candidates) {
+            val candidateIntent = Intent().apply {
+                this.component = component
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pm.resolveActivity(candidateIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                if (runCatching { appContext.startActivity(candidateIntent) }.isSuccess) {
+                    return
+                }
+            }
+        }
+        // Safe fallback to Battery Optimization / App Info settings
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${appContext.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { appContext.startActivity(fallback) }
     }
 
     fun launchApp(appNameOrPackage: String): Pair<Boolean, String> {
@@ -568,6 +608,20 @@ class NativeDeviceController(private val appContext: Context) {
     }
 
     companion object {
+        fun detectOemSkin(manufacturer: String, brand: String): String {
+            val combined = "${manufacturer.trim()} ${brand.trim()}".lowercase(Locale.ROOT)
+            return when {
+                combined.contains("xiaomi") || combined.contains("redmi") || combined.contains("poco") -> "MIUI / HyperOS"
+                combined.contains("samsung") -> "OneUI"
+                combined.contains("oppo") || combined.contains("realme") -> "ColorOS"
+                combined.contains("vivo") || combined.contains("iqoo") -> "FuntouchOS"
+                combined.contains("oneplus") -> "OxygenOS"
+                combined.contains("motorola") || combined.contains("moto") -> "Hello UI"
+                combined.contains("huawei") || combined.contains("honor") -> "EMUI / MagicOS"
+                else -> "Stock Android"
+            }
+        }
+
         private val KNOWN_PACKAGES = mapOf(
             "whatsapp" to "com.whatsapp",
             "whatsapp business" to "com.whatsapp.w4b",

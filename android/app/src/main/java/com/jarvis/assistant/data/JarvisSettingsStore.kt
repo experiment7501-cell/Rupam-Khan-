@@ -94,7 +94,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     spokenRepliesEnabled = prefs[Keys.SPOKEN_REPLIES] ?: true,
                     autoScreenVisionEnabled = prefs[Keys.AUTO_SCREEN_VISION] ?: false,
                     hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-                    hapticsIntensity = (prefs[Keys.HAPTICS_INTENSITY] ?: 0.72f).coerceIn(0.1f, 1.0f),
+                    hapticsIntensity = (prefs[Keys.HAPTICS_INTENSITY] ?: 0.70f).coerceIn(0.1f, 1.0f),
                     pcBridgeUrl = prefs[Keys.PC_BRIDGE_URL]?.trim()?.ifEmpty { "http://127.0.0.1:8765" }
                         ?: "http://127.0.0.1:8765",
                     pcBridgeToken = prefs[Keys.PC_BRIDGE_TOKEN]?.trim().orEmpty(),

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Icon
@@ -478,20 +479,20 @@ fun CameraVisionScreen(
                         modifier = Modifier
                             .size(64.dp)
                             .testTag("camera_toggle_live_vision_button"),
-                        tone = ClayTone.DANGER,
+                        tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
                         cornerRadius = 32.dp,
                         hapticStyle = HapticStyle.MEDIUM,
                         onClick = onToggleLiveVision
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CallEnd,
+                            imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Videocam,
                             contentDescription = if (liveState.isActive) "End live camera session" else "Start live camera session",
                             tint = Color.White,
                             modifier = Modifier.size(25.dp)
                         )
                     }
                     Text(
-                        text = "End",
+                        text = if (liveState.isActive) "End" else "Start",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = Color(0xFFFFFDF9)
                     )

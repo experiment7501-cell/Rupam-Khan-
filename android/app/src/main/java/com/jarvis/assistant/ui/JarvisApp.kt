@@ -30,6 +30,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,10 +75,14 @@ import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySheetHeader
 import com.jarvis.assistant.ui.theme.ClayTone
+import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
+import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -241,6 +247,18 @@ fun JarvisApp(
                                     companionStatus = companionStatus,
                                     screenVisionState = screenVisionState,
                                     pendingRemindersCount = reminders.count { !it.completed },
+                                    missedRemindersCount = reminders.count {
+                                        val due = it.dueAtMs ?: 0L
+                                        !it.completed && due in 1L until System.currentTimeMillis()
+                                    },
+                                    nextReminderLabel = reminders
+                                        .filter { !it.completed }
+                                        .sortedBy { rem ->
+                                            val due = rem.dueAtMs ?: 0L
+                                            if (due > 0L) due else Long.MAX_VALUE
+                                        }
+                                        .firstOrNull()
+                                        ?.title,
                                     memoriesCount = memories.size,
                                     contactsCount = contacts.size,
                                     onOrbTap = {
@@ -315,6 +333,7 @@ fun JarvisApp(
                             }
                         },
                         onSwitchToCamera = { viewModel.selectTab(MainTab.CAMERA) },
+                        onMinimize = { viewModel.selectTab(MainTab.HOME) },
                         onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) }
                     )
                 } else {
@@ -427,6 +446,9 @@ fun JarvisApp(
                             isValidatingApiKey = isValidatingApiKey,
                             memories = memories,
                             guides = guides,
+                            chatsCount = chatMessages.size,
+                            contactsCount = contacts.size,
+                            screenShareActive = screenVisionState.active || permissions.screenShareRunning,
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
@@ -435,7 +457,13 @@ fun JarvisApp(
                             onTestVoice = viewModel::testGeminiCallVoice,
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
                             onAddMemory = viewModel::addMemory,
+                            onDeleteMemory = viewModel::deleteMemory,
                             onAddGuide = viewModel::addNavigationGuide,
+                            onDeleteGuide = viewModel::deleteNavigationGuide,
+                            onToggleScreenShare = { start ->
+                                if (start) onRequestScreenShare() else viewModel.stopScreenVision()
+                            },
+                            onRequestFullScreenShare = onRequestScreenShare,
                             onRunDiagnostics = viewModel::runHardwareSelfCheck,
                             onCopyDiagnosticsReport = {
                                 viewModel.showToast("Diagnostic JSON copied to clipboard.")
@@ -525,6 +553,26 @@ fun JarvisApp(
                             onSetCallFilterMode = { filter ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(callFilterMode = filter)
                             },
+                            onSetPickupDelay = { delaySec ->
+                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(pickupDelaySeconds = delaySec)
+                            },
+                            onUpdateVipNumbers = { vips ->
+                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(vipExcludedNumbers = vips)
+                            },
+                            onUpdateWhitelistedPackages = { pkgs ->
+                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(whitelistedPackages = pkgs)
+                            },
+                            onUpdateBridgeConfig = { token, pkg ->
+                                viewModel.autoPilotConfigRepo.updateCallBridgeSettings(
+                                    callFilterMode = null,
+                                    vipExcludedNumbers = null,
+                                    companionPackage = pkg,
+                                    pairingToken = token
+                                )
+                                viewModel.showToast("Bridge pairing configuration saved.")
+                            },
+                            onVerifyVoiceAndSpeaker = viewModel::testGeminiCallVoice,
+                            onSpeakGreetingPreview = viewModel::speakReply,
                             onPlayRecording = viewModel::playOrPauseRecording,
                             onSeekRecording = viewModel::seekRecordingTo,
                             onSetRecordingSpeed = viewModel::setRecordingSpeed,
@@ -564,6 +612,7 @@ private fun ConversationHistorySheet(
     onClearHistory: () -> Unit
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
     val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.US) }
     val entryLabel = if (messages.size == 1) "entry" else "entries"
 
@@ -586,10 +635,24 @@ private fun ConversationHistorySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 34.dp),
+                        .clayInset(palette, cornerRadius = 22.dp)
+                        .padding(horizontal = 20.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .claySurface(palette, cornerRadius = 15.dp, elevationDp = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = null,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Text(
                         text = "No saved conversations yet",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -611,7 +674,10 @@ private fun ConversationHistorySheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .claySoftSurface(palette, cornerRadius = 18.dp)
-                        .clickable(onClick = onOpenChat)
+                        .clickable {
+                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            onOpenChat()
+                        }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {

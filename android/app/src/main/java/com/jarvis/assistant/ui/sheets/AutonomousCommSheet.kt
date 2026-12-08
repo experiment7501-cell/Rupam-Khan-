@@ -2,9 +2,12 @@ package com.jarvis.assistant.ui.sheets
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,17 +15,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
@@ -43,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,14 +73,18 @@ import com.jarvis.assistant.ui.theme.ClaySlider
 import com.jarvis.assistant.ui.theme.ClaySwitch
 import com.jarvis.assistant.ui.theme.ClayTextField
 import com.jarvis.assistant.ui.theme.ClayTone
+import com.jarvis.assistant.ui.theme.HapticStyle
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
+import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class TranscriptBubbleUi(
     val speaker: String,
@@ -86,7 +100,38 @@ private enum class AutonomousCommSubTab(val label: String) {
 }
 
 private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
+private val RING_DELAY_PRESETS = listOf(3, 6, 10, 15)
+private val PLAYBACK_SPEED_OPTIONS = listOf(1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x")
 
+private val SUPPORTED_CHAT_APPS = listOf(
+    "com.whatsapp" to "WhatsApp",
+    "com.whatsapp.w4b" to "WhatsApp Biz",
+    "com.instagram.android" to "Instagram",
+    "org.telegram.messenger" to "Telegram",
+    "com.facebook.orca" to "Messenger",
+    "com.google.android.apps.messaging" to "Messages",
+    "com.samsung.android.messaging" to "Samsung SMS",
+    "org.thoughtcrime.securesms" to "Signal"
+)
+
+private val GREETING_PREVIEW_LANGUAGES = listOf(
+    "hi-IN" to "Hindi",
+    "bn-IN" to "Bengali",
+    "en-IN" to "English",
+    "mr-IN" to "Marathi",
+    "ta-IN" to "Tamil",
+    "gu-IN" to "Gujarati",
+    "te-IN" to "Telugu",
+    "kn-IN" to "Kannada"
+)
+
+// Exact 28-bar waveform profile matching v87 AutonomousCommunicationSheet.tsx
+private val WAVEFORM_BARS = listOf(
+    0.34f, 0.56f, 0.78f, 0.45f, 0.92f, 0.67f, 0.38f, 0.84f, 0.96f, 0.62f, 0.48f, 0.74f, 0.89f, 0.52f,
+    0.41f, 0.77f, 0.94f, 0.65f, 0.53f, 0.82f, 0.71f, 0.44f, 0.86f, 0.61f, 0.49f, 0.73f, 0.58f, 0.36f
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AutonomousCommSheet(
     config: UserPersonalizationConfig,
@@ -105,6 +150,12 @@ fun AutonomousCommSheet(
     onToggleCallAssistant: (Boolean) -> Unit,
     onSetMessagingMode: (MessagingAutoPilotMode) -> Unit,
     onSetCallFilterMode: (String) -> Unit,
+    onSetPickupDelay: (Int) -> Unit = {},
+    onUpdateVipNumbers: (Set<String>) -> Unit = {},
+    onUpdateWhitelistedPackages: (Set<String>) -> Unit = {},
+    onUpdateBridgeConfig: (String, String) -> Unit = { _, _ -> },
+    onVerifyVoiceAndSpeaker: () -> Unit = {},
+    onSpeakGreetingPreview: (String) -> Unit = {},
     onPlayRecording: (Long) -> Unit,
     onSeekRecording: (Int) -> Unit,
     onSetRecordingSpeed: (Float) -> Unit,
@@ -114,12 +165,19 @@ fun AutonomousCommSheet(
     onDeleteRecording: (Long) -> Unit
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
+
     var activeSubTab by remember { mutableStateOf(AutonomousCommSubTab.RULES) }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
     var honorificDraft by remember(config.userHonorific) {
         mutableStateOf(config.userHonorific.ifBlank { "Sir" })
     }
     var assistantDraft by remember(config.assistantName) { mutableStateOf(config.assistantName) }
+    var greetingPreviewLang by remember { mutableStateOf("hi-IN") }
+    var vipNumberDraft by remember { mutableStateOf("") }
+    var pairingTokenDraft by remember(config.pairingToken) { mutableStateOf(config.pairingToken) }
+    var companionPkgDraft by remember(config.companionPackage) { mutableStateOf(config.companionPackage) }
+
     val expandedTranscripts = remember { mutableStateMapOf<Long, Boolean>() }
     val timeFormatter = remember { SimpleDateFormat("MMM d, hh:mm a", Locale.US) }
 
@@ -241,7 +299,7 @@ fun AutonomousCommSheet(
             }
         }
 
-        // Autonomous Call Assistant + 2x2 Caller Filter Grid
+        // Autonomous Call Assistant + Auto-Answer Delay Presets + 2x2 Caller Filter + VIP Bypass Numbers
         if (activeSubTab == AutonomousCommSubTab.RULES) {
             item {
                 Column(
@@ -283,10 +341,71 @@ fun AutonomousCommSheet(
                         )
                     }
 
+                    // Exact v87 Auto-Answer Delay Presets (3s, 6s, 10s, 15s) + fine ClaySlider
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 15.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Auto-Answer Delay",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                color = palette.inkSecondary
+                            )
+                            Text(
+                                text = "${config.pickupDelaySeconds}s",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp
+                                ),
+                                color = palette.tealAccentText
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            RING_DELAY_PRESETS.forEach { sec ->
+                                val active = config.pickupDelaySeconds == sec
+                                ClayButtonContainer(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp),
+                                    tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                    cornerRadius = 10.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onSetPickupDelay(sec) }
+                                ) {
+                                    Text(
+                                        text = "${sec}s",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 12.sp
+                                        ),
+                                        color = if (active) Color.White else palette.ink
+                                    )
+                                }
+                            }
+                        }
+                        ClaySlider(
+                            value = config.pickupDelaySeconds.coerceIn(3, 15).toFloat(),
+                            onValueChange = { onSetPickupDelay(it.roundToInt().coerceIn(3, 15)) },
+                            valueRange = 3f..15f,
+                            accentTone = ClayTone.TEAL
+                        )
+                    }
+
                     ClaySectionLabel(text = "Caller Filter")
                     val filterRows = listOf(
                         listOf("all" to "All Callers", "unknown_only" to "Unknown Only"),
-                        listOf("contacts_only" to "Contacts Only", "vip_exclude" to "Exclude VIPs")
+                        listOf("contacts_only" to "Contacts Only", "vip_exclude" to "VIP Exclude")
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         filterRows.forEach { rowItems ->
@@ -315,11 +434,96 @@ fun AutonomousCommSheet(
                             }
                         }
                     }
+
+                    // Exact v87 VIP Bypass Numbers manager
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 15.dp)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "VIP Bypass Numbers (${config.vipExcludedNumbers.size})",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            color = palette.inkSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ClayTextField(
+                                value = vipNumberDraft,
+                                onValueChange = { vipNumberDraft = it },
+                                placeholder = "+91 98765 43210",
+                                monospace = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier.height(46.dp),
+                                tone = ClayTone.TEAL,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    val clean = vipNumberDraft.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onUpdateVipNumbers(config.vipExcludedNumbers + clean)
+                                        vipNumberDraft = ""
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Text("Add", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                }
+                            }
+                        }
+                        if (config.vipExcludedNumbers.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                config.vipExcludedNumbers.forEach { number ->
+                                    Row(
+                                        modifier = Modifier
+                                            .claySoftSurface(palette, cornerRadius = 10.dp)
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = number,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily
+                                            ),
+                                            color = palette.ink
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove VIP number",
+                                            tint = palette.inkMuted,
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable {
+                                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                    onUpdateVipNumbers(config.vipExcludedNumbers - number)
+                                                }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Messaging Auto-Pilot + Recent Feed
+        // Messaging Auto-Pilot + Supported Chat Apps Chips + Recent Feed
         if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.MSGS) {
             item {
                 Column(
@@ -376,6 +580,44 @@ fun AutonomousCommSheet(
                             }
                         }
                     )
+
+                    // Exact v87 Supported Chat Apps toggle chips
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Supported Chat Apps (${config.whitelistedPackages.size} enabled)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.inkMuted
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SUPPORTED_CHAT_APPS.forEach { (pkg, label) ->
+                                val enabled = config.whitelistedPackages.contains(pkg)
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(32.dp),
+                                    tone = if (enabled) ClayTone.TEAL else ClayTone.SOFT,
+                                    cornerRadius = 10.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        val next = if (enabled) {
+                                            config.whitelistedPackages - pkg
+                                        } else {
+                                            config.whitelistedPackages + pkg
+                                        }
+                                        onUpdateWhitelistedPackages(next)
+                                    }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = if (enabled) Color.White else palette.ink,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -449,7 +691,7 @@ fun AutonomousCommSheet(
             }
         }
 
-        // Call Greeting Identity (Profile)
+        // Call Greeting Identity (Profile) + 8-Language Greeting Preview Picker
         if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.PROFILE) {
             item {
                 val cleanName = userNameDraft.trim().ifBlank { "User" }
@@ -458,6 +700,11 @@ fun AutonomousCommSheet(
                 val addressedOwner = listOf(cleanName, cleanHonorific)
                     .filter { it.isNotBlank() }
                     .joinToString(" ")
+                val previewSentence = buildLocalizedGreetingPreview(
+                    localeCode = greetingPreviewLang,
+                    assistantName = cleanAssistant,
+                    addressedOwner = addressedOwner
+                )
 
                 Column(
                     modifier = Modifier
@@ -508,25 +755,78 @@ fun AutonomousCommSheet(
                         }
                     }
 
-                    // Recessed Live Call Greeting Preview
+                    // Exact v87 8-Language Greeting Preview Selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Greeting Preview Language",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.inkMuted
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GREETING_PREVIEW_LANGUAGES.forEach { (code, label) ->
+                                val active = greetingPreviewLang == code
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(32.dp),
+                                    tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                    cornerRadius = 10.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { greetingPreviewLang = code }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = if (active) Color.White else palette.ink,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Recessed Live Call Greeting Preview with Speak trigger
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clayInset(palette, cornerRadius = 14.dp)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "LIVE GREETING PREVIEW",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.9.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = palette.inkMuted
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier.height(28.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 9.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { onSpeakGreetingPreview(previewSentence) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Filled.VolumeUp, null, tint = palette.tealAccentText, modifier = Modifier.size(13.dp))
+                                    Text("Play", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                }
+                            }
+                        }
                         Text(
-                            text = "LIVE GREETING PREVIEW",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                letterSpacing = 0.9.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = palette.inkMuted
-                        )
-                        Text(
-                            text = "\"Hello, this is $cleanAssistant, $addressedOwner's AI assistant. How may I help you?\"",
+                            text = "\"$previewSentence\"",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.ink
                         )
@@ -556,7 +856,7 @@ fun AutonomousCommSheet(
             }
         }
 
-        // JARVIS Phone Companion Bridge
+        // JARVIS Phone Companion Bridge (with Pairing Token, Companion Package & Verify Voice & Speakerphone)
         if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.DEVICE) {
             item {
                 Column(
@@ -606,6 +906,21 @@ fun AutonomousCommSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary
                     )
+
+                    // Exact v87 Shared Pairing Token & Companion Package fields
+                    ClayTextField(
+                        value = pairingTokenDraft,
+                        onValueChange = { pairingTokenDraft = it },
+                        placeholder = "Shared Pairing Token",
+                        monospace = true
+                    )
+                    ClayTextField(
+                        value = companionPkgDraft,
+                        onValueChange = { companionPkgDraft = it },
+                        placeholder = "Companion Package (com.rupam.jarvis.phone)",
+                        monospace = true
+                    )
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ClayButtonContainer(
                             modifier = Modifier
@@ -613,7 +928,10 @@ fun AutonomousCommSheet(
                                 .height(46.dp),
                             tone = ClayTone.TEAL,
                             cornerRadius = 14.dp,
-                            onClick = onReconnectBridge
+                            onClick = {
+                                onUpdateBridgeConfig(pairingTokenDraft.trim(), companionPkgDraft.trim())
+                                onReconnectBridge()
+                            }
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -626,7 +944,7 @@ fun AutonomousCommSheet(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Text(
-                                    text = "Reconnect Bridge",
+                                    text = "Save & Reconnect",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White
                                 )
@@ -646,11 +964,39 @@ fun AutonomousCommSheet(
                             )
                         }
                     }
+
+                    // Exact v87 Verify Voice & Speakerphone Self-Test button
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 13.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onVerifyVoiceAndSpeaker
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "Verify Voice & Speakerphone",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.ink
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Call Recordings Audio Vault
+        // Call Recordings Audio Vault (28-bar visual waveform + -10s/+10s skip + 1x/1.5x/2x + Speaker/Earpiece)
         if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.VAULT) {
             item {
                 Row(
@@ -663,79 +1009,20 @@ fun AutonomousCommSheet(
                         modifier = Modifier.weight(1f)
                     )
                     if (playbackState.activeRecordingId > 0L) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ClayButtonContainer(
-                                modifier = Modifier.height(36.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 11.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = {
-                                    val nextSpeed = when {
-                                        playbackState.playbackSpeed >= 1.9f -> 1.0f
-                                        playbackState.playbackSpeed >= 1.4f -> 2.0f
-                                        else -> 1.5f
-                                    }
-                                    onSetRecordingSpeed(nextSpeed)
-                                }
+                        ClayButtonContainer(
+                            modifier = Modifier.height(34.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onStopPlayback
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "${playbackState.playbackSpeed}x",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily
-                                    ),
-                                    color = palette.ink,
-                                    modifier = Modifier.padding(horizontal = 9.dp)
-                                )
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier.height(36.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 11.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = onToggleRecordingRoute
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.VolumeUp,
-                                        contentDescription = null,
-                                        tint = palette.ink,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (playbackState.outputRouteSpeaker) "Speaker" else "Earpiece",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.ink
-                                    )
-                                }
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier.height(36.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 11.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = onStopPlayback
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Stop,
-                                        contentDescription = null,
-                                        tint = palette.ink,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Stop",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.ink
-                                    )
-                                }
+                                Icon(Icons.Filled.Stop, null, tint = palette.ink, modifier = Modifier.size(14.dp))
+                                Text("Stop", style = MaterialTheme.typography.labelSmall, color = palette.ink)
                             }
                         }
                     }
@@ -785,6 +1072,11 @@ fun AutonomousCommSheet(
                     val transcriptBubbles = remember(rec.transcriptJson) { parseTranscriptBubbles(rec.transcriptJson) }
                     val transcriptExpanded = expandedTranscripts[rec.id] == true
                     val maxSec = (if (isCurrentRec) playbackState.totalDurationSec else rec.durationSeconds).coerceAtLeast(1)
+                    val progressFraction = if (isCurrentRec) {
+                        (playbackState.currentPositionSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
 
                     Column(
                         modifier = Modifier
@@ -884,9 +1176,33 @@ fun AutonomousCommSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clayInset(palette, cornerRadius = 14.dp)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                // Exact v87 28-bar visual waveform
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(28.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    WAVEFORM_BARS.forEachIndexed { idx, amp ->
+                                        val barRatio = idx.toFloat() / WAVEFORM_BARS.size.toFloat()
+                                        val played = barRatio <= progressFraction
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height((26.dp * amp).coerceAtLeast(5.dp))
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    if (played) palette.tealMid
+                                                    else palette.inkMuted.copy(alpha = 0.28f)
+                                                )
+                                        )
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -906,12 +1222,99 @@ fun AutonomousCommSheet(
                                         color = palette.inkMuted
                                     )
                                 }
+
                                 ClaySlider(
                                     value = playbackState.currentPositionSec.coerceIn(0, maxSec).toFloat(),
                                     onValueChange = { pos -> onSeekRecording(pos.toInt()) },
                                     valueRange = 0f..maxSec.toFloat(),
                                     accentTone = ClayTone.TEAL
                                 )
+
+                                // -10s / +10s skip, 1x/1.5x/2x pills & Speaker/Earpiece route toggle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ClayButtonContainer(
+                                            modifier = Modifier.height(32.dp),
+                                            tone = ClayTone.SOFT,
+                                            cornerRadius = 10.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = {
+                                                onSeekRecording((playbackState.currentPositionSec - 10).coerceAtLeast(0))
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Replay10, "Back 10s", tint = palette.ink, modifier = Modifier.size(15.dp))
+                                                Text("-10s", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                            }
+                                        }
+                                        ClayButtonContainer(
+                                            modifier = Modifier.height(32.dp),
+                                            tone = ClayTone.SOFT,
+                                            cornerRadius = 10.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = {
+                                                onSeekRecording((playbackState.currentPositionSec + 10).coerceAtMost(maxSec))
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Forward10, "Forward 10s", tint = palette.ink, modifier = Modifier.size(15.dp))
+                                                Text("+10s", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                            }
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        PLAYBACK_SPEED_OPTIONS.forEach { (speedVal, label) ->
+                                            val active = kotlin.math.abs(playbackState.playbackSpeed - speedVal) < 0.1f
+                                            ClayButtonContainer(
+                                                modifier = Modifier.height(32.dp),
+                                                tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                                cornerRadius = 9.dp,
+                                                enforceMinTouchTarget = false,
+                                                onClick = { onSetRecordingSpeed(speedVal) }
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontSize = 11.sp
+                                                    ),
+                                                    color = if (active) Color.White else palette.ink,
+                                                    modifier = Modifier.padding(horizontal = 7.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(2.dp))
+                                        ClayButtonContainer(
+                                            modifier = Modifier.height(32.dp),
+                                            tone = ClayTone.SOFT,
+                                            cornerRadius = 9.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = onToggleRecordingRoute
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.VolumeUp,
+                                                contentDescription = if (playbackState.outputRouteSpeaker) "Speaker" else "Earpiece",
+                                                tint = if (playbackState.outputRouteSpeaker) palette.tealAccentText else palette.inkMuted,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 7.dp)
+                                                    .size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -995,6 +1398,21 @@ fun AutonomousCommSheet(
 
         item { Spacer(Modifier.height(24.dp)) }
     }
+}
+
+private fun buildLocalizedGreetingPreview(
+    localeCode: String,
+    assistantName: String,
+    addressedOwner: String
+): String = when (localeCode) {
+    "hi-IN" -> "नमस्ते, मैं $assistantName बोल रहा हूँ, $addressedOwner का AI असिस्टेंट। बताइए मैं आपकी क्या मदद कर सकता हूँ?"
+    "bn-IN" -> "হ্যালো, আমি $assistantName বলছি, $addressedOwner-এর AI অ্যাসিস্ট্যান্ট। বলুন কীভাবে সাহায্য করতে পারি?"
+    "mr-IN" -> "नमस्कार, मी $assistantName बोलत आहे, $addressedOwner यांचा AI असिस्टंट. मी तुमची कशी मदत करू शकतो?"
+    "ta-IN" -> "வணக்கம், நான் $assistantName பேசுகிறேன், $addressedOwner அவர்களின் AI உதவியாளர். நான் எப்படி உதவ முடியும்?"
+    "gu-IN" -> "નમસ્તે, હું $assistantName બોલું છું, $addressedOwner નો AI આસિસ્ટન્ટ. હું તમને કેવી રીતે મદદ કરી શકું?"
+    "te-IN" -> "నమస్కారం, నేను $assistantName మాట్లాడుతున్నాను, $addressedOwner యొక్క AI అసిస్టెంట్. నేను మీకు ఎలా సహాయం చేయగలను?"
+    "kn-IN" -> "ನಮಸ್ಕಾರ, ನಾನು $assistantName ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ, $addressedOwner ಅವರ AI ಸಹಾಯಕ. ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?"
+    else -> "Hello, this is $assistantName, $addressedOwner's AI assistant. How may I help you?"
 }
 
 private fun parseTranscriptBubbles(rawJson: String): List<TranscriptBubbleUi> {

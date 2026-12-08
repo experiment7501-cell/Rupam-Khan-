@@ -70,6 +70,9 @@ import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 
 private enum class ReminderTabFilter(val label: String) {
@@ -90,7 +93,24 @@ private enum class ReminderPriorityOption(val label: String) {
     URGENT("Urgent")
 }
 
-private val REPEAT_OPTIONS = listOf("Once", "Daily", "Weekdays", "Weekly", "Monthly")
+private data class RepeatOptionSpec(val label: String, val description: String)
+
+private val REPEAT_OPTIONS = listOf(
+    RepeatOptionSpec("One-time", "Fires once at the chosen time"),
+    RepeatOptionSpec("Daily", "Repeats every day"),
+    RepeatOptionSpec("Weekdays", "Monday through Friday"),
+    RepeatOptionSpec("Weekends", "Saturday & Sunday"),
+    RepeatOptionSpec("Weekly", "Once every week on this day"),
+    RepeatOptionSpec("Monthly", "Same day every month"),
+    RepeatOptionSpec("Custom Interval", "Repeat after fixed minutes")
+)
+
+private val INTERVAL_PRESETS = listOf(
+    15 to "15m",
+    30 to "30m",
+    60 to "1h",
+    120 to "2h"
+)
 
 /**
  * Exact 1:1 Full-Screen Warm Cotton / Warm Espresso Reminders Page matching reference screenshots:
@@ -120,14 +140,17 @@ fun RemindersSheet(
     var notesDraft by remember { mutableStateOf("") }
     var kindOption by remember { mutableStateOf(ReminderKindOption.REMINDER) }
     var priorityOption by remember { mutableStateOf(ReminderPriorityOption.NORMAL) }
-    var repeatOption by remember { mutableStateOf("Once") }
+    var repeatOption by remember { mutableStateOf("One-time") }
+    var customIntervalMinutes by remember { mutableStateOf(60) }
     var repeatDropdownOpen by remember { mutableStateOf(false) }
     var speakAloudWhenIdle by remember { mutableStateOf(true) }
     var activeFilter by remember { mutableStateOf(ReminderTabFilter.UPCOMING) }
 
     val tzId = remember { TimeZone.getDefault().id }
+    val dueTimeFormatter = remember { SimpleDateFormat("MMM d · hh:mm a", Locale.US) }
     val nowMs = System.currentTimeMillis()
     val upcomingCount = reminders.count { !it.completed && ((it.dueAtMs ?: 0L) <= 0L || (it.dueAtMs ?: 0L) >= nowMs) }
+    val missedCount = reminders.count { !it.completed && (it.dueAtMs ?: 0L) in 1 until nowMs }
 
     val visible = remember(reminders, activeFilter, nowMs) {
         when (activeFilter) {
@@ -386,13 +409,22 @@ fun RemindersSheet(
                                     .fillMaxWidth()
                                     .clayInset(palette, cornerRadius = 14.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable { repeatDropdownOpen = !repeatDropdownOpen }
+                                    .clickable {
+                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                        repeatDropdownOpen = !repeatDropdownOpen
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = repeatOption,
+                                    text = if (repeatOption == "Custom Interval") {
+                                        val presetLabel = INTERVAL_PRESETS.firstOrNull { it.first == customIntervalMinutes }?.second
+                                            ?: "${customIntervalMinutes}m"
+                                        "Custom Interval ($presetLabel)"
+                                    } else {
+                                        repeatOption
+                                    },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = palette.ink
                                 )
@@ -413,7 +445,7 @@ fun RemindersSheet(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     REPEAT_OPTIONS.forEach { opt ->
-                                        val active = repeatOption == opt
+                                        val active = repeatOption == opt.label
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -423,20 +455,27 @@ fun RemindersSheet(
                                                 )
                                                 .clickable {
                                                     JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                                    repeatOption = opt
+                                                    repeatOption = opt.label
                                                     repeatDropdownOpen = false
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = opt,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                                                ),
-                                                color = if (active) palette.terracottaAccentText else palette.ink
-                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = opt.label,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                                    ),
+                                                    color = if (active) palette.terracottaAccentText else palette.ink
+                                                )
+                                                Text(
+                                                    text = opt.description,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                    color = palette.inkMuted
+                                                )
+                                            }
                                             if (active) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Check,
@@ -445,6 +484,37 @@ fun RemindersSheet(
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(visible = repeatOption == "Custom Interval") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    INTERVAL_PRESETS.forEach { (minutes, label) ->
+                                        val active = customIntervalMinutes == minutes
+                                        ClayButtonContainer(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp),
+                                            tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
+                                            cornerRadius = 11.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = { customIntervalMinutes = minutes }
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = if (active) Color.White else palette.ink
+                                            )
                                         }
                                     }
                                 }
@@ -498,7 +568,13 @@ fun RemindersSheet(
                                         val metaPrefix = buildList {
                                             if (kindOption != ReminderKindOption.REMINDER) add(kindOption.label)
                                             if (priorityOption == ReminderPriorityOption.URGENT) add("Urgent")
-                                            if (repeatOption != "Once") add(repeatOption)
+                                            if (repeatOption == "Custom Interval") {
+                                                val presetLabel = INTERVAL_PRESETS.firstOrNull { it.first == customIntervalMinutes }?.second
+                                                    ?: "${customIntervalMinutes}m"
+                                                add("Every $presetLabel")
+                                            } else if (repeatOption != "One-time") {
+                                                add(repeatOption)
+                                            }
                                         }.joinToString(" · ")
                                         val combinedNotes = listOf(metaPrefix, notesDraft.trim())
                                             .filter { it.isNotBlank() }
@@ -524,7 +600,13 @@ fun RemindersSheet(
                     selected = activeFilter,
                     onSelect = { activeFilter = it },
                     cornerRadius = 18.dp,
-                    labelProvider = { it.label }
+                    labelProvider = { tab ->
+                        if (tab == ReminderTabFilter.MISSED && missedCount > 0) {
+                            "${tab.label} ($missedCount)"
+                        } else {
+                            tab.label
+                        }
+                    }
                 )
             }
 
@@ -653,6 +735,23 @@ fun RemindersSheet(
                                 color = if (rem.completed) palette.inkMuted else palette.ink,
                                 textDecoration = if (rem.completed) TextDecoration.LineThrough else TextDecoration.None
                             )
+                            val dueMs = rem.dueAtMs
+                            if (dueMs != null && dueMs > 0L) {
+                                val isMissed = !rem.completed && dueMs < nowMs
+                                Text(
+                                    text = if (isMissed) {
+                                        "Missed · ${dueTimeFormatter.format(Date(dueMs))}"
+                                    } else {
+                                        dueTimeFormatter.format(Date(dueMs))
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isMissed) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isMissed) palette.terracottaAccentText else palette.tealAccentText
+                                )
+                            }
                             if (rem.notes.isNotBlank()) {
                                 Text(
                                     text = rem.notes,

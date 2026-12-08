@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -71,8 +72,10 @@ import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisMarkIcon
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
@@ -97,6 +100,7 @@ fun ChatScreen(
     onCopiedFeedback: () -> Unit
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -172,6 +176,7 @@ fun ChatScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .testTag("chat_clear_button")
                         .clickable {
+                            JarvisHaptics.perform(context, HapticStyle.MEDIUM)
                             editingMessageId = null
                             onClearHistory()
                         }
@@ -473,6 +478,8 @@ private fun ChatBubbleRow(
     onSpeak: () -> Unit
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val isUser = message.role == "user"
     var copied by remember { mutableStateOf(false) }
     var editDraft by remember(message.id, isEditing) { mutableStateOf(message.text) }
@@ -571,7 +578,10 @@ private fun ChatBubbleRow(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onStartEdit)
+                        .clickable {
+                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            onStartEdit()
+                        }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -653,10 +663,13 @@ private fun ChatBubbleRow(
                         }
                     }
 
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.ink
+                    AssistantFormattedBody(
+                        rawText = message.text,
+                        onCopyCode = { code ->
+                            JarvisHaptics.perform(context, HapticStyle.SUCCESS)
+                            clipboard.setText(AnnotatedString(code))
+                            onCopy()
+                        }
                     )
                 }
 
@@ -670,7 +683,10 @@ private fun ChatBubbleRow(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onSpeak)
+                                .clickable {
+                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    onSpeak()
+                                }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -691,7 +707,10 @@ private fun ChatBubbleRow(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !isProcessing, onClick = onRetry)
+                                .clickable(enabled = !isProcessing) {
+                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    onRetry()
+                                }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -713,6 +732,7 @@ private fun ChatBubbleRow(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
+                                    JarvisHaptics.perform(context, HapticStyle.SUCCESS)
                                     copied = true
                                     onCopy()
                                 }
@@ -733,6 +753,108 @@ private fun ChatBubbleRow(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private data class ChatSegment(
+    val isCode: Boolean,
+    val lang: String = "",
+    val content: String
+)
+
+private fun splitMessageCodeSegments(raw: String): List<ChatSegment> {
+    if (!raw.contains("```")) return listOf(ChatSegment(isCode = false, content = raw))
+    val out = mutableListOf<ChatSegment>()
+    val regex = Regex("```([a-zA-Z0-9_+-]*)\\n?([\\s\\S]*?)```")
+    var cursor = 0
+    for (match in regex.findAll(raw)) {
+        val before = raw.substring(cursor, match.range.first).trim()
+        if (before.isNotEmpty()) out.add(ChatSegment(isCode = false, content = before))
+        val lang = match.groupValues[1].trim()
+        val code = match.groupValues[2].trimEnd()
+        if (code.isNotEmpty()) out.add(ChatSegment(isCode = true, lang = lang, content = code))
+        cursor = match.range.last + 1
+    }
+    if (cursor < raw.length) {
+        val tail = raw.substring(cursor).trim()
+        if (tail.isNotEmpty()) out.add(ChatSegment(isCode = false, content = tail))
+    }
+    return out.ifEmpty { listOf(ChatSegment(isCode = false, content = raw)) }
+}
+
+@Composable
+private fun AssistantFormattedBody(
+    rawText: String,
+    onCopyCode: (String) -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val segments = remember(rawText) { splitMessageCodeSegments(rawText) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        segments.forEach { seg ->
+            if (!seg.isCode) {
+                Text(
+                    text = seg.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.ink
+                )
+            } else {
+                var codeCopied by remember(seg.content) { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = seg.lang.ifBlank { "code" }.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp
+                            ),
+                            color = palette.tealAccentText
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    codeCopied = true
+                                    onCopyCode(seg.content)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (codeCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                contentDescription = "Copy code",
+                                tint = if (codeCopied) palette.tealAccentText else palette.inkMuted,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (codeCopied) "Copied" else "Copy",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = if (codeCopied) palette.tealAccentText else palette.inkMuted
+                            )
+                        }
+                    }
+                    Text(
+                        text = seg.content,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        ),
+                        color = palette.ink
+                    )
                 }
             }
         }

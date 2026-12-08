@@ -76,6 +76,7 @@ import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.vision.ScreenVisionState
@@ -117,6 +118,8 @@ fun HomeHubScreen(
     companionStatus: CompanionStatus,
     screenVisionState: ScreenVisionState,
     pendingRemindersCount: Int,
+    missedRemindersCount: Int = 0,
+    nextReminderLabel: String? = null,
     memoriesCount: Int,
     contactsCount: Int,
     onOrbTap: () -> Unit,
@@ -581,6 +584,7 @@ fun HomeHubScreen(
                         tone = ClayTone.TEAL,
                         cornerRadius = 22.dp,
                         enabled = showSecondaryUi,
+                        hapticStyle = HapticStyle.MEDIUM,
                         onClick = { onSelectTab(MainTab.CALL) },
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -635,6 +639,7 @@ fun HomeHubScreen(
                         tone = ClayTone.SOFT,
                         cornerRadius = 22.dp,
                         enabled = showSecondaryUi,
+                        hapticStyle = HapticStyle.MEDIUM,
                         onClick = { onSelectTab(MainTab.CAMERA) },
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -694,6 +699,7 @@ fun HomeHubScreen(
                     tone = ClayTone.SOFT,
                     cornerRadius = 22.dp,
                     enabled = showSecondaryUi,
+                    hapticStyle = HapticStyle.MEDIUM,
                     onClick = { onOpenSheet(ActiveModalSheet.REMINDERS) },
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -723,22 +729,45 @@ fun HomeHubScreen(
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Text(
+                                        text = "Reminders",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (missedRemindersCount > 0) {
+                                        Text(
+                                            text = "$missedRemindersCount missed",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = palette.terracottaAccentText
+                                        )
+                                    } else if (pendingRemindersCount > 0) {
+                                        Text(
+                                            text = "$pendingRemindersCount active",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = palette.tealAccentText
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "Reminders",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = palette.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (pendingRemindersCount > 0) {
-                                        "$pendingRemindersCount scheduled alert${if (pendingRemindersCount == 1) "" else "s"}"
-                                    } else {
-                                        "Scheduled alerts & alarms"
-                                    },
+                                    text = nextReminderLabel?.takeIf { it.isNotBlank() }
+                                        ?: "Scheduled alerts & alarms",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                     color = palette.inkMuted,
                                     maxLines = 1,
@@ -751,20 +780,6 @@ fun HomeHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (pendingRemindersCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(palette.tealMid.copy(alpha = 0.14f))
-                                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "$pendingRemindersCount",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = palette.tealAccentText
-                                    )
-                                }
-                            }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 contentDescription = null,
