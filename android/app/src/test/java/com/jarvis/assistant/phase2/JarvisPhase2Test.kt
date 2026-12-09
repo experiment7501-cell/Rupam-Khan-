@@ -5,8 +5,8 @@ import com.jarvis.assistant.automation.RawUiNode
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.JarvisThemeMode
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisSettings
@@ -168,8 +168,12 @@ class JarvisPhase2Test {
     }
 
     @Test
-    fun backupVault_preservesCallingModeAcrossV2RoundTrip() {
-        val settings = JarvisSettings(callingMode = CallingMode.SMART_DIAL_AND_ANNOUNCE)
+    fun backupVault_preservesCorePreferencesAcrossV2RoundTrip() {
+        val settings = JarvisSettings(
+            language = AssistantLanguage.BENGLISH,
+            themeMode = JarvisThemeMode.DARK,
+            autoScreenVisionEnabled = true
+        )
         val json = BackupVaultManager.buildBackupJson(
             settings = settings,
             memories = emptyList(),
@@ -181,6 +185,8 @@ class JarvisPhase2Test {
         )
         val parsed = BackupVaultManager.parseBackupJson(json)
         val restored = parsed.settingsPatch(JarvisSettings())
-        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, restored.callingMode)
+        assertEquals(AssistantLanguage.BENGLISH, restored.language)
+        assertEquals(JarvisThemeMode.DARK, restored.themeMode)
+        assertTrue(restored.autoScreenVisionEnabled)
     }
 }

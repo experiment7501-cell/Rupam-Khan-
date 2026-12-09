@@ -2,21 +2,12 @@
 
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# AIDL Two-Way Inter-App Bridge (JARVIS Phone com.rupam.jarvis.phone)
--keep interface com.rupam.jarvis.bridge.** { *; }
--keep class com.rupam.jarvis.bridge.** { *; }
--keep class * implements android.os.IInterface { *; }
--keep class * implements android.os.Parcelable {
-    public static final android.os.Parcelable$Creator *;
-}
-
 # Room, SQLCipher & Native Vault Models
 -keep class androidx.room.** { *; }
 -keep class net.sqlcipher.** { *; }
 -keep class net.zetetic.** { *; }
 -keep class com.jarvis.assistant.data.** { *; }
 -keep class com.jarvis.assistant.autopilot.** { *; }
--keep class com.jarvis.assistant.bridge.** { *; }
 -keep class com.jarvis.assistant.companion.** { *; }
 
 # OkHttp & Okio
@@ -41,9 +32,6 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
-# Media3 ExoPlayer
--keep class androidx.media3.** { *; }
-
 # Accessibility, Vision, Offline Speech & Foreground Services
 -keep class com.jarvis.assistant.JarvisAccessibilityService { *; }
 -keep class com.jarvis.assistant.JarvisVoiceService { *; }
@@ -51,15 +39,12 @@
 -keep class com.jarvis.assistant.voice.JarvisLiveForegroundService { *; }
 -keep class com.jarvis.assistant.vision.** { *; }
 -keep class com.jarvis.assistant.speech.** { *; }
--keep class com.jarvis.assistant.calling.** { *; }
 -keep class com.jarvis.assistant.diagnostics.** { *; }
 -keep class com.jarvis.assistant.automation.** { *; }
 -keep class com.jarvis.assistant.voice.** { *; }
 -keep class com.jarvis.assistant.data.JarvisAutoBackupWorker { *; }
 
-# Google libphonenumber & JDK reflection safety under R8 full mode
--keep class com.google.i18n.phonenumbers.** { *; }
--dontwarn com.google.i18n.phonenumbers.**
+# JDK reflection safety under R8 full mode
 -dontwarn sun.misc.Unsafe
 -dontwarn java.lang.invoke.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**

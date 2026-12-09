@@ -27,7 +27,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,7 +46,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 
 class AutoPilotSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,7 +171,7 @@ fun AutoPilotSettingsScreen(
                             )
                             Text(
                                 text = config.voiceOverrideReason.ifEmpty {
-                                    "Activated by direct voice command — handling all messages and calls autonomously."
+                                    "Activated by direct voice command — handling incoming messages autonomously."
                                 },
                                 color = Color(0xFFD1FAE5),
                                 fontSize = 12.sp
@@ -346,13 +344,13 @@ fun AutoPilotSettingsScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Opening Greeting Preview",
+                                text = "Message Identity Preview",
                                 color = Color(0xFF63BEB9),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "\"${config.buildOpeningCallGreeting("hi-IN")}\"",
+                                text = "\"Hello, ${config.assistantName} replying on behalf of ${config.formattedUserTitle}.\"",
                                 color = Color(0xFFF4EEE6),
                                 fontSize = 12.sp
                             )
@@ -361,7 +359,7 @@ fun AutoPilotSettingsScreen(
                 }
             }
 
-            // Section 2: Autonomous Message & Call Controls
+            // Section 2: Autonomous Message Controls
             Surface(
                 color = Color(0xFF241E1A),
                 shape = RoundedCornerShape(16.dp),
@@ -372,7 +370,7 @@ fun AutoPilotSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "MESSAGE & CALL CONTROLS",
+                        text = "MESSAGE AUTO-PILOT CONTROLS",
                         color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
@@ -431,50 +429,6 @@ fun AutoPilotSettingsScreen(
                             Text("Ask Before Reply", fontSize = 12.sp, color = Color(0xFFF4EEE6))
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Autonomous Incoming Calls", color = Color(0xFFF4EEE6), fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Answer unanswered calls via JARVIS Phone Bridge & record full audio",
-                                color = Color(0xFFA89C8E),
-                                fontSize = 12.sp
-                            )
-                        }
-                        Switch(
-                            checked = config.callAssistantEnabled,
-                            onCheckedChange = {
-                                repository.updateAutoPilotControls(callAssistantEnabled = it)
-                            }
-                        )
-                    }
-
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Auto-Answer Ring Delay", color = Color(0xFFF4EEE6), fontSize = 13.sp)
-                            Text(
-                                "${config.pickupDelaySeconds}s",
-                                color = Color(0xFF63BEB9),
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Slider(
-                            value = config.pickupDelaySeconds.coerceIn(3, 15).toFloat(),
-                            onValueChange = {
-                                repository.updateAutoPilotControls(pickupDelaySeconds = it.roundToInt())
-                            },
-                            valueRange = 3f..15f,
-                            steps = 11
-                        )
-                    }
                 }
             }
 
@@ -522,7 +476,7 @@ fun AutoPilotSettingsScreen(
                 }
             }
 
-            // Section 4: JARVIS Phone Companion Bridge & Device Permissions
+            // Section 4: Background Permissions
             Surface(
                 color = Color(0xFF241E1A),
                 shape = RoundedCornerShape(16.dp),
@@ -534,7 +488,7 @@ fun AutoPilotSettingsScreen(
                 ) {
                     val oemInfo = remember { OemCompatibilityWizard.inspectDeviceCompatibility(context) }
                     Text(
-                        text = "JARVIS PHONE BRIDGE & PERMISSIONS (${oemInfo.manufacturer.uppercase()})",
+                        text = "BACKGROUND PERMISSIONS (${oemInfo.manufacturer.uppercase()})",
                         color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
@@ -545,36 +499,6 @@ fun AutoPilotSettingsScreen(
                         color = Color(0xFFA89C8E),
                         fontSize = 12.sp
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(context).reconnectBridge()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (oemInfo.jarvisPhoneConnected) Color(0xFF337B7B) else Color(0xFFDC593B)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (oemInfo.jarvisPhoneConnected) "Bridge: Connected" else "Reconnect Bridge",
-                                fontSize = 12.sp,
-                                color = Color(0xFFFFFDF9)
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(context).openCompanionApp()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D26)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                "Open JARVIS Phone",
-                                fontSize = 12.sp,
-                                color = Color(0xFFF4EEE6)
-                            )
-                        }
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { OemCompatibilityWizard.openVendorAutoStartSettings(context) },

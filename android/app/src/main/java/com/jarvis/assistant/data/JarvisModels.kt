@@ -97,36 +97,12 @@ enum class MainTab(val route: String, val label: String) {
     CAMERA("camera", "Camera")
 }
 
-enum class CallingMode(val wireValue: String, val displayLabel: String, val subtitle: String) {
-    FULL_AI_ASSISTANT(
-        wireValue = "full_ai_assistant",
-        displayLabel = "Full AI Assistant",
-        subtitle = "Auto-answers via JARVIS Phone with half-duplex Gemini Live + 1-tap Take Over"
-    ),
-    SMART_DIAL_AND_ANNOUNCE(
-        wireValue = "smart_dial_and_announce",
-        displayLabel = "Smart Dial & Announce",
-        subtitle = "Zero-conflict mode: announces caller name once while ringing, never auto-answers"
-    );
-
-    companion object {
-        fun fromWire(raw: String?): CallingMode {
-            return if (raw?.trim()?.equals("smart_dial_and_announce", ignoreCase = true) == true) {
-                SMART_DIAL_AND_ANNOUNCE
-            } else {
-                FULL_AI_ASSISTANT
-            }
-        }
-    }
-}
-
 @Immutable
 data class JarvisSettings(
     val language: AssistantLanguage = AssistantLanguage.HINGLISH,
     val themeMode: JarvisThemeMode = JarvisThemeMode.LIGHT,
     val geminiApiKey: String = "",
     val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_AI,
-    val callingMode: CallingMode = CallingMode.FULL_AI_ASSISTANT,
     val keepAwake: Boolean = true,
     val allTimeBgVoice: Boolean = false,
     val webSearchEnabled: Boolean = true,

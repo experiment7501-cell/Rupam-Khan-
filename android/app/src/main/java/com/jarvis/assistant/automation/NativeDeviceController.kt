@@ -29,9 +29,7 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
-import com.jarvis.assistant.autopilot.JarvisCallManager
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
 import com.jarvis.assistant.vision.ScreenVisionGate
@@ -43,8 +41,7 @@ import java.util.Locale
 /**
  * Pure-Kotlin Zero-Hop Native Android Device Controller matching JARVIS AI Assistant v87
  * (`commit f59bd78` / `JarvisDevicePlugin.java` + `JarvisAccessibilityService.java` 1:1).
- * Directly invokes Android OS APIs, `JarvisAccessibilityService`, `JarvisPhoneBridgeClient`,
- * `JarvisCallManager`, and `ContactsContract`.
+ * Directly invokes Android OS APIs, `JarvisAccessibilityService`, and `ContactsContract`.
  */
 class NativeDeviceController(private val appContext: Context) {
 
@@ -505,20 +502,6 @@ class NativeDeviceController(private val appContext: Context) {
     fun placePhoneCall(phoneNumber: String, simSlot: Int = 1): Pair<Boolean, String> {
         val clean = phoneNumber.trim()
         if (clean.isEmpty()) return false to "Missing phone number."
-
-        val bridge = JarvisPhoneBridgeClient.getInstance(appContext)
-        if (bridge.isCompanionAppInstalled()) {
-            val outcome = bridge.placeCallWithResult(clean, simSlot)
-            if (outcome.placed) {
-                return true to "Placing call to $clean via JARVIS Phone (SIM $simSlot)."
-            }
-        }
-
-        val placedViaManager = JarvisCallManager.getInstance(appContext)
-            .placeCallViaBridgeOrFallback(clean, simSlot)
-        if (placedViaManager) {
-            return true to "Calling $clean now."
-        }
 
         return try {
             val hasCallPerm = ContextCompat.checkSelfPermission(
@@ -1316,9 +1299,8 @@ class NativeDeviceController(private val appContext: Context) {
             "gmail" to "com.google.android.gm",
             "settings" to "com.android.settings",
             "camera" to "com.android.camera2",
-            "phone" to "com.rupam.jarvis.phone",
-            "jarvis phone" to "com.rupam.jarvis.phone",
-            "dialer" to "com.rupam.jarvis.phone",
+            "phone" to "com.google.android.dialer",
+            "dialer" to "com.google.android.dialer",
             "messages" to "com.google.android.apps.messaging",
             "clock" to "com.google.android.deskclock",
             "calendar" to "com.google.android.calendar",

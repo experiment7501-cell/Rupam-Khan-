@@ -12,12 +12,12 @@ import java.util.Locale
  *
  *   [SETTINGS_CONTROLLED (Toggles OFF or ON)]
  *             │
- *             ├── Spoken Command: "जो भी मैसेज या कॉल आए, तुम खुद देख के रिप्लाई कर देना"
- *             │   or "Activate Auto-Pilot" / "Handle my calls and messages"
+ *             ├── Spoken Command: "जो भी मैसेज आए, तुम खुद देख के रिप्लाई कर देना"
+ *             │   or "Activate Auto-Pilot" / "Handle my messages"
  *             ▼
- *   [VOICE_OVERRIDE_ACTIVE (Full Autonomous Mode Forced ON)]
+ *   [VOICE_OVERRIDE_ACTIVE (Full Autonomous Messaging Forced ON)]
  *     - Overrides Settings OFF toggles immediately
- *     - Activates Message Auto-Pilot (FULL_AUTONOMOUS) + Call Assistant
+ *     - Activates Message Auto-Pilot (FULL_AUTONOMOUS)
  *     - Emits visual "Voice Override Active" badge to HUD & persistent notification
  *             │
  *             ├── Spoken Command: "Stop Auto-Pilot" / "ऑटो पायलट बंद करो"
@@ -74,10 +74,10 @@ class VoiceOverrideController private constructor(private val appContext: Contex
     fun activateOverride(reason: String = "Voice Command Override"): VoiceOverrideState {
         val cfg = configRepo.currentConfig
         configRepo.setVoiceOverride(true, reason)
-        JarvisAutonomousCallService.ensureRunning(appContext)
+        JarvisAutoPilotService.ensureRunning(appContext)
 
         val confirmation =
-            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override activate ho gaya hai. Ab jo bhi message ya call aayega, main khud dekh kar sambhal loonga."
+            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override activate ho gaya hai. Ab jo bhi message aayega, main khud dekh kar reply sambhal loonga."
         val next = VoiceOverrideState(
             active = true,
             triggerUtterance = reason,
@@ -123,18 +123,18 @@ class VoiceOverrideController private constructor(private val appContext: Contex
             "तुम खुद हैंडल कर लेना",
             "khud dekh ke reply",
             "khud handle kar lena",
-            "handle my calls and messages",
-            "auto reply to all messages and calls"
+            "handle my messages",
+            "auto reply to all messages"
         )
         if (directPhrases.any { lower.contains(it) }) return true
 
-        val hasMsgOrCall = lower.contains("मैसेज") || lower.contains("कॉल") ||
-            lower.contains("message") || lower.contains("call")
+        val hasMsg = lower.contains("मैसेज") || lower.contains("message") ||
+            lower.contains("messages") || lower.contains("chat")
         val hasAutonomousVerb = lower.contains("खुद") || lower.contains("khud") ||
             lower.contains("auto") || lower.contains("संभाल") || lower.contains("sambhal")
-        val hasReplyOrAnswer = lower.contains("रिप्लाई") || lower.contains("reply") ||
-            lower.contains("जवाब") || lower.contains("उठा") || lower.contains("handle")
-        return hasMsgOrCall && hasAutonomousVerb && hasReplyOrAnswer
+        val hasReplyVerb = lower.contains("रिप्लाई") || lower.contains("reply") ||
+            lower.contains("जवाब") || lower.contains("handle")
+        return hasMsg && hasAutonomousVerb && hasReplyVerb
     }
 
     private fun isDeactivationCommand(lower: String): Boolean {

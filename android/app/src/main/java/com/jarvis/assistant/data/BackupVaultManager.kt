@@ -190,12 +190,10 @@ object BackupVaultManager {
             put("memoryEnabled", settings.memoryEnabled)
             put("spokenReplies", settings.spokenRepliesEnabled)
             put("voiceEngine", settings.voiceEngine.wireValue)
-            put("callingMode", settings.callingMode.wireValue)
             put("theme", settings.themeMode.wireValue)
         }
         storage.put("jarvis_settings_v5", settingsObj.toString())
         storage.put("jarvis_assistant_language_v1", settings.language.wireValue)
-        storage.put("jarvis_calling_mode_v1", settings.callingMode.wireValue)
         storage.put("jarvis_theme_v1", settings.themeMode.wireValue)
         storage.put("jarvis_auto_screen_vision_v1", settings.autoScreenVisionEnabled.toString())
         storage.put("jarvis_haptics_enabled_v1", settings.hapticsEnabled.toString())
@@ -256,10 +254,6 @@ object BackupVaultManager {
 
         val settingsObj = extractObject(storage, "jarvis_settings_v5")
         val langRaw = storage.optString("jarvis_assistant_language_v1", "")
-        val callingModeRaw = storage.optString(
-            "jarvis_calling_mode_v1",
-            settingsObj?.optString("callingMode", "") ?: ""
-        )
         val themeRaw = storage.optString("jarvis_theme_v1", settingsObj?.optString("theme", "") ?: "")
         val apiKeyRaw = storage.optString("jarvis_custom_gemini_api_key", "").trim()
         val bridgeUrlRaw = storage.optString("jarvis_local_bridge_url_v1", "").trim()
@@ -277,8 +271,6 @@ object BackupVaultManager {
                 geminiApiKey = apiKeyRaw.ifBlank { cur.geminiApiKey },
                 voiceEngine = settingsObj?.optString("voiceEngine", "")?.takeIf { it.isNotBlank() }
                     ?.let { VoiceEnginePreference.fromWire(it) } ?: cur.voiceEngine,
-                callingMode = callingModeRaw.takeIf { it.isNotBlank() }
-                    ?.let { CallingMode.fromWire(it) } ?: cur.callingMode,
                 keepAwake = settingsObj?.optBoolean("keepAwake", cur.keepAwake) ?: cur.keepAwake,
                 allTimeBgVoice = settingsObj?.optBoolean("allTimeBgVoice", cur.allTimeBgVoice) ?: cur.allTimeBgVoice,
                 webSearchEnabled = settingsObj?.optBoolean("webSearch", cur.webSearchEnabled) ?: cur.webSearchEnabled,

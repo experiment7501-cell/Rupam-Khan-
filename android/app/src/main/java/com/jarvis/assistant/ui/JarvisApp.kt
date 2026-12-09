@@ -47,7 +47,6 @@ import com.jarvis.assistant.ui.components.ActiveTimersBar
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
 import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
-import com.jarvis.assistant.ui.components.LiveCallBanner
 import com.jarvis.assistant.ui.components.ReminderAlertOverlay
 import com.jarvis.assistant.ui.components.rememberBootIntroPhase
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
@@ -111,14 +110,8 @@ fun JarvisApp(
     val screenVisionGateState by viewModel.screenVisionGateState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
     val autoPilotConfig by viewModel.autoPilotConfig.collectAsStateWithLifecycle()
-    val recordings by viewModel.recentRecordings.collectAsStateWithLifecycle()
     val incomingChats by viewModel.recentIncomingChats.collectAsStateWithLifecycle()
-    val bridgeStatusText by viewModel.bridgeStatusText.collectAsStateWithLifecycle()
-    val callHudState by viewModel.callHudState.collectAsStateWithLifecycle()
-    val callPlaybackState by viewModel.callPlaybackState.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
-    val callAudioSelfTestResult by viewModel.callAudioSelfTestResult.collectAsStateWithLifecycle()
-    val isRunningCallAudioSelfTest by viewModel.isRunningCallAudioSelfTest.collectAsStateWithLifecycle()
     val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
 
@@ -248,15 +241,6 @@ fun JarvisApp(
                 .cottonCanvasBackground(palette)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Non-overlapping Top-Flow Live AI Call Banner (pushes top bar & "Good to see you, Sir" downward cleanly)
-                LiveCallBanner(
-                    hudState = callHudState,
-                    onTakeOver = viewModel::takeOverActiveAiCall,
-                    onHandBackToAi = viewModel::handBackToAiMidCall,
-                    onCancelAutoAnswer = viewModel::cancelIncomingAutoAnswer,
-                    onEndCall = viewModel::endActiveAiCall,
-                    applyStatusBarsPadding = true
-                )
 
                 AnimatedContent(
                     targetState = isPagerWorkspace to selectedTab,
@@ -550,7 +534,7 @@ fun JarvisApp(
                                 )
                             },
                             onSaveApiKey = viewModel::saveGeminiApiKey,
-                            onTestVoice = viewModel::testGeminiCallVoice,
+                            onTestVoice = { viewModel.previewVoiceEngine() },
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
                             onAddMemory = viewModel::addMemory,
                             onUpdateMemory = viewModel::updateMemory,
@@ -627,80 +611,31 @@ fun JarvisApp(
 
                         ActiveModalSheet.AUTONOMOUS_COMM -> AutonomousCommSheet(
                             config = autoPilotConfig,
-                            callingMode = settings.callingMode,
-                            bridgeStatusText = bridgeStatusText,
-                            recordings = recordings,
-                            playbackState = callPlaybackState,
                             incomingChats = incomingChats,
-                            contacts = contacts,
                             oemReport = oemCompatibilityReport,
-                            callAudioSelfTestResult = callAudioSelfTestResult,
-                            isRunningCallAudioSelfTest = isRunningCallAudioSelfTest,
                             onDismiss = viewModel::dismissSheet,
                             onBackToSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
-                            onReconnectBridge = {
-                                viewModel.phoneBridgeClient.reconnectBridge()
-                                viewModel.refreshAutonomousCommData()
-                                viewModel.showToast("Reconnecting JARVIS Phone bridge...")
-                            },
-                            onOpenDialerApp = {
-                                if (!viewModel.phoneBridgeClient.openJarvisPhoneApp()) {
-                                    viewModel.showToast("JARVIS Phone companion app is not installed.")
-                                }
-                            },
                             onUpdateIdentity = { name, hon, aiName ->
                                 viewModel.autoPilotConfigRepo.updateIdentity(name, hon, aiName)
                                 viewModel.showToast("Identity updated.")
                             },
-                            onSetCallingMode = viewModel::setCallingMode,
                             onToggleVoiceOverride = viewModel::toggleVoiceOverride,
                             onToggleAutoPilot = { enabled ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(autoPilotEnabled = enabled)
                             },
-                            onToggleCallAssistant = { enabled ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(callAssistantEnabled = enabled)
-                            },
                             onSetMessagingMode = { mode ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(messagingMode = mode)
-                            },
-                            onSetCallFilterMode = { filter ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(callFilterMode = filter)
-                            },
-                            onSetPickupDelay = { delaySec ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(pickupDelaySeconds = delaySec)
-                            },
-                            onUpdateVipNumbers = { vips ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(vipExcludedNumbers = vips)
                             },
                             onUpdateWhitelistedPackages = { pkgs ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(whitelistedPackages = pkgs)
                             },
-                            onUpdateCallAudioSettings = viewModel::updateCallAudioSettings,
-                            onRunCallAudioSelfTest = viewModel::runCallAudioSelfTest,
                             onUpdateAutoReplySettings = viewModel::updateAutoReplySettings,
                             onApproveDraft = viewModel::approvePendingChatDraft,
                             onDismissDraft = viewModel::dismissPendingChatDraft,
                             onClearAutoReplyHistory = viewModel::clearAutoReplyHistory,
                             onRefreshOemReport = viewModel::refreshOemCompatibilityReport,
                             onOpenOemPermissionScreen = viewModel::openOemPermissionScreen,
-                            onUpdateBridgeConfig = { token, pkg ->
-                                viewModel.autoPilotConfigRepo.updateCallBridgeSettings(
-                                    callFilterMode = null,
-                                    vipExcludedNumbers = null,
-                                    companionPackage = pkg,
-                                    pairingToken = token
-                                )
-                                viewModel.showToast("Bridge pairing configuration saved.")
-                            },
-                            onVerifyVoiceAndSpeaker = viewModel::testGeminiCallVoice,
-                            onSpeakGreetingPreview = viewModel::speakReply,
-                            onPlayRecording = viewModel::playOrPauseRecording,
-                            onSeekRecording = viewModel::seekRecordingTo,
-                            onSetRecordingSpeed = viewModel::setRecordingSpeed,
-                            onToggleRecordingRoute = viewModel::toggleRecordingOutputRoute,
-                            onShareRecording = viewModel::shareRecording,
-                            onStopPlayback = viewModel::stopRecordingPlayback,
-                            onDeleteRecording = viewModel::deleteRecording
+                            onSpeakGreetingPreview = viewModel::speakReply
                         )
 
                         ActiveModalSheet.HISTORY,

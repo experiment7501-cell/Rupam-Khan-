@@ -46,7 +46,6 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val VOICE_ENGINE = stringPreferencesKey("voice_engine")
-        val CALLING_MODE = stringPreferencesKey("calling_mode")
         val KEEP_AWAKE = booleanPreferencesKey("keep_awake")
         val ALL_TIME_BG_VOICE = booleanPreferencesKey("all_time_bg_voice")
         val WEB_SEARCH = booleanPreferencesKey("web_search")
@@ -103,7 +102,6 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     themeMode = JarvisThemeMode.fromWire(prefs[Keys.THEME_MODE] ?: "light"),
                     geminiApiKey = resolvedKey,
                     voiceEngine = VoiceEnginePreference.fromWire(prefs[Keys.VOICE_ENGINE]),
-                    callingMode = CallingMode.fromWire(prefs[Keys.CALLING_MODE]),
                     keepAwake = prefs[Keys.KEEP_AWAKE] ?: true,
                     allTimeBgVoice = prefs[Keys.ALL_TIME_BG_VOICE] ?: false,
                     webSearchEnabled = prefs[Keys.WEB_SEARCH] ?: true,
@@ -215,7 +213,6 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             prefs[Keys.THEME_MODE] = s.themeMode.wireValue
             prefs[Keys.GEMINI_API_KEY] = s.geminiApiKey
             prefs[Keys.VOICE_ENGINE] = s.voiceEngine.wireValue
-            prefs[Keys.CALLING_MODE] = s.callingMode.wireValue
             prefs[Keys.KEEP_AWAKE] = s.keepAwake
             prefs[Keys.ALL_TIME_BG_VOICE] = s.allTimeBgVoice
             prefs[Keys.WEB_SEARCH] = s.webSearchEnabled

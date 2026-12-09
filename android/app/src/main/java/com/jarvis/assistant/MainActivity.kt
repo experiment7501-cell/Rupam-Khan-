@@ -18,8 +18,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.jarvis.assistant.autopilot.JarvisAutonomousCallService
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
+import com.jarvis.assistant.autopilot.JarvisAutoPilotService
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
@@ -29,7 +28,7 @@ import kotlinx.coroutines.launch
  * Pure Native Kotlin + Jetpack Compose MainActivity for J.A.R.V.I.S. AI Assistant.
  * Zero WebView / Zero Capacitor — hosts the 120Hz Warm Cotton & Sculpted 3D Clay UI,
  * manages edge-to-edge insets, runtime permissions, MediaProjection Screen Vision consent,
- * Storage Access Framework (SAF) JSON Vault Export/Import, and JARVIS Phone Bridge lifecycle.
+ * and Storage Access Framework (SAF) JSON Vault Export/Import.
  */
 class MainActivity : ComponentActivity() {
 
@@ -81,10 +80,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Keep existing JARVIS Phone companion bridge & autonomous call service alive
-        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound(forceReconnect = false)
-        runCatching { JarvisAutonomousCallService.ensureRunning(applicationContext) }
-        viewModel.reconcileCallStateOnResume()
+        // Keep Message Auto-Pilot service alive when configured
+        runCatching { JarvisAutoPilotService.ensureRunning(applicationContext) }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -131,9 +128,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissionsHealth()
-        viewModel.reconcileCallStateOnResume()
         viewModel.refreshOemCompatibilityReport()
-        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound(forceReconnect = false)
     }
 
     override fun onStop() {
@@ -147,10 +142,6 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.READ_CONTACTS)
             add(Manifest.permission.CALL_PHONE)
-            add(Manifest.permission.READ_PHONE_STATE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                add(Manifest.permission.ANSWER_PHONE_CALLS)
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }

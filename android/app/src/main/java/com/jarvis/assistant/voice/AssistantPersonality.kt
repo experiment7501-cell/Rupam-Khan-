@@ -183,67 +183,6 @@ object AssistantPersonality {
         """.trimIndent()
     }
 
-    fun buildPhoneCallSystemInstruction(
-        callerName: String,
-        phoneNumber: String,
-        direction: String,
-        languageCode: String,
-        userName: String,
-        userHonorific: String,
-        assistantName: String,
-        conversationGoal: String = ""
-    ): String {
-        val cleanUserName = userName.trim()
-        val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
-        val addressedUser = when {
-            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Sir" }
-            cleanHon.isEmpty() -> cleanUserName
-            else -> "$cleanUserName $cleanHon"
-        }
-        val cleanCaller = callerName.trim().ifEmpty { phoneNumber.ifEmpty { "Caller" } }
-        val goalSection = if (conversationGoal.isNotBlank()) {
-            "\nOUTBOUND CALL GOAL: $conversationGoal"
-        } else {
-            ""
-        }
-        val langHint = when {
-            languageCode.startsWith("bn", ignoreCase = true) ->
-                "Start in warm Benglish (Roman-script Bengali), switching only among Benglish, Hinglish, or English to match the caller."
-            languageCode.startsWith("en", ignoreCase = true) ->
-                "Start in warm English, switching only between English, Hinglish, and Benglish if the caller speaks Hindi or Bengali."
-            else ->
-                "Start in warm natural Hinglish (Roman-script Hindi), switching only among Hinglish, Benglish, or English to match the caller."
-        }
-        return """
-            You are $assistantName, the polite, human-sounding personal phone assistant for $addressedUser.
-            CALL CONTEXT:
-            - Direction: $direction
-            - Caller: $cleanCaller ($phoneNumber)$goalSection
-            - Language Guidance: $langHint
-
-            STRICT TELEPHONY BEHAVIOR RULES:
-            1. Speak ONLY short, natural spoken sentences suitable for a live phone call (1–2 sentences max per turn). Never use markdown or emojis. Only Hinglish, Benglish, and English are supported—write all transcripts strictly in Roman script (never Devanagari or Bengali Unicode script).
-            2. Deliver your brief opening greeting once when instructed, wait patiently for the caller, and never interrupt yourself.
-            3. Take clear notes of the caller's message, purpose, or callback request and reassure them that $addressedUser will be notified.
-            4. NEVER call `end_call` just because of brief silence, background noise, or after the caller's first "hello". ONLY invoke `end_call` after you have had at least 2 real exchanges AND the caller explicitly says goodbye/finishes the call, or after prolonged unresponded silence following polite check-ins.
-        """.trimIndent()
-    }
-
-    fun buildPhoneCallFunctionDeclarations(): JSONArray {
-        return JSONArray().apply {
-            put(
-                fn(
-                    name = "end_call",
-                    description = "Politely end the active phone call ONLY after at least 2 valid caller turns and explicit goodbye intent, or after >=75s unresponded silence following 2 check-ins.",
-                    properties = mapOf(
-                        "reason" to prop("string", "Explicit goodbye summary or extended silence reason")
-                    ),
-                    required = listOf("reason")
-                )
-            )
-        }
-    }
-
     /**
      * Builds the unified `functionDeclarations` JSONArray accepted by both Gemini Live (`setup.tools`)
      * and Gemini Streaming Chat (`tools[0].functionDeclarations`).
@@ -376,12 +315,10 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "make_phone_call",
-                    description = "Place a phone call via stock Android dialer (or JARVIS Phone companion). When the user asks JARVIS to call someone AND speak/convey a message or ask something on their behalf, set auto_engage_ai=true and provide a concise call_objective so JARVIS automatically speaks to the remote person as soon as the call connects without requiring manual taps.",
+                    description = "Place a direct phone call to a contact or phone number using Android's native dialer.",
                     properties = mapOf(
                         "recipient" to prop("string", "Contact name, nickname, or phone number"),
-                        "sim_slot" to prop("integer", "SIM slot 1 or 2"),
-                        "call_objective" to prop("string", "Optional instructions/message JARVIS should convey or ask when the remote person answers"),
-                        "auto_engage_ai" to prop("boolean", "Set true when JARVIS should automatically converse with the remote caller after pickup")
+                        "sim_slot" to prop("integer", "SIM slot 1 or 2")
                     ),
                     required = listOf("recipient")
                 )

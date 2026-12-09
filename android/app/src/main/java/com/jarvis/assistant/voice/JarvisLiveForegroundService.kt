@@ -54,60 +54,6 @@ class JarvisLiveForegroundService : Service() {
                 updateNotification(currentStatusText, nextMuted)
                 return START_STICKY
             }
-            ACTION_CALL_TAKEOVER -> {
-                val handler = onCallAction
-                if (handler != null) {
-                    handler.invoke(ACTION_CALL_TAKEOVER)
-                } else {
-                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(applicationContext).takeOverActiveCall()
-                }
-                if (!liveVoiceSessionActive) {
-                    stopSelfSafe()
-                    return START_NOT_STICKY
-                }
-                inPhoneCallHud = false
-                updateNotification(currentStatusText, currentMuted)
-                return START_STICKY
-            }
-            ACTION_CALL_END -> {
-                val handler = onCallAction
-                if (handler != null) {
-                    handler.invoke(ACTION_CALL_END)
-                } else {
-                    com.jarvis.assistant.autopilot.JarvisCallManager.getInstance(applicationContext).endActiveCall()
-                }
-                inPhoneCallHud = false
-                if (!liveVoiceSessionActive) {
-                    stopSelfSafe()
-                    return START_NOT_STICKY
-                }
-                updateNotification(currentStatusText, currentMuted)
-                return START_STICKY
-            }
-            ACTION_START_CALL_HUD, ACTION_UPDATE_CALL_HUD -> {
-                val caller = intent.getStringExtra(EXTRA_CALLER_LABEL).orEmpty().ifBlank { "Active Call" }
-                val status = intent.getStringExtra(EXTRA_STATUS_TEXT) ?: "AI Call Active"
-                currentCallerLabel = caller
-                currentStatusText = status
-                inPhoneCallHud = true
-                running = true
-                startForegroundSafely(
-                    buildNotification(status, currentMuted),
-                    withCamera = false,
-                    withScreenProjection = false,
-                    withPhoneCall = true
-                )
-                return START_STICKY
-            }
-            ACTION_STOP_CALL_HUD -> {
-                inPhoneCallHud = false
-                if (!liveVoiceSessionActive) {
-                    stopSelfSafe()
-                    return START_NOT_STICKY
-                }
-                updateNotification(currentStatusText, currentMuted)
-                return START_STICKY
-            }
             else -> {
                 val status = intent?.getStringExtra(EXTRA_STATUS_TEXT) ?: "Listening live..."
                 val withCamera = intent?.getBooleanExtra(EXTRA_WITH_CAMERA, false) ?: false
@@ -118,8 +64,7 @@ class JarvisLiveForegroundService : Service() {
                 startForegroundSafely(
                     buildNotification(status, currentMuted),
                     withCamera = withCamera,
-                    withScreenProjection = withScreenProjection,
-                    withPhoneCall = inPhoneCallHud
+                    withScreenProjection = withScreenProjection
                 )
                 return START_STICKY
             }
@@ -129,8 +74,7 @@ class JarvisLiveForegroundService : Service() {
     private fun startForegroundSafely(
         notification: Notification,
         withCamera: Boolean,
-        withScreenProjection: Boolean,
-        withPhoneCall: Boolean = false
+        withScreenProjection: Boolean
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var typeMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -139,13 +83,6 @@ class JarvisLiveForegroundService : Service() {
                 PackageManager.PERMISSION_GRANTED
             ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            }
-            if (withPhoneCall &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.MANAGE_OWN_CALLS) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
             }
             if (withCamera &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -188,39 +125,6 @@ class JarvisLiveForegroundService : Service() {
         val immutableFlag = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val openPending = PendingIntent.getActivity(this, 100, openIntent, immutableFlag)
 
-        if (inPhoneCallHud) {
-            val takeoverIntent = Intent(this, JarvisLiveForegroundService::class.java).apply {
-                action = ACTION_CALL_TAKEOVER
-            }
-            val takeoverPending = PendingIntent.getService(this, 103, takeoverIntent, immutableFlag)
-
-            val endCallIntent = Intent(this, JarvisLiveForegroundService::class.java).apply {
-                action = ACTION_CALL_END
-            }
-            val endCallPending = PendingIntent.getService(this, 104, endCallIntent, immutableFlag)
-
-            return NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("J.A.R.V.I.S. AI Call · $currentCallerLabel")
-                .setContentText(statusText)
-                .setSmallIcon(android.R.drawable.ic_menu_call)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setContentIntent(openPending)
-                .addAction(
-                    android.R.drawable.ic_menu_revert,
-                    "Take Over",
-                    takeoverPending
-                )
-                .addAction(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    "End Call",
-                    endCallPending
-                )
-                .build()
-        }
-
         val muteIntent = Intent(this, JarvisLiveForegroundService::class.java).apply {
             action = ACTION_TOGGLE_MUTE
         }
@@ -256,10 +160,10 @@ class JarvisLiveForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Live Voice & AI Calls",
+                "JARVIS Live Voice & Vision",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps JARVIS real-time voice, vision, and active AI calls active"
+                description = "Keeps JARVIS real-time Gemini Live voice and vision active"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
@@ -270,7 +174,6 @@ class JarvisLiveForegroundService : Service() {
     private fun stopSelfSafe() {
         running = false
         liveVoiceSessionActive = false
-        inPhoneCallHud = false
         currentMuted = false
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -286,7 +189,6 @@ class JarvisLiveForegroundService : Service() {
     override fun onDestroy() {
         running = false
         liveVoiceSessionActive = false
-        inPhoneCallHud = false
         super.onDestroy()
     }
 
@@ -298,13 +200,7 @@ class JarvisLiveForegroundService : Service() {
         const val ACTION_START = "com.jarvis.assistant.ACTION_START_LIVE_VOICE"
         const val ACTION_STOP = "com.jarvis.assistant.ACTION_STOP_LIVE_VOICE"
         const val ACTION_TOGGLE_MUTE = "com.jarvis.assistant.ACTION_TOGGLE_MUTE_LIVE"
-        const val ACTION_START_CALL_HUD = "com.jarvis.assistant.ACTION_START_CALL_HUD"
-        const val ACTION_UPDATE_CALL_HUD = "com.jarvis.assistant.ACTION_UPDATE_CALL_HUD"
-        const val ACTION_STOP_CALL_HUD = "com.jarvis.assistant.ACTION_STOP_CALL_HUD"
-        const val ACTION_CALL_TAKEOVER = "com.jarvis.assistant.ACTION_CALL_TAKEOVER"
-        const val ACTION_CALL_END = "com.jarvis.assistant.ACTION_CALL_END"
         const val EXTRA_STATUS_TEXT = "statusText"
-        const val EXTRA_CALLER_LABEL = "callerLabel"
         const val EXTRA_WITH_CAMERA = "withCamera"
         const val EXTRA_WITH_SCREEN_PROJECTION = "withScreenProjection"
 
@@ -316,22 +212,13 @@ class JarvisLiveForegroundService : Service() {
         var liveVoiceSessionActive: Boolean = false
 
         @Volatile
-        var inPhoneCallHud: Boolean = false
-
-        @Volatile
         var currentMuted: Boolean = false
 
         @Volatile
         var currentStatusText: String = "Listening live..."
 
         @Volatile
-        var currentCallerLabel: String = "Active Call"
-
-        @Volatile
         var onControlAction: ((String) -> Unit)? = null
-
-        @Volatile
-        var onCallAction: ((String) -> Unit)? = null
 
         fun start(
             context: Context,
@@ -348,35 +235,6 @@ class JarvisLiveForegroundService : Service() {
             runCatching {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
             }
-        }
-
-        fun startCallHud(context: Context, callerLabel: String, statusText: String) {
-            val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
-                action = ACTION_START_CALL_HUD
-                putExtra(EXTRA_CALLER_LABEL, callerLabel)
-                putExtra(EXTRA_STATUS_TEXT, statusText)
-            }
-            runCatching {
-                ContextCompat.startForegroundService(context.applicationContext, intent)
-            }
-        }
-
-        fun updateCallHud(context: Context, callerLabel: String, statusText: String) {
-            if (!running) return
-            val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
-                action = ACTION_UPDATE_CALL_HUD
-                putExtra(EXTRA_CALLER_LABEL, callerLabel)
-                putExtra(EXTRA_STATUS_TEXT, statusText)
-            }
-            runCatching { context.applicationContext.startService(intent) }
-        }
-
-        fun stopCallHud(context: Context) {
-            if (!running) return
-            val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
-                action = ACTION_STOP_CALL_HUD
-            }
-            runCatching { context.applicationContext.startService(intent) }
         }
 
         fun updateStatus(context: Context, statusText: String, withCamera: Boolean = false) {

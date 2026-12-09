@@ -133,14 +133,13 @@ object AppDiscoveryMatcher {
         "settings" to AliasRule(listOf("settings"), listOf("com.android.settings")),
         "setting" to AliasRule(listOf("settings"), listOf("com.android.settings")),
         "phone" to AliasRule(
-            listOf("jarvis phone", "phone", "dialer"),
-            listOf("com.rupam.jarvis.phone", "com.google.android.dialer", "com.samsung.android.dialer", "com.android.dialer")
+            listOf("phone", "dialer"),
+            listOf("com.google.android.dialer", "com.samsung.android.dialer", "com.android.dialer")
         ),
         "dialer" to AliasRule(
-            listOf("jarvis phone", "phone", "dialer"),
-            listOf("com.rupam.jarvis.phone", "com.google.android.dialer", "com.samsung.android.dialer", "com.android.dialer")
+            listOf("phone", "dialer"),
+            listOf("com.google.android.dialer", "com.samsung.android.dialer", "com.android.dialer")
         ),
-        "jarvis phone" to AliasRule(listOf("jarvis phone"), listOf("com.rupam.jarvis.phone")),
         "messages" to AliasRule(
             listOf("messages", "messaging"),
             listOf("com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms")

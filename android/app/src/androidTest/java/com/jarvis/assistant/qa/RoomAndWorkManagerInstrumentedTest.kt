@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.jarvis.assistant.autopilot.CallRecordingEntity
+import com.jarvis.assistant.autopilot.IncomingChatNotification
 import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
@@ -40,31 +40,26 @@ class RoomAndWorkManagerInstrumentedTest {
         )
         assertTrue(vault.queryMemories().any { it.id == memId })
 
-        // 2. Verify JarvisAutonomousDatabase AES-256-GCM encrypted CallRecordingEntity v5 persistence
+        // 2. Verify JarvisAutonomousDatabase AES-256-GCM encrypted Message Auto-Pilot v7 persistence
         val autoDb = JarvisAutonomousDatabase.getInstance(ctx)
-        val insertedId = autoDb.insertCallRecording(
-            CallRecordingEntity(
-                bridgeId = "instr_call_${System.currentTimeMillis()}",
-                direction = "INBOUND",
-                callType = "INCOMING",
-                aiHandled = true,
-                callerName = "QA Caller",
-                phoneNumber = "+919876543210",
-                filePath = "",
+        val eventKey = "instr_msg_${System.currentTimeMillis()}"
+        autoDb.upsertAutoReplyHistory(
+            IncomingChatNotification(
+                key = eventKey,
+                packageName = "com.whatsapp",
+                appLabel = "WhatsApp",
+                senderName = "QA Sender",
+                messageText = "Testing encrypted message history",
                 timestampMs = System.currentTimeMillis(),
-                durationSeconds = 12,
-                detectedLanguage = "hi-IN",
-                detectedEmotion = "NEUTRAL",
-                simSlot = 1,
-                recordingMode = "DUAL_TRACK_WAV",
-                callerRmsDb = -24.0,
-                assistantRmsDb = -19.0,
-                diagnosticsBadge = "OK"
+                hasDirectRemoteReply = true,
+                autoReplied = true,
+                generatedReply = "Received loud and clear.",
+                status = "auto_sent",
+                language = "hinglish"
             )
         )
-        assertTrue(insertedId > 0L)
-        val recent = autoDb.getRecentCalls(10)
-        assertTrue(recent.any { it.id == insertedId && it.callerName == "QA Caller" })
+        val recent = autoDb.getRecentAutoReplyHistory(10)
+        assertTrue(recent.any { it.key == eventKey && it.senderName == "QA Sender" })
 
         // 3. Execute JarvisAutoBackupWorker via TestListenableWorkerBuilder & verify rotating snapshot
         val worker = TestListenableWorkerBuilder<JarvisAutoBackupWorker>(ctx).build()
@@ -74,6 +69,6 @@ class RoomAndWorkManagerInstrumentedTest {
 
         // Clean up test rows
         vault.deleteMemory(memId)
-        autoDb.deleteRecordingById(insertedId)
+        autoDb.clearAutoReplyHistory()
     }
 }

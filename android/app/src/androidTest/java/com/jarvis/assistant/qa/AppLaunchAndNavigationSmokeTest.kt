@@ -16,7 +16,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import com.jarvis.assistant.MainActivity
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
@@ -97,9 +96,11 @@ class AppLaunchAndNavigationSmokeTest {
         composeRule.waitForIdle()
         assertEquals(!prevKeepAwake, vmBefore.settings.value.keepAwake)
 
-        composeRule.runOnUiThread { vmBefore.setCallingMode(CallingMode.SMART_DIAL_AND_ANNOUNCE) }
+        val prevWebSearch = vmBefore.settings.value.webSearchEnabled
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_toggle_web_search"))
+        composeRule.onNodeWithTag("settings_toggle_web_search").performClick()
         composeRule.waitForIdle()
-        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vmBefore.settings.value.callingMode)
+        assertEquals(!prevWebSearch, vmBefore.settings.value.webSearchEnabled)
 
         composeRule.runOnUiThread { vmBefore.dismissSheet() }
         composeRule.waitForIdle()
@@ -121,8 +122,6 @@ class AppLaunchAndNavigationSmokeTest {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.READ_CONTACTS)
             add(Manifest.permission.CALL_PHONE)
-            add(Manifest.permission.READ_PHONE_STATE)
-            add(Manifest.permission.READ_CALL_LOG)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }

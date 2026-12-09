@@ -6,38 +6,26 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
-import com.jarvis.assistant.autopilot.CallAudioProfile
-import com.jarvis.assistant.autopilot.CallBriefingPlaybackState
-import com.jarvis.assistant.autopilot.CallRecordingEntity
 import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
 import com.jarvis.assistant.autopilot.IncomingChatNotification
 import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
-import com.jarvis.assistant.autopilot.JarvisCallManager
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.autopilot.OemCompatibilityReport
 import com.jarvis.assistant.autopilot.OemCompatibilityWizard
-import com.jarvis.assistant.autopilot.PostCallBriefingManager
 import com.jarvis.assistant.autopilot.UserConfigRepository
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
-import com.jarvis.assistant.calling.audio.CallAudioSelfTestResult
-import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
-import com.jarvis.assistant.calling.bridge.NativeCallHudState
-import com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor
 import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.ChatSessionMode
 import com.jarvis.assistant.data.ChatSessionRecord
@@ -113,7 +101,7 @@ enum class ActiveModalSheet {
 /**
  * Central Pure-Native MVVM ViewModel coordinating Settings, Local Vault, Direct Gemini Live
  * WebSocket Voice/Vision, Streaming Chat SSE, CameraX Vision, Native Hardware Tools,
- * PC Companion MCP Bridge, and Autonomous Phone/Messaging Bridges.
+ * PC Companion MCP Bridge, and Autonomous Message Auto-Pilot.
  */
 class JarvisMainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -123,10 +111,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val vault = JarvisVaultDatabase.getInstance(appContext)
     val autoPilotConfigRepo = UserConfigRepository.getInstance(appContext)
     val autonomousDb = JarvisAutonomousDatabase.getInstance(appContext)
-    val phoneBridgeClient = JarvisPhoneBridgeClient.getInstance(appContext)
-    val callManager = JarvisCallManager.getInstance(appContext)
-    val callCoordinator = CallSessionCoordinator.getInstance(appContext)
-    val briefingManager = PostCallBriefingManager.getInstance(appContext)
 
     val deviceController = NativeDeviceController(appContext)
     val torchController = HardwareTorchController.getInstance(appContext)
@@ -221,8 +205,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
     val screenVisionGateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
     val isTorchOn: StateFlow<Boolean> = torchController.isTorchOn
-    val callHudState: StateFlow<NativeCallHudState> = callCoordinator.hudState
-    val callPlaybackState: StateFlow<CallBriefingPlaybackState> = briefingManager.stateFlow
 
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -267,25 +249,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _ringingReminders = MutableStateFlow<List<ReminderItem>>(emptyList())
     val ringingReminders: StateFlow<List<ReminderItem>> = _ringingReminders.asStateFlow()
 
-    private val _recentRecordings = MutableStateFlow<List<CallRecordingEntity>>(emptyList())
-    val recentRecordings: StateFlow<List<CallRecordingEntity>> = _recentRecordings.asStateFlow()
-
     private val _recentIncomingChats = MutableStateFlow<List<IncomingChatNotification>>(emptyList())
     val recentIncomingChats: StateFlow<List<IncomingChatNotification>> = _recentIncomingChats.asStateFlow()
-
-    private val _bridgeStatusText = MutableStateFlow("Checking JARVIS Phone bridge...")
-    val bridgeStatusText: StateFlow<String> = _bridgeStatusText.asStateFlow()
 
     private val _oemCompatibilityReport = MutableStateFlow(
         OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
     )
     val oemCompatibilityReport: StateFlow<OemCompatibilityReport> = _oemCompatibilityReport.asStateFlow()
-
-    private val _callAudioSelfTestResult = MutableStateFlow<CallAudioSelfTestResult?>(null)
-    val callAudioSelfTestResult: StateFlow<CallAudioSelfTestResult?> = _callAudioSelfTestResult.asStateFlow()
-
-    private val _isRunningCallAudioSelfTest = MutableStateFlow(false)
-    val isRunningCallAudioSelfTest: StateFlow<Boolean> = _isRunningCallAudioSelfTest.asStateFlow()
 
     private val _lastExportedBridgeFile = MutableStateFlow<ExportedBridgeFile?>(null)
     val lastExportedBridgeFile: StateFlow<ExportedBridgeFile?> = _lastExportedBridgeFile.asStateFlow()
@@ -550,42 +520,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        JarvisLiveForegroundService.onCallAction = { action ->
-            when (action) {
-                JarvisLiveForegroundService.ACTION_CALL_TAKEOVER -> takeOverActiveAiCall()
-                JarvisLiveForegroundService.ACTION_CALL_END -> endActiveAiCall()
-            }
-        }
-
-        callCoordinator.setOnCallEndedPersistenceHook {
-            refreshAutonomousCommData()
-        }
-
-        callCoordinator.setPreCallResourceYieldHook {
-            if (_liveState.value.isActive) {
-                viewModelScope.launch(Dispatchers.Main) {
-                    stopLiveSession()
-                }
-            }
-            stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
-            offlineTts.stop()
-        }
-
-        callCoordinator.setPostCallStandbyResumeHook {
-            viewModelScope.launch(Dispatchers.Main) {
-                if (settingsStore.current.allTimeBgVoice &&
-                    !_liveState.value.isActive &&
-                    !voiceSessionRequested.get()
-                ) {
-                    startBackgroundVoiceStandby()
-                }
-            }
-        }
-
-        callCoordinator.setOnToastNoticeHook { notice ->
-            showToast(notice)
-        }
-
         viewModelScope.launch {
             JarvisNotificationListenerService.incomingFlow.collect {
                 _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
@@ -629,8 +563,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (migrated > 0) {
                 showToast("Migrated $migrated items from previous JARVIS backup.")
             }
-            phoneBridgeClient.ensureBound(forceReconnect = false)
-            reconcileCallStateOnResume()
             refreshAutonomousCommData()
         }
 
@@ -656,7 +588,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         val existingIds = cur.map { it.id }.toSet()
                         cur + newlyDue.filterNot { it.id in existingIds }
                     }
-                    if (!_liveState.value.isActive && !callHudState.value.isBannerVisible) {
+                    if (!_liveState.value.isActive) {
                         val speakMsg = if (newlyDue.size == 1) {
                             "Reminder: ${newlyDue.first().title}"
                         } else {
@@ -994,8 +926,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
             if (!assistantSpeakingNow && activeSpeech &&
                 !_liveState.value.isActive &&
-                !voiceSessionRequested.get() &&
-                !callHudState.value.isBannerVisible
+                !voiceSessionRequested.get()
             ) {
                 if (now - lastBgSpeechChunkMs <= 750L) {
                     bgVoiceConsecutiveSpeechCount += 1
@@ -1661,64 +1592,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         settingsStore.update { it.copy(voiceEngine = engine) }
     }
 
-    fun setCallingMode(mode: CallingMode) {
-        settingsStore.update { it.copy(callingMode = mode) }
-        autoPilotConfigRepo.setCallingMode(mode)
-        refreshAutonomousCommData()
-        showToast("Calling Mode: ${mode.displayLabel}")
-    }
-
-    fun takeOverActiveAiCall() {
-        callManager.takeOverActiveCall()
-        showToast("Human takeover active — your call.")
-    }
-
-    fun handBackToAiMidCall() {
-        val ok = callCoordinator.handBackToAiMidCall()
-        if (ok) {
-            showToast("JARVIS AI Call Assistant re-engaged.")
-        } else {
-            showToast("No active call to hand back to JARVIS.")
-        }
-    }
-
-    fun cancelIncomingAutoAnswer() {
-        val canceled = callCoordinator.cancelIncomingAutoAnswer()
-        if (canceled) {
-            showToast("Incoming auto-answer canceled.")
-        }
-    }
-
-    fun endActiveAiCall() {
-        callCoordinator.endCallFromUserAction()
-        callManager.endActiveCall()
-    }
-
-    fun reconcileCallStateOnResume() {
-        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            NativeTelephonyMonitor.getInstance(appContext).register()
-        }
-        callCoordinator.reconcileWithOsCallState("activity_resume")
-    }
-
-    fun runCallAudioSelfTest() {
-        if (_isRunningCallAudioSelfTest.value) return
-        _isRunningCallAudioSelfTest.value = true
-        _callAudioSelfTestResult.value = null
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = runCatching {
-                callCoordinator.runCallAudioSelfTest()
-            }.getOrNull()
-            _callAudioSelfTestResult.value = result
-            _isRunningCallAudioSelfTest.value = false
-            withContext(Dispatchers.Main) {
-                showToast(result?.summary ?: "Call audio self-test could not run.")
-            }
-        }
-    }
-
     fun saveGeminiApiKey(key: String) {
         apiKeyValidationJob?.cancel()
         val clean = JarvisSettings.sanitizeGeminiApiKey(key)
@@ -2198,7 +2071,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         pendingEnableAllTimeBgVoice = false
         stopLiveSession()
         stopChatGeneration()
-        stopRecordingPlayback()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
         stopScreenVision()
         offlineTts.stop()
@@ -2232,21 +2104,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             BackupVaultManager.clearAllBackups(appContext)
             settingsStore.resetToDefaults()
             autoPilotConfigRepo.resetToDefaults()
-            _recentRecordings.value = emptyList()
             _recentIncomingChats.value = emptyList()
             refreshPermissionsHealth()
             showToast("All local app data reset.")
         }
     }
 
-    // ── Autonomous Communication & Call Recordings Vault ────────────────────
+    // ── Autonomous Message Auto-Pilot & Background Permissions ──────────────
 
     fun refreshAutonomousCommData() {
         viewModelScope.launch(Dispatchers.IO) {
-            phoneBridgeClient.ensureBound(forceReconnect = false)
-            val statusJson = phoneBridgeClient.getBridgeStatusJson()
-            _bridgeStatusText.value = statusJson.optString("statusMessage", "JARVIS Phone Bridge")
-            _recentRecordings.value = autonomousDb.getRecentCalls(40)
             _recentIncomingChats.value = JarvisNotificationListenerService.loadPersistedNotifications(appContext)
             _oemCompatibilityReport.value = OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
         }
@@ -2255,20 +2122,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleVoiceOverride(active: Boolean, reason: String = "Manual toggle") {
         autoPilotConfigRepo.setVoiceOverride(active, if (active) reason else "")
         showToast(if (active) "Voice Override Mode ON — full auto-pilot active." else "Voice Override Mode OFF.")
-    }
-
-    fun updateCallAudioSettings(
-        profile: CallAudioProfile? = null,
-        speakerVolumePercent: Int? = null,
-        forceSpeakerOverBluetooth: Boolean? = null,
-        outgoingPickupFallbackSeconds: Int? = null
-    ) {
-        autoPilotConfigRepo.updateCallAudioSettings(
-            callAudioProfile = profile,
-            callSpeakerVolumePercent = speakerVolumePercent,
-            forceSpeakerOverBluetooth = forceSpeakerOverBluetooth,
-            outgoingPickupFallbackSeconds = outgoingPickupFallbackSeconds
-        )
     }
 
     fun updateAutoReplySettings(
@@ -2322,94 +2175,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val opened = OemCompatibilityWizard.openOemScreenByKey(appContext, screenKey)
         if (!opened) {
             showToast("Could not open system screen directly. Check Android Settings.")
-        }
-    }
-
-    fun playOrPauseRecording(recordingId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cur = briefingManager.stateFlow.value
-            if (cur.activeRecordingId == recordingId && cur.isPlaying) {
-                briefingManager.handlePlaybackAction(actionRaw = "pause")
-            } else if (cur.activeRecordingId == recordingId && cur.isPaused) {
-                briefingManager.handlePlaybackAction(actionRaw = "resume")
-            } else {
-                briefingManager.handlePlaybackAction(actionRaw = "play", targetRecordingId = recordingId)
-            }
-        }
-    }
-
-    fun seekRecordingTo(positionSec: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(actionRaw = "seek", seekSec = positionSec)
-        }
-    }
-
-    fun setRecordingSpeed(speed: Float) {
-        viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(actionRaw = "speed", speed = speed)
-        }
-    }
-
-    fun toggleRecordingOutputRoute() {
-        viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(actionRaw = "route")
-        }
-    }
-
-    fun shareRecording(rec: CallRecordingEntity) {
-        try {
-            val shareUri: Uri? = when {
-                rec.filePath.isNotBlank() && java.io.File(rec.filePath).exists() -> {
-                    FileProvider.getUriForFile(
-                        appContext,
-                        "${appContext.packageName}.fileprovider",
-                        java.io.File(rec.filePath)
-                    )
-                }
-                rec.contentUri.isNotBlank() -> Uri.parse(rec.contentUri)
-                else -> null
-            }
-            if (shareUri == null) {
-                showToast("Recording file is unavailable to share.")
-                return
-            }
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "audio/wav"
-                putExtra(Intent.EXTRA_STREAM, shareUri)
-                putExtra(
-                    Intent.EXTRA_SUBJECT,
-                    "JARVIS Call Recording · ${rec.callerName.ifBlank { rec.phoneNumber }}"
-                )
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(sendIntent, "Share Call Recording").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(chooser)
-        } catch (_: Exception) {
-            showToast("Unable to share recording.")
-        }
-    }
-
-    fun stopRecordingPlayback() {
-        viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(actionRaw = "stop")
-        }
-    }
-
-    fun deleteRecording(recordingId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            briefingManager.handlePlaybackAction(actionRaw = "delete", targetRecordingId = recordingId)
-            _recentRecordings.value = autonomousDb.getRecentCalls(40)
-        }
-    }
-
-    fun testGeminiCallVoice() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = CallerIntelligencePipeline.runLiveCallVoiceSelfTest(appContext)
-            withContext(Dispatchers.Main) {
-                showToast(result.optString("message", "Voice check complete."))
-            }
         }
     }
 

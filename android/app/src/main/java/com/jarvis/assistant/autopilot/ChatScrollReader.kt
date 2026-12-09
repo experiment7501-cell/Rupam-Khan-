@@ -47,7 +47,6 @@ data class ScrolledChatContext(
  * multi-turn conversation history before generating a style-matched reply.
  *
  * Edge-Case Safeguards:
- * - Immediate preemption if an incoming phone call starts ringing while scrolling a chat.
  * - Content-hash loop detection so scrolling stops immediately when reaching top/bottom of thread.
  */
 object ChatScrollReader {
@@ -74,11 +73,6 @@ object ChatScrollReader {
 
         // Step 1: Scroll backward up to safePasses times to gather earlier context
         for (pass in 0..safePasses) {
-            if (JarvisCallManager.isCallActiveOrRingingStatic()) {
-                abortedForCall = true
-                break
-            }
-
             val root = service.rootInActiveWindow ?: break
             var scrollable: AccessibilityNodeInfo? = null
             try {
@@ -131,10 +125,6 @@ object ChatScrollReader {
 
         // Step 2: Restore scroll position back to the bottom (latest messages) before typing reply
         for (forward in 0 until passesExecuted) {
-            if (JarvisCallManager.isCallActiveOrRingingStatic()) {
-                abortedForCall = true
-                break
-            }
             val root = service.rootInActiveWindow ?: break
             var scrollable: AccessibilityNodeInfo? = null
             try {

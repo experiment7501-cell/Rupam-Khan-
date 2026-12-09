@@ -2,13 +2,11 @@ package com.jarvis.assistant.autopilot
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
@@ -20,7 +18,6 @@ import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -30,54 +27,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-
-enum class CallerEmotionCategory(val toneDirective: String) {
-    URGENT_PANICKED(
-        "Calm, reassuring, and fast-paced. Acknowledge urgency immediately and promise instant notification to the user."
-    ),
-    ANGRY_FRUSTRATED(
-        "De-escalating, deeply empathetic, polite, and patient. Never argue; assure high-priority escalation."
-    ),
-    CASUAL_FRIENDLY(
-        "Warm, conversational, and natural. Sound like a helpful personal assistant speaking to a close friend or family member."
-    ),
-    FORMAL_BUSINESS(
-        "Professional, crisp, and structured. Record clear message details, company/purpose, and callback preference."
-    ),
-    SPAM_TELEMARKETING(
-        "Brief, polite, and protective of user privacy. Do not share personal schedule details; politely wrap up the call."
-    );
-
-    companion object {
-        fun fromWire(raw: String?): CallerEmotionCategory {
-            val upper = raw?.trim()?.uppercase(Locale.ROOT) ?: ""
-            return entries.firstOrNull { it.name == upper } ?: CASUAL_FRIENDLY
-        }
-    }
-}
-
-data class CallTranscriptTurn(
-    val speaker: String, // "JARVIS" | "CALLER"
-    val text: String,
-    val languageCode: String,
-    val timestampMs: Long = System.currentTimeMillis()
-) {
-    fun toJsonObject(): JSONObject {
-        return JSONObject().apply {
-            put("speaker", speaker)
-            put("text", text)
-            put("languageCode", languageCode)
-            put("timestampMs", timestampMs)
-        }
-    }
-}
-
-data class CallerTurnAnalysisResult(
-    val detectedLanguageCode: String,
-    val detectedEmotion: CallerEmotionCategory,
-    val assistantReplyText: String,
-    val shouldWrapUpCall: Boolean
-)
 
 data class MessageAnalysisResult(
     val replyText: String,
@@ -89,61 +38,24 @@ data class MessageAnalysisResult(
     val skipReason: String = ""
 )
 
-interface SentimentEmotionAnalyzer {
-    fun classifyCallerEmotionAndLanguage(
-        utterance: String,
-        currentLanguageCode: String
-    ): Pair<String, CallerEmotionCategory>
-}
-
-interface LlmEngine {
-    suspend fun generateCallTurnResponse(
-        config: UserPersonalizationConfig,
-        direction: String,
-        callerName: String,
-        phoneNumber: String,
-        conversationGoal: String,
-        callerUtterance: String,
-        detectedLanguage: String,
-        detectedEmotion: CallerEmotionCategory,
-        turnIndex: Int,
-        conversationHistory: List<CallTranscriptTurn> = emptyList()
-    ): CallerTurnAnalysisResult
-}
-
-interface TtsEngine {
-    fun preWarmLanguageProfile(languageCode: String)
-    fun speakAndAwaitCompletion(text: String, languageCode: String): Boolean
-    fun triggerBargeInInterrupt(): Boolean
-    fun stopSpeaking()
-}
-
 /**
- * Bidirectional Multilingual, Emotion-Adaptive & Barge-In Caller Intelligence Pipeline.
+ * Multilingual Message Auto-Pilot Brain & In-App Gemini AI Voice Playback Pipeline.
  *
- * Key Guarantees:
- * 1. Speaks in JARVIS's real Gemini AI voice (direct gemini-2.5-flash-preview-tts / /api/tts WAV AudioTrack)
- *    using the synced cloud backend origin, selected voice profile, and optional Gemini API key.
- *    Android built-in TextToSpeech is strictly an offline emergency fallback.
- * 2. Instant Barge-In Cancellation (< 60ms): Immediately halts AudioTrack playback when caller speaks.
- * 3. Live Real Caller Speech Capture: Uses SilentCallRecorder's unified single-owner PCM VAD stream
- *    and transcribes caller utterances via direct Gemini multimodal audio (gemini-2.5-flash) with
- *    zero Android microphone contention.
+ * - Analyzes incoming messaging notifications and generates Roman-script (Hinglish, Benglish, English)
+ *   style-matched replies for Message Auto-Pilot.
+ * - Speaks in-app JARVIS replies via Gemini TTS (AudioTrack over `USAGE_ASSISTANT`) with offline
+ *   Android `TextToSpeech` fallback strictly when disconnected from the internet.
  */
-class CallerIntelligencePipeline private constructor(private val appContext: Context) :
-    SentimentEmotionAnalyzer, LlmEngine, TtsEngine {
+class CallerIntelligencePipeline private constructor(private val appContext: Context) {
 
     @Volatile
     private var fallbackTts: TextToSpeech? = null
     @Volatile
     private var fallbackTtsReady: Boolean = false
     private val currentlySpeaking = AtomicBoolean(false)
-    private val bargeInTriggered = AtomicBoolean(false)
+    private val playbackCancelled = AtomicBoolean(false)
     private val activeLatchRef = AtomicReference<CountDownLatch?>(null)
     private val activeAudioTrackRef = AtomicReference<AudioTrack?>(null)
-    private val silentRecorderRef = AtomicReference<WeakReference<SilentCallRecorder>?>(null)
-    @Volatile
-    private var activeVoiceDiagnosticCallback: ((String) -> Unit)? = null
 
     init {
         initOfflineFallbackTts()
@@ -163,7 +75,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
     }
 
-    override fun preWarmLanguageProfile(languageCode: String) {
+    fun preWarmLanguageProfile(languageCode: String) {
         val engine = fallbackTts ?: return
         if (!fallbackTtsReady) return
         try {
@@ -174,610 +86,93 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
     }
 
-    fun resetAbortState() {
-        callAborted.set(false)
-        bargeInTriggered.set(false)
-        lastVoiceDiagnosticMessage = ""
-    }
-
-    fun abortAllActiveCallWork() {
-        callAborted.set(true)
-        stopSpeaking()
-        try {
-            silentRecorderRef.get()?.get()?.setJarvisSpeakingState(false)
-            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
-        } catch (_: Exception) {
-        }
-        val snapshot = activeHttpConnections.toList()
-        activeHttpConnections.clear()
-        for (conn in snapshot) {
-            try {
-                conn.disconnect()
-            } catch (_: Exception) {
-            }
-        }
-        pendingCallerUtteranceOverride.set("")
-    }
-
-    suspend fun runBidirectionalConversationLoop(
-        config: UserPersonalizationConfig,
-        direction: String,
-        callerName: String,
-        phoneNumber: String,
-        telecomCircle: String,
-        preResolvedLanguage: String,
-        conversationGoal: String,
-        simSlot: Int,
-        silentRecorder: SilentCallRecorder,
-        onVoiceDiagnostic: ((String) -> Unit)? = null,
-        onActivityUpdate: (
-            aiActivityState: String,
-            activeLanguage: String,
-            switchedMidCall: Boolean,
-            emotion: CallerEmotionCategory,
-            bargeInIncrement: Boolean,
-            newTurn: CallTranscriptTurn?
-        ) -> Unit,
-        onConversationReadyToClose: suspend (
-            finalLang: String,
-            switchedMidCall: Boolean,
-            finalEmotion: CallerEmotionCategory,
-            closingLine: String
-        ) -> Unit
-    ) {
-        resetAbortState()
-        activeVoiceDiagnosticCallback = onVoiceDiagnostic
-        silentRecorderRef.set(WeakReference(silentRecorder))
-
-        var activeLang = preResolvedLanguage.ifEmpty { "hi-IN" }
-        var languageSwitched = false
-        var currentEmotion = CallerEmotionCategory.CASUAL_FRIENDLY
-        val db = JarvisAutonomousDatabase.getInstance(appContext)
-        val conversationHistory = mutableListOf<CallTranscriptTurn>()
-
-        // Attach live Energy VAD barge-in interrupt callback on the unified recorder stream
-        silentRecorder.setOnBargeInListener {
-            triggerBargeInInterrupt()
-        }
-        silentRecorder.clearPendingCallerUtterances()
-        silentRecorder.clearOutgoingJarvisPcm()
-        silentRecorder.reassertCallSpeakerRouting()
-
-        try {
-            if (callAborted.get() ||
-                !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-            ) {
-                return
-            }
-
-            // Turn 0: Localized Opening spoken in JARVIS's real Gemini AI voice ONLY AFTER call connects
-            val openingGreeting = PreCallGeoLanguageResolver.buildLocalizedInstantOpening(
-                config = config,
-                direction = direction,
-                languageCode = activeLang,
-                callerOrCalleeName = callerName,
-                conversationGoal = conversationGoal
-            )
-
-            val openingTurn = CallTranscriptTurn(
-                speaker = "JARVIS",
-                text = openingGreeting,
-                languageCode = activeLang
-            )
-            conversationHistory.add(openingTurn)
-            onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, openingTurn)
-            silentRecorder.setJarvisSpeakingState(true)
-            val completedOpening = speakAndAwaitCompletion(openingGreeting, activeLang)
-            silentRecorder.setJarvisSpeakingState(false)
-            if (callAborted.get()) return
-
-            if (!completedOpening) {
-                onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, true, null)
-            } else {
-                onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, null)
-            }
-
-            if (callAborted.get() ||
-                !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-            ) {
-                return
-            }
-
-            var consecutiveSilentTurns = 0
-
-            // Multi-turn bidirectional live voice conversation (up to 10 real turns)
-            for (turnIndex in 1..10) {
-                if (callAborted.get() ||
-                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-                ) {
-                    return
-                }
-
-                // 1) Check manual HUD/test utterance override first, otherwise capture real live caller speech
-                var callerUtterance = pendingCallerUtteranceOverride.getAndSet("").trim()
-                if (callerUtterance.isEmpty()) {
-                    val wavBurst = silentRecorder.awaitNextCallerUtteranceWav(timeoutMs = 7_500L)
-                    if (callAborted.get() ||
-                        !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                        JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-                    ) {
-                        return
-                    }
-                    // Also re-check override in case user injected text while awaiting
-                    val overrideNow = pendingCallerUtteranceOverride.getAndSet("").trim()
-                    callerUtterance = if (overrideNow.isNotEmpty()) {
-                        overrideNow
-                    } else if (wavBurst != null && wavBurst.size > 44) {
-                        transcribeCallerAudioClip(wavBurst, activeLang)
-                    } else {
-                        ""
-                    }
-                }
-
-                if (callAborted.get() ||
-                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-                ) {
-                    return
-                }
-
-                if (callerUtterance.isBlank()) {
-                    consecutiveSilentTurns++
-                    if (consecutiveSilentTurns >= 2) {
-                        break
-                    }
-                    // Gentle "Hello, can you hear me?" prompt after first prolonged silence
-                    val checkIn = buildGentleCheckInPrompt(activeLang)
-                    val checkTurn = CallTranscriptTurn(
-                        speaker = "JARVIS",
-                        text = checkIn,
-                        languageCode = activeLang
-                    )
-                    conversationHistory.add(checkTurn)
-                    onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, checkTurn)
-                    silentRecorder.setJarvisSpeakingState(true)
-                    speakAndAwaitCompletion(checkIn, activeLang)
-                    silentRecorder.setJarvisSpeakingState(false)
-                    if (callAborted.get()) return
-                    onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, null)
-                    continue
-                }
-
-                consecutiveSilentTurns = 0
-
-                val turnResult = generateCallTurnResponse(
-                    config = config,
-                    direction = direction,
-                    callerName = callerName,
-                    phoneNumber = phoneNumber,
-                    conversationGoal = conversationGoal,
-                    callerUtterance = callerUtterance,
-                    detectedLanguage = activeLang,
-                    detectedEmotion = currentEmotion,
-                    turnIndex = turnIndex,
-                    conversationHistory = conversationHistory.toList()
-                )
-
-                if (callAborted.get() ||
-                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-                ) {
-                    return
-                }
-
-                val callerTurn = CallTranscriptTurn(
-                    speaker = "CALLER",
-                    text = callerUtterance,
-                    languageCode = turnResult.detectedLanguageCode
-                )
-                conversationHistory.add(callerTurn)
-
-                if (!turnResult.detectedLanguageCode.equals(activeLang, ignoreCase = true)) {
-                    activeLang = turnResult.detectedLanguageCode
-                    languageSwitched = true
-                    preWarmLanguageProfile(activeLang)
-                }
-                currentEmotion = turnResult.detectedEmotion
-
-                db.upsertContactLanguagePreference(
-                    phoneNumberRaw = phoneNumber,
-                    contactName = callerName,
-                    confirmedLanguageCode = activeLang,
-                    telecomCircle = telecomCircle,
-                    simSlot = simSlot
-                )
-
-                onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, callerTurn)
-
-                if (callAborted.get() ||
-                    !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                    JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-                ) {
-                    return
-                }
-
-                val jarvisReplyTurn = CallTranscriptTurn(
-                    speaker = "JARVIS",
-                    text = turnResult.assistantReplyText,
-                    languageCode = activeLang
-                )
-                conversationHistory.add(jarvisReplyTurn)
-                onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, jarvisReplyTurn)
-                silentRecorder.setJarvisSpeakingState(true)
-                val completedWithoutBargeIn = speakAndAwaitCompletion(turnResult.assistantReplyText, activeLang)
-                silentRecorder.setJarvisSpeakingState(false)
-
-                if (callAborted.get()) return
-
-                if (!completedWithoutBargeIn) {
-                    onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, true, null)
-                    continue
-                }
-                onActivityUpdate("LISTENING", activeLang, languageSwitched, currentEmotion, false, null)
-
-                if (turnResult.shouldWrapUpCall) {
-                    break
-                }
-            }
-
-            if (callAborted.get() ||
-                !JarvisCallManager.isCallActiveOrRingingStatic() ||
-                JarvisCallManager.getInstance(appContext).isCallTakenOverByUser()
-            ) {
-                return
-            }
-
-            db.upsertContactLanguagePreference(
-                phoneNumberRaw = phoneNumber,
-                contactName = callerName,
-                confirmedLanguageCode = activeLang,
-                telecomCircle = telecomCircle,
-                simSlot = simSlot
-            )
-
-            val politeClosing = if (direction.equals("OUTBOUND", ignoreCase = true)) {
-                buildOutboundPoliteClosing(config, activeLang)
-            } else {
-                config.buildPoliteCallClosing(activeLang)
-            }
-            val closingTurn = CallTranscriptTurn(
-                speaker = "JARVIS",
-                text = politeClosing,
-                languageCode = activeLang
-            )
-            onActivityUpdate("SPEAKING", activeLang, languageSwitched, currentEmotion, false, closingTurn)
-            silentRecorder.setJarvisSpeakingState(true)
-            speakAndAwaitCompletion(politeClosing, activeLang)
-            silentRecorder.setJarvisSpeakingState(false)
-            if (!callAborted.get()) {
-                onConversationReadyToClose(activeLang, languageSwitched, currentEmotion, politeClosing)
-            }
-        } finally {
-            activeVoiceDiagnosticCallback = null
-            silentRecorder.setJarvisSpeakingState(false)
-            silentRecorder.setOnBargeInListener(null)
-            silentRecorder.clearOutgoingJarvisPcm()
-        }
-    }
-
-    private suspend fun transcribeCallerAudioClip(wavBytes: ByteArray, languageHint: String): String {
-        if (callAborted.get()) return ""
-        return try {
-            val base64Wav = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-            val apiKey = resolveConfiguredGeminiApiKey(appContext)
-            if (apiKey.isNotEmpty()) {
-                val directTranscript = transcribeCallerAudioDirectGemini(base64Wav, languageHint, apiKey)
-                if (directTranscript.isNotEmpty() || callAborted.get()) {
-                    return directTranscript
-                }
-            }
-            val payload = JSONObject().apply {
-                put("audioBase64", base64Wav)
-                put("mimeType", "audio/wav")
-                put("languageHint", languageHint)
-            }
-            val response = postJsonWithRetry("/api/autopilot/transcribe", payload, appContext, readTimeoutMs = 9_500)
-            if (response != null && response.optBoolean("ok", false)) {
-                response.optString("transcript", "").trim()
-            } else {
-                ""
-            }
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    private fun buildGentleCheckInPrompt(languageCode: String): String {
-        val lang = languageCode.lowercase(Locale.ROOT)
-        return when {
-            lang.startsWith("bn") -> "Hello, apni ki amake shunte pacchen?"
-            lang.startsWith("en") -> "Hello, can you hear me clearly?"
-            else -> "Hello, kya aapko meri awaaz sunai de rahi hai?"
-        }
-    }
-
-    override fun classifyCallerEmotionAndLanguage(
-        utterance: String,
-        currentLanguageCode: String
-    ): Pair<String, CallerEmotionCategory> {
-        val text = utterance.trim()
-        val lower = text.lowercase(Locale.ROOT)
-        val normalizedCurrent = PreCallGeoLanguageResolver.normalizeLanguageInput(currentLanguageCode).ifEmpty { "hi-IN" }
-
-        val detectedLang = when {
-            text.any { it in '\u0980'..'\u09FF' } ||
-                lower.contains("kemon") || lower.contains("kotha") || lower.contains("bolun") || lower.contains("dada") -> "bn-IN"
-            text.any { it in '\u0900'..'\u097F' } ||
-                lower.contains("kahan") || lower.contains("kab") || lower.contains("baat") ||
-                lower.contains("jaldi") || lower.contains("zaruri") || lower.contains("bhai") ||
-                lower.contains("batao") || lower.contains("thik hai") -> "hi-IN"
-            lower.contains("please tell") || lower.contains("calling from") ||
-                lower.contains("urgent") || lower.contains("meeting") || lower.contains("call me back") ||
-                lower.contains("okay") || lower.contains("thank you") || lower.contains("speak in english") -> "en-IN"
-            else -> normalizedCurrent
-        }
-
-        val emotion = when {
-            lower.contains("emergency") || lower.contains("urgent") || lower.contains("hospital") ||
-                lower.contains("accident") || lower.contains("jaldi") || lower.contains("तुरंत") ||
-                lower.contains("इमरजेंसी") || lower.contains("जरूरी") ->
-                CallerEmotionCategory.URGENT_PANICKED
-
-            lower.contains("angry") || lower.contains("unacceptable") || lower.contains("why aren't you") ||
-                lower.contains("complaint") || lower.contains("गुस्सा") || lower.contains("कब से कॉल") ||
-                lower.contains("परेशान") ->
-                CallerEmotionCategory.ANGRY_FRUSTRATED
-
-            lower.contains("loan") || lower.contains("credit card") || lower.contains("special offer") ||
-                lower.contains("insurance policy") || lower.contains("promotion") || lower.contains("ऑफर") ||
-                lower.contains("लोन") ->
-                CallerEmotionCategory.SPAM_TELEMARKETING
-
-            lower.contains("office") || lower.contains("meeting") || lower.contains("client") ||
-                lower.contains("interview") || lower.contains("delivery") || lower.contains("package") ||
-                lower.contains("ऑफिस") || lower.contains("मीटिंग") || lower.contains("डिलीवरी") ->
-                CallerEmotionCategory.FORMAL_BUSINESS
-
-            else -> CallerEmotionCategory.CASUAL_FRIENDLY
-        }
-
-        return detectedLang to emotion
-    }
-
-    override suspend fun generateCallTurnResponse(
-        config: UserPersonalizationConfig,
-        direction: String,
-        callerName: String,
-        phoneNumber: String,
-        conversationGoal: String,
-        callerUtterance: String,
-        detectedLanguage: String,
-        detectedEmotion: CallerEmotionCategory,
-        turnIndex: Int,
-        conversationHistory: List<CallTranscriptTurn>
-    ): CallerTurnAnalysisResult {
-        val (localLang, localEmotion) = classifyCallerEmotionAndLanguage(callerUtterance, detectedLanguage)
-        if (callAborted.get()) {
-            return CallerTurnAnalysisResult(localLang, localEmotion, "", true)
-        }
-
-        val historyArray = JSONArray()
-        conversationHistory.takeLast(14).forEach { historyArray.put(it.toJsonObject()) }
-
-        val cloudPayload = JSONObject().apply {
-            put("direction", direction)
-            put("userName", config.userName)
-            put("userHonorific", config.userHonorific)
-            put("assistantName", config.assistantName)
-            put("callerName", callerName)
-            put("phoneNumber", phoneNumber)
-            put("conversationGoal", conversationGoal)
-            put("callerUtterance", callerUtterance)
-            put("detectedLanguage", localLang)
-            put("detectedEmotion", localEmotion.name)
-            put("turnIndex", turnIndex)
-            put("conversationHistory", historyArray)
-        }
-
-        // Prefer direct Gemini REST when a custom API key is synced (immune to standalone APK preview auth walls)
-        val apiKey = resolveConfiguredGeminiApiKey(appContext)
-        if (!callAborted.get() && apiKey.isNotEmpty()) {
-            val directResult = generateCallTurnDirectGemini(
-                config = config,
-                direction = direction,
-                callerName = callerName,
-                conversationGoal = conversationGoal,
-                callerUtterance = callerUtterance,
-                localLang = localLang,
-                localEmotion = localEmotion,
-                turnIndex = turnIndex,
-                conversationHistory = conversationHistory,
-                apiKey = apiKey
-            )
-            if (directResult != null) {
-                return directResult
-            }
-        }
-
-        val cloudResponse = postJsonWithRetry("/api/autopilot/call-turn", cloudPayload, appContext)
-        if (cloudResponse != null && cloudResponse.optBoolean("ok", false)) {
-            val reply = cloudResponse.optString("replyText", "").trim()
-            val lang = cloudResponse.optString("detectedLanguage", localLang).ifEmpty { localLang }
-            val emo = CallerEmotionCategory.fromWire(
-                cloudResponse.optString("detectedEmotion", localEmotion.name)
-            )
-            val wrapUp = cloudResponse.optBoolean("shouldWrapUp", turnIndex >= 8)
-            if (reply.isNotEmpty()) {
-                return CallerTurnAnalysisResult(
-                    detectedLanguageCode = lang,
-                    detectedEmotion = emo,
-                    assistantReplyText = reply,
-                    shouldWrapUpCall = wrapUp
-                )
-            }
-        }
-
-        val fallbackReply = buildLocalizedEmotionAdaptiveReply(config, localLang, localEmotion)
-        return CallerTurnAnalysisResult(
-            detectedLanguageCode = localLang,
-            detectedEmotion = localEmotion,
-            assistantReplyText = fallbackReply,
-            shouldWrapUpCall = turnIndex >= 10
-        )
-    }
-
     /**
-     * Speaks text strictly in JARVIS's real Gemini AI voice (backend /api/tts or direct Gemini TTS REST -> AudioTrack)
-     * with instant <60ms barge-in support and dual-track WAV teeing.
-     * NEVER silently falls back to robotic Android TextToSpeech when the device is online.
+     * Speaks text in JARVIS's Gemini AI voice (direct Gemini TTS REST or backend `/api/tts` -> AudioTrack).
+     * Android `TextToSpeech` is used strictly when the device is offline.
      */
-    override fun speakAndAwaitCompletion(text: String, languageCode: String): Boolean {
-        return speakAndAwaitCompletion(text, languageCode, forInAppAssistant = false)
-    }
-
     fun speakAndAwaitCompletion(
         text: String,
         languageCode: String,
-        forInAppAssistant: Boolean = false
+        @Suppress("UNUSED_PARAMETER") forInAppAssistant: Boolean = true
     ): Boolean {
         val cleanText = text.trim()
-        if (cleanText.isEmpty() || (!forInAppAssistant && callAborted.get())) return true
+        if (cleanText.isEmpty()) return true
 
-        bargeInTriggered.set(false)
+        playbackCancelled.set(false)
         currentlySpeaking.set(true)
 
         try {
             var geminiWav = fetchGeminiTtsWavSync(
                 cleanText,
                 languageCode,
-                appContext,
-                respectCallAbort = !forInAppAssistant
+                appContext
             )
             if ((geminiWav == null || geminiWav.size <= 44) &&
-                (forInAppAssistant || !callAborted.get()) &&
-                !bargeInTriggered.get() &&
+                !playbackCancelled.get() &&
                 isNetworkAvailable(appContext)
             ) {
                 try {
                     Thread.sleep(280L)
                 } catch (_: InterruptedException) {
                     currentlySpeaking.set(false)
-                    return !bargeInTriggered.get()
+                    return !playbackCancelled.get()
                 }
-                if ((forInAppAssistant || !callAborted.get()) && !bargeInTriggered.get()) {
+                if (!playbackCancelled.get()) {
                     geminiWav = fetchGeminiTtsWavSync(
                         cleanText,
                         languageCode,
-                        appContext,
-                        respectCallAbort = !forInAppAssistant
+                        appContext
                     )
                 }
             }
 
-            if ((!forInAppAssistant && callAborted.get()) || bargeInTriggered.get()) {
+            if (playbackCancelled.get()) {
                 currentlySpeaking.set(false)
-                return !bargeInTriggered.get()
+                return false
             }
 
             if (geminiWav != null && geminiWav.size > 44) {
                 lastVoiceDiagnosticMessage = ""
-                try {
-                    activeVoiceDiagnosticCallback?.invoke("")
-                } catch (_: Exception) {
-                }
-                return playWavBytesOverCallAudioTrack(
-                    wavBytes = geminiWav,
-                    forSelfTest = false,
-                    forInAppAssistant = forInAppAssistant
-                )
+                return playWavBytesInApp(wavBytes = geminiWav)
             }
 
-            // Refuse robotic Android TTS fallback while online so JARVIS never switches to native robotic voice mid-call
             if (isNetworkAvailable(appContext)) {
                 val diag = lastVoiceDiagnosticMessage.ifBlank {
                     buildVoiceFailureDiagnostic(appContext)
                 }
                 lastVoiceDiagnosticMessage = diag
-                try {
-                    activeVoiceDiagnosticCallback?.invoke(diag)
-                } catch (_: Exception) {
-                }
-                Log.e(TAG, "Gemini TTS failed while online ($diag); refusing robotic Android TextToSpeech fallback.")
+                Log.e(TAG, "Gemini TTS failed while online ($diag); skipping offline TTS fallback.")
                 currentlySpeaking.set(false)
-                return !bargeInTriggered.get()
+                return !playbackCancelled.get()
             }
         } catch (err: Exception) {
             Log.e(TAG, "Gemini TTS error: ${err.message}")
             if (isNetworkAvailable(appContext)) {
-                val diag = "Gemini voice error: ${err.message ?: "network error"}"
-                lastVoiceDiagnosticMessage = diag
-                try {
-                    activeVoiceDiagnosticCallback?.invoke(diag)
-                } catch (_: Exception) {
-                }
+                lastVoiceDiagnosticMessage = "Gemini voice error: ${err.message ?: "network error"}"
                 currentlySpeaking.set(false)
-                return !bargeInTriggered.get()
+                return !playbackCancelled.get()
             }
         }
 
-        // Offline-only emergency fallback when genuinely disconnected from the internet
         return speakWithOfflineFallbackTts(cleanText, languageCode)
     }
 
-    private fun playWavBytesOverCallAudioTrack(
-        wavBytes: ByteArray,
-        forSelfTest: Boolean = false,
-        forInAppAssistant: Boolean = false
-    ): Boolean {
-        if (!forSelfTest && !forInAppAssistant && (callAborted.get() || bargeInTriggered.get())) {
+    private fun playWavBytesInApp(wavBytes: ByteArray): Boolean {
+        if (playbackCancelled.get()) {
             currentlySpeaking.set(false)
-            return !bargeInTriggered.get()
+            return false
         }
 
-        val isNonTelephonyPlayback = forSelfTest || forInAppAssistant
         var track: AudioTrack? = null
-        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val assistantFocus = if (isNonTelephonyPlayback) {
-            com.jarvis.assistant.voice.AssistantAudioFocusController.getInstance(appContext)
-        } else {
-            null
-        }
-        var callFocusRequest: AudioFocusRequest? = null
+        val assistantFocus = com.jarvis.assistant.voice.AssistantAudioFocusController.getInstance(appContext)
         val attrs = AudioAttributes.Builder()
-            .setUsage(
-                when {
-                    forInAppAssistant -> AudioAttributes.USAGE_ASSISTANT
-                    forSelfTest -> AudioAttributes.USAGE_MEDIA
-                    else -> AudioAttributes.USAGE_VOICE_COMMUNICATION
-                }
-            )
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
         return try {
-            if (isNonTelephonyPlayback) {
-                assistantFocus?.acquire("gemini_tts_inapp")
-            } else if (audioManager != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    callFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                        .setAudioAttributes(attrs)
-                        .setWillPauseWhenDucked(false)
-                        .build()
-                    callFocusRequest?.let { audioManager.requestAudioFocus(it) }
-                } else {
-                    @Suppress("DEPRECATION")
-                    audioManager.requestAudioFocus(
-                        null,
-                        AudioManager.STREAM_VOICE_CALL,
-                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-                    )
-                }
-            }
+            assistantFocus.acquire("gemini_tts_inapp")
 
-            // Parse WAV RIFF header cleanly (supports standard 44-byte or extended headers)
             val parsed = parseWavHeader(wavBytes)
             val sampleRate = parsed.sampleRate.coerceIn(8_000, 48_000)
             val channelConfig = if (parsed.channels >= 2) {
@@ -789,7 +184,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val dataLength = parsed.dataLength.coerceAtMost(wavBytes.size - dataOffset)
             if (dataLength <= 0) {
                 currentlySpeaking.set(false)
-                return !forSelfTest
+                return true
             }
 
             val minBuf = AudioTrack.getMinBufferSize(
@@ -814,24 +209,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (track.state != AudioTrack.STATE_INITIALIZED) {
                 track.release()
                 currentlySpeaking.set(false)
-                return !forSelfTest
+                return true
             }
 
-            val recorder = if (isNonTelephonyPlayback) null else silentRecorderRef.get()?.get()
-            if (!isNonTelephonyPlayback) {
-                com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appContext).setSpeakerphone(true)
-                recorder?.reassertCallSpeakerRouting()
-            } else if (forSelfTest && audioManager != null) {
-                try {
-                    val maxMusic = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val curMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    val minAudible = (maxMusic * 0.70f).toInt().coerceAtLeast(1)
-                    if (curMusic < minAudible) {
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, minAudible, 0)
-                    }
-                } catch (_: Exception) {
-                }
-            }
             try {
                 track.setVolume(AudioTrack.getMaxVolume())
             } catch (_: Exception) {
@@ -843,16 +223,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val end = dataOffset + dataLength
             val chunkBytes = 4096
 
-            while (offset < end && (forSelfTest || (!bargeInTriggered.get() && (forInAppAssistant || !callAborted.get()) && currentlySpeaking.get()))) {
+            while (offset < end && !playbackCancelled.get() && currentlySpeaking.get()) {
                 val toWrite = minOf(chunkBytes, end - offset)
                 val written = track.write(wavBytes, offset, toWrite)
                 if (written <= 0) break
-                recorder?.queueOutgoingJarvisPcm(wavBytes, offset, written, sampleRate, parsed.channels)
                 offset += written
             }
 
-            // Allow tail buffer to finish draining cleanly unless interrupted by barge-in or hang-up
-            if (forSelfTest || (!bargeInTriggered.get() && (forInAppAssistant || !callAborted.get()) && currentlySpeaking.get())) {
+            if (!playbackCancelled.get() && currentlySpeaking.get()) {
                 val tailWaitMs = ((minBuf.toDouble() / (sampleRate * 2.0)) * 1000.0).toLong().coerceIn(120L, 450L)
                 try {
                     Thread.sleep(tailWaitMs)
@@ -860,9 +238,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            if (forSelfTest) offset > dataOffset else !bargeInTriggered.get()
+            !playbackCancelled.get()
         } catch (_: Exception) {
-            if (forSelfTest) false else !bargeInTriggered.get()
+            !playbackCancelled.get()
         } finally {
             currentlySpeaking.set(false)
             activeAudioTrackRef.set(null)
@@ -873,19 +251,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 track?.release()
             } catch (_: Exception) {
             }
-            if (isNonTelephonyPlayback) {
-                assistantFocus?.release("gemini_tts_inapp")
-            } else if (audioManager != null) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        callFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        audioManager.abandonAudioFocus(null)
-                    }
-                } catch (_: Exception) {
-                }
-            }
+            assistantFocus.release("gemini_tts_inapp")
         }
     }
 
@@ -953,10 +319,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return true
         }
         return try {
-            bargeInTriggered.set(false)
+            playbackCancelled.set(false)
             currentlySpeaking.set(true)
             engine.language = resolveLocaleForCode(languageCode)
-            val utteranceId = "jarvis_call_${UUID.randomUUID()}"
+            val utteranceId = "jarvis_inapp_${UUID.randomUUID()}"
             val latch = CountDownLatch(1)
             activeLatchRef.set(latch)
 
@@ -993,14 +359,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             })
 
             val params = android.os.Bundle().apply {
-                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             val dynamicTimeoutSec = (9L + (text.length / 22L)).coerceIn(10L, 22L)
             latch.await(dynamicTimeoutSec, TimeUnit.SECONDS)
             currentlySpeaking.set(false)
             activeLatchRef.set(null)
-            !bargeInTriggered.get()
+            !playbackCancelled.get()
         } catch (_: Exception) {
             currentlySpeaking.set(false)
             activeLatchRef.set(null)
@@ -1008,40 +374,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
     }
 
-    /**
-     * Instant Barge-In Cancellation: Immediately halts Gemini AudioTrack & fallback TTS (< 60ms).
-     */
-    override fun triggerBargeInInterrupt(): Boolean {
-        if (!currentlySpeaking.get()) return false
-        bargeInTriggered.set(true)
+    fun stopSpeaking() {
+        playbackCancelled.set(true)
         currentlySpeaking.set(false)
-        try {
-            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
-        } catch (_: Exception) {
-        }
-        try {
-            activeAudioTrackRef.get()?.let { track ->
-                track.pause()
-                track.flush()
-                track.stop()
-            }
-        } catch (_: Exception) {
-        }
-        try {
-            fallbackTts?.stop()
-        } catch (_: Exception) {
-        }
-        activeLatchRef.getAndSet(null)?.countDown()
-        return true
-    }
-
-    override fun stopSpeaking() {
-        bargeInTriggered.set(true)
-        currentlySpeaking.set(false)
-        try {
-            silentRecorderRef.get()?.get()?.clearOutgoingJarvisPcm()
-        } catch (_: Exception) {
-        }
         try {
             activeAudioTrackRef.get()?.let { track ->
                 track.pause()
@@ -1056,8 +391,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
         activeLatchRef.getAndSet(null)?.countDown()
     }
-
-    fun stopActiveCallSpeech() = abortAllActiveCallWork()
 
     private fun resolveLocaleForCode(languageCode: String): Locale {
         val lower = languageCode.lowercase(Locale.ROOT)
@@ -1065,18 +398,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             lower.startsWith("bn") -> Locale("bn", "IN")
             lower.startsWith("en") -> Locale("en", "IN")
             else -> Locale("hi", "IN")
-        }
-    }
-
-    private fun buildOutboundPoliteClosing(config: UserPersonalizationConfig, languageCode: String): String {
-        val lang = languageCode.lowercase(Locale.ROOT)
-        return when {
-            lang.startsWith("bn") ->
-                "Dhonnobad, ami apnar kotha-ta ${config.formattedUserTitle}-ke janiye dicchi. Bhalo thakben!"
-            lang.startsWith("en") ->
-                "Thank you for your time. I will relay your response directly to ${config.formattedUserTitle}. Have a great day!"
-            else ->
-                "Samay dene ke liye dhanyavaad, main aapki baat ${config.formattedUserTitle} ko turant bata doonga. Namaste!"
         }
     }
 
@@ -1089,13 +410,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private const val KEY_GEMINI_API_KEY = "jarvis_custom_gemini_api_key"
         private const val KEY_JARVIS_VOICE_NAME = "jarvis_tts_voice_name"
 
-        private val callAborted = AtomicBoolean(false)
         private val activeHttpConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
-        private val pendingCallerUtteranceOverride = AtomicReference("")
         @Volatile
         private var lastVoiceDiagnosticMessage: String = ""
-        @Volatile
-        private var lastTtsSourceLabel: String = ""
         @Volatile
         private var lastBackendHttpStatus: Int = 0
         @Volatile
@@ -1115,7 +432,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         private fun buildVoiceFailureDiagnostic(context: Context): String {
             if (!isNetworkAvailable(context)) {
-                return "No internet connection for Gemini call voice."
+                return "No internet connection for Gemini voice."
             }
             val hasCustomKey = resolveConfiguredGeminiApiKey(context).isNotEmpty()
             return when {
@@ -1124,7 +441,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 hasCustomKey && lastDirectHttpStatus == 429 ->
                     "Gemini API rate limit hit (HTTP 429). Retry shortly or check quota."
                 !hasCustomKey && lastBackendHttpStatus in listOf(401, 403, 302) ->
-                    "Cloud voice endpoint requires authentication (HTTP $lastBackendHttpStatus). Add your Gemini API key in Settings for standalone APK calls."
+                    "Cloud voice endpoint requires authentication (HTTP $lastBackendHttpStatus). Add your Gemini API key in Settings."
                 !hasCustomKey && lastBackendHttpStatus == 0 ->
                     "Could not reach JARVIS voice server. Add your Gemini API key in Settings for direct Gemini voice."
                 else ->
@@ -1162,47 +479,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
 
         @JvmStatic
-        fun runLiveCallVoiceSelfTest(context: Context): JSONObject {
-            val appCtx = context.applicationContext
-            val voiceName = resolveConfiguredVoiceName(appCtx)
-            val baseUrl = resolveConfiguredServerBaseUrl(appCtx)
-            val hasKey = resolveConfiguredGeminiApiKey(appCtx).isNotEmpty()
-            val bridgeConnected = com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appCtx).isBoundAndRegistered()
-
-            lastVoiceDiagnosticMessage = ""
-            lastTtsSourceLabel = ""
-            lastBackendHttpStatus = 0
-            lastDirectHttpStatus = 0
-
-            val sampleText = "Namaste, this is JARVIS live call voice check. Speakerphone audio is ready."
-            val wav = fetchGeminiTtsWavSync(sampleText, "en-IN", appCtx, respectCallAbort = false)
-            var played = false
-            if (wav != null && wav.size > 44) {
-                played = try {
-                    getInstance(appCtx).playWavBytesOverCallAudioTrack(wav, forSelfTest = true)
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            val ok = wav != null && wav.size > 44 && played
-            val message = if (ok) {
-                "Gemini voice ($voiceName via ${lastTtsSourceLabel.ifEmpty { "cloud" }}) played clearly."
-            } else {
-                buildVoiceFailureDiagnostic(appCtx)
-            }
-            return JSONObject().apply {
-                put("ok", ok)
-                put("playedAudio", played)
-                put("source", lastTtsSourceLabel)
-                put("voiceName", voiceName)
-                put("hasCustomApiKey", hasKey)
-                put("serverBaseUrl", baseUrl)
-                put("bridgeConnected", bridgeConnected)
-                put("message", message)
-            }
-        }
-
-        @JvmStatic
         fun syncRuntimeCloudConfig(
             context: Context,
             serverBaseUrl: String?,
@@ -1234,12 +510,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 editor.commit()
             } catch (_: Exception) {
             }
-        }
-
-        @JvmStatic
-        fun injectCallerUtteranceForTurn(utterance: String) {
-            pendingCallerUtteranceOverride.set(utterance)
-            INSTANCE?.triggerBargeInInterrupt()
         }
 
         @JvmStatic
@@ -1314,43 +584,36 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private fun fetchGeminiTtsWavSync(
             text: String,
             languageCode: String,
-            context: Context,
-            respectCallAbort: Boolean = true
+            context: Context
         ): ByteArray? {
-            if (respectCallAbort && callAborted.get()) return null
             val baseUrl = resolveConfiguredServerBaseUrl(context)
             val voiceName = resolveConfiguredVoiceName(context)
             val apiKey = resolveConfiguredGeminiApiKey(context)
             val hasCustomKey = apiKey.isNotEmpty()
 
-            // When user configured a Gemini API key, call Direct Gemini TTS REST FIRST (fastest, zero preview auth wall)
             if (hasCustomKey) {
-                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey, respectCallAbort)
+                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey)
                 if (directWav != null && directWav.size > 44) {
-                    lastTtsSourceLabel = "direct_gemini_tts"
                     lastVoiceDiagnosticMessage = ""
                     return directWav
                 }
             }
 
-            // Backend /api/tts synthesis path
             val payload = JSONObject().apply {
                 put("text", text)
                 put("voiceName", voiceName)
                 put("language", languageCode)
-                put("styleMode", "call")
+                put("styleMode", "assistant")
             }
             val maxBackendAttempts = if (hasCustomKey) 0 else 1
             for (attempt in 0..maxBackendAttempts) {
-                if (respectCallAbort && callAborted.get()) return null
                 val res = executeHttpPost(
                     baseUrl = baseUrl,
                     path = "/api/tts",
                     body = payload,
                     context = context,
                     connectTimeoutMs = 4_000,
-                    readTimeoutMs = 11_000,
-                    respectCallAbort = respectCallAbort
+                    readTimeoutMs = 11_000
                 )
                 val audioB64 = res?.optString("audio", "")?.trim() ?: ""
                 if (audioB64.length > 64) {
@@ -1360,12 +623,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         null
                     }
                     if (decoded != null && decoded.size > 44) {
-                        lastTtsSourceLabel = "backend_api_tts"
                         lastVoiceDiagnosticMessage = ""
                         return decoded
                     }
                 }
-                if (attempt < maxBackendAttempts && (!respectCallAbort || !callAborted.get())) {
+                if (attempt < maxBackendAttempts) {
                     try {
                         Thread.sleep(220L)
                     } catch (_: InterruptedException) {
@@ -1381,8 +643,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private fun fetchGeminiTtsDirectRest(
             text: String,
             voiceName: String,
-            apiKey: String,
-            respectCallAbort: Boolean = true
+            apiKey: String
         ): ByteArray? {
             val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
             val cleanSpokenText = text.trim()
@@ -1390,7 +651,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val safeVoice = com.jarvis.assistant.voice.AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
 
             for (model in models) {
-                if (respectCallAbort && callAborted.get()) return null
                 val body = JSONObject().apply {
                     put("contents", JSONArray().put(
                         JSONObject().apply {
@@ -1414,8 +674,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    readTimeoutMs = 15_000,
-                    respectCallAbort = respectCallAbort
+                    readTimeoutMs = 15_000
                 )
                 val candidates = res?.optJSONArray("candidates") ?: continue
                 if (candidates.length() == 0) continue
@@ -1504,130 +763,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return sb.toString().trim()
         }
 
-        private fun transcribeCallerAudioDirectGemini(
-            base64Wav: String,
-            languageHint: String,
-            apiKey: String
-        ): String {
-            if (callAborted.get()) return ""
-            val body = JSONObject().apply {
-                put("contents", JSONArray().put(
-                    JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("inlineData", JSONObject().apply {
-                                    put("mimeType", "audio/wav")
-                                    put("data", base64Wav)
-                                })
-                            })
-                            put(JSONObject().put(
-                                "text",
-                                "Transcribe the caller's spoken words accurately in their original language/script (hint: $languageHint). " +
-                                    "Return ONLY the spoken words or an empty string if there is only background noise/silence."
-                            ))
-                        })
-                    }
-                ))
-            }
-            for (model in com.jarvis.assistant.voice.AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES) {
-                if (callAborted.get()) return ""
-                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 9_500) ?: continue
-                val text = extractNonThoughtText(res)
-                if (text.equals("EMPTY", ignoreCase = true) || text == "\"\"") return ""
-                if (text.isNotEmpty()) return text
-            }
-            return ""
-        }
-
-        private fun generateCallTurnDirectGemini(
-            config: UserPersonalizationConfig,
-            direction: String,
-            callerName: String,
-            conversationGoal: String,
-            callerUtterance: String,
-            localLang: String,
-            localEmotion: CallerEmotionCategory,
-            turnIndex: Int,
-            conversationHistory: List<CallTranscriptTurn>,
-            apiKey: String
-        ): CallerTurnAnalysisResult? {
-            val historyText = if (conversationHistory.isEmpty()) {
-                "(Opening of call)"
-            } else {
-                conversationHistory.takeLast(12).joinToString("\n") { "${it.speaker}: ${it.text}" }
-            }
-            val sysPrompt = buildString {
-                append("You are ${config.assistantName}, the loyal, intelligent, emotionally perceptive personal AI assistant speaking on a real phone call on behalf of ${config.formattedUserTitle}. ")
-                append("SUPPORTED LANGUAGES ONLY: Hinglish (hi-IN, Roman script), Benglish (bn-IN, Roman script), or English (en-IN). ")
-                append("STRICT ROMAN SCRIPT ONLY: Write replyText strictly in Roman script (never Devanagari or Bengali Unicode script). ")
-                append("ZERO markdown, ZERO bullet lists, ZERO robotic filler phrases. Keep each reply concise (1-3 natural spoken sentences). ")
-                append("Identity guardrail: you belong to ${config.formattedUserTitle}. Never fabricate schedules or make unauthorized promises.\n")
-                append("Direction: $direction | Caller: $callerName | Current Emotion: ${localEmotion.name} (${localEmotion.toneDirective}) | Turn: $turnIndex | Language: $localLang.\n")
-                if (conversationGoal.isNotBlank()) {
-                    append("Call Goal: $conversationGoal\n")
-                }
-                append("Conversation History:\n$historyText\n\n")
-                append("Return STRICT JSON: {\"detectedLanguageCode\":\"hi-IN|bn-IN|en-IN\",\"detectedEmotion\":\"URGENT_PANICKED|ANGRY_FRUSTRATED|CASUAL_FRIENDLY|FORMAL_BUSINESS|SPAM_TELEMARKETING\",\"replyText\":\"...\",\"shouldWrapUp\":false}")
-            }
-
-            for (model in com.jarvis.assistant.voice.AssistantPersonality.CHAT_MODEL_CANDIDATES) {
-                if (callAborted.get()) return null
-                val body = JSONObject().apply {
-                    put("systemInstruction", JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
-                    })
-                    put("contents", JSONArray().put(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put("parts", JSONArray().put(JSONObject().put("text", "Caller just said: $callerUtterance")))
-                        }
-                    ))
-                    put("generationConfig", JSONObject().apply {
-                        put("responseMimeType", "application/json")
-                        put("temperature", 0.55)
-                    })
-                }
-                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 9_000) ?: continue
-                val rawText = extractNonThoughtText(res)
-                if (rawText.isEmpty()) continue
-                val parsed = try {
-                    val cleaned = rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                    JSONObject(cleaned)
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                val parsedLang = PreCallGeoLanguageResolver.normalizeLanguageInput(
-                    parsed.optString("detectedLanguageCode", localLang)
-                ).ifEmpty { localLang }
-                val rawReply = parsed.optString("replyText", "").trim()
-                if (rawReply.isNotEmpty()) {
-                    val safeEmo = CallerEmotionCategory.fromWire(parsed.optString("detectedEmotion", localEmotion.name))
-                    val safeReply = if (rawReply.any { it in '\u0900'..'\u0DFF' }) {
-                        buildLocalizedEmotionAdaptiveReply(config, parsedLang, safeEmo)
-                    } else {
-                        rawReply
-                    }
-                    return CallerTurnAnalysisResult(
-                        detectedLanguageCode = parsedLang,
-                        detectedEmotion = safeEmo,
-                        assistantReplyText = safeReply,
-                        shouldWrapUpCall = parsed.optBoolean("shouldWrapUp", false)
-                    )
-                }
-            }
-            return null
-        }
-
         private fun executeDirectGeminiPost(
             model: String,
             body: JSONObject,
             apiKey: String,
             connectTimeoutMs: Int = 4_000,
-            readTimeoutMs: Int = 10_000,
-            respectCallAbort: Boolean = true
+            readTimeoutMs: Int = 10_000
         ): JSONObject? {
-            if ((respectCallAbort && callAborted.get()) || apiKey.isBlank()) return null
+            if (apiKey.isBlank()) return null
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
@@ -1639,15 +782,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("User-Agent", "aistudio-build")
                 }
-                if (respectCallAbort) {
-                    activeHttpConnections.add(conn)
-                    if (callAborted.get()) return null
-                }
+                activeHttpConnections.add(conn)
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(body.toString())
                     writer.flush()
                 }
-                if (respectCallAbort && callAborted.get()) return null
                 val statusCode = conn.responseCode
                 lastDirectHttpStatus = statusCode
                 if (statusCode == 429) {
@@ -1779,8 +918,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    readTimeoutMs = 9_500,
-                    respectCallAbort = false
+                    readTimeoutMs = 9_500
                 ) ?: continue
                 val rawText = extractNonThoughtText(res)
                 if (rawText.isEmpty()) continue
@@ -1885,7 +1023,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500, respectCallAbort = false)
+            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500)
             if (cloud != null && cloud.optBoolean("ok", false)) {
                 val shouldSkip = cloud.optBoolean("shouldSkip", false)
                 val skipReason = cloud.optString("skipReason", "").trim()
@@ -1983,25 +1121,21 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             path: String,
             body: JSONObject,
             context: Context? = null,
-            readTimeoutMs: Int = 7_500,
-            respectCallAbort: Boolean = true
+            readTimeoutMs: Int = 7_500
         ): JSONObject? {
             val baseUrl = resolveConfiguredServerBaseUrl(context)
             val backoffDelaysMs = longArrayOf(0L, 280L, 650L)
             for (delayMs in backoffDelaysMs) {
-                if (respectCallAbort && callAborted.get()) return null
                 if (delayMs > 0L) {
                     delay(delayMs)
                 }
-                if (respectCallAbort && callAborted.get()) return null
                 val res = executeHttpPost(
                     baseUrl = baseUrl,
                     path = path,
                     body = body,
                     context = context,
                     connectTimeoutMs = 3_800,
-                    readTimeoutMs = readTimeoutMs,
-                    respectCallAbort = respectCallAbort
+                    readTimeoutMs = readTimeoutMs
                 )
                 if (res != null) {
                     return res
@@ -2016,10 +1150,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             body: JSONObject,
             context: Context?,
             connectTimeoutMs: Int = 3_800,
-            readTimeoutMs: Int = 7_500,
-            respectCallAbort: Boolean = true
+            readTimeoutMs: Int = 7_500
         ): JSONObject? {
-            if (respectCallAbort && callAborted.get()) return null
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("$baseUrl$path")
@@ -2034,15 +1166,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         setRequestProperty("x-gemini-api-key", customKey)
                     }
                 }
-                if (respectCallAbort) {
-                    activeHttpConnections.add(conn)
-                    if (callAborted.get()) return null
-                }
+                activeHttpConnections.add(conn)
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(body.toString())
                     writer.flush()
                 }
-                if (respectCallAbort && callAborted.get()) return null
                 val statusCode = conn.responseCode
                 lastBackendHttpStatus = statusCode
                 if (statusCode == 429) {
@@ -2067,43 +1195,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         conn.disconnect()
                     } catch (_: Exception) {
                     }
-                }
-            }
-        }
-
-        private fun buildLocalizedEmotionAdaptiveReply(
-            config: UserPersonalizationConfig,
-            languageCode: String,
-            emotion: CallerEmotionCategory
-        ): String {
-            val isEnglish = languageCode.startsWith("en")
-            val isBengali = languageCode.startsWith("bn")
-            val title = config.formattedUserTitle
-            return when (emotion) {
-                CallerEmotionCategory.URGENT_PANICKED -> when {
-                    isBengali -> "Chinta korben na, ami bujhte parchi bishoyta khub joruri. Ami ekhoni $title-ke urgent alert pathacchi."
-                    isEnglish -> "Please don't worry, I understand this is urgent. I am flagging your message as top priority for $title right now."
-                    else -> "Aap bilkul chinta mat kijiye, main samajh sakta hoon ki baat bahut zaruri hai. Main abhi turant $title ko high-priority alert bhej raha hoon."
-                }
-                CallerEmotionCategory.ANGRY_FRUSTRATED -> when {
-                    isBengali -> "Oshubidhar jonno ami antorikbhabe dukkhito. Ami apnar call-ta shobcheye joruri hishebe note kore rakhchi jate $title firei shobar aage apnake call koren."
-                    isEnglish -> "I sincerely apologize for the inconvenience. I have marked your call as urgent so $title contacts you first thing upon returning."
-                    else -> "Asuvidha ke liye main dil se maafi chahta hoon. Maine aapki baat ko sabse upar note kar liya hai taaki $title aate hi sabse pehle aapse baat karein."
-                }
-                CallerEmotionCategory.SPAM_TELEMARKETING -> when {
-                    isBengali -> "Totther jonno dhonnobad, ei muhurte $title-er kono notun promotional offer-er proyojon nei."
-                    isEnglish -> "Thank you for the information. $title is not looking for new promotional offers right now. Have a good day."
-                    else -> "Jankari ke liye dhanyavaad, abhi $title ko kisi naye promotional offer ki zarurat nahi hai."
-                }
-                CallerEmotionCategory.FORMAL_BUSINESS -> when {
-                    isBengali -> "Dhonnobad, ami apnar barta ebong byabshar puro biboron $title-er jonno shundorbhabe note kore niyechi."
-                    isEnglish -> "Thank you, I have recorded your message and business details accurately for $title."
-                    else -> "Dhanyavaad, maine aapka sandesh aur poori jankari $title ke liye spasht roop se record kar li hai."
-                }
-                CallerEmotionCategory.CASUAL_FRIENDLY -> when {
-                    isBengali -> "Thik ache, ami apnar kotha-ta record kore niyechi. $title firlei apnake call korben."
-                    isEnglish -> "Got it! I have recorded your message for $title."
-                    else -> "Ji bilkul, maine aapki poori baat record kar li hai. $title free hote hi aapse baat kar lenge."
                 }
             }
         }

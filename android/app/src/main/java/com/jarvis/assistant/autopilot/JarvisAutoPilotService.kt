@@ -1,6 +1,5 @@
 package com.jarvis.assistant.autopilot
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,14 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainActivity
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,11 +20,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Persistent Android 10–16+ Foreground Service for JARVIS Autonomous Call & Auto-Pilot Engine.
- * Maintains the Two-Way AIDL Bridge to JARVIS Phone (`com.rupam.jarvis.phone`) and dynamically computes
- * ForegroundServiceType flags based on currently granted runtime permissions.
+ * Persistent Android 10–16+ Foreground Service for JARVIS Message Auto-Pilot Engine.
+ * Keeps background message monitoring and NotificationListenerService resilience active
+ * using FOREGROUND_SERVICE_TYPE_SPECIAL_USE without telephony/phone-call service types.
  */
-class JarvisAutonomousCallService : Service() {
+class JarvisAutoPilotService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -37,10 +33,6 @@ class JarvisAutonomousCallService : Service() {
         isRunning = true
         createNotificationChannel()
         promoteToForeground(buildStatusNotification())
-        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
-        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).register()
-        com.jarvis.assistant.calling.bridge.CallSessionCoordinator.getInstance(applicationContext)
-            .reconcileWithOsCallState("service_create")
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         scope.launch {
@@ -53,10 +45,6 @@ class JarvisAutonomousCallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isRunning = true
         promoteToForeground(buildStatusNotification())
-        JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
-        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).register()
-        com.jarvis.assistant.calling.bridge.CallSessionCoordinator.getInstance(applicationContext)
-            .reconcileWithOsCallState("service_start")
         return START_STICKY
     }
 
@@ -64,7 +52,6 @@ class JarvisAutonomousCallService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).unregister()
         scope.cancel()
         super.onDestroy()
     }
@@ -78,48 +65,13 @@ class JarvisAutonomousCallService : Service() {
             return
         }
 
-        val hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasPhoneCallCap = ContextCompat.checkSelfPermission(this, Manifest.permission.MANAGE_OWN_CALLS) ==
-            PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) ==
-            PackageManager.PERMISSION_GRANTED
-        val callCurrentlyActive = JarvisCallManager.isCallActiveOrRingingStatic()
-
-        val candidateTypes = mutableListOf<Int>()
-        if (callCurrentlyActive) {
-            if (hasPhoneCallCap && hasMicPerm) {
-                candidateTypes.add(
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            }
-            if (hasMicPerm) {
-                candidateTypes.add(
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            }
-            candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            // Android 14–15 background wake-ups (boot/broadcast/watchdog) allow SPECIAL_USE from
-            // background while rejecting MICROPHONE/PHONE_CALL unless promoted during active call.
-            candidateTypes.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            if (hasMicPerm) {
-                candidateTypes.add(
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            }
-        }
-
-        for (fgsType in candidateTypes) {
-            try {
-                startForeground(NOTIFICATION_ID, notification, fgsType)
-                return
-            } catch (_: Exception) {
-            }
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } catch (_: Exception) {
         }
     }
 
@@ -133,7 +85,6 @@ class JarvisAutonomousCallService : Service() {
 
     private fun buildStatusNotification(): Notification {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
-        val bridgeConnected = JarvisPhoneBridgeClient.getInstance(applicationContext).isConnected()
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -157,18 +108,16 @@ class JarvisAutonomousCallService : Service() {
         } else {
             ""
         }
-        val title = "${badgePrefix}${cfg.assistantName} Autonomous Engine (${cfg.formattedUserTitle})"
+        val title = "${badgePrefix}${cfg.assistantName} Message Auto-Pilot (${cfg.formattedUserTitle})"
         val body = buildString {
             append("Messages: ")
             append(if (cfg.effectiveAutoPilotActive) "ON (${cfg.effectiveMessagingMode.wireValue})" else "Standby")
-            append(" • Calls: ")
-            append(if (cfg.effectiveCallAssistantActive) "ON (${cfg.pickupDelaySeconds}s delay)" else "Standby")
-            append(" • Bridge: ")
-            append(if (bridgeConnected) "Connected" else "Standby")
+            append(" • Apps: ")
+            append(cfg.whitelistedPackages.size)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
@@ -189,10 +138,10 @@ class JarvisAutonomousCallService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Autonomous Communication Engine",
+                "JARVIS Message Auto-Pilot Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Monitors incoming calls via JARVIS Phone Bridge and messages for JARVIS Auto-Pilot"
+                description = "Monitors incoming chat notifications for JARVIS Message Auto-Pilot"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -211,7 +160,7 @@ class JarvisAutonomousCallService : Service() {
         fun ensureRunning(context: Context) {
             try {
                 val appCtx = context.applicationContext
-                val intent = Intent(appCtx, JarvisAutonomousCallService::class.java)
+                val intent = Intent(appCtx, JarvisAutoPilotService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appCtx.startForegroundService(intent)
                 } else {

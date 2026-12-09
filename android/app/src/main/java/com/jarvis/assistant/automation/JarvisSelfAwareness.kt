@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.autopilot.NotificationListenerHealth
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
@@ -41,11 +40,8 @@ object JarvisSelfAwareness {
         val perms = deviceController.inspectPermissionsHealth()
         val notifHealth = JarvisNotificationListenerService.getHealthSnapshot(appContext)
         val gateState = ScreenVisionGate.state.value
-        val phoneBridge = runCatching { JarvisPhoneBridgeClient.getInstance(appContext) }.getOrNull()
         val pcStatus = pcCompanionClient.status.value
         val online = isInternetValidated(appContext)
-        val phoneCompanionInstalled = phoneBridge?.isCompanionAppInstalled() == true
-        val phoneCompanionBound = phoneBridge?.isConnected() == true
 
         val pendingReminders = vault.reminders.value.count { !it.completed }
         val memCount = vault.memories.value.size
@@ -78,9 +74,7 @@ object JarvisSelfAwareness {
             perms = perms,
             notifHealth = notifHealth,
             hasApiKey = s.hasGeminiApiKey,
-            online = online,
-            phoneInstalled = phoneCompanionInstalled,
-            phoneBound = phoneCompanionBound
+            online = online
         )
 
         return buildString {
@@ -105,8 +99,7 @@ object JarvisSelfAwareness {
             appendLine(
                 "Vault & Bridges: memories=$memCount, guides=$guideCount, pendingReminders=$pendingReminders, " +
                     "contacts=$contactCount, historyMsgs=$chatCount, " +
-                    "pcCompanion=${if (pcStatus.connected) "CONNECTED (${pcStatus.tools.size} tools)" else "OFFLINE"}, " +
-                    "phoneBridge=${if (phoneCompanionBound) "CONNECTED" else if (phoneCompanionInstalled) "INSTALLED_NOT_BOUND" else "NOT_INSTALLED"}"
+                    "pcCompanion=${if (pcStatus.connected) "CONNECTED (${pcStatus.tools.size} tools)" else "OFFLINE"}"
             )
             appendLine("Permissions Health (${perms.grantedCount}/${perms.totalCount}): $permLines")
             if (fixTips.isNotEmpty()) {
@@ -116,8 +109,8 @@ object JarvisSelfAwareness {
             appendLine(
                 "Core Capabilities: Gemini Live Voice/Camera/Screen Vision (kept internal to live HUD, never pollutes Chat), " +
                     "Screen-Share Redaction-Safe Notification Registry & Direct RemoteInput Reply, " +
-                    "Streaming Chat with separate History archive, Autonomous Phone Call & Message Auto-Pilot, " +
-                    "Smart Fuzzy App Discovery & Launcher, Hardware Controls (Torch/Volume/Brightness/DND/Alarms/Timers), " +
+                    "Streaming Chat with separate History archive, Autonomous Message Auto-Pilot, " +
+                    "Smart Fuzzy App Discovery & Launcher, Direct Outbound Dialing, Hardware Controls (Torch/Volume/Brightness/DND/Alarms/Timers), " +
                     "Offline Speech/TTS Fallback, Local PC Companion MCP."
             )
         }.trim()
@@ -134,18 +127,13 @@ object JarvisSelfAwareness {
         val perms = deviceController.inspectPermissionsHealth()
         val notifHealth = JarvisNotificationListenerService.getHealthSnapshot(appContext)
         val gateState = ScreenVisionGate.state.value
-        val phoneBridge = runCatching { JarvisPhoneBridgeClient.getInstance(appContext) }.getOrNull()
         val pcStatus = pcCompanionClient.status.value
         val online = isInternetValidated(appContext)
-        val phoneInstalled = phoneBridge?.isCompanionAppInstalled() == true
-        val phoneBound = phoneBridge?.isConnected() == true
         val fixTips = buildFixTips(
             perms = perms,
             notifHealth = notifHealth,
             hasApiKey = s.hasGeminiApiKey,
-            online = online,
-            phoneInstalled = phoneInstalled,
-            phoneBound = phoneBound
+            online = online
         )
 
         val settingsJson = JSONObject().apply {
@@ -205,8 +193,6 @@ object JarvisSelfAwareness {
             put("permissions", permissionsJson)
             put("pcCompanionConnected", pcStatus.connected)
             put("pcCompanionTools", pcStatus.tools.size)
-            put("phoneBridgeInstalled", phoneInstalled)
-            put("phoneBridgeBound", phoneBound)
             put("fixTips", tipsArr)
             put("message", summary)
         }
@@ -216,9 +202,7 @@ object JarvisSelfAwareness {
         perms: com.jarvis.assistant.data.DevicePermissionsHealth,
         notifHealth: NotificationListenerHealth,
         hasApiKey: Boolean,
-        online: Boolean,
-        phoneInstalled: Boolean,
-        phoneBound: Boolean
+        online: Boolean
     ): List<String> {
         val tips = mutableListOf<String>()
         if (!hasApiKey) {
@@ -228,7 +212,7 @@ object JarvisSelfAwareness {
             tips += "Internet is offline: local device tools (torch, apps, volume, reminders, battery) still work offline; for online Gemini chat/live voice check Wi-Fi or mobile data."
         }
         if (!perms.recordAudio) {
-            tips += "Voice/Live Call not hearing you: grant Microphone permission in Settings -> System & API -> Permissions."
+            tips += "Live Voice not hearing you: grant Microphone permission in Settings -> System & API -> Permissions."
         }
         if (!perms.accessibilityEnabled) {
             tips += "Screen taps, closing recent apps, WhatsApp/Telegram auto-send, or reading screen elements require Accessibility: enable 'JARVIS Screen Control' in Settings -> System & API -> Permissions -> Accessibility."
@@ -245,10 +229,7 @@ object JarvisSelfAwareness {
             tips += "Do Not Disturb / silent ringer requires DND Policy access: grant it in Settings -> System & API -> Permissions -> DND Policy."
         }
         if (!perms.batteryOptimizationIgnored) {
-            tips += "Background voice/call service may sleep on ${perms.oemSkin}: disable Battery Optimization and enable OEM Autostart in Settings -> System & API -> Permissions."
-        }
-        if (phoneInstalled && !phoneBound) {
-            tips += "JARVIS Phone companion is installed but not bound yet: open JARVIS Phone once or set it as default Phone/Dialer app."
+            tips += "Background auto-pilot and voice standby may sleep on ${perms.oemSkin}: disable Battery Optimization and enable OEM Autostart in Settings -> System & API -> Permissions."
         }
         return tips
     }

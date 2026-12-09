@@ -1,5 +1,8 @@
 package com.jarvis.assistant.autopilot
 
+import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.voice.AssistantPersonality
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -423,5 +426,47 @@ class JarvisNotificationEchoGuardTest {
                 message = "Replied to your story: Awesome sunset bro!"
             )
         )
+    }
+
+    // =========================================================================
+    // Preserved Identity & Message Auto-Pilot Configuration Rules
+    // =========================================================================
+
+    @Test
+    fun cleanSlateIdentity_addressesUserStrictlyAsSirUntilNameSet() {
+        val defaultCfg = UserPersonalizationConfig()
+        assertEquals("", defaultCfg.userName)
+        assertEquals("Sir", defaultCfg.formattedUserTitle)
+        assertFalse(defaultCfg.formattedUserTitle.contains("User", ignoreCase = true))
+
+        val promptBlank = AssistantPersonality.buildSystemInstruction(
+            language = AssistantLanguage.HINGLISH,
+            userName = "",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
+            isLiveVoice = true
+        )
+        assertTrue(promptBlank.contains("serving Sir."))
+        assertTrue(promptBlank.contains("CLEAN SLATE"))
+        assertTrue(promptBlank.contains("set_user_name"))
+        assertFalse(promptBlank.contains("serving User"))
+
+        val namedCfg = defaultCfg.copy(userName = "Aarav", userHonorific = "Sir")
+        assertEquals("Aarav Sir", namedCfg.formattedUserTitle)
+    }
+
+    @Test
+    fun monitoredMessagingApps_defaultToOptInEmptySetAndQuietHoursWrap() {
+        val cfg = UserPersonalizationConfig()
+        assertTrue(cfg.whitelistedPackages.isEmpty())
+        assertEquals(17, UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG.size)
+
+        val quietCfg = cfg.copy(quietHoursEnabled = true, quietHoursStartHour = 23, quietHoursEndHour = 7)
+        assertTrue(quietCfg.isWithinQuietHours(23))
+        assertTrue(quietCfg.isWithinQuietHours(2))
+        assertFalse(quietCfg.isWithinQuietHours(7))
+        assertFalse(quietCfg.isWithinQuietHours(14))
     }
 }

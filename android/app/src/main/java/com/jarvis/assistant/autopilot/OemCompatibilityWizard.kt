@@ -39,7 +39,6 @@ data class OemCompatibilityReport(
     val oemFamily: String,
     val guidanceSummary: String,
     val allCriticalReady: Boolean,
-    val jarvisPhoneConnected: Boolean = false,
     val checks: List<OemPermissionCheckItem>
 ) {
     fun toJsonObject(): JSONObject {
@@ -51,7 +50,6 @@ data class OemCompatibilityReport(
             put("oemFamily", oemFamily)
             put("guidanceSummary", guidanceSummary)
             put("allCriticalReady", allCriticalReady)
-            put("jarvisPhoneConnected", jarvisPhoneConnected)
             val arr = JSONArray()
             checks.forEach { arr.put(it.toJsonObject()) }
             put("checks", arr)
@@ -95,15 +93,13 @@ object OemCompatibilityWizard {
                 "ONEPLUS_OXYGENOS" to "OnePlus OxygenOS detected: Set Battery Optimization to 'Don't optimize' and enable 'Allow background activity'."
 
             else ->
-                "STOCK_MOTOROLA" to "Stock Android / Motorola detected: Set App Battery Usage to 'Unrestricted' and keep JARVIS Phone Bridge, Accessibility, & Notification Listener enabled."
+                "STOCK_MOTOROLA" to "Stock Android / Motorola detected: Set App Battery Usage to 'Unrestricted' and keep Accessibility & Notification Listener enabled."
         }
 
-        val phonePermsGranted = hasPermission(appCtx, Manifest.permission.READ_PHONE_STATE) &&
-            hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
+        val voiceAndDialGranted = hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
             hasPermission(appCtx, Manifest.permission.RECORD_AUDIO)
 
-        val contactsGranted = hasPermission(appCtx, Manifest.permission.READ_CONTACTS) &&
-            hasPermission(appCtx, Manifest.permission.READ_CALL_LOG)
+        val contactsGranted = hasPermission(appCtx, Manifest.permission.READ_CONTACTS)
 
         val notificationsGranted = if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
             hasPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS)
@@ -115,27 +111,19 @@ object OemCompatibilityWizard {
         val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
-        val bridgeClient = com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appCtx)
-        val bridgeConnected = bridgeClient.isConnected()
 
         val checks = listOf(
             OemPermissionCheckItem(
-                key = "jarvis_phone_bridge",
-                title = "JARVIS Phone Companion Bridge",
-                granted = bridgeConnected,
-                description = "Two-way AIDL bridge to JARVIS Phone (com.rupam.jarvis.phone) for call control, audio routing, and recordings vault"
+                key = "voice_and_dial",
+                title = "Microphone & Direct Dialing",
+                granted = voiceAndDialGranted,
+                description = "Supports Gemini Live voice sessions and direct outbound dialing via Android Phone"
             ),
             OemPermissionCheckItem(
-                key = "phone_and_audio",
-                title = "Phone Audio & Microphone Recording",
-                granted = phonePermsGranted,
-                description = "Supports Gemini Live voice sessions and fallback call audio"
-            ),
-            OemPermissionCheckItem(
-                key = "contacts_and_call_log",
-                title = "Caller Name Lookup & Contacts",
+                key = "contacts_lookup",
+                title = "Contacts Lookup",
                 granted = contactsGranted,
-                description = "Resolves contact names for voice dialing and VIP filter rules"
+                description = "Resolves contact names and nicknames for direct voice dialing and messaging"
             ),
             OemPermissionCheckItem(
                 key = "accessibility_service",
@@ -153,17 +141,17 @@ object OemCompatibilityWizard {
                 key = "battery_unrestricted",
                 title = "Unrestricted Battery & OEM Auto-Start",
                 granted = batteryUnrestricted,
-                description = "Prevents OEM battery killers from interrupting background bridge or messaging"
+                description = "Prevents OEM battery killers from interrupting background Message Auto-Pilot"
             ),
             OemPermissionCheckItem(
                 key = "overlay_and_notifications",
                 title = "HUD Overlay & Foreground Notifications",
                 granted = overlayGranted && notificationsGranted,
-                description = "Displays live Voice Override & Call HUD status"
+                description = "Displays live Voice Override & Auto-Pilot notification status"
             )
         )
 
-        val allCritical = phonePermsGranted && accessibilityEnabled && notificationListenerEnabled && batteryUnrestricted
+        val allCritical = voiceAndDialGranted && accessibilityEnabled && notificationListenerEnabled && batteryUnrestricted
 
         return OemCompatibilityReport(
             manufacturer = manufacturer,
@@ -173,7 +161,6 @@ object OemCompatibilityWizard {
             oemFamily = oemFamily,
             guidanceSummary = guidance,
             allCriticalReady = allCritical,
-            jarvisPhoneConnected = bridgeConnected,
             checks = checks
         )
     }
@@ -181,7 +168,6 @@ object OemCompatibilityWizard {
     @JvmStatic
     fun openOemScreenByKey(context: Context, screenKey: String): Boolean {
         return when (screenKey.trim().lowercase(Locale.ROOT)) {
-            "jarvis_phone_bridge", "bridge" -> com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(context).openCompanionApp()
             "autostart", "oem_autostart" -> openVendorAutoStartSettings(context)
             "notification_listener", "notifications" -> openNotificationListenerSettings(context)
             "accessibility", "accessibility_service" -> openAccessibilitySettings(context)

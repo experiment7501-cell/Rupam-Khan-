@@ -315,7 +315,7 @@ fun SettingsSheet(
                     icon = Icons.Outlined.SupportAgent,
                     iconTint = palette.terracottaAccentText,
                     title = "Autonomous Communication",
-                    subtitle = "Auto-answer calls, smart replies & audio vault",
+                    subtitle = "Message auto-reply, quiet hours & language rules",
                     onClick = { onOpenSubSheet(ActiveModalSheet.AUTONOMOUS_COMM) }
                 )
             }

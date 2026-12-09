@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import com.jarvis.assistant.MainActivity
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
@@ -31,7 +30,7 @@ import org.robolectric.annotation.Config
 /**
  * Layer 1 Robolectric + Compose UI Traversal Suite:
  * Exercises every main tab, modal sheet, interactive toggle, input field,
- * Calling Mode switch, and 1-tap Diagnostics trigger via MainActivity
+ * Message Auto-Pilot switch, and 1-tap Diagnostics trigger via MainActivity
  * without requiring a physical Android device or emulator.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -191,17 +190,23 @@ class FullUiNavigationComposeTest {
         }
         assertTrue(vm.reminders.value.any { it.title.contains("CI Gatekeeper") })
 
-        // 4. Autonomous Comm & Audio Vault Sheet: Calling Mode sync check
+        // 4. Autonomous Comm Sheet: Message Auto-Pilot switches sync check
         vm.openSheet(ActiveModalSheet.AUTONOMOUS_COMM)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_calling_mode_smart_dial"))
-        composeRule.onNodeWithTag("comm_calling_mode_smart_dial").clickInModalSheet()
-        composeRule.waitForIdle()
-        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vm.settings.value.callingMode)
+        val prevVoiceOverride = vm.autoPilotConfig.value.voiceOverrideActive
+        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_voice_override_switch"))
+        composeRule.onNodeWithTag("comm_voice_override_switch").clickInModalSheet()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.autoPilotConfig.value.voiceOverrideActive == !prevVoiceOverride
+        }
+        assertEquals(!prevVoiceOverride, vm.autoPilotConfig.value.voiceOverrideActive)
 
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_calling_mode_full_ai"))
-        composeRule.onNodeWithTag("comm_calling_mode_full_ai").clickInModalSheet()
-        composeRule.waitForIdle()
-        assertEquals(CallingMode.FULL_AI_ASSISTANT, vm.settings.value.callingMode)
+        val prevAutoPilot = vm.autoPilotConfig.value.autoPilotEnabled
+        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_autopilot_messaging_switch"))
+        composeRule.onNodeWithTag("comm_autopilot_messaging_switch").clickInModalSheet()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.autoPilotConfig.value.autoPilotEnabled == !prevAutoPilot
+        }
+        assertEquals(!prevAutoPilot, vm.autoPilotConfig.value.autoPilotEnabled)
     }
 }

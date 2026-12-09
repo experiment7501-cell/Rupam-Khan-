@@ -12,8 +12,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Self-Healing WorkManager Watchdog for Android 10–16 OEM Background Resilience.
- * Periodically verifies that JarvisAutonomousCallService and JarvisNotificationListenerService
- * remain bound and active whenever Auto-Pilot, Call Assistant, or Voice Override is enabled.
+ * Periodically verifies that JarvisAutoPilotService and JarvisNotificationListenerService
+ * remain bound and active whenever Message Auto-Pilot or Voice Override is enabled.
  */
 class ServiceHealthWorker(
     appContext: Context,
@@ -56,9 +56,9 @@ object ServiceHealthMonitor {
         try {
             val appCtx = context.applicationContext
             val cfg = UserConfigRepository.getInstance(appCtx).currentConfig
-            if (cfg.effectiveAutoPilotActive || cfg.effectiveCallAssistantActive) {
-                if (!JarvisAutonomousCallService.isRunning) {
-                    JarvisAutonomousCallService.ensureRunning(appCtx)
+            if (cfg.effectiveAutoPilotActive) {
+                if (!JarvisAutoPilotService.isRunning) {
+                    JarvisAutoPilotService.ensureRunning(appCtx)
                 }
             }
             if (!JarvisNotificationListenerService.isConnected()) {

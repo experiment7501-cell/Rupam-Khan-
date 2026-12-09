@@ -40,7 +40,6 @@ android {
 
     buildFeatures {
         compose true
-        aidl true
         buildConfig true
     }
 
@@ -148,22 +147,14 @@ dependencies {
     // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Pilot Config)
     implementation "androidx.datastore:datastore-preferences:1.1.1"
 
-    // Room + SQLCipher Local Encryption (Vault, Call Logs & Recordings DB)
+    // Room + SQLCipher Local Encryption (Vault & Auto-Pilot History DB)
     implementation "androidx.room:room-runtime:2.6.1"
     implementation "androidx.room:room-ktx:2.6.1"
     implementation "net.zetetic:sqlcipher-android:4.6.1@aar"
     implementation "androidx.sqlite:sqlite-ktx:2.4.0"
 
-    // Media3 ExoPlayer (Call Recording Audio Vault Playback)
-    implementation "androidx.media3:media3-exoplayer:1.4.1"
-    implementation "androidx.media3:media3-common:1.4.1"
-
     // WorkManager (Self-Healing Background Watchdog & Auto-Backup)
     implementation "androidx.work:work-runtime-ktx:2.9.1"
-
-    // Google libphonenumber + Offline Geocoder (Pre-Call Telecom Circle & Region Language Engine)
-    implementation "com.googlecode.libphonenumber:libphonenumber:8.13.48"
-    implementation "com.googlecode.libphonenumber:geocoder:2.226"
 
     // JVM Unit, Integration & Robolectric Compose UI Tests (Layer 1)
     testImplementation "junit:junit:$junitVersion"

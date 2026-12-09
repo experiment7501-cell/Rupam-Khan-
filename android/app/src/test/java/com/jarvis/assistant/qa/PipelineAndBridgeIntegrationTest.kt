@@ -5,11 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.automation.AccessibilityTreePruner
 import com.jarvis.assistant.automation.RawUiNode
 import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
-import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
@@ -203,7 +201,7 @@ class PipelineAndBridgeIntegrationTest {
             it.copy(
                 language = AssistantLanguage.BENGLISH,
                 themeMode = JarvisThemeMode.DARK,
-                callingMode = CallingMode.SMART_DIAL_AND_ANNOUNCE,
+                autoScreenVisionEnabled = true,
                 pcBridgeUrl = "http://192.168.1.77:8765",
                 pcBridgeToken = "qa-token-xyz"
             )
@@ -226,7 +224,7 @@ class PipelineAndBridgeIntegrationTest {
         val storage = root.getJSONObject("storage")
         assertTrue(storage.has("jarvis_memory_bank_v2"))
         assertTrue(storage.has("jarvis_spoken_contact_aliases_v1"))
-        assertTrue(storage.has("jarvis_calling_mode_v1"))
+        assertTrue(storage.has("jarvis_auto_screen_vision_v1"))
 
         // Wipe DB tables and reset settings
         vault.deleteMemory("mem_qa_1")
@@ -261,7 +259,8 @@ class PipelineAndBridgeIntegrationTest {
         assertTrue(vault.contactAliases.value.any { it.alias == "Boss" })
         assertTrue(vault.reminders.value.any { it.id == "rem_qa_1" })
         assertEquals(AssistantLanguage.BENGLISH, settingsStore.current.language)
-        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, settingsStore.current.callingMode)
+        assertEquals(JarvisThemeMode.DARK, settingsStore.current.themeMode)
+        assertTrue(settingsStore.current.autoScreenVisionEnabled)
     }
 
     @Test
