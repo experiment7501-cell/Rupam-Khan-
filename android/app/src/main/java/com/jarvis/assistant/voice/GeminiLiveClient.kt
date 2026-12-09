@@ -232,8 +232,16 @@ class GeminiLiveClient(
     fun shutdown() {
         disconnect()
         scope.cancel()
+        runCatching { prioritySendChannel.close() }
+        runCatching { audioSendChannel.close() }
+        runCatching { writerWakeSignal.close() }
         runCatching { wsWriterExecutor.shutdownNow() }
-        okHttp.dispatcher.executorService.shutdown()
+        runCatching {
+            okHttp.dispatcher.executorService.shutdown()
+            if (!okHttp.dispatcher.executorService.awaitTermination(250, TimeUnit.MILLISECONDS)) {
+                okHttp.dispatcher.executorService.shutdownNow()
+            }
+        }
     }
 
     fun sendPcmAudioChunk(pcm16kMono: ByteArray) {

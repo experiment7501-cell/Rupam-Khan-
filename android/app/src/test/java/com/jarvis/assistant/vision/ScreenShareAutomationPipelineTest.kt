@@ -189,10 +189,31 @@ class ScreenShareAutomationPipelineTest {
         val audioReceivedLatch = CountDownLatch(1)
         val toolResponseLatch = CountDownLatch(1)
         val receivedTypes = CopyOnWriteArrayList<String>()
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
+        val serverClosedLatch = CountDownLatch(1)
 
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    runCatching { webSocket.close(1000, null) }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    serverClosedLatch.countDown()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    serverClosedLatch.countDown()
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!serverSockets.contains(webSocket)) {
+                        serverSockets.add(webSocket)
+                    }
                     val obj = JSONObject(text)
                     when {
                         obj.has("setup") -> {
@@ -266,6 +287,12 @@ class ScreenShareAutomationPipelineTest {
             ScreenVisionGate.releasePause(pauseToken, cooldownMs = 0L)
         } finally {
             client.shutdown()
+            serverSockets.forEach { ws ->
+                runCatching { ws.close(1000, "test complete") }
+                runCatching { ws.cancel() }
+            }
+            runCatching { serverClosedLatch.await(1, TimeUnit.SECONDS) }
+            Thread.sleep(50L)
             server.shutdown()
         }
     }
