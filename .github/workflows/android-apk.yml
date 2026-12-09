@@ -269,12 +269,18 @@ jobs:
           PY
 
       - name: Prepare downloadable APK files, SHA-256 & SEO Landing Page
+        id: prep_release
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         run: |
           mkdir -p release
-          cp android/app/build/outputs/apk/release/app-release.apk release/JARVIS-AI-Assistant-latest.apk
-          cp android/app/build/outputs/apk/release/app-release.apk "release/JARVIS-AI-Assistant-v${GITHUB_RUN_NUMBER}.apk"
-          sha256sum release/JARVIS-AI-Assistant-latest.apk
+          VERSIONED_APK="JARVIS-AI-Assistant-v${GITHUB_RUN_NUMBER}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "release/${VERSIONED_APK}"
+          cp android/app/build/outputs/apk/release/app-release.apk "release/JARVIS-AI-Assistant-latest.apk"
+          APK_SHA256="$(sha256sum "release/${VERSIONED_APK}" | awk '{print $1}')"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "versioned_apk=${VERSIONED_APK}" >> "$GITHUB_OUTPUT"
+          echo "version_name=2.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          sha256sum "release/${VERSIONED_APK}"
           ls -lh release/
 
           mkdir -p pages_out
@@ -307,10 +313,10 @@ jobs:
           </head>
           <body>
             <main class="card">
-              <span class="badge">Official Android Release · Build #${GITHUB_RUN_NUMBER}</span>
+              <span class="badge">Official Android Release · Build #${GITHUB_RUN_NUMBER} (v2.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})</span>
               <h1>JARVIS AI Assistant APK</h1>
-              <p>Created by <strong>Rupam Khan (${OWNER_NAME})</strong>. Native Android AI Assistant (<code>com.jarvis.assistant</code>) with Always-On Background Live Voice, Live Screen Vision, Hindi/Bengali/English voice replies, Manual Contacts Sync, and PC Script Automation. Installs & updates directly over your existing app without losing data.</p>
-              <a class="btn" href="${APK_URL}">⬇️ Download JARVIS-AI-Assistant-latest.apk</a>
+              <p>Created by <strong>Rupam Khan (${OWNER_NAME})</strong>. Native Android AI Assistant (<code>com.jarvis.assistant</code>) with Always-On Background Live Voice, Live Screen Vision, Hinglish/Benglish/English voice replies, Manual Contacts Sync, and PC Script Automation. Installs & updates directly over your existing app without losing data.</p>
+              <a class="btn" href="${APK_URL}">⬇️ Download ${VERSIONED_APK}</a>
               <a class="btn-sec" href="${REPO_URL}">View GitHub Repository (${REPO_SLUG})</a>
             </main>
           </body>
@@ -322,23 +328,27 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-AI-Assistant-APK-v${{ github.run_number }}
-          path: release/JARVIS-AI-Assistant-latest.apk
+          path: release/JARVIS-AI-Assistant-v${{ github.run_number }}.apk
           retention-days: 30
 
-      - name: Publish & update Latest GitHub Release
+      - name: Publish Versioned GitHub Release (Never Overwrites Previous Releases)
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: JARVIS AI Assistant Android APK — by Rupam Khan (Latest)
+          tag_name: v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: JARVIS AI Assistant v${{ github.run_number }} (Build 2.${{ github.run_number }}.${{ github.run_attempt }})
           make_latest: true
-          generate_release_notes: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           body: |
-            ## JARVIS AI Assistant — Official Native Android App by Rupam Khan (Build #${{ github.run_number }})
+            ## JARVIS AI Assistant — Official Native Android App (Release `v${{ github.run_number }}` · Version `${{ steps.prep_release.outputs.version_name }}`)
 
-            ### 👉 [⬇️ **1-Tap Download: `JARVIS-AI-Assistant-latest.apk`**](https://github.com/${{ github.repository }}/releases/latest/download/JARVIS-AI-Assistant-latest.apk)
+            ### 👉 [⬇️ **1-Tap Download: `${{ steps.prep_release.outputs.versioned_apk }}`**](https://github.com/${{ github.repository }}/releases/download/v${{ github.run_number }}/${{ steps.prep_release.outputs.versioned_apk }})
 
-            Download **`JARVIS-AI-Assistant-latest.apk`** above or from the Assets section below on your Android phone and tap **Update / Install** to upgrade directly over your previous version without losing any saved memories, chats, or settings.
+            - **Direct Versioned APK:** [`${{ steps.prep_release.outputs.versioned_apk }}`](https://github.com/${{ github.repository }}/releases/download/v${{ github.run_number }}/${{ steps.prep_release.outputs.versioned_apk }})
+            - **SHA-256 Checksum:** `${{ steps.prep_release.outputs.apk_sha256 }}`
+            - **In-Place Upgrade:** Install over any previous build without losing saved memories, chats, or settings.
 
             ### 5-Gate Zero-Touch CI Verification Passed
             - **Gate 1:** Monorepo Isolation & Integrity Guard (`src/`, `public/`, `api/`, `companion/` untouched & valid)
@@ -347,14 +357,8 @@ jobs:
             - **Gate 4:** Layer 2 Headless Emulator (API 34) Instrumented Suite + 500-event Monkey + Logcat Fatal/ANR Scan
             - **Gate 5:** Signed R8 Minified Release APK verified with `apksigner`
 
-            ### Features Included
-            - **In-Place APK Update Safe (`com.jarvis.assistant`):** Permanently signed with a repository keystore and incrementing `versionCode`, plus **Auto-Backup Vault** & **1-Tap Hardware Self-Check Diagnostics** in Settings
-            - **Natural Hindi, Bengali & English Conversations:** Talks in conversational Hinglish, Benglish, and English while confirming language switches naturally as **"Hindi"** or **"Bengali"**
-            - **Always-On Background Live Voice & Live Screen Vision:** Continues running seamlessly when pressing Back or switching to other apps (WhatsApp, YouTube, Instagram, Home screen)
-            - **Dual-Mode Calling Assistant (`Jarvis-Dialer` AIDL Sync):** Full AI Half-Duplex Assistant with Dual-Track 16kHz WAV recording & 1-Tap Take Over, plus Smart Announce mode
-            - **Manual Privacy-First Contacts Sync & Local PC Companion Bridge (`PC Script`):** Private on-device contacts + MCP desktop OS automation
-
-            *Author:* **Rupam Khan (`${{ github.repository_owner }}`)** · *Commit:* `${{ github.sha }}`
+            *Commit:* `${{ github.sha }}`
           files: |
-            release/JARVIS-AI-Assistant-latest.apk
             release/JARVIS-AI-Assistant-v${{ github.run_number }}.apk
+            release/JARVIS-AI-Assistant-latest.apk
+            release/qa-scorecard.md

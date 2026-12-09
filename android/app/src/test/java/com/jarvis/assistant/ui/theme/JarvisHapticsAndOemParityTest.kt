@@ -118,6 +118,16 @@ class JarvisHapticsAndOemParityTest {
                 batteryOptimizationIgnored = true
             ).coreGrantedCount
         )
+        assertEquals(11, DevicePermissionsHealth().totalCount)
+        assertEquals(
+            3,
+            DevicePermissionsHealth(
+                recordAudio = true,
+                camera = true,
+                notifications = false,
+                accessibilityEnabled = true
+            ).grantedCount
+        )
     }
 
     @Test

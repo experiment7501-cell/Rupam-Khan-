@@ -335,4 +335,22 @@ data class DevicePermissionsHealth(
             writeSettingsAllowed,
             batteryOptimizationIgnored
         ).count { it }
+
+    val grantedCount: Int
+        get() = listOf(
+            recordAudio,
+            camera,
+            contacts,
+            callPhone,
+            notifications,
+            accessibilityEnabled,
+            notificationListenerEnabled,
+            overlayAllowed,
+            writeSettingsAllowed,
+            batteryOptimizationIgnored,
+            dndPolicyAccess
+        ).count { it }
+
+    val totalCount: Int
+        get() = 11
 }

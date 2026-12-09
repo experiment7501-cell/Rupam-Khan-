@@ -271,7 +271,7 @@ fun ChatScreen(
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val isKeyboardOpen = imeBottomPx > with(density) { 80.dp.toPx() }
     val dockClearanceDp by animateDpAsState(
-        targetValue = if (isKeyboardOpen) 8.dp else 104.dp,
+        targetValue = if (isKeyboardOpen) 10.dp else 114.dp,
         animationSpec = tween(durationMillis = 220, easing = EaseOutExpo),
         label = "composerDockClearance"
     )
@@ -558,7 +558,7 @@ fun ChatScreen(
                     .padding(
                         start = 14.dp,
                         end = 14.dp,
-                        top = 10.dp,
+                        top = 12.dp,
                         bottom = dockClearanceDp
                     ),
                 contentAlignment = Alignment.Center

@@ -39,7 +39,7 @@ object JarvisSelfAwareness {
         val pcStatus = pcCompanionClient.status.value
         val online = isInternetValidated(appContext)
         val phoneCompanionInstalled = phoneBridge?.isCompanionAppInstalled() == true
-        val phoneCompanionBound = phoneBridge?.isServiceBound == true
+        val phoneCompanionBound = phoneBridge?.isConnected() == true
 
         val pendingReminders = vault.reminders.value.count { !it.completed }
         val memCount = vault.memories.value.size
@@ -72,8 +72,8 @@ object JarvisSelfAwareness {
                     "voiceEngine=${s.voiceEngine.label}, spokenReplies=${onOff(s.spokenRepliesEnabled)}, " +
                     "autoScreenVision=${onOff(s.autoScreenVisionEnabled)}, memory=${onOff(s.memoryEnabled)}, " +
                     "hardwareTools=${onOff(s.hardwareToolsEnabled)}, webSearch=${onOff(s.webSearchEnabled)}, " +
-                    "bgVoiceStandby=${onOff(s.allTimeBgVoice)}, keepAwake=${onOff(s.keepAwakeEnabled)}, " +
-                    "theme=${s.themeMode.name}, hapticStrength=${(s.hapticStrength * 100f).roundToInt()}%, " +
+                    "bgVoiceStandby=${onOff(s.allTimeBgVoice)}, keepAwake=${onOff(s.keepAwake)}, " +
+                    "theme=${s.themeMode.name}, hapticsEnabled=${onOff(s.hapticsEnabled)}, hapticsIntensity=${(s.hapticsIntensity * 100f).roundToInt()}%, " +
                     "geminiApiKey=${if (s.hasGeminiApiKey) "CONFIGURED" else "MISSING"}"
             )
             appendLine(
@@ -114,7 +114,7 @@ object JarvisSelfAwareness {
         val pcStatus = pcCompanionClient.status.value
         val online = isInternetValidated(appContext)
         val phoneInstalled = phoneBridge?.isCompanionAppInstalled() == true
-        val phoneBound = phoneBridge?.isServiceBound == true
+        val phoneBound = phoneBridge?.isConnected() == true
         val fixTips = buildFixTips(perms, s.hasGeminiApiKey, online, phoneInstalled, phoneBound)
 
         val settingsJson = JSONObject().apply {
@@ -127,9 +127,10 @@ object JarvisSelfAwareness {
             put("hardwareToolsEnabled", s.hardwareToolsEnabled)
             put("webSearchEnabled", s.webSearchEnabled)
             put("allTimeBgVoice", s.allTimeBgVoice)
-            put("keepAwakeEnabled", s.keepAwakeEnabled)
+            put("keepAwake", s.keepAwake)
             put("themeMode", s.themeMode.name)
-            put("hapticPercent", (s.hapticStrength * 100f).roundToInt())
+            put("hapticsEnabled", s.hapticsEnabled)
+            put("hapticPercent", (s.hapticsIntensity * 100f).roundToInt())
             put("geminiApiKeyConfigured", s.hasGeminiApiKey)
             put("autoDucking", "speaking_and_listening")
         }
