@@ -100,7 +100,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.History
 import com.jarvis.assistant.data.ChatMessageItem
+import java.io.File
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
@@ -138,7 +144,10 @@ fun ChatScreen(
     onOpenCameraTab: () -> Unit,
     onOpenCallTab: () -> Unit,
     onOpenSettings: () -> Unit,
-    onCopiedFeedback: () -> Unit
+    onCopiedFeedback: () -> Unit,
+    activeSessionTitle: String? = null,
+    onOpenHistoryDrawer: () -> Unit = {},
+    onStartNewChat: () -> Unit = onClearHistory
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -288,7 +297,7 @@ fun ChatScreen(
             .fillMaxSize()
             .testTag("chat_workspace_root")
     ) {
-        // Minimal Satin Cotton Subheader matching v87 (44dp bar with pulsing teal dot)
+        // Sculpted Satin Cotton Subheader (active session pill + New Chat CTA)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -299,11 +308,15 @@ fun ChatScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clayTactileClickable(enabled = !hasGeminiApiKey, cornerRadius = 10.dp) { onOpenSettings() }
-                    .padding(vertical = 4.dp),
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(12.dp))
+                    .testTag("chat_active_session_pill")
+                    .clayTactileClickable(cornerRadius = 12.dp) {
+                        if (!hasGeminiApiKey) onOpenSettings() else onOpenHistoryDrawer()
+                    }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -315,16 +328,30 @@ fun ChatScreen(
                         )
                 )
                 Text(
-                    text = statusText,
+                    text = if (!hasGeminiApiKey || !isOnline) {
+                        statusText
+                    } else {
+                        activeSessionTitle?.takeIf { it.isNotBlank() } ?: statusText
+                    },
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = if (isReadyOnline) palette.ink else palette.terracottaAccentText
+                    color = if (isReadyOnline) palette.ink else palette.terracottaAccentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (isReadyOnline && !activeSessionTitle.isNullOrBlank()) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = "Open chat history",
+                        tint = palette.inkMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
 
-            if (messages.isNotEmpty()) {
+            if (messages.isNotEmpty() || !activeSessionTitle.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -334,22 +361,22 @@ fun ChatScreen(
                             cornerRadius = 12.dp
                         ) {
                             editingMessageId = null
-                            onClearHistory()
+                            onStartNewChat()
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Clear Chat",
-                        tint = palette.inkMuted,
-                        modifier = Modifier.size(15.dp)
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "New Chat",
+                        tint = palette.terracottaAccentText,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Clear",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.inkMuted
+                        text = "New Chat",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.terracottaAccentText
                     )
                 }
             }
@@ -839,22 +866,47 @@ private fun ChatBubbleRow(
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!message.attachmentBase64.isNullOrBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Image,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFFFDF9),
-                                    modifier = Modifier.size(14.dp)
+                        val hasMediaAttachment = !message.attachmentBase64.isNullOrBlank() || !message.mediaUri.isNullOrBlank()
+                        if (hasMediaAttachment) {
+                            var decodedBitmap by remember(message.id, message.mediaUri) { mutableStateOf<Bitmap?>(null) }
+                            LaunchedEffect(message.id, message.mediaUri) {
+                                val path = message.mediaUri
+                                if (!path.isNullOrBlank()) {
+                                    decodedBitmap = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val f = File(path)
+                                            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                                        }.getOrNull()
+                                    }
+                                }
+                            }
+                            if (decodedBitmap != null) {
+                                Image(
+                                    bitmap = decodedBitmap!!.asImageBitmap(),
+                                    contentDescription = "Attached photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(148.dp)
+                                        .clip(RoundedCornerShape(14.dp))
                                 )
-                                Text(
-                                    text = "Attached image",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xE6FFFDF9)
-                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Image,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFFDF9),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Attached image",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xE6FFFDF9)
+                                    )
+                                }
                             }
                         }
                         if (message.text.isNotBlank()) {

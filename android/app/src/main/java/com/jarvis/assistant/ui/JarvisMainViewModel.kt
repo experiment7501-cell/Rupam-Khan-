@@ -39,6 +39,8 @@ import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
+import com.jarvis.assistant.data.ChatSessionMode
+import com.jarvis.assistant.data.ChatSessionRecord
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.ContactAliasRecord
 import com.jarvis.assistant.data.ContactFileImporter
@@ -56,7 +58,9 @@ import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
+import com.jarvis.assistant.data.PendingSessionDelete
 import com.jarvis.assistant.data.ReminderItem
+import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.data.ToolLogEntry
 import com.jarvis.assistant.data.VoiceEnginePreference
 import com.jarvis.assistant.speech.OfflineCommandRouter
@@ -79,10 +83,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -90,6 +97,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 enum class ActiveModalSheet {
@@ -143,6 +151,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val voiceSessionWithCamera = AtomicBoolean(false)
     private val pendingPcScreenshotForChat = AtomicReference<String?>(null)
     private var activeChatJob: Job? = null
+    private var autoTitleJob: Job? = null
+    private var historySearchJob: Job? = null
+    private var undoDeleteJob: Job? = null
+    private val activeChatGeneration = AtomicLong(0L)
+    @Volatile
+    private var activeLiveHistorySessionId: String? = null
     private var bgVoiceConsecutiveSpeechCount = 0
     private var lastBgSpeechChunkMs = 0L
 
@@ -161,6 +175,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val audioLevelFlow: StateFlow<Float> = _combinedAudioLevel.asStateFlow()
 
     val settings: StateFlow<JarvisSettings> = settingsStore.settings
+    val chatSessions: StateFlow<List<ChatSessionRecord>> = vault.chatSessions
     val chatMessages: StateFlow<List<ChatMessageItem>> = vault.chatMessages
     val historyMessages: StateFlow<List<ChatMessageItem>> = vault.historyMessages
     val memories: StateFlow<List<MemoryItem>> = vault.memories
@@ -168,6 +183,39 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val contacts: StateFlow<List<ContactRecord>> = vault.contacts
     val contactAliases: StateFlow<List<ContactAliasRecord>> = vault.contactAliases
     val reminders: StateFlow<List<ReminderItem>> = vault.reminders
+
+    private val _activeSessionId = MutableStateFlow<String?>(null)
+    val activeSessionId: StateFlow<String?> = _activeSessionId.asStateFlow()
+
+    private val _activeSessionMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
+    val activeSessionMessages: StateFlow<List<ChatMessageItem>> = _activeSessionMessages.asStateFlow()
+
+    private val _historySearchQuery = MutableStateFlow("")
+    val historySearchQuery: StateFlow<String> = _historySearchQuery.asStateFlow()
+
+    private val _filteredHistorySessions = MutableStateFlow<List<ChatSessionRecord>>(emptyList())
+    val filteredHistorySessions: StateFlow<List<ChatSessionRecord>> = _filteredHistorySessions.asStateFlow()
+
+    private val _pendingUndoDelete = MutableStateFlow<PendingSessionDelete?>(null)
+    val pendingUndoDelete: StateFlow<PendingSessionDelete?> = _pendingUndoDelete.asStateFlow()
+
+    val activeSession: StateFlow<ChatSessionRecord?> = combine(
+        chatSessions,
+        activeSessionId,
+        pendingUndoDelete
+    ) { sessions, activeId, pending ->
+        if (activeId == null || pending?.session?.id == activeId) null
+        else sessions.firstOrNull { it.id == activeId }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val latestReplySession: StateFlow<ChatSessionRecord?> = combine(
+        chatSessions,
+        pendingUndoDelete
+    ) { sessions, pending ->
+        sessions
+            .filter { it.id != pending?.session?.id && (it.messageCount > 0 || it.lastMessagePreview.isNotBlank()) }
+            .maxByOrNull { it.updatedAtMs }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val autoPilotConfig: StateFlow<UserPersonalizationConfig> = autoPilotConfigRepo.configFlow
     val companionStatus: StateFlow<CompanionStatus> = pcCompanionClient.status
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
@@ -262,6 +310,103 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = cleanUser, assistantText = cleanAssistant))
             while (internalLiveTurns.size > 24) {
                 internalLiveTurns.removeFirst()
+            }
+        }
+        persistLiveOrVoiceTurnToHistory(mode = mode, userText = cleanUser, assistantText = cleanAssistant)
+    }
+
+    /**
+     * Lazily persists real Voice / Live Call / Live Camera Vision turns into SQLite
+     * without ever creating empty ghost sessions when a session is cancelled early.
+     *
+     * Continuity rule:
+     * - Home Hub voice turns continue the most recent chat/voice session if updated within 15 minutes;
+     *   otherwise lazily create a new `voice` session.
+     * - Live Camera Vision (`live_vision`) and dedicated Live Voice (`live_call`) attach to a dedicated
+     *   session once the first real spoken turn completes.
+     */
+    private fun persistLiveOrVoiceTurnToHistory(mode: String, userText: String, assistantText: String) {
+        val sessionMode = when (mode) {
+            "live_vision" -> ChatSessionMode.LIVE_VISION
+            "offline_voice" -> ChatSessionMode.VOICE
+            else -> if (_selectedTab.value == MainTab.HOME) ChatSessionMode.VOICE else ChatSessionMode.LIVE_CALL
+        }
+        val nowMs = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            val pendingId = _pendingUndoDelete.value?.session?.id
+            var targetSessionId = activeLiveHistorySessionId?.takeIf { it != pendingId }
+            var isNewlyCreated = false
+
+            if (targetSessionId == null && sessionMode == ChatSessionMode.VOICE) {
+                val recent = vault.chatSessions.value
+                    .firstOrNull { s ->
+                        s.id != pendingId &&
+                            (s.mode == ChatSessionMode.VOICE || s.mode == ChatSessionMode.CHAT) &&
+                            (nowMs - s.updatedAtMs) in 0L..VOICE_CONTINUITY_WINDOW_MS
+                    }
+                if (recent != null) {
+                    targetSessionId = recent.id
+                }
+            }
+
+            if (targetSessionId == null) {
+                val seedText = userText.ifBlank { assistantText }
+                val initialTitle = SessionTitleGenerator.buildLocalFallbackTitle(
+                    rawText = seedText,
+                    mode = sessionMode,
+                    hasImage = sessionMode == ChatSessionMode.LIVE_VISION
+                )
+                val created = vault.createSession(
+                    title = initialTitle,
+                    mode = sessionMode,
+                    isTitleCustom = false,
+                    createdAtMs = nowMs
+                )
+                targetSessionId = created.id
+                isNewlyCreated = true
+            }
+            activeLiveHistorySessionId = targetSessionId
+
+            if (userText.isNotEmpty()) {
+                vault.insertMessageAndTouchSession(
+                    sessionId = targetSessionId,
+                    item = ChatMessageItem(
+                        id = "lv_u_${UUID.randomUUID().toString().take(8)}",
+                        role = "user",
+                        text = userText,
+                        timestampMs = nowMs,
+                        sessionId = targetSessionId,
+                        metadataJson = JSONObject().put("mode", sessionMode.wireValue).toString()
+                    ),
+                    fallbackMode = sessionMode
+                )
+            }
+            if (assistantText.isNotEmpty()) {
+                vault.insertMessageAndTouchSession(
+                    sessionId = targetSessionId,
+                    item = ChatMessageItem(
+                        id = "lv_a_${UUID.randomUUID().toString().take(8)}",
+                        role = "assistant",
+                        text = assistantText,
+                        timestampMs = nowMs + 1L,
+                        sessionId = targetSessionId,
+                        metadataJson = JSONObject().put("mode", sessionMode.wireValue).toString()
+                    ),
+                    fallbackMode = sessionMode
+                )
+            }
+
+            if (_activeSessionId.value == targetSessionId) {
+                _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+            }
+
+            if (isNewlyCreated && settings.value.hasGeminiApiKey && offlineSpeechFallback.checkCurrentlyOnline()) {
+                launchAutoTitleRefinement(
+                    sessionId = targetSessionId,
+                    apiKey = settings.value.geminiApiKey,
+                    userPrompt = userText,
+                    assistantReply = assistantText
+                )
             }
         }
     }
@@ -380,6 +525,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             audioEngine.audioLevelFlow.collect { level ->
                 if (!_liveState.value.isOfflineFallback) {
                     _combinedAudioLevel.value = level
+                }
+            }
+        }
+
+        // Keep filteredHistorySessions reactive to DB mutations & pending soft-delete hiding
+        viewModelScope.launch {
+            combine(vault.chatSessions, _pendingUndoDelete) { sessions, pending ->
+                sessions to pending?.session?.id
+            }.collect { (sessions, pendingId) ->
+                val query = _historySearchQuery.value.trim()
+                if (query.isEmpty()) {
+                    _filteredHistorySessions.value = sessions.filterNot { it.id == pendingId }
+                } else {
+                    refreshFilteredHistorySessions(query = query, debounceMs = 0L)
                 }
             }
         }
@@ -636,6 +795,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     // ── Live Voice, Offline Fallback & Screen/Camera Vision ─────────────────
 
     fun startLiveSession(withCamera: Boolean = false) {
+        activeLiveHistorySessionId = null
         voiceSessionRequested.set(true)
         voiceSessionWithCamera.set(withCamera)
 
@@ -744,6 +904,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun stopLiveSession() {
+        activeLiveHistorySessionId = null
         voiceSessionRequested.set(false)
         voiceSessionWithCamera.set(false)
         lastLiveSessionStoppedAtMs = System.currentTimeMillis()
@@ -979,18 +1140,56 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val currentSettings = settings.value
         _pendingImageBase64.value = null
 
-        val userMsg = ChatMessageItem(
-            id = "u_${UUID.randomUUID().toString().take(8)}",
-            role = "user",
-            text = effectivePrompt,
-            attachmentBase64 = attached
-        )
+        val userMsgId = "u_${UUID.randomUUID().toString().take(8)}"
+        val nowMs = System.currentTimeMillis()
+        val generation = activeChatGeneration.incrementAndGet()
 
+        chatClient.cancelActiveStream()
         activeChatJob?.cancel()
         activeChatJob = viewModelScope.launch(Dispatchers.IO) {
-            vault.upsertChatMessage(userMsg)
-            _isChatStreaming.value = true
-            _streamingAssistantDraft.value = ""
+            val existingSessionId = _activeSessionId.value?.takeIf { sid ->
+                sid != _pendingUndoDelete.value?.session?.id && vault.getSessionById(sid) != null
+            }
+            val isFirstTurnInSession = existingSessionId == null
+            val targetSessionId = existingSessionId ?: vault.createSession(
+                title = SessionTitleGenerator.buildLocalFallbackTitle(
+                    rawText = effectivePrompt,
+                    mode = ChatSessionMode.CHAT,
+                    hasImage = attached != null
+                ),
+                mode = ChatSessionMode.CHAT,
+                isTitleCustom = false,
+                createdAtMs = nowMs
+            ).id
+
+            if (activeChatGeneration.get() == generation) {
+                _activeSessionId.value = targetSessionId
+            }
+
+            val savedMediaUri = attached?.takeIf { it.isNotBlank() }?.let { b64 ->
+                vault.saveAttachmentMediaFile(targetSessionId, userMsgId, b64)
+            }
+            val userMsg = ChatMessageItem(
+                id = userMsgId,
+                role = "user",
+                text = effectivePrompt,
+                timestampMs = nowMs,
+                attachmentBase64 = attached,
+                sessionId = targetSessionId,
+                mediaUri = savedMediaUri
+            )
+            vault.insertMessageAndTouchSession(
+                sessionId = targetSessionId,
+                item = userMsg,
+                fallbackMode = ChatSessionMode.CHAT
+            )
+
+            val sessionMessagesBeforeReply = vault.queryMessagesForSession(targetSessionId)
+            if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                _activeSessionMessages.value = sessionMessagesBeforeReply
+                _isChatStreaming.value = true
+                _streamingAssistantDraft.value = ""
+            }
 
             val autoCfg = autoPilotConfig.value
             val pc = companionStatus.value
@@ -1026,16 +1225,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val toolLogs = mutableListOf<ToolLogEntry>()
             pendingPcScreenshotForChat.set(null)
 
+            // Hydrate strictly from the active session's recent history (max 24 turns) + global Memory Bank
+            val priorSessionHistory = sessionMessagesBeforeReply
+                .dropLast(1)
+                .takeLast(24)
+
             val result = chatClient.streamChat(
                 apiKey = currentSettings.geminiApiKey,
                 systemInstruction = systemPrompt,
-                history = vault.chatMessages.value.dropLast(1),
+                history = priorSessionHistory,
                 userPrompt = effectivePrompt,
                 attachmentBase64Jpeg = attached,
                 functionDeclarations = declarations,
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 onTokenDelta = { fullSoFar ->
-                    _streamingAssistantDraft.value = fullSoFar
+                    if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                        _streamingAssistantDraft.value = fullSoFar
+                    }
                 },
                 onToolExecuted = { entry ->
                     toolLogs.add(entry)
@@ -1053,21 +1259,68 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 result.finalText.isBlank() -> "Done."
                 else -> result.finalText
             }
-            vault.upsertChatMessage(
-                ChatMessageItem(
-                    id = "a_${UUID.randomUUID().toString().take(8)}",
-                    role = "assistant",
-                    text = replyText,
-                    toolLogs = toolLogs,
-                    groundingSources = result.groundingSources
-                )
+            val assistantMsg = ChatMessageItem(
+                id = "a_${UUID.randomUUID().toString().take(8)}",
+                role = "assistant",
+                text = replyText,
+                timestampMs = System.currentTimeMillis(),
+                toolLogs = toolLogs,
+                groundingSources = result.groundingSources,
+                sessionId = targetSessionId
             )
-            _streamingAssistantDraft.value = ""
-            _isChatStreaming.value = false
+            // Persist assistant reply only if the session still exists (wasn't deleted while streaming)
+            if (vault.getSessionById(targetSessionId) != null && _pendingUndoDelete.value?.session?.id != targetSessionId) {
+                vault.insertMessageAndTouchSession(
+                    sessionId = targetSessionId,
+                    item = assistantMsg,
+                    fallbackMode = ChatSessionMode.CHAT
+                )
+            }
 
-            if (result.error == null && currentSettings.spokenRepliesEnabled && !_liveState.value.isActive) {
+            if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                _streamingAssistantDraft.value = ""
+                _isChatStreaming.value = false
+            }
+
+            if (isFirstTurnInSession &&
+                result.error == null &&
+                currentSettings.hasGeminiApiKey &&
+                offlineSpeechFallback.checkCurrentlyOnline()
+            ) {
+                launchAutoTitleRefinement(
+                    sessionId = targetSessionId,
+                    apiKey = currentSettings.geminiApiKey,
+                    userPrompt = effectivePrompt,
+                    assistantReply = replyText
+                )
+            }
+
+            if (result.error == null &&
+                currentSettings.spokenRepliesEnabled &&
+                !_liveState.value.isActive &&
+                activeChatGeneration.get() == generation
+            ) {
                 speakReply(replyText)
             }
+        }
+    }
+
+    private fun launchAutoTitleRefinement(
+        sessionId: String,
+        apiKey: String,
+        userPrompt: String,
+        assistantReply: String
+    ) {
+        autoTitleJob?.cancel()
+        autoTitleJob = viewModelScope.launch(Dispatchers.IO) {
+            val refined = SessionTitleGenerator.refineTitleWithGemini(
+                apiKey = apiKey,
+                userMessage = userPrompt,
+                assistantReply = assistantReply
+            ) ?: return@launch
+            if (_pendingUndoDelete.value?.session?.id == sessionId) return@launch
+            vault.updateAutoTitleIfNotCustom(sessionId, refined)
         }
     }
 
@@ -1075,19 +1328,210 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         chatClient.cancelActiveStream()
         activeChatJob?.cancel()
         activeChatJob = null
+        activeChatGeneration.incrementAndGet()
         val draft = _streamingAssistantDraft.value.trim()
+        val currentSid = _activeSessionId.value
         _streamingAssistantDraft.value = ""
         _isChatStreaming.value = false
-        if (draft.isNotEmpty()) {
+        if (draft.isNotEmpty() && currentSid != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                vault.upsertChatMessage(
-                    ChatMessageItem(
-                        id = "a_stop_${UUID.randomUUID().toString().take(8)}",
-                        role = "assistant",
-                        text = draft
+                if (vault.getSessionById(currentSid) != null) {
+                    vault.insertMessageAndTouchSession(
+                        sessionId = currentSid,
+                        item = ChatMessageItem(
+                            id = "a_stop_${UUID.randomUUID().toString().take(8)}",
+                            role = "assistant",
+                            text = draft,
+                            sessionId = currentSid
+                        ),
+                        fallbackMode = ChatSessionMode.CHAT
                     )
-                )
+                    if (_activeSessionId.value == currentSid) {
+                        _activeSessionMessages.value = vault.queryMessagesForSession(currentSid)
+                    }
+                }
             }
+        }
+    }
+
+    // ── Multi-Session Chat History Actions ──────────────────────────────────
+
+    /**
+     * Resets Chat Studio to a clean New Chat state without inserting an empty ghost
+     * session row into SQLite (lazy creation happens on the first message sent).
+     */
+    fun startNewChat(navigateToChat: Boolean = true) {
+        chatClient.cancelActiveStream()
+        activeChatJob?.cancel()
+        activeChatJob = null
+        autoTitleJob?.cancel()
+        activeChatGeneration.incrementAndGet()
+        _isChatStreaming.value = false
+        _streamingAssistantDraft.value = ""
+        _pendingImageBase64.value = null
+        _activeSessionId.value = null
+        _activeSessionMessages.value = emptyList()
+        if (navigateToChat) {
+            _selectedTab.value = MainTab.CHAT
+        }
+    }
+
+    /**
+     * Switches Chat Studio to a saved historical session, cancelling any in-flight stream
+     * from a different session and loading messages asynchronously off the main thread.
+     */
+    fun openSession(sessionId: String, navigateToChat: Boolean = true) {
+        if (sessionId.isBlank() || _pendingUndoDelete.value?.session?.id == sessionId) return
+        val switching = _activeSessionId.value != sessionId
+        if (switching) {
+            chatClient.cancelActiveStream()
+            activeChatJob?.cancel()
+            activeChatJob = null
+            activeChatGeneration.incrementAndGet()
+            _isChatStreaming.value = false
+            _streamingAssistantDraft.value = ""
+            _pendingImageBase64.value = null
+        }
+        _activeSessionId.value = sessionId
+        if (navigateToChat) {
+            _selectedTab.value = MainTab.CHAT
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = vault.queryMessagesForSession(sessionId)
+            if (_activeSessionId.value == sessionId) {
+                _activeSessionMessages.value = loaded
+            }
+        }
+    }
+
+    fun setHistorySearchQuery(query: String) {
+        _historySearchQuery.value = query
+        refreshFilteredHistorySessions(query = query, debounceMs = 150L)
+    }
+
+    private fun refreshFilteredHistorySessions(query: String, debounceMs: Long) {
+        historySearchJob?.cancel()
+        historySearchJob = viewModelScope.launch(Dispatchers.IO) {
+            if (debounceMs > 0L) delay(debounceMs)
+            val pendingId = _pendingUndoDelete.value?.session?.id
+            val trimmed = query.trim()
+            val results = if (trimmed.isEmpty()) {
+                vault.chatSessions.value
+            } else {
+                vault.searchSessions(trimmed)
+            }
+            _filteredHistorySessions.value = results.filterNot { it.id == pendingId }
+        }
+    }
+
+    fun togglePinSession(sessionId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = vault.togglePinSession(sessionId) ?: return@launch
+            showToast(if (updated.isPinned) "Chat pinned to top." else "Chat unpinned.")
+        }
+    }
+
+    fun renameSession(sessionId: String, newTitle: String): Boolean {
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) {
+            showToast("Chat title cannot be empty.")
+            return false
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (vault.renameSession(sessionId, trimmed)) {
+                showToast("Chat renamed.")
+            }
+        }
+        return true
+    }
+
+    /**
+     * Soft-deletes a session with a 4-second Undo Snackbar window. If another delete
+     * was already pending, it is committed permanently first.
+     * NEVER deletes Long-Term Memories.
+     */
+    fun requestDeleteSessionWithUndo(sessionId: String) {
+        val target = vault.chatSessions.value.firstOrNull { it.id == sessionId } ?: return
+        flushPendingDeleteImmediately()
+
+        if (_activeSessionId.value == sessionId) {
+            startNewChat(navigateToChat = false)
+        }
+        if (activeLiveHistorySessionId == sessionId) {
+            activeLiveHistorySessionId = null
+        }
+
+        _pendingUndoDelete.value = PendingSessionDelete(session = target)
+        _filteredHistorySessions.value = _filteredHistorySessions.value.filterNot { it.id == sessionId }
+
+        undoDeleteJob?.cancel()
+        undoDeleteJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(UNDO_DELETE_WINDOW_MS)
+            val pending = _pendingUndoDelete.value
+            if (pending?.session?.id == sessionId) {
+                vault.deleteSessionPermanently(sessionId)
+                _pendingUndoDelete.value = null
+            }
+        }
+    }
+
+    fun undoPendingDelete() {
+        val pending = _pendingUndoDelete.value ?: return
+        undoDeleteJob?.cancel()
+        undoDeleteJob = null
+        _pendingUndoDelete.value = null
+        refreshFilteredHistorySessions(_historySearchQuery.value, debounceMs = 0L)
+        showToast("Restored \"${pending.session.title}\".")
+    }
+
+    /**
+     * Immediately commits any pending soft-delete to SQLite (called on Activity.onStop,
+     * ViewModel.onCleared, or before another destructive operation).
+     */
+    fun flushPendingDeleteImmediately() {
+        val pending = _pendingUndoDelete.value ?: return
+        undoDeleteJob?.cancel()
+        undoDeleteJob = null
+        _pendingUndoDelete.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.deleteSessionPermanently(pending.session.id)
+        }
+    }
+
+    /**
+     * Bulk-deletes all unpinned chat sessions while keeping Pinned sessions and
+     * Long-Term Memories 100% safe.
+     */
+    fun deleteAllUnpinnedSessions() {
+        flushPendingDeleteImmediately()
+        val activeId = _activeSessionId.value
+        val activeIsPinned = activeId != null &&
+            vault.chatSessions.value.any { it.id == activeId && it.isPinned }
+        if (!activeIsPinned) {
+            startNewChat(navigateToChat = false)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = vault.deleteAllUnpinnedSessions()
+            val msg = if (count > 0) {
+                "Deleted $count unpinned chat${if (count == 1) "" else "s"}. Your saved JARVIS memories are safe."
+            } else {
+                "No unpinned chats to delete."
+            }
+            showToast(msg)
+        }
+    }
+
+    /**
+     * Permanently clears all chat sessions and messages (including pinned) while keeping
+     * Long-Term Memories, guides, contacts, and reminders 100% untouched.
+     */
+    fun clearAllChatHistory() {
+        flushPendingDeleteImmediately()
+        startNewChat(navigateToChat = false)
+        activeLiveHistorySessionId = null
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.clearAllChatHistory()
+            showToast("All chat history cleared. Your saved JARVIS memories are safe.")
         }
     }
 
@@ -1148,17 +1592,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearVisibleChat() {
-        viewModelScope.launch(Dispatchers.IO) {
-            vault.archiveActiveChatView()
-            showToast("Chat cleared. Saved in Conversation History.")
-        }
+        startNewChat(navigateToChat = false)
+        showToast("Started a fresh chat. Previous session saved in History.")
     }
 
     fun clearChatHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            vault.clearChatHistory()
-            showToast("All conversation history cleared.")
-        }
+        clearAllChatHistory()
     }
 
     fun editUserMessage(messageId: String, updatedText: String) {
@@ -1169,7 +1608,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun retryAiMessage(messageId: String) {
         if (_isChatStreaming.value) return
-        val lastUserMsg = vault.chatMessages.value.lastOrNull { it.role == "user" }?.text ?: return
+        val lastUserMsg = _activeSessionMessages.value.lastOrNull { it.role == "user" }?.text
+            ?: vault.chatMessages.value.lastOrNull { it.role == "user" }?.text
+            ?: return
         sendChatMessage(lastUserMsg)
     }
 
@@ -1769,6 +2210,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         triggeredReminderKeys.clear()
         _activeTimers.value = emptyList()
         _ringingReminders.value = emptyList()
+        undoDeleteJob?.cancel()
+        autoTitleJob?.cancel()
+        historySearchJob?.cancel()
+        activeChatGeneration.incrementAndGet()
+        activeLiveHistorySessionId = null
+        _pendingUndoDelete.value = null
+        _historySearchQuery.value = ""
+        _activeSessionId.value = null
+        _activeSessionMessages.value = emptyList()
         _pendingImageBase64.value = null
         _apiKeyValidationStatus.value = ""
         _isValidatingApiKey.value = false
@@ -1964,6 +2414,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     override fun onCleared() {
+        flushPendingDeleteImmediately()
         stopBackgroundVoiceStandby(keepAlive = false)
         pcCompanionClient.stopAutoConnectHeartbeat()
         screenVisionController.detach()
@@ -1972,5 +2423,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         cameraVisionController.unbind()
         offlineTts.shutdown()
         super.onCleared()
+    }
+
+    companion object {
+        private const val UNDO_DELETE_WINDOW_MS = 4_000L
+        private const val VOICE_CONTINUITY_WINDOW_MS = 15L * 60L * 1000L
     }
 }

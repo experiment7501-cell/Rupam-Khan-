@@ -61,12 +61,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.data.ChatSessionMode
+import com.jarvis.assistant.data.ChatSessionRecord
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.DevicePermissionsHealth
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.data.MainTab
+import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.components.BootIntroPhase
 import com.jarvis.assistant.ui.components.EaseOutExpo
@@ -132,7 +135,9 @@ fun HomeHubScreen(
     onOpenSheet: (ActiveModalSheet) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onQuickTimer: (Int, String) -> Unit = { _, _ -> },
-    bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE
+    bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
+    latestReplySession: ChatSessionRecord? = null,
+    onOpenSession: (String) -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -542,6 +547,98 @@ fun HomeHubScreen(
                         translationY = captionOffsetY.dp.toPx()
                     }
                 )
+            }
+        }
+
+        // 3b. Dynamic "Latest reply" sculpted clay card from the most recent session
+        if (showSecondaryUi && latestReplySession != null) {
+            item(key = "home_latest_reply_card") {
+                val modeIcon = when (latestReplySession.mode) {
+                    ChatSessionMode.VOICE -> Icons.Filled.Mic
+                    ChatSessionMode.LIVE_CALL -> Icons.Outlined.Call
+                    ChatSessionMode.LIVE_VISION -> Icons.Outlined.PhotoCamera
+                    ChatSessionMode.CHAT -> Icons.Outlined.ChatBubbleOutline
+                }
+                val relativeTime = remember(latestReplySession.updatedAtMs) {
+                    SessionTitleGenerator.formatRelativeTimestamp(latestReplySession.updatedAtMs)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 448.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .testTag("home_latest_reply_card")
+                        .clayTactileClickable(cornerRadius = 22.dp) {
+                            onOpenSession(latestReplySession.id)
+                        }
+                        .padding(horizontal = 15.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = modeIcon,
+                            contentDescription = latestReplySession.mode.label,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "LATEST REPLY",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp,
+                                color = palette.terracottaAccentText
+                            )
+                            if (relativeTime.isNotBlank()) {
+                                Text(
+                                    text = relativeTime,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    color = palette.inkMuted
+                                )
+                            }
+                        }
+                        Text(
+                            text = latestReplySession.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (latestReplySession.lastMessagePreview.isNotBlank()) {
+                            Text(
+                                text = latestReplySession.lastMessagePreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Continue conversation",
+                        tint = palette.inkMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 

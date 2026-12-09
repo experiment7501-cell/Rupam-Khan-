@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,17 +15,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /**
  * Local-first SQLite Vault for JARVIS Pure Native Android:
- * Stores Chat History, Memory Bank, Navigation Guides, Smart Contacts, Spoken Contact Aliases,
- * and Reminders with zero main-thread blocking and reactive StateFlows for Compose UI.
+ * Stores Multi-Session Chat History (`chat_sessions` + `chat_messages` with ON DELETE CASCADE),
+ * Memory Bank, Navigation Guides, Smart Contacts, Spoken Contact Aliases, and Reminders
+ * with zero main-thread blocking and reactive StateFlows for Compose UI.
  */
 class JarvisVaultDatabase private constructor(private val appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _chatSessions = MutableStateFlow<List<ChatSessionRecord>>(emptyList())
+    val chatSessions: StateFlow<List<ChatSessionRecord>> = _chatSessions.asStateFlow()
 
     private val _historyMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
     val historyMessages: StateFlow<List<ChatMessageItem>> = _historyMessages.asStateFlow()
@@ -53,20 +59,15 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }
     }
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS chat_messages (
-                id TEXT PRIMARY KEY,
-                role TEXT NOT NULL,
-                text TEXT NOT NULL,
-                timestamp_ms INTEGER NOT NULL,
-                tool_logs_json TEXT NOT NULL DEFAULT '[]',
-                archived_from_chat INTEGER NOT NULL DEFAULT 0
-            )
-            """.trimIndent()
-        )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_ts ON chat_messages(timestamp_ms ASC)")
+        createChatSessionsTable(db)
+        createChatMessagesV5Table(db, "chat_messages")
+        createChatIndexes(db)
 
         db.execSQL(
             """
@@ -140,8 +141,57 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         )
     }
 
+    private fun createChatSessionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                is_title_custom INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                pinned_at INTEGER,
+                mode TEXT NOT NULL DEFAULT 'chat',
+                last_message_preview TEXT NOT NULL DEFAULT '',
+                message_count INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createChatMessagesV5Table(db: SQLiteDatabase, tableName: String) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $tableName (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                text TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                media_uri TEXT,
+                metadata_json TEXT,
+                tool_logs_json TEXT NOT NULL DEFAULT '[]',
+                archived_from_chat INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createChatIndexes(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_sort ON chat_sessions(is_pinned DESC, updated_at DESC)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_messages_session_time ON chat_messages(session_id, timestamp_ms ASC)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_chat_ts ON chat_messages(timestamp_ms ASC)"
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        onCreate(db)
         if (oldVersion < 2) {
             addColumnIfMissing(db, "memories", "importance", "INTEGER NOT NULL DEFAULT 3")
             addColumnIfMissing(db, "memories", "created_at_ms", "INTEGER NOT NULL DEFAULT 0")
@@ -157,9 +207,114 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             addColumnIfMissing(db, "contacts_vault", "organization", "TEXT NOT NULL DEFAULT ''")
             addColumnIfMissing(db, "contacts_vault", "job_title", "TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 5) {
+            migrateChatMessagesToV5MultiSession(db)
+        }
+        // Ensure all core tables exist even on partial upgrades
+        onCreate(db)
     }
 
-    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+    private fun migrateChatMessagesToV5MultiSession(db: SQLiteDatabase) {
+        createChatSessionsTable(db)
+        val existingCols = getTableColumns(db, "chat_messages")
+        if (existingCols.isEmpty()) {
+            createChatMessagesV5Table(db, "chat_messages")
+            createChatIndexes(db)
+            return
+        }
+        if ("session_id" in existingCols) {
+            addColumnIfMissing(db, "chat_messages", "media_uri", "TEXT")
+            addColumnIfMissing(db, "chat_messages", "metadata_json", "TEXT")
+            createChatIndexes(db)
+            return
+        }
+
+        val hasArchivedCol = "archived_from_chat" in existingCols
+        val hasToolLogsCol = "tool_logs_json" in existingCols
+
+        runCatching { db.setForeignKeyConstraintsEnabled(false) }
+        db.beginTransaction()
+        try {
+            db.execSQL("DROP TABLE IF EXISTS chat_messages_v5_tmp")
+            createChatMessagesV5Table(db, "chat_messages_v5_tmp")
+
+            var rowCount = 0
+            var minTs = Long.MAX_VALUE
+            var maxTs = 0L
+            var latestText = ""
+            db.rawQuery(
+                "SELECT text, timestamp_ms FROM chat_messages ORDER BY timestamp_ms ASC",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    rowCount++
+                    val txt = c.getString(0).orEmpty()
+                    val ts = c.getLong(1)
+                    if (ts < minTs) minTs = ts
+                    if (ts >= maxTs) {
+                        maxTs = ts
+                        if (txt.isNotBlank()) latestText = txt
+                    }
+                }
+            }
+
+            if (rowCount > 0) {
+                val now = System.currentTimeMillis()
+                val createdAt = if (minTs == Long.MAX_VALUE || minTs <= 0L) now else minTs
+                val updatedAt = if (maxTs <= 0L) createdAt else maxTs
+                val preview = SessionTitleGenerator.sanitizePreviewSnippet(latestText)
+                val sessionCv = ContentValues().apply {
+                    put("id", LEGACY_MIGRATED_SESSION_ID)
+                    put("title", LEGACY_MIGRATED_SESSION_TITLE)
+                    put("is_title_custom", 1)
+                    put("is_pinned", 0)
+                    putNull("pinned_at")
+                    put("mode", ChatSessionMode.CHAT.wireValue)
+                    put("last_message_preview", preview)
+                    put("message_count", rowCount)
+                    put("created_at", createdAt)
+                    put("updated_at", updatedAt)
+                }
+                db.insertWithOnConflict(
+                    "chat_sessions",
+                    null,
+                    sessionCv,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+
+                val toolLogsExpr = if (hasToolLogsCol) "COALESCE(tool_logs_json, '[]')" else "'[]'"
+                val archivedExpr = if (hasArchivedCol) "COALESCE(archived_from_chat, 0)" else "0"
+                db.execSQL(
+                    """
+                    INSERT INTO chat_messages_v5_tmp
+                        (id, session_id, role, text, timestamp_ms, media_uri, metadata_json, tool_logs_json, archived_from_chat)
+                    SELECT
+                        id,
+                        ?,
+                        role,
+                        text,
+                        timestamp_ms,
+                        NULL,
+                        NULL,
+                        $toolLogsExpr,
+                        $archivedExpr
+                    FROM chat_messages
+                    """.trimIndent(),
+                    arrayOf(LEGACY_MIGRATED_SESSION_ID)
+                )
+            }
+
+            db.execSQL("DROP TABLE chat_messages")
+            db.execSQL("ALTER TABLE chat_messages_v5_tmp RENAME TO chat_messages")
+            createChatIndexes(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            runCatching { db.setForeignKeyConstraintsEnabled(true) }
+        }
+    }
+
+    private fun getTableColumns(db: SQLiteDatabase, table: String): Set<String> {
         val existing = mutableSetOf<String>()
         db.rawQuery("PRAGMA table_info($table)", null).use { c ->
             val nameIdx = c.getColumnIndex("name")
@@ -167,6 +322,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 if (nameIdx >= 0) existing.add(c.getString(nameIdx))
             }
         }
+        return existing
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        val existing = getTableColumns(db, table)
         if (column !in existing) {
             runCatching { db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition") }
         }
@@ -182,14 +342,492 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         _reminders.value = queryReminders()
     }
 
-    // ── Chat Messages & Persistent Conversation History ─────────────────────
+    // ── Local Chat Media File Storage (Never raw Base64 in SQLite) ──────────
+
+    fun saveAttachmentMediaFile(
+        sessionId: String,
+        messageId: String,
+        base64Data: String
+    ): String? {
+        if (base64Data.isBlank()) return null
+        return runCatching {
+            val cleanB64 = base64Data.substringAfter("base64,", base64Data).trim()
+            val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+            if (bytes.isEmpty()) return@runCatching null
+            val safeSession = sessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
+            val safeMsg = messageId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
+            val dir = File(File(appContext.filesDir, CHAT_MEDIA_DIR), safeSession)
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, "$safeMsg.jpg")
+            outFile.writeBytes(bytes)
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
+    private fun deleteMediaFilesForSessions(db: SQLiteDatabase, sessionIds: Collection<String>) {
+        if (sessionIds.isEmpty()) return
+        val placeholders = sessionIds.joinToString(",") { "?" }
+        val mediaPaths = mutableListOf<String>()
+        runCatching {
+            db.rawQuery(
+                "SELECT media_uri FROM chat_messages WHERE session_id IN ($placeholders) AND media_uri IS NOT NULL AND media_uri != ''",
+                sessionIds.toTypedArray()
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val path = c.getString(0)?.trim().orEmpty()
+                    if (path.isNotEmpty()) mediaPaths.add(path)
+                }
+            }
+        }
+        mediaPaths.forEach { path ->
+            runCatching { File(path).takeIf { it.exists() }?.delete() }
+        }
+        sessionIds.forEach { sid ->
+            val safeSession = sid.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            runCatching {
+                val dir = File(File(appContext.filesDir, CHAT_MEDIA_DIR), safeSession)
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
+    }
+
+    private fun deleteAllChatMediaFiles() {
+        runCatching {
+            val root = File(appContext.filesDir, CHAT_MEDIA_DIR)
+            if (root.exists()) root.deleteRecursively()
+        }
+    }
+
+    // ── Multi-Session Chat History CRUD ─────────────────────────────────────
 
     @Synchronized
     private fun refreshChatFlows() {
-        val allHistory = queryChatMessages(limit = 200, includeArchived = true)
+        _chatSessions.value = queryAllSessions()
+        val allHistory = queryChatMessages(limit = 300, includeArchived = true)
         _historyMessages.value = allHistory
         _chatMessages.value = allHistory.filterNot { it.isArchivedFromChat }
     }
+
+    @Synchronized
+    fun queryAllSessions(limit: Int = 500): List<ChatSessionRecord> {
+        val list = mutableListOf<ChatSessionRecord>()
+        val cursor = readableDatabase.query(
+            "chat_sessions",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "is_pinned DESC, COALESCE(pinned_at, updated_at) DESC, updated_at DESC",
+            limit.coerceIn(1, 1000).toString()
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(readSessionCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun getSessionById(sessionId: String): ChatSessionRecord? {
+        if (sessionId.isBlank()) return null
+        readableDatabase.query(
+            "chat_sessions",
+            null,
+            "id = ?",
+            arrayOf(sessionId),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readSessionCursor(c) else null
+        }
+    }
+
+    @Synchronized
+    fun createSession(
+        title: String,
+        mode: ChatSessionMode = ChatSessionMode.CHAT,
+        isTitleCustom: Boolean = false,
+        createdAtMs: Long = System.currentTimeMillis(),
+        id: String = "sess_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+        lastMessagePreview: String = ""
+    ): ChatSessionRecord {
+        val normalizedTitle = title.trim().ifBlank { "New Conversation" }
+        val record = ChatSessionRecord(
+            id = id,
+            title = normalizedTitle,
+            isTitleCustom = isTitleCustom,
+            isPinned = false,
+            pinnedAtMs = null,
+            mode = mode,
+            lastMessagePreview = SessionTitleGenerator.sanitizePreviewSnippet(lastMessagePreview),
+            messageCount = 0,
+            createdAtMs = createdAtMs,
+            updatedAtMs = createdAtMs
+        )
+        val cv = sessionToContentValues(record)
+        writableDatabase.insertWithOnConflict("chat_sessions", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        refreshChatFlows()
+        return record
+    }
+
+    @Synchronized
+    fun insertMessageAndTouchSession(
+        sessionId: String,
+        item: ChatMessageItem,
+        fallbackMode: ChatSessionMode = ChatSessionMode.CHAT,
+        fallbackTitle: String? = null
+    ): ChatSessionRecord {
+        val db = writableDatabase
+        val effectiveSessionId = sessionId.ifBlank { item.sessionId }.ifBlank { LEGACY_MIGRATED_SESSION_ID }
+        val persistedMediaUri = item.mediaUri
+            ?: item.attachmentBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                saveAttachmentMediaFile(effectiveSessionId, item.id, b64)
+            }
+        val storedItem = item.copy(
+            sessionId = effectiveSessionId,
+            mediaUri = persistedMediaUri
+        )
+
+        db.beginTransaction()
+        try {
+            ensureSessionRowExistsLocked(
+                db = db,
+                sessionId = effectiveSessionId,
+                fallbackTitle = fallbackTitle ?: SessionTitleGenerator.buildLocalFallbackTitle(
+                    rawText = storedItem.text,
+                    mode = fallbackMode,
+                    hasImage = persistedMediaUri != null || !storedItem.attachmentBase64.isNullOrBlank()
+                ),
+                mode = fallbackMode,
+                timestampMs = storedItem.timestampMs
+            )
+
+            val values = ContentValues().apply {
+                put("id", storedItem.id)
+                put("session_id", effectiveSessionId)
+                put("role", storedItem.role)
+                put("text", storedItem.text)
+                put("timestamp_ms", storedItem.timestampMs)
+                if (storedItem.mediaUri != null) put("media_uri", storedItem.mediaUri) else putNull("media_uri")
+                if (storedItem.metadataJson != null) put("metadata_json", storedItem.metadataJson) else putNull("metadata_json")
+                put("tool_logs_json", serializeToolLogs(storedItem.toolLogs))
+                put("archived_from_chat", if (storedItem.isArchivedFromChat) 1 else 0)
+            }
+            db.insertWithOnConflict("chat_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+
+            recomputeSessionMetadataLocked(
+                db = db,
+                sessionId = effectiveSessionId,
+                touchedAtMs = storedItem.timestampMs
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        refreshChatFlows()
+        return getSessionById(effectiveSessionId) ?: ChatSessionRecord(
+            id = effectiveSessionId,
+            title = fallbackTitle ?: "New Conversation",
+            mode = fallbackMode,
+            lastMessagePreview = SessionTitleGenerator.sanitizePreviewSnippet(storedItem.text),
+            messageCount = 1,
+            createdAtMs = storedItem.timestampMs,
+            updatedAtMs = storedItem.timestampMs
+        )
+    }
+
+    @Synchronized
+    fun queryMessagesForSession(sessionId: String, limit: Int = 500): List<ChatMessageItem> {
+        if (sessionId.isBlank()) return emptyList()
+        val list = mutableListOf<ChatMessageItem>()
+        val cursor = readableDatabase.query(
+            "chat_messages",
+            null,
+            "session_id = ?",
+            arrayOf(sessionId),
+            null,
+            null,
+            "timestamp_ms ASC",
+            limit.coerceIn(1, 1000).toString()
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(readMessageCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun searchSessions(query: String): List<ChatSessionRecord> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return queryAllSessions()
+        val pattern = "%${clean.lowercase()}%"
+        val list = mutableListOf<ChatSessionRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT DISTINCT s.*
+            FROM chat_sessions s
+            LEFT JOIN chat_messages m ON m.session_id = s.id
+            WHERE LOWER(s.title) LIKE ?
+               OR LOWER(s.last_message_preview) LIKE ?
+               OR LOWER(COALESCE(m.text, '')) LIKE ?
+            ORDER BY s.is_pinned DESC, COALESCE(s.pinned_at, s.updated_at) DESC, s.updated_at DESC
+            LIMIT 300
+            """.trimIndent(),
+            arrayOf(pattern, pattern, pattern)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readSessionCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun togglePinSession(sessionId: String): ChatSessionRecord? {
+        val current = getSessionById(sessionId) ?: return null
+        val nextPinned = !current.isPinned
+        val cv = ContentValues().apply {
+            put("is_pinned", if (nextPinned) 1 else 0)
+            if (nextPinned) put("pinned_at", System.currentTimeMillis()) else putNull("pinned_at")
+        }
+        writableDatabase.update("chat_sessions", cv, "id = ?", arrayOf(sessionId))
+        refreshChatFlows()
+        return getSessionById(sessionId)
+    }
+
+    @Synchronized
+    fun renameSession(sessionId: String, newTitle: String): Boolean {
+        val trimmed = newTitle.trim()
+        if (sessionId.isBlank() || trimmed.isBlank()) return false
+        val cv = ContentValues().apply {
+            put("title", trimmed.take(80))
+            put("is_title_custom", 1)
+        }
+        val rows = writableDatabase.update("chat_sessions", cv, "id = ?", arrayOf(sessionId))
+        if (rows > 0) refreshChatFlows()
+        return rows > 0
+    }
+
+    /**
+     * Updates an auto-generated title ONLY when `is_title_custom == 0`.
+     * Never overwrites a user-renamed title.
+     */
+    @Synchronized
+    fun updateAutoTitleIfNotCustom(sessionId: String, generatedTitle: String): Boolean {
+        val trimmed = generatedTitle.trim()
+        if (sessionId.isBlank() || trimmed.isBlank()) return false
+        val cv = ContentValues().apply {
+            put("title", trimmed.take(80))
+        }
+        val rows = writableDatabase.update(
+            "chat_sessions",
+            cv,
+            "id = ? AND is_title_custom = 0",
+            arrayOf(sessionId)
+        )
+        if (rows > 0) refreshChatFlows()
+        return rows > 0
+    }
+
+    /**
+     * Permanently deletes a single chat session, its cascaded messages, and its
+     * local media files. NEVER touches memories, guides, contacts, or aliases.
+     */
+    @Synchronized
+    fun deleteSessionPermanently(sessionId: String): Boolean {
+        if (sessionId.isBlank()) return false
+        val db = writableDatabase
+        deleteMediaFilesForSessions(db, listOf(sessionId))
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            // Foreign key ON DELETE CASCADE cleans chat_messages; explicit delete guards any legacy engine quirks
+            db.delete("chat_messages", "session_id = ?", arrayOf(sessionId))
+            deleted = db.delete("chat_sessions", "id = ?", arrayOf(sessionId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (deleted > 0) refreshChatFlows()
+        return deleted > 0
+    }
+
+    /**
+     * Bulk-deletes all unpinned chat sessions while keeping Pinned chats AND all
+     * Long-Term Memories 100% untouched.
+     */
+    @Synchronized
+    fun deleteAllUnpinnedSessions(): Int {
+        val db = writableDatabase
+        val unpinnedIds = mutableListOf<String>()
+        db.rawQuery("SELECT id FROM chat_sessions WHERE is_pinned = 0", null).use { c ->
+            while (c.moveToNext()) {
+                unpinnedIds.add(c.getString(0))
+            }
+        }
+        if (unpinnedIds.isEmpty()) return 0
+        deleteMediaFilesForSessions(db, unpinnedIds)
+
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            val placeholders = unpinnedIds.joinToString(",") { "?" }
+            db.delete("chat_messages", "session_id IN ($placeholders)", unpinnedIds.toTypedArray())
+            deleted = db.delete("chat_sessions", "is_pinned = 0", null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refreshChatFlows()
+        return deleted
+    }
+
+    /**
+     * Permanently clears all chat sessions and chat messages (including pinned)
+     * while keeping Long-Term Memories, guides, contacts, and reminders 100% safe.
+     */
+    @Synchronized
+    fun clearAllChatHistory(): Int {
+        val db = writableDatabase
+        deleteAllChatMediaFiles()
+        var deletedSessions = 0
+        db.beginTransaction()
+        try {
+            db.delete("chat_messages", null, null)
+            deletedSessions = db.delete("chat_sessions", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _chatSessions.value = emptyList()
+        _chatMessages.value = emptyList()
+        _historyMessages.value = emptyList()
+        return deletedSessions
+    }
+
+    private fun ensureSessionRowExistsLocked(
+        db: SQLiteDatabase,
+        sessionId: String,
+        fallbackTitle: String,
+        mode: ChatSessionMode,
+        timestampMs: Long
+    ) {
+        val exists = db.rawQuery(
+            "SELECT 1 FROM chat_sessions WHERE id = ? LIMIT 1",
+            arrayOf(sessionId)
+        ).use { it.moveToFirst() }
+        if (exists) return
+
+        val cv = ContentValues().apply {
+            put("id", sessionId)
+            put("title", fallbackTitle.trim().ifBlank { "New Conversation" })
+            put("is_title_custom", 0)
+            put("is_pinned", 0)
+            putNull("pinned_at")
+            put("mode", mode.wireValue)
+            put("last_message_preview", "")
+            put("message_count", 0)
+            put("created_at", timestampMs)
+            put("updated_at", timestampMs)
+        }
+        db.insertWithOnConflict("chat_sessions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    private fun recomputeSessionMetadataLocked(
+        db: SQLiteDatabase,
+        sessionId: String,
+        touchedAtMs: Long
+    ) {
+        var count = 0
+        var latestText = ""
+        var latestTs = touchedAtMs
+        db.rawQuery(
+            "SELECT COUNT(*), MAX(timestamp_ms) FROM chat_messages WHERE session_id = ?",
+            arrayOf(sessionId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                count = c.getInt(0)
+                val maxTs = c.getLong(1)
+                if (maxTs > 0L) latestTs = maxOf(latestTs, maxTs)
+            }
+        }
+        db.rawQuery(
+            "SELECT text FROM chat_messages WHERE session_id = ? AND TRIM(text) != '' ORDER BY timestamp_ms DESC LIMIT 1",
+            arrayOf(sessionId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                latestText = c.getString(0).orEmpty()
+            }
+        }
+        val cv = ContentValues().apply {
+            put("message_count", count)
+            put("last_message_preview", SessionTitleGenerator.sanitizePreviewSnippet(latestText))
+            put("updated_at", latestTs)
+        }
+        db.update("chat_sessions", cv, "id = ?", arrayOf(sessionId))
+    }
+
+    private fun readSessionCursor(c: android.database.Cursor): ChatSessionRecord {
+        val pinnedAtIdx = c.getColumnIndex("pinned_at")
+        val pinnedAt = if (pinnedAtIdx >= 0 && !c.isNull(pinnedAtIdx)) c.getLong(pinnedAtIdx) else null
+        return ChatSessionRecord(
+            id = c.getString(c.getColumnIndexOrThrow("id")),
+            title = c.getString(c.getColumnIndexOrThrow("title")),
+            isTitleCustom = c.getInt(c.getColumnIndexOrThrow("is_title_custom")) != 0,
+            isPinned = c.getInt(c.getColumnIndexOrThrow("is_pinned")) != 0,
+            pinnedAtMs = pinnedAt,
+            mode = ChatSessionMode.fromWire(c.getString(c.getColumnIndexOrThrow("mode"))),
+            lastMessagePreview = c.getString(c.getColumnIndexOrThrow("last_message_preview")).orEmpty(),
+            messageCount = c.getInt(c.getColumnIndexOrThrow("message_count")),
+            createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at")),
+            updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at"))
+        )
+    }
+
+    private fun sessionToContentValues(s: ChatSessionRecord): ContentValues = ContentValues().apply {
+        put("id", s.id)
+        put("title", s.title)
+        put("is_title_custom", if (s.isTitleCustom) 1 else 0)
+        put("is_pinned", if (s.isPinned) 1 else 0)
+        if (s.pinnedAtMs != null) put("pinned_at", s.pinnedAtMs) else putNull("pinned_at")
+        put("mode", s.mode.wireValue)
+        put("last_message_preview", s.lastMessagePreview)
+        put("message_count", s.messageCount)
+        put("created_at", s.createdAtMs)
+        put("updated_at", s.updatedAtMs)
+    }
+
+    private fun readMessageCursor(c: android.database.Cursor): ChatMessageItem {
+        val archivedIdx = c.getColumnIndex("archived_from_chat")
+        val sessionIdx = c.getColumnIndex("session_id")
+        val mediaIdx = c.getColumnIndex("media_uri")
+        val metaIdx = c.getColumnIndex("metadata_json")
+        val logsJson = c.getString(c.getColumnIndexOrThrow("tool_logs_json")) ?: "[]"
+        val archived = archivedIdx >= 0 && c.getInt(archivedIdx) != 0
+        val sessionId = if (sessionIdx >= 0) c.getString(sessionIdx).orEmpty() else ""
+        val mediaUri = if (mediaIdx >= 0 && !c.isNull(mediaIdx)) c.getString(mediaIdx) else null
+        val metaJson = if (metaIdx >= 0 && !c.isNull(metaIdx)) c.getString(metaIdx) else null
+        return ChatMessageItem(
+            id = c.getString(c.getColumnIndexOrThrow("id")),
+            role = c.getString(c.getColumnIndexOrThrow("role")),
+            text = c.getString(c.getColumnIndexOrThrow("text")),
+            timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
+            toolLogs = parseToolLogs(logsJson),
+            isArchivedFromChat = archived,
+            sessionId = sessionId,
+            mediaUri = mediaUri,
+            metadataJson = metaJson
+        )
+    }
+
+    // ── Legacy Flat Chat APIs (Preserved 100% for Backward Compatibility) ───
 
     @Synchronized
     fun queryChatMessages(limit: Int = 200, includeArchived: Boolean = false): List<ChatMessageItem> {
@@ -206,20 +844,8 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             limit.coerceIn(1, 500).toString()
         )
         cursor.use { c ->
-            val archivedIdx = c.getColumnIndex("archived_from_chat")
             while (c.moveToNext()) {
-                val logsJson = c.getString(c.getColumnIndexOrThrow("tool_logs_json")) ?: "[]"
-                val archived = archivedIdx >= 0 && c.getInt(archivedIdx) != 0
-                list.add(
-                    ChatMessageItem(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
-                        role = c.getString(c.getColumnIndexOrThrow("role")),
-                        text = c.getString(c.getColumnIndexOrThrow("text")),
-                        timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
-                        toolLogs = parseToolLogs(logsJson),
-                        isArchivedFromChat = archived
-                    )
-                )
+                list.add(readMessageCursor(c))
             }
         }
         return list
@@ -227,21 +853,34 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     @Synchronized
     fun upsertChatMessage(item: ChatMessageItem) {
-        val values = ContentValues().apply {
-            put("id", item.id)
-            put("role", item.role)
-            put("text", item.text)
-            put("timestamp_ms", item.timestampMs)
-            put("tool_logs_json", serializeToolLogs(item.toolLogs))
-            put("archived_from_chat", if (item.isArchivedFromChat) 1 else 0)
-        }
-        writableDatabase.insertWithOnConflict("chat_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        refreshChatFlows()
+        val targetSessionId = item.sessionId.ifBlank { LEGACY_MIGRATED_SESSION_ID }
+        insertMessageAndTouchSession(
+            sessionId = targetSessionId,
+            item = item,
+            fallbackMode = ChatSessionMode.CHAT,
+            fallbackTitle = if (targetSessionId == LEGACY_MIGRATED_SESSION_ID) LEGACY_MIGRATED_SESSION_TITLE else null
+        )
     }
 
     @Synchronized
     fun deleteChatMessage(id: String) {
+        var affectedSessionId: String? = null
+        readableDatabase.rawQuery(
+            "SELECT session_id, media_uri FROM chat_messages WHERE id = ? LIMIT 1",
+            arrayOf(id)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                affectedSessionId = c.getString(0)
+                val mediaPath = if (!c.isNull(1)) c.getString(1) else null
+                if (!mediaPath.isNullOrBlank()) {
+                    runCatching { File(mediaPath).takeIf { it.exists() }?.delete() }
+                }
+            }
+        }
         writableDatabase.delete("chat_messages", "id = ?", arrayOf(id))
+        affectedSessionId?.let { sid ->
+            recomputeSessionMetadataLocked(writableDatabase, sid, System.currentTimeMillis())
+        }
         refreshChatFlows()
     }
 
@@ -258,21 +897,21 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     }
 
     /**
-     * Permanently deletes all entries from both Chat and Conversation History.
+     * Permanently deletes all entries from both Chat and Conversation History while keeping Memories safe.
      */
     @Synchronized
     fun clearChatHistory() {
-        writableDatabase.delete("chat_messages", null, null)
-        _chatMessages.value = emptyList()
-        _historyMessages.value = emptyList()
+        clearAllChatHistory()
     }
 
     @Synchronized
     fun clearAllVaultData() {
         val db = writableDatabase
+        deleteAllChatMediaFiles()
         db.beginTransaction()
         try {
             db.delete("chat_messages", null, null)
+            db.delete("chat_sessions", null, null)
             db.delete("memories", null, null)
             db.delete("navigation_guides", null, null)
             db.delete("contacts_vault", null, null)
@@ -745,12 +1384,13 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     @Synchronized
     fun mergeBulkSnapshot(
-        memories: List<MemoryItem>,
-        guides: List<NavigationGuideItem>,
-        chats: List<ChatMessageItem>,
-        contacts: List<ContactRecord>,
-        aliases: List<ContactAliasRecord>,
-        reminders: List<ReminderItem>
+        memories: List<MemoryItem> = emptyList(),
+        guides: List<NavigationGuideItem> = emptyList(),
+        chats: List<ChatMessageItem> = emptyList(),
+        contacts: List<ContactRecord> = emptyList(),
+        aliases: List<ContactAliasRecord> = emptyList(),
+        reminders: List<ReminderItem> = emptyList(),
+        sessions: List<ChatSessionRecord> = emptyList()
     ) {
         val db = writableDatabase
         db.beginTransaction()
@@ -777,16 +1417,40 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 }
                 db.insertWithOnConflict("navigation_guides", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
+            sessions.forEach { s ->
+                db.insertWithOnConflict(
+                    "chat_sessions",
+                    null,
+                    sessionToContentValues(s),
+                    SQLiteDatabase.CONFLICT_IGNORE
+                )
+            }
+            val touchedSessionIds = mutableSetOf<String>()
             chats.forEach { ch ->
+                val sid = ch.sessionId.ifBlank { LEGACY_MIGRATED_SESSION_ID }
+                ensureSessionRowExistsLocked(
+                    db = db,
+                    sessionId = sid,
+                    fallbackTitle = if (sid == LEGACY_MIGRATED_SESSION_ID) LEGACY_MIGRATED_SESSION_TITLE else "Restored Conversation",
+                    mode = ChatSessionMode.CHAT,
+                    timestampMs = ch.timestampMs
+                )
                 val cv = ContentValues().apply {
                     put("id", ch.id)
+                    put("session_id", sid)
                     put("role", ch.role)
                     put("text", ch.text)
                     put("timestamp_ms", ch.timestampMs)
+                    if (ch.mediaUri != null) put("media_uri", ch.mediaUri) else putNull("media_uri")
+                    if (ch.metadataJson != null) put("metadata_json", ch.metadataJson) else putNull("metadata_json")
                     put("tool_logs_json", serializeToolLogs(ch.toolLogs))
                     put("archived_from_chat", if (ch.isArchivedFromChat) 1 else 0)
                 }
                 db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                touchedSessionIds.add(sid)
+            }
+            touchedSessionIds.forEach { sid ->
+                recomputeSessionMetadataLocked(db, sid, 0L)
             }
             contacts.forEach { c ->
                 val cv = ContentValues().apply {
@@ -871,8 +1535,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     }
 
     companion object {
-        private const val DB_NAME = "jarvis_native_vault_v1.db"
-        private const val DB_VERSION = 4
+        const val DB_NAME = "jarvis_native_vault_v1.db"
+        const val DB_VERSION = 5
+        const val CHAT_MEDIA_DIR = "chat_media"
+        const val LEGACY_MIGRATED_SESSION_ID = "sess_previous_conversation"
+        const val LEGACY_MIGRATED_SESSION_TITLE = "Previous Conversation"
 
         @Volatile
         private var INSTANCE: JarvisVaultDatabase? = null

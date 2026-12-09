@@ -161,6 +161,10 @@ fun SettingsSheet(
     onCopyBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
     onResetAllData: () -> Unit = {},
+    unpinnedSessionsCount: Int = 0,
+    pinnedSessionsCount: Int = 0,
+    onDeleteAllUnpinnedChats: () -> Unit = {},
+    onClearAllChatHistory: () -> Unit = {},
     onSavePcBridge: (String, String) -> Unit,
     onTogglePcAutoConnect: (Boolean) -> Unit,
     onTestPcBridge: () -> Unit,
@@ -236,6 +240,8 @@ fun SettingsSheet(
     var showPasteBackupDrawer by remember { mutableStateOf(false) }
     var pasteBackupDraft by remember { mutableStateOf("") }
     var confirmResetAllData by remember { mutableStateOf(false) }
+    var showBulkDeleteUnpinnedDialog by remember { mutableStateOf(false) }
+    var showClearAllHistoryDialog by remember { mutableStateOf(false) }
 
     // Strict v87 Inline Memory Bank & Navigation Guides editor state
     var memoryTab by remember { mutableStateOf(InlineMemoryTab.MEMORIES) }
@@ -2097,6 +2103,93 @@ fun SettingsSheet(
                             )
                         }
                     }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                // Bulk Chat History Management (100% separate from Long-Term Memories)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Chat History Storage",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = "Manage local conversation threads. Your saved JARVIS memories remain completely untouched.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = palette.inkMuted
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("settings_delete_unpinned_chats"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enabled = unpinnedSessionsCount > 0,
+                            enforceMinTouchTarget = false,
+                            onClick = { showBulkDeleteUnpinnedDialog = true }
+                        ) {
+                            Text(
+                                text = "Delete Unpinned ($unpinnedSessionsCount)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.8.sp),
+                                color = if (unpinnedSessionsCount > 0) palette.terracottaAccentText else palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("settings_clear_all_chat_history"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enabled = (unpinnedSessionsCount + pinnedSessionsCount) > 0,
+                            enforceMinTouchTarget = false,
+                            onClick = { showClearAllHistoryDialog = true }
+                        ) {
+                            Text(
+                                text = "Clear All History",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.8.sp),
+                                color = if ((unpinnedSessionsCount + pinnedSessionsCount) > 0) palette.dangerMid else palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (showBulkDeleteUnpinnedDialog) {
+                    BulkDeleteUnpinnedClayDialog(
+                        unpinnedCount = unpinnedSessionsCount,
+                        pinnedCount = pinnedSessionsCount,
+                        onDismiss = { showBulkDeleteUnpinnedDialog = false },
+                        onConfirm = {
+                            showBulkDeleteUnpinnedDialog = false
+                            onDeleteAllUnpinnedChats()
+                        }
+                    )
+                }
+
+                if (showClearAllHistoryDialog) {
+                    ClearAllHistoryClayDialog(
+                        totalCount = unpinnedSessionsCount + pinnedSessionsCount,
+                        onDismiss = { showClearAllHistoryDialog = false },
+                        onConfirm = {
+                            showClearAllHistoryDialog = false
+                            onClearAllChatHistory()
+                        }
+                    )
                 }
 
                 HorizontalDivider(thickness = 0.8.dp, color = palette.divider)

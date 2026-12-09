@@ -16,7 +16,8 @@ data class BackupPayloadSnapshot(
     val contacts: List<ContactRecord>,
     val aliases: List<ContactAliasRecord>,
     val reminders: List<ReminderItem>,
-    val totalItemsImported: Int
+    val totalItemsImported: Int,
+    val sessions: List<ChatSessionRecord> = emptyList()
 )
 
 /**
@@ -39,7 +40,8 @@ object BackupVaultManager {
         chats: List<ChatMessageItem>,
         contacts: List<ContactRecord>,
         aliases: List<ContactAliasRecord>,
-        reminders: List<ReminderItem>
+        reminders: List<ReminderItem>,
+        sessions: List<ChatSessionRecord> = emptyList()
     ): String {
         val storage = JSONObject()
 
@@ -74,11 +76,49 @@ object BackupVaultManager {
         }
         storage.put("jarvis_navigation_guides_v1", guideArr.toString())
 
+        val sessionsArr = JSONArray()
+        sessions.forEach { s ->
+            sessionsArr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("title", s.title)
+                    put("isTitleCustom", s.isTitleCustom)
+                    put("isPinned", s.isPinned)
+                    if (s.pinnedAtMs != null) put("pinnedAt", s.pinnedAtMs)
+                    put("mode", s.mode.wireValue)
+                    put("lastMessagePreview", s.lastMessagePreview)
+                    put("messageCount", s.messageCount)
+                    put("createdAt", s.createdAtMs)
+                    put("updatedAt", s.updatedAtMs)
+                }
+            )
+        }
+        if (sessionsArr.length() > 0) {
+            storage.put("jarvis_chat_sessions_v2", sessionsArr.toString())
+        }
+
+        val chatMessagesV2Arr = JSONArray()
+        chats.takeLast(500).forEach { c ->
+            chatMessagesV2Arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    if (c.sessionId.isNotBlank()) put("sessionId", c.sessionId)
+                    put("role", c.role)
+                    put("text", c.text)
+                    put("timestamp", c.timestampMs)
+                    if (c.isArchivedFromChat) put("archivedFromChat", true)
+                    if (!c.metadataJson.isNullOrBlank()) put("metadataJson", c.metadataJson)
+                }
+            )
+        }
+        storage.put("jarvis_chat_messages_v2", chatMessagesV2Arr.toString())
+
         val chatArr = JSONArray()
         chats.takeLast(120).forEach { c ->
             chatArr.put(
                 JSONObject().apply {
                     put("id", c.id)
+                    if (c.sessionId.isNotBlank()) put("sessionId", c.sessionId)
                     put("role", c.role)
                     put("text", c.text)
                     put("timestamp", c.timestampMs)
@@ -174,7 +214,8 @@ object BackupVaultManager {
         val statsObj = JSONObject().apply {
             put("memories", memories.size)
             put("guides", guides.size)
-            put("chats", chats.takeLast(120).size)
+            put("sessions", sessions.size)
+            put("chats", chats.takeLast(500).size)
             put("contacts", contacts.size)
             put("aliases", aliases.size)
             put("reminders", reminders.size)
@@ -199,7 +240,13 @@ object BackupVaultManager {
 
         val memories = parseMemoriesArray(extractArray(storage, "jarvis_memory_bank_v2"))
         val guides = parseGuidesArray(extractArray(storage, "jarvis_navigation_guides_v1"))
-        val chats = parseChatsArray(extractArray(storage, "jarvis_chat_history_v1"))
+        val sessions = parseSessionsArray(extractArray(storage, "jarvis_chat_sessions_v2"))
+        val v2Chats = parseChatsArray(extractArray(storage, "jarvis_chat_messages_v2"))
+        val chats = if (v2Chats.isNotEmpty()) {
+            v2Chats
+        } else {
+            parseChatsArray(extractArray(storage, "jarvis_chat_history_v1"))
+        }
         val contacts = (
             parseContactsArray(extractArray(storage, "jarvis_contacts_vault_v1")) +
                 parseContactsArray(extractArray(storage, "jarvis_local_contacts_v1"))
@@ -259,7 +306,8 @@ object BackupVaultManager {
             contacts = contacts,
             aliases = aliases,
             reminders = reminders,
-            totalItemsImported = count
+            totalItemsImported = count,
+            sessions = sessions
         )
     }
 
@@ -280,7 +328,8 @@ object BackupVaultManager {
                 chats = vault.historyMessages.value,
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
-                reminders = vault.reminders.value
+                reminders = vault.reminders.value,
+                sessions = vault.chatSessions.value
             )
             val internalFile = File(context.filesDir, AUTO_BACKUP_FILENAME)
             internalFile.writeText(json, Charsets.UTF_8)
@@ -352,7 +401,8 @@ object BackupVaultManager {
                 chats = vault.historyMessages.value,
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
-                reminders = vault.reminders.value
+                reminders = vault.reminders.value,
+                sessions = vault.chatSessions.value
             )
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
@@ -389,7 +439,8 @@ object BackupVaultManager {
             chats = snapshot.chats,
             contacts = snapshot.contacts,
             aliases = snapshot.aliases,
-            reminders = snapshot.reminders
+            reminders = snapshot.reminders,
+            sessions = snapshot.sessions
         )
         return snapshot.totalItemsImported
     }
@@ -520,6 +571,33 @@ object BackupVaultManager {
         }
     }
 
+    private fun parseSessionsArray(arr: JSONArray): List<ChatSessionRecord> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val now = System.currentTimeMillis()
+            val updated = o.optLong("updatedAt", now).takeIf { it > 0L } ?: now
+            val created = o.optLong("createdAt", updated).takeIf { it > 0L } ?: updated
+            val pinned = o.optBoolean("isPinned", false)
+            val pinnedAtRaw = o.optLong("pinnedAt", -1L)
+            add(
+                ChatSessionRecord(
+                    id = id,
+                    title = o.optString("title", "Conversation").trim().ifBlank { "Conversation" },
+                    isTitleCustom = o.optBoolean("isTitleCustom", false),
+                    isPinned = pinned,
+                    pinnedAtMs = if (pinned && pinnedAtRaw > 0L) pinnedAtRaw else if (pinned) updated else null,
+                    mode = ChatSessionMode.fromWire(o.optString("mode", "chat")),
+                    lastMessagePreview = o.optString("lastMessagePreview", "").trim(),
+                    messageCount = o.optInt("messageCount", 0).coerceAtLeast(0),
+                    createdAtMs = created,
+                    updatedAtMs = updated
+                )
+            )
+        }
+    }
+
     private fun parseChatsArray(arr: JSONArray): List<ChatMessageItem> = buildList {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -527,13 +605,16 @@ object BackupVaultManager {
             if (text.isEmpty()) continue
             val roleRaw = o.optString("role", "assistant").lowercase()
             val role = if (roleRaw == "user") "user" else "assistant"
+            val meta = o.optString("metadataJson", "").takeIf { it.isNotBlank() }
             add(
                 ChatMessageItem(
                     id = o.optString("id", "chat_${UUID.randomUUID().toString().take(8)}"),
                     role = role,
                     text = text,
                     timestampMs = o.optLong("timestamp", System.currentTimeMillis()),
-                    isArchivedFromChat = o.optBoolean("archivedFromChat", false)
+                    isArchivedFromChat = o.optBoolean("archivedFromChat", false),
+                    sessionId = o.optString("sessionId", "").trim(),
+                    metadataJson = meta
                 )
             )
         }

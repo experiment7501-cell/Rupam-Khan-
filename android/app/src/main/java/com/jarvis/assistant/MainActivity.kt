@@ -136,6 +136,11 @@ class MainActivity : ComponentActivity() {
         JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound(forceReconnect = false)
     }
 
+    override fun onStop() {
+        viewModel.flushPendingDeleteImmediately()
+        super.onStop()
+    }
+
     private fun requestCoreRuntimePermissions() {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)

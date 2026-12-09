@@ -184,6 +184,52 @@ data class GroundingSource(
     val url: String
 )
 
+enum class ChatSessionMode(val wireValue: String, val label: String) {
+    CHAT("chat", "Chat"),
+    VOICE("voice", "Voice"),
+    LIVE_CALL("live_call", "Live Call"),
+    LIVE_VISION("live_vision", "Live Vision");
+
+    companion object {
+        fun fromWire(raw: String?): ChatSessionMode {
+            return when (raw?.trim()?.lowercase()) {
+                "voice" -> VOICE
+                "live_call", "call", "live" -> LIVE_CALL
+                "live_vision", "vision", "camera" -> LIVE_VISION
+                else -> CHAT
+            }
+        }
+    }
+}
+
+enum class HistoryTimeBucket(val label: String) {
+    PINNED("Pinned"),
+    TODAY("Today"),
+    YESTERDAY("Yesterday"),
+    PREVIOUS_7_DAYS("Previous 7 Days"),
+    OLDER("Older")
+}
+
+@Immutable
+data class ChatSessionRecord(
+    val id: String,
+    val title: String,
+    val isTitleCustom: Boolean = false,
+    val isPinned: Boolean = false,
+    val pinnedAtMs: Long? = null,
+    val mode: ChatSessionMode = ChatSessionMode.CHAT,
+    val lastMessagePreview: String = "",
+    val messageCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class PendingSessionDelete(
+    val session: ChatSessionRecord,
+    val requestedAtMs: Long = System.currentTimeMillis()
+)
+
 @Immutable
 data class ChatMessageItem(
     val id: String,
@@ -194,7 +240,10 @@ data class ChatMessageItem(
     val attachmentBase64: String? = null,
     val toolLogs: List<ToolLogEntry> = emptyList(),
     val groundingSources: List<GroundingSource> = emptyList(),
-    val isArchivedFromChat: Boolean = false
+    val isArchivedFromChat: Boolean = false,
+    val sessionId: String = "",
+    val mediaUri: String? = null,
+    val metadataJson: String? = null
 )
 
 @Immutable
