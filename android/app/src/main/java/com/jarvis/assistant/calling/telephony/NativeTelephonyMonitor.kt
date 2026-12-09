@@ -13,6 +13,7 @@ import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.autopilot.JarvisAutonomousCallService
@@ -87,13 +88,7 @@ class NativeTelephonyMonitor private constructor(private val appContext: Context
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
-                    override fun onCallStateChanged(state: Int) {
-                        handleOsCallStateChanged(state, incomingNumber = "")
-                    }
-                }
-                tm.registerTelephonyCallback(callbackExecutor, cb)
-                api31Callback = cb
+                registerApi31TelephonyCallback(tm)
             } else {
                 @Suppress("DEPRECATION")
                 val listener = object : PhoneStateListener() {
@@ -113,15 +108,35 @@ class NativeTelephonyMonitor private constructor(private val appContext: Context
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
+    private inner class Api31CallStateCallback : TelephonyCallback(), TelephonyCallback.CallStateListener {
+        override fun onCallStateChanged(state: Int) {
+            handleOsCallStateChanged(state, incomingNumber = "")
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    @SuppressLint("MissingPermission")
+    private fun registerApi31TelephonyCallback(tm: TelephonyManager) {
+        val cb = Api31CallStateCallback()
+        tm.registerTelephonyCallback(callbackExecutor, cb)
+        api31Callback = cb
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun unregisterApi31TelephonyCallback(tm: TelephonyManager) {
+        (api31Callback as? TelephonyCallback)?.let { cb ->
+            tm.unregisterTelephonyCallback(cb)
+        }
+        api31Callback = null
+    }
+
     fun unregister() {
         if (!registered.getAndSet(false)) return
         val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (api31Callback as? TelephonyCallback)?.let { cb ->
-                    tm.unregisterTelephonyCallback(cb)
-                }
-                api31Callback = null
+                unregisterApi31TelephonyCallback(tm)
             } else {
                 @Suppress("DEPRECATION")
                 legacyPhoneStateListener?.let { l ->

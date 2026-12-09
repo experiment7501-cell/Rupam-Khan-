@@ -477,7 +477,7 @@ class CallSessionCoordinator private constructor(private val appContext: Context
         } else {
             "os_in_${System.currentTimeMillis()}"
         }
-        val geo = PreCallGeoLanguageResolver.resolveFromPhoneNumber(appContext, cleanPhone)
+        val geo = PreCallGeoLanguageResolver.resolvePreCallRegionAndLanguage(appContext, cleanPhone)
         onIncomingRinging(
             callId = callId,
             phoneNumber = cleanPhone,
@@ -783,7 +783,7 @@ class CallSessionCoordinator private constructor(private val appContext: Context
         val cfg = configRepo.currentConfig
         val mode = if (autoEngageAi) CallingMode.FULL_AI_ASSISTANT else resolveEffectiveCallingMode()
         val displayTarget = targetName.trim().ifEmpty { phoneNumber.ifEmpty { "Recipient" } }
-        val geo = PreCallGeoLanguageResolver.resolveFromPhoneNumber(appContext, phoneNumber)
+        val geo = PreCallGeoLanguageResolver.resolvePreCallRegionAndLanguage(appContext, phoneNumber)
 
         // Yield Screen Vision, Live Voice, and Standby mic cleanly before dialing
         runCatching { onPreCallResourceYieldHook?.invoke() }
@@ -1140,6 +1140,23 @@ class CallSessionCoordinator private constructor(private val appContext: Context
         val targetId = callId.trim().ifEmpty { stateMachine.activeCallId }
         NativeTelephonyMonitor.attemptTwoTierEndCall(appContext, targetId)
         onCallDisconnected(targetId, outcome = "USER_ENDED")
+    }
+
+    /**
+     * Immediately tears down any pending or active call state and resets HUD + state machine
+     * back to IDLE (e.g. when an outbound ACTION_CALL launch fails before Telecom engages).
+     */
+    fun forceResetToIdle(reason: String = "reset") {
+        val normalizedOutcome = reason.trim()
+            .ifEmpty { "RESET" }
+            .uppercase(java.util.Locale.ROOT)
+            .replace(Regex("[^A-Z0-9]+"), "_")
+        onCallDisconnected(stateMachine.activeCallId, outcome = normalizedOutcome)
+        standbyCooldownJob?.cancel()
+        standbyCooldownJob = null
+        stateMachine.resetToIdle()
+        anyCallActiveFlag.set(false)
+        _hudState.value = NativeCallHudState(callingMode = resolveEffectiveCallingMode())
     }
 
     fun onCallDisconnected(callId: String = "", outcome: String = "COMPLETED") {

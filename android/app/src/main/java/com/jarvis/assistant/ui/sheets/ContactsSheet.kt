@@ -164,9 +164,8 @@ fun ContactsSheet(
             val resolved = ContactResolver.resolve(
                 query = q,
                 contacts = contacts,
-                aliases = aliases,
-                maxResults = 80
-            )
+                aliases = aliases
+            ).take(80)
             resolved.map { hit ->
                 ContactDisplayRow(contact = hit.contact, matchKind = hit.matchKind)
             }

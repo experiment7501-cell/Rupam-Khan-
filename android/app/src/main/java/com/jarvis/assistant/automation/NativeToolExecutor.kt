@@ -609,14 +609,15 @@ class NativeToolExecutor(
                     else -> rawHon
                 }
                 val cfgRepo = com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(appContext)
-                val updated = cfgRepo.updateIdentity(
+                cfgRepo.updateIdentity(
                     userName = rawName,
                     userHonorific = updatedHon,
                     assistantName = null
                 )
+                val updated = cfgRepo.currentConfig
                 vault.upsertMemory(
                     fact = "User's name is $rawName",
-                    category = MemoryCategory.PROFILE,
+                    category = MemoryCategory.USER_PROFILE,
                     importance = 5
                 )
                 JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)

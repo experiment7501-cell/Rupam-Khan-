@@ -197,7 +197,7 @@ object PcBridgeInstallerGenerator {
         }
 
         var result = templateScript.replace(
-            Regex("""\[string\]\$SourceBaseUrl\s*=\s*'[^']*'"""),
+            Regex("\\[string\\]\\\$SourceBaseUrl\\s*=\\s*'[^']*'"),
             Regex.escapeReplacement("[string]\$SourceBaseUrl = '$safeOrigin'")
         )
 
@@ -214,7 +214,7 @@ object PcBridgeInstallerGenerator {
         }
 
         result = result.replace(
-            Regex("""\$EmbeddedBridgeBase64\s*=\s*'[^']*'"""),
+            Regex("\\\$EmbeddedBridgeBase64\\s*=\\s*'[^']*'"),
             Regex.escapeReplacement("\$EmbeddedBridgeBase64 = '$embeddedBase64'")
         )
         return result

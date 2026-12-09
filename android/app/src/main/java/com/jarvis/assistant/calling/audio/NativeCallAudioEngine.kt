@@ -399,7 +399,7 @@ class NativeCallAudioEngine(
                     bluetoothOverridden = btOverridden,
                     measuredMicRms = 0f,
                     playbackDurationMs = System.currentTimeMillis() - startedAt,
-                    summary = "Failed to initialize AudioTrack for ${audioProfile.label}."
+                    summary = "Failed to initialize AudioTrack for ${audioProfile.displayLabel}."
                 )
             }
 
@@ -474,7 +474,7 @@ class NativeCallAudioEngine(
             val elapsed = System.currentTimeMillis() - startedAt
             val couplingOk = testRecord == null || peakRms >= 0.015f
             val summary = buildString {
-                append(audioProfile.label)
+                append(audioProfile.displayLabel)
                 append(" • ")
                 append(if (speakerPinned) "Built-in speaker pinned" else "Speaker fallback")
                 if (testRecord != null) {

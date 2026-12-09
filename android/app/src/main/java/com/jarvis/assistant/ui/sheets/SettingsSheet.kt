@@ -162,6 +162,8 @@ fun SettingsSheet(
     onImportBackupJson: (String) -> Unit,
     onResetAllData: () -> Unit = {},
     onSavePcBridge: (String, String) -> Unit,
+    onTogglePcAutoConnect: (Boolean) -> Unit,
+    onTestPcBridge: () -> Unit,
     onSavePcBridgeValidated: (String, String) -> Pair<Boolean, String> = { u, t ->
         onSavePcBridge(u, t)
         true to "Saved PC Bridge."
@@ -175,8 +177,6 @@ fun SettingsSheet(
     onExportPcBridgePs1: (Boolean) -> Unit = {},
     onExportPcBridgePy: () -> Unit = {},
     onShareExportedBridgeFile: (ExportedBridgeFile) -> Unit = {},
-    onTogglePcAutoConnect: (Boolean) -> Unit,
-    onTestPcBridge: () -> Unit,
     onRequestRuntimePermissions: () -> Unit,
     onOpenSystemSettings: (String) -> Unit
 ) {
@@ -2644,12 +2644,24 @@ fun SettingsSheet(
                             )
                         }
 
-                        if (companionStatus.capabilities.isNotEmpty() || companionStatus.tools.isNotEmpty()) {
+                        val enabledCapabilities = companionStatus.capabilities.entries
+                            .filter { it.value }
+                            .map { (capKey, _) ->
+                                capKey.replace('_', ' ')
+                                    .split(' ')
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ") { word ->
+                                        word.replaceFirstChar { ch ->
+                                            if (ch.isLowerCase()) ch.titlecase(java.util.Locale.ROOT) else ch.toString()
+                                        }
+                                    }
+                            }
+                        if (enabledCapabilities.isNotEmpty() || companionStatus.tools.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                companionStatus.capabilities.forEach { cap ->
+                                enabledCapabilities.forEach { capLabel ->
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
@@ -2657,7 +2669,7 @@ fun SettingsSheet(
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = cap,
+                                            text = capLabel,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                             color = palette.tealAccentText
                                         )
