@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -479,10 +478,16 @@ fun MemoryAndGuidesSheet(
                                 color = palette.ink
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier.size(36.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 11.dp,
+                                enforceMinTouchTarget = false,
                                 onClick = {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
                                     editingMemory = mem
                                     editFactDraft = mem.fact
                                     editCategoryDraft = mem.category
@@ -493,20 +498,21 @@ fun MemoryAndGuidesSheet(
                                     imageVector = Icons.Filled.Edit,
                                     contentDescription = "Edit Memory",
                                     tint = palette.inkSecondary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                    onDeleteMemory(mem.id)
-                                }
+                            ClayButtonContainer(
+                                modifier = Modifier.size(36.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 11.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { onDeleteMemory(mem.id) }
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Delete,
                                     contentDescription = "Delete Memory",
                                     tint = palette.inkMuted,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -630,17 +636,18 @@ fun MemoryAndGuidesSheet(
                                 color = palette.inkSecondary
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                onDeleteGuide(guide.id)
-                            }
+                        ClayButtonContainer(
+                            modifier = Modifier.size(36.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = { onDeleteGuide(guide.id) }
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
                                 contentDescription = "Delete Guide",
                                 tint = palette.inkMuted,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }

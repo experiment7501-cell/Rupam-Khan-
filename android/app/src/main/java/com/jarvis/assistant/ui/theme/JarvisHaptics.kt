@@ -5,37 +5,51 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 enum class HapticStyle {
+    /** Immediate subtle mechanical switch bottoming-out tick on pointer-down. */
+    PRESS_DOWN,
+    /** Continuous 5%-step detent notch when scrubbing a slider. */
+    SLIDER_DETENT,
     LIGHT,
     MEDIUM,
     SUCCESS,
     ERROR,
     LONG_PRESS,
-    /** Stage 1 boot wake-up subtle low-intensity tick (EFFECT_TICK on API 29+). */
+    /** Stage 1 boot wake-up subtle tick (scaled by user intensity slider). */
     BOOT_TICK,
-    /** Stage 2 core lock-in crisp confirmation pulse (EFFECT_CLICK on API 29+). */
+    /** Stage 2 core lock-in crisp confirmation pulse (scaled by user intensity slider). */
     BOOT_CONFIRM
 }
 
 /**
- * Intensity-scaled native Android tactile feedback matching v87 `src/lib/haptics.ts`:
- * - Default intensity: 70%
- * - 4-tier labels: Gentle (<=30), Soft (<=60), Medium (<=85), Strong (>85)
- * - Unified 32ms tap pulse with 42ms rapid-tap throttle
- * - Double-pulse Success [32ms, 42ms, 32ms] & Error [36ms, 48ms, 36ms]
- * - Hardware-crisp predefined VibrationEffect primitives for the cold-launch choreography
+ * 3-Tier Hardware-Adaptive Tactile Feedback Engine driven strictly by the Settings slider (10%..100%):
+ * - Tier 1 (API 30+): Actuator Composition Primitives (`PRIMITIVE_LOW_TICK` / `TICK` / `CLICK`)
+ *   using continuous `[0.12f .. 1.0f]` primitive intensity scale (never fixed unscaled OS presets).
+ * - Tier 2 (API 26+ with amplitude control): Perceptual amplitude curve `[28 .. 255]` combined with
+ *   subtle pulse-width scaling `[7ms .. 38ms]` so Gentle vs Soft vs Medium vs Strong feel clearly distinct.
+ * - Tier 3 (Fixed-amplitude ERM motors & legacy): Pulse-width scaling `[7ms .. 48ms]` because ERM motors
+ *   ignore amplitude — ensuring every slider notch changes physical vibration strength on ALL phones.
  */
 object JarvisHaptics {
     const val DEFAULT_INTENSITY_PERCENT = 70
     const val UNIFIED_TAP_MS = 32L
-    const val RAPID_TAP_THROTTLE_MS = 42L
+    const val RAPID_TAP_THROTTLE_MS = 28L
+    const val PRESS_TICK_THROTTLE_MS = 16L
 
     @Volatile
     var enabled: Boolean = true
 
     @Volatile
     var intensityPercent: Int = DEFAULT_INTENSITY_PERCENT
+
+    @Volatile
+    private var lastPressTimestampMs: Long = 0L
+
+    @Volatile
+    private var lastDetentTimestampMs: Long = 0L
 
     @Volatile
     private var lastTapTimestampMs: Long = 0L
@@ -53,24 +67,67 @@ object JarvisHaptics {
         else -> "Strong"
     }
 
-    /** Amplitude curve mapping 10%..100% into crisp Android VibrationEffect amplitude [26..255]. */
+    /** Perceptual curve normalizing slider 10%..100% -> 0.0f..1.0f for hardware scaling. */
+    private fun normalizedSlider(percent: Int): Float {
+        return ((percent.coerceIn(10, 100) - 10) / 90f).coerceIn(0f, 1f)
+    }
+
+    /** Amplitude curve mapping 10%..100% into Android VibrationEffect amplitude [28..255]. */
     fun amplitudeForIntensity(percent: Int): Int {
-        val clamped = percent.coerceIn(10, 100)
-        return ((clamped / 100f) * 255f).toInt().coerceIn(26, 255)
+        val norm = normalizedSlider(percent)
+        return (28f + norm.pow(1.18f) * 227f).roundToInt().coerceIn(28, 255)
+    }
+
+    /** Scales continuous pulse width in ms cleanly from 10%..100% for both amplitude & ERM devices. */
+    fun durationForStyle(style: HapticStyle, percent: Int, hasAmplitudeControl: Boolean): Long {
+        val norm = normalizedSlider(percent)
+        return when (style) {
+            HapticStyle.PRESS_DOWN -> if (hasAmplitudeControl) (7f + norm * 7f).toLong() else (7f + norm * 9f).toLong()
+            HapticStyle.SLIDER_DETENT -> if (hasAmplitudeControl) (8f + norm * 8f).toLong() else (8f + norm * 11f).toLong()
+            HapticStyle.BOOT_TICK -> if (hasAmplitudeControl) (10f + norm * 10f).toLong() else (9f + norm * 13f).toLong()
+            HapticStyle.LIGHT -> if (hasAmplitudeControl) (11f + norm * 15f).toLong() else (10f + norm * 18f).toLong()
+            HapticStyle.MEDIUM,
+            HapticStyle.BOOT_CONFIRM -> if (hasAmplitudeControl) (16f + norm * 20f).toLong() else (14f + norm * 26f).toLong()
+            HapticStyle.SUCCESS -> if (hasAmplitudeControl) (14f + norm * 16f).toLong() else (12f + norm * 20f).toLong()
+            HapticStyle.ERROR -> if (hasAmplitudeControl) (18f + norm * 20f).toLong() else (16f + norm * 24f).toLong()
+            HapticStyle.LONG_PRESS -> if (hasAmplitudeControl) (22f + norm * 24f).toLong() else (20f + norm * 32f).toLong()
+        }
     }
 
     fun perform(context: Context, style: HapticStyle) {
         if (!enabled) return
-        if (style == HapticStyle.LIGHT || style == HapticStyle.MEDIUM) {
-            val now = System.currentTimeMillis()
-            if (now - lastTapTimestampMs < RAPID_TAP_THROTTLE_MS) return
-            lastTapTimestampMs = now
+        val now = System.currentTimeMillis()
+        when (style) {
+            HapticStyle.PRESS_DOWN -> {
+                if (now - lastPressTimestampMs < PRESS_TICK_THROTTLE_MS) return
+                lastPressTimestampMs = now
+            }
+            HapticStyle.SLIDER_DETENT -> {
+                if (now - lastDetentTimestampMs < PRESS_TICK_THROTTLE_MS) return
+                lastDetentTimestampMs = now
+            }
+            HapticStyle.LIGHT, HapticStyle.MEDIUM -> {
+                if (now - lastTapTimestampMs < RAPID_TAP_THROTTLE_MS) return
+                lastTapTimestampMs = now
+            }
+            else -> Unit
         }
         trigger(context, style, intensityPercent)
     }
 
     fun preview(context: Context, customIntensity: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastDetentTimestampMs < 24L) return
+        lastDetentTimestampMs = now
         trigger(context, HapticStyle.MEDIUM, customIntensity.coerceIn(10, 100))
+    }
+
+    fun performSliderDetent(context: Context, customIntensity: Int = intensityPercent) {
+        if (!enabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastDetentTimestampMs < 20L) return
+        lastDetentTimestampMs = now
+        trigger(context, HapticStyle.SLIDER_DETENT, customIntensity.coerceIn(10, 100))
     }
 
     @Suppress("DEPRECATION")
@@ -85,54 +142,129 @@ object JarvisHaptics {
 
             if (!vibrator.hasVibrator()) return
 
-            // Predefined flagship crisp cues for the cold-launch choreography on API 29+
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                when (style) {
-                    HapticStyle.BOOT_TICK -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-                        return
-                    }
-                    HapticStyle.BOOT_CONFIRM -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-                        return
-                    }
-                    else -> Unit
+            val norm = normalizedSlider(intensity)
+            val basePrimitiveScale = (0.14f + norm.pow(1.08f) * 0.86f).coerceIn(0.12f, 1.0f)
+
+            // Tier 1 (API 30+): Actuator Composition Primitives scaled continuously by slider intensity
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val composed = tryBuildScaledComposition(vibrator, style, basePrimitiveScale)
+                if (composed != null) {
+                    vibrator.vibrate(composed)
+                    return
                 }
             }
 
-            val scaledAmp = amplitudeForIntensity(intensity)
-            val durationMs = when (style) {
-                HapticStyle.LIGHT, HapticStyle.MEDIUM -> UNIFIED_TAP_MS
-                HapticStyle.BOOT_TICK -> 16L
-                HapticStyle.BOOT_CONFIRM -> UNIFIED_TAP_MS
-                HapticStyle.SUCCESS -> UNIFIED_TAP_MS
-                HapticStyle.ERROR -> 36L
-                HapticStyle.LONG_PRESS -> 40L
+            // Tier 2 (API 26+ amplitude control) & Tier 3 (ERM duration-scaled fallback)
+            val hasAmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.hasAmplitudeControl()
+            } else {
+                false
             }
+            val scaledAmp = if (hasAmp) amplitudeForIntensity(intensity) else -1
+            val durationMs = durationForStyle(style, intensity, hasAmp)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ampForEffect = { multiplier: Float ->
+                    if (hasAmp) (scaledAmp * multiplier).roundToInt().coerceIn(24, 255)
+                    else VibrationEffect.DEFAULT_AMPLITUDE
+                }
                 val effect = when (style) {
-                    HapticStyle.SUCCESS -> VibrationEffect.createWaveform(
-                        longArrayOf(0L, 32L, 42L, 32L),
-                        intArrayOf(0, (scaledAmp * 0.85f).toInt().coerceIn(26, 255), 0, scaledAmp),
-                        -1
-                    )
-                    HapticStyle.ERROR -> VibrationEffect.createWaveform(
-                        longArrayOf(0L, 36L, 48L, 36L),
-                        intArrayOf(0, scaledAmp, 0, scaledAmp),
-                        -1
-                    )
-                    HapticStyle.BOOT_TICK -> VibrationEffect.createOneShot(
-                        16L,
-                        (scaledAmp * 0.65f).toInt().coerceIn(26, 255)
-                    )
-                    else -> VibrationEffect.createOneShot(durationMs, scaledAmp)
+                    HapticStyle.SUCCESS -> {
+                        val d1 = (durationMs * 0.9f).toLong().coerceAtLeast(10L)
+                        val d2 = (durationMs * 1.1f).toLong().coerceAtLeast(12L)
+                        if (hasAmp) {
+                            VibrationEffect.createWaveform(
+                                longArrayOf(0L, d1, 38L, d2),
+                                intArrayOf(0, ampForEffect(0.75f), 0, ampForEffect(1.0f)),
+                                -1
+                            )
+                        } else {
+                            VibrationEffect.createWaveform(longArrayOf(0L, d1, 38L, d2), -1)
+                        }
+                    }
+                    HapticStyle.ERROR -> {
+                        val d = durationMs.coerceAtLeast(14L)
+                        if (hasAmp) {
+                            VibrationEffect.createWaveform(
+                                longArrayOf(0L, d, 46L, d),
+                                intArrayOf(0, ampForEffect(1.0f), 0, ampForEffect(1.0f)),
+                                -1
+                            )
+                        } else {
+                            VibrationEffect.createWaveform(longArrayOf(0L, d, 46L, d), -1)
+                        }
+                    }
+                    HapticStyle.PRESS_DOWN -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.62f))
+                    HapticStyle.SLIDER_DETENT -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.70f))
+                    HapticStyle.BOOT_TICK -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.60f))
+                    HapticStyle.LIGHT -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.84f))
+                    HapticStyle.MEDIUM,
+                    HapticStyle.BOOT_CONFIRM,
+                    HapticStyle.LONG_PRESS -> VibrationEffect.createOneShot(durationMs, ampForEffect(1.0f))
                 }
                 vibrator.vibrate(effect)
             } else {
                 vibrator.vibrate(durationMs)
             }
         } catch (_: Exception) {
+        }
+    }
+
+    private fun tryBuildScaledComposition(
+        vibrator: Vibrator,
+        style: HapticStyle,
+        baseScale: Float
+    ): VibrationEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val tickSupported = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+            val clickSupported = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            val lowTickSupported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+            } else {
+                false
+            }
+            if (!tickSupported && !clickSupported && !lowTickSupported) return null
+
+            val comp = VibrationEffect.startComposition()
+            val pickTick = when {
+                tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK
+                lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                else -> VibrationEffect.Composition.PRIMITIVE_CLICK
+            }
+            val pickLow = when {
+                lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK
+                else -> VibrationEffect.Composition.PRIMITIVE_CLICK
+            }
+            val pickClick = when {
+                clickSupported -> VibrationEffect.Composition.PRIMITIVE_CLICK
+                else -> pickTick
+            }
+
+            when (style) {
+                HapticStyle.PRESS_DOWN -> comp.addPrimitive(pickLow, (baseScale * 0.56f).coerceIn(0.10f, 1.0f))
+                HapticStyle.SLIDER_DETENT -> comp.addPrimitive(pickLow, (baseScale * 0.64f).coerceIn(0.10f, 1.0f))
+                HapticStyle.BOOT_TICK -> comp.addPrimitive(pickLow, (baseScale * 0.52f).coerceIn(0.10f, 1.0f))
+                HapticStyle.LIGHT -> comp.addPrimitive(pickTick, (baseScale * 0.80f).coerceIn(0.12f, 1.0f))
+                HapticStyle.MEDIUM,
+                HapticStyle.BOOT_CONFIRM -> comp.addPrimitive(pickClick, baseScale.coerceIn(0.14f, 1.0f))
+                HapticStyle.LONG_PRESS -> {
+                    comp.addPrimitive(pickClick, baseScale.coerceIn(0.16f, 1.0f))
+                    comp.addPrimitive(pickTick, (baseScale * 0.72f).coerceIn(0.12f, 1.0f), 26)
+                }
+                HapticStyle.SUCCESS -> {
+                    comp.addPrimitive(pickTick, (baseScale * 0.78f).coerceIn(0.12f, 1.0f))
+                    comp.addPrimitive(pickClick, baseScale.coerceIn(0.15f, 1.0f), 42)
+                }
+                HapticStyle.ERROR -> {
+                    comp.addPrimitive(pickClick, baseScale.coerceIn(0.16f, 1.0f))
+                    comp.addPrimitive(pickClick, baseScale.coerceIn(0.16f, 1.0f), 48)
+                }
+            }
+            comp.compose()
+        } catch (_: Exception) {
+            null
         }
     }
 }

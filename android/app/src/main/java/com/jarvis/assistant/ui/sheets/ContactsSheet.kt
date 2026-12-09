@@ -99,7 +99,7 @@ fun ContactsSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Set how you refer to ${target.name} in Hindi, Bengali, or English (e.g. Mom, Ma, Baba, Bhai, Boss).",
+                        text = "Set how you refer to ${target.name} in Hinglish, Benglish, or English (e.g. Mom, Ma, Baba, Bhai, Boss).",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary
                     )

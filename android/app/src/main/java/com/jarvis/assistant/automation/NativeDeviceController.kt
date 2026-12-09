@@ -9,15 +9,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
@@ -122,30 +127,234 @@ class NativeDeviceController(private val appContext: Context) {
         runCatching { appContext.startActivity(fallback) }
     }
 
+    @Volatile
+    private var cachedAppsAtMs: Long = 0L
+
+    @Volatile
+    private var cachedApps: List<InstalledAppEntry> = emptyList()
+
+    fun collectLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppEntry> {
+        val now = SystemClock.elapsedRealtime()
+        if (!forceRefresh && cachedApps.isNotEmpty() && (now - cachedAppsAtMs) < 12_000L) {
+            return cachedApps
+        }
+        val pm = appContext.packageManager
+        val discovered = LinkedHashMap<String, InstalledAppEntry>()
+        val myHandle = Process.myUserHandle()
+
+        // 1. LauncherApps across personal + work/dual-clone user profiles
+        runCatching {
+            val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            val userManager = appContext.getSystemService(Context.USER_SERVICE) as? UserManager
+            val profiles: List<UserHandle> = userManager?.userProfiles ?: listOf(myHandle)
+            if (launcherApps != null) {
+                for (profile in profiles) {
+                    val isWork = profile != myHandle
+                    val activities = runCatching { launcherApps.getActivityList(null, profile) }.getOrNull().orEmpty()
+                    for (info in activities) {
+                        val pkg = info.applicationInfo?.packageName ?: info.componentName.packageName
+                        val cls = info.componentName.className
+                        val key = "$pkg|$isWork"
+                        if (!discovered.containsKey(key)) {
+                            val lbl = runCatching { info.label?.toString() }.getOrNull().orEmpty().ifBlank { pkg }
+                            discovered[key] = InstalledAppEntry(
+                                label = lbl,
+                                packageName = pkg,
+                                componentClassName = cls,
+                                isWorkProfile = isWork
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Standard ACTION_MAIN + CATEGORY_LAUNCHER query with MATCH_ALL
+        runCatching {
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    mainIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            }
+            for (ri in resolveInfos) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                val cls = ri.activityInfo?.name.orEmpty()
+                val key = "$pkg|false"
+                if (!discovered.containsKey(key)) {
+                    val lbl = runCatching { ri.loadLabel(pm)?.toString() }.getOrNull().orEmpty().ifBlank { pkg }
+                    discovered[key] = InstalledAppEntry(
+                        label = lbl,
+                        packageName = pkg,
+                        componentClassName = cls,
+                        isWorkProfile = false
+                    )
+                }
+            }
+        }
+
+        // 3. Fallback scan of installed launchable applications (catches OEM utilities missed above)
+        runCatching {
+            val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(
+                    PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(PackageManager.MATCH_ALL)
+            }
+            for (appInfo in installed) {
+                val pkg = appInfo.packageName ?: continue
+                val key = "$pkg|false"
+                if (discovered.containsKey(key)) continue
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    val lbl = runCatching { pm.getApplicationLabel(appInfo)?.toString() }
+                        .getOrNull().orEmpty().ifBlank { pkg }
+                    discovered[key] = InstalledAppEntry(
+                        label = lbl,
+                        packageName = pkg,
+                        componentClassName = "",
+                        isWorkProfile = false
+                    )
+                }
+            }
+        }
+
+        val sorted = discovered.values
+            .filter { it.packageName.isNotBlank() }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }
+        cachedApps = sorted
+        cachedAppsAtMs = now
+        return sorted
+    }
+
+    fun listInstalledApps(filter: String? = null, limit: Int = 60): List<InstalledAppEntry> {
+        val all = collectLaunchableApps()
+        val cleanFilter = filter?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val filtered = if (cleanFilter.isEmpty()) {
+            all
+        } else {
+            all.filter {
+                it.label.lowercase(Locale.ROOT).contains(cleanFilter) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(cleanFilter)
+            }
+        }
+        return filtered.distinctBy { it.packageName }.take(limit.coerceIn(1, 200))
+    }
+
     fun resolvePackageForAppName(appNameOrPackage: String): String? {
         val clean = appNameOrPackage.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return null
-        val knownPkg = KNOWN_PACKAGES[clean]
-            ?: KNOWN_PACKAGES.entries.firstOrNull { clean.contains(it.key) }?.value
-        return knownPkg ?: resolveInstalledPackageByLabel(clean) ?: clean.takeIf { it.contains('.') }
+        val pm = appContext.packageManager
+
+        if (clean.contains('.') && pm.getLaunchIntentForPackage(clean) != null) {
+            return clean
+        }
+
+        val apps = collectLaunchableApps()
+        val matched = AppDiscoveryMatcher.findClosestMatch(appNameOrPackage, apps)
+        if (matched != null) {
+            return matched.entry.packageName
+        }
+
+        // Verified known-package fallback: never return an unverified package ID
+        val knownCandidates = KNOWN_PACKAGES.entries
+            .filter { clean == it.key || clean.contains(it.key) }
+            .map { it.value }
+        return knownCandidates.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
     }
 
     fun launchApp(appNameOrPackage: String): Pair<Boolean, String> {
-        val clean = appNameOrPackage.trim().lowercase(Locale.ROOT)
-        if (clean.isEmpty()) return false to "Please specify an app name."
+        val rawTrimmed = appNameOrPackage.trim()
+        if (rawTrimmed.isEmpty()) return false to "Please specify an app name."
 
         val pm = appContext.packageManager
-        val targetPkg = resolvePackageForAppName(clean) ?: clean
-        val launchIntent = pm.getLaunchIntentForPackage(targetPkg)
-            ?: return false to "Could not find installed app '$appNameOrPackage'."
-
-        return try {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            appContext.startActivity(launchIntent)
-            true to "Opened $appNameOrPackage."
-        } catch (e: Exception) {
-            false to "Failed to launch $appNameOrPackage: ${e.message ?: "error"}"
+        val apps = collectLaunchableApps()
+        var match = AppDiscoveryMatcher.findClosestMatch(rawTrimmed, apps)
+        if (match == null) {
+            // Force refresh once in case user just installed the app
+            match = AppDiscoveryMatcher.findClosestMatch(rawTrimmed, collectLaunchableApps(forceRefresh = true))
         }
+
+        if (match != null) {
+            val entry = match.entry
+            val directIntent = pm.getLaunchIntentForPackage(entry.packageName)
+            if (directIntent != null && !entry.isWorkProfile) {
+                return try {
+                    directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    appContext.startActivity(directIntent)
+                    true to "Opened ${entry.label}."
+                } catch (e: Exception) {
+                    false to "Failed to launch ${entry.label}: ${e.message ?: "error"}"
+                }
+            }
+
+            if (entry.componentClassName.isNotEmpty()) {
+                val startedProfile = runCatching {
+                    val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                    val userManager = appContext.getSystemService(Context.USER_SERVICE) as? UserManager
+                    val myHandle = Process.myUserHandle()
+                    val targetHandle = userManager?.userProfiles?.firstOrNull {
+                        if (entry.isWorkProfile) it != myHandle else it == myHandle
+                    } ?: myHandle
+                    launcherApps?.startMainActivity(
+                        ComponentName(entry.packageName, entry.componentClassName),
+                        targetHandle,
+                        null,
+                        null
+                    )
+                    true
+                }.getOrDefault(false)
+                if (startedProfile) {
+                    return true to "Opened ${entry.label}."
+                }
+            }
+
+            if (directIntent != null) {
+                return try {
+                    directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    appContext.startActivity(directIntent)
+                    true to "Opened ${entry.label}."
+                } catch (e: Exception) {
+                    false to "Failed to launch ${entry.label}: ${e.message ?: "error"}"
+                }
+            }
+        }
+
+        // System camera intent fallback
+        val cleaned = AppDiscoveryMatcher.cleanQuery(rawTrimmed)
+        if (cleaned == "camera" || cleaned == "cam") {
+            val camOk = runCatching {
+                val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(camIntent)
+                true
+            }.getOrDefault(false)
+            if (camOk) return true to "Opened Camera."
+        }
+
+        // Verified direct package launch fallback
+        if (rawTrimmed.contains('.')) {
+            val pkgIntent = pm.getLaunchIntentForPackage(rawTrimmed)
+            if (pkgIntent != null) {
+                return runCatching {
+                    pkgIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    appContext.startActivity(pkgIntent)
+                    true to "Opened $rawTrimmed."
+                }.getOrElse {
+                    false to "Failed to launch $rawTrimmed: ${it.message ?: "error"}"
+                }
+            }
+        }
+
+        return false to "Could not find any installed app matching '$appNameOrPackage' among ${apps.size} launchable apps."
     }
 
     fun closeAppFromRecents(appNameOrPackage: String): Pair<Boolean, String> {
@@ -162,22 +371,6 @@ class NativeDeviceController(private val appContext: Context) {
             ?: return false to "JARVIS Accessibility Service is required to clear Recent Apps."
         val res = a11y.clearAllRecentAppsKeepingJarvis()
         return res.success to res.message
-    }
-
-    private fun resolveInstalledPackageByLabel(queryLower: String): String? {
-        return try {
-            val pm = appContext.packageManager
-            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val apps = pm.queryIntentActivities(mainIntent, 0)
-            apps.firstOrNull {
-                val label = it.loadLabel(pm)?.toString()?.lowercase(Locale.ROOT).orEmpty()
-                label == queryLower || label.contains(queryLower)
-            }?.activityInfo?.packageName
-        } catch (_: Exception) {
-            null
-        }
     }
 
     fun setVolume(streamName: String, levelPercent: Int): Pair<Boolean, String> {

@@ -30,11 +30,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,28 +148,28 @@ fun Modifier.claySoftSurface(
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
-    val top = if (palette.isDark) Color(0xFF2B241F) else Color(0xFFFAF6EE)
-    val mid = if (palette.isDark) Color(0xFF261F1B) else Color(0xFFF6F0E6)
-    val bottom = if (palette.isDark) Color(0xFF201A16) else Color(0xFFEEE6DA)
-    val lipColor = if (palette.isDark) Color(0xFF130F0C) else Color(0xFFDAD0C0)
+    val top = if (palette.isDark) Color(0xE02D2620) else Color(0xECFAF5EC)
+    val mid = if (palette.isDark) Color(0xD927201B) else Color(0xE3F4ECE0)
+    val bottom = if (palette.isDark) Color(0xD4201A16) else Color(0xDCECE3D5)
+    val lipColor = if (palette.isDark) Color(0xFF130F0C) else Color(0xFFDFD5C6)
 
     drawDiffusedShadow(
         cornerRadiusPx = radiusPx,
-        blurRadiusPx = 9.dp.toPx(),
-        offsetY = 3.5.dp.toPx(),
-        shadowColor = palette.cardAmbientShadow.copy(alpha = if (palette.isDark) 0.52f else 0.16f),
+        blurRadiusPx = 7.dp.toPx(),
+        offsetY = 3.dp.toPx(),
+        shadowColor = palette.cardAmbientShadow.copy(alpha = if (palette.isDark) 0.38f else 0.12f),
         insetPx = 1.5.dp.toPx()
     )
     drawSharpBottomBevelLip(
         cornerRadius = cr,
-        lipHeightPx = 2.0.dp.toPx(),
+        lipHeightPx = 1.8.dp.toPx(),
         bevelColor = lipColor
     )
     drawRoundRect(
         brush = Brush.linearGradient(
             colors = listOf(top, mid, bottom),
             start = Offset(0f, 0f),
-            end = Offset(size.width * 0.36f, size.height)
+            end = Offset(size.width * 0.7f, size.height)
         ),
         cornerRadius = cr
     )
@@ -174,10 +177,10 @@ fun Modifier.claySoftSurface(
         brush = Brush.verticalGradient(
             colors = listOf(palette.cardHighlightTop, Color.Transparent),
             startY = 0f,
-            endY = 11.dp.toPx()
+            endY = 9.dp.toPx()
         ),
         cornerRadius = cr,
-        style = Stroke(width = 1.3.dp.toPx())
+        style = Stroke(width = 1.1.dp.toPx())
     )
     drawRoundRect(
         color = palette.cardBorder,
@@ -387,10 +390,13 @@ fun ClaySlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     accentTone: ClayTone = ClayTone.TEAL,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    emitDetentHaptics: Boolean = true
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var lastDetentBucket by remember { mutableIntStateOf(-1) }
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
@@ -399,24 +405,32 @@ fun ClaySlider(
     val thumbRing = if (accentTone == ClayTone.PRIMARY) palette.terracottaAccentText else palette.tealAccentText
     val thumbBevel = if (palette.isDark) Color(0xFF14100D) else Color(0xFFCFC3B1)
 
-    fun updateFromX(xPx: Float) {
+    fun updateFromX(xPx: Float, forceTick: Boolean = false) {
         if (!enabled) return
         val clamped = (xPx / trackWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        onValueChange(valueRange.start + clamped * span)
+        val bucket = (clamped * 20f).roundToInt()
+        val nextVal = valueRange.start + clamped * span
+        onValueChange(nextVal)
+        if (emitDetentHaptics && (forceTick || bucket != lastDetentBucket)) {
+            lastDetentBucket = bucket
+            JarvisHaptics.performSliderDetent(context)
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(38.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(enabled, valueRange) {
-                detectTapGestures { offset -> updateFromX(offset.x) }
+            .pointerInput(enabled, valueRange, emitDetentHaptics) {
+                detectTapGestures { offset -> updateFromX(offset.x, forceTick = true) }
             }
-            .pointerInput(enabled, valueRange) {
-                detectHorizontalDragGestures { change, _ ->
+            .pointerInput(enabled, valueRange, emitDetentHaptics) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> updateFromX(offset.x, forceTick = true) }
+                ) { change, _ ->
                     change.consume()
-                    updateFromX(change.position.x)
+                    updateFromX(change.position.x, forceTick = false)
                 }
             },
         contentAlignment = Alignment.Center
@@ -445,7 +459,7 @@ fun ClaySlider(
                 size = Size(trackW, trackH),
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
             )
-            // 2. Active 3D sculpted fill bar
+            // 2. Active matte clay fill bar
             val activeW = (thumbX - trackLeft).coerceAtLeast(trackH)
             drawRoundRect(
                 brush = Brush.verticalGradient(listOf(fillStart, fillEnd)),
@@ -453,21 +467,21 @@ fun ClaySlider(
                 size = Size(activeW, trackH),
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
             )
-            // 3. Soft thumb ambient shadow + crisp 2.2dp 3D thumb bottom bevel lip
+            // 3. Calm thumb contact shadow + matte 2.0dp thumb bottom bevel lip
             drawCircle(
-                color = Color(0x38000000),
+                color = Color(0x28000000),
                 radius = thumbR,
-                center = Offset(thumbX, cy + 3.0.dp.toPx())
+                center = Offset(thumbX, cy + 2.6.dp.toPx())
             )
             drawCircle(
                 color = thumbBevel,
                 radius = thumbR,
-                center = Offset(thumbX, cy + 2.0.dp.toPx())
+                center = Offset(thumbX, cy + 1.8.dp.toPx())
             )
-            // 4. Sculpted porcelain thumb dome + colored inner ring
+            // 4. Soft matte porcelain thumb dome + colored inner ring
             drawCircle(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFFFFFFF), Color(0xFFF3ECE1)),
+                    colors = listOf(Color(0xFFFAF6F0), Color(0xFFEDE4D6)),
                     start = Offset(thumbX - thumbR, cy - thumbR),
                     end = Offset(thumbX + thumbR, cy + thumbR)
                 ),
@@ -478,15 +492,14 @@ fun ClaySlider(
                 color = thumbRing,
                 radius = thumbR - 1.5.dp.toPx(),
                 center = Offset(thumbX, cy),
-                style = Stroke(width = 2.5.dp.toPx())
+                style = Stroke(width = 2.4.dp.toPx())
             )
         }
     }
 }
 
 /**
- * Recessed 3D Clay Segmented Bar where the active segment lifts into a sculpted 3D warm-white pill
- * with a crisp 2.5dp physical bottom bevel lip (`#D6CBBB` / `#14100D`).
+ * Recessed 3D Clay Segmented Bar with tactile mechanical keycap depression on every segment pill.
  */
 @Composable
 fun <T> ClaySegmentedBar(
@@ -500,7 +513,6 @@ fun <T> ClaySegmentedBar(
     leadingIcon: (@Composable (T, Boolean) -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
-    val context = LocalContext.current
     val pillRadius = (cornerRadius.value - 4f).coerceAtLeast(10f).dp
 
     Row(
@@ -523,15 +535,20 @@ fun <T> ClaySegmentedBar(
                                 palette = palette,
                                 tone = ClayTone.SOFT,
                                 cornerRadius = pillRadius,
-                                lipDp = 2.5.dp
+                                lipDp = 2.6.dp
                             )
                         } else {
                             Modifier
                         }
                     )
                     .clip(RoundedCornerShape(pillRadius))
-                    .clickable {
-                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                    .clayTactileClickable(
+                        role = Role.Tab,
+                        hapticStyle = HapticStyle.LIGHT,
+                        pressTravelDp = if (isActive) 2.2.dp else 1.5.dp,
+                        pressScaleDown = 0.968f,
+                        cornerRadius = pillRadius
+                    ) {
                         onSelect(item)
                     },
                 contentAlignment = Alignment.Center
@@ -559,9 +576,8 @@ fun <T> ClaySegmentedBar(
 }
 
 /**
- * True Sculpted 3D Clay Toggle Switch (`clay-switch-on` / `clay-switch-off` + `clay-switch-thumb`
- * from `v87` `src/index.css`) with crisp 2.5dp physical bevel lip when active, carved cavity track
- * when inactive, 3D porcelain dome thumb with bottom lip, and 120Hz `SPRING_SNAPPY` thumb travel.
+ * Soft Matte Clay Mechanical Toggle Switch with press-down sink, dual-phase slider-scaled haptics,
+ * restrained top rim catchlight, and crisp 120Hz thumb travel.
  */
 @Composable
 fun ClaySwitch(
@@ -575,20 +591,28 @@ fun ClaySwitch(
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isPressed, enabled) {
+        if (enabled && isPressed && !wasPressed) {
+            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
+        }
+        wasPressed = isPressed
+    }
 
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(
             dampingRatio = 0.72f,
-            stiffness = 520f
+            stiffness = 540f
         ),
         label = "claySwitchThumb120Hz"
     )
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.94f else 1f,
+    val pressFraction by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 520f
+            dampingRatio = 0.65f,
+            stiffness = 780f
         ),
         label = "claySwitchPress120Hz"
     )
@@ -600,54 +624,59 @@ fun ClaySwitch(
             .width(52.dp)
             .height(30.dp)
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val scale = 1f - (0.045f * pressFraction)
+                scaleX = scale
+                scaleY = scale
+                translationY = (1.8.dp.toPx()) * pressFraction
                 alpha = if (enabled) 1f else 0.5f
             }
             .drawBehind {
                 val cr = CornerRadius(size.height / 2f, size.height / 2f)
                 if (checked) {
-                    // 1. Ambient teal shadow + crisp 2.5dp physical bottom bevel lip (#173F42)
+                    val activeLipPx = (2.4.dp.toPx()) * (1f - pressFraction * 0.85f)
                     drawDiffusedShadow(
                         cornerRadiusPx = size.height / 2f,
-                        blurRadiusPx = 7.dp.toPx(),
-                        offsetY = 3.dp.toPx(),
-                        shadowColor = palette.tealBevel.copy(alpha = 0.42f),
+                        blurRadiusPx = (6.dp.toPx()) * (1f - pressFraction * 0.55f),
+                        offsetY = activeLipPx + (1.2.dp.toPx()) * (1f - pressFraction * 0.6f),
+                        shadowColor = palette.tealBevel.copy(alpha = 0.28f),
                         insetPx = 1.dp.toPx()
                     )
                     drawSharpBottomBevelLip(
                         cornerRadius = cr,
-                        lipHeightPx = 2.4.dp.toPx(),
+                        lipHeightPx = activeLipPx,
                         bevelColor = palette.tealBevel
                     )
-                    // 2. 160deg 3-stop sculpted teal dome
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(palette.tealTop, palette.tealMid, palette.tealBottom),
                             start = Offset(0f, 0f),
-                            end = Offset(size.width * 0.4f, size.height)
+                            end = Offset(size.width * 0.45f, size.height)
                         ),
                         cornerRadius = cr
                     )
-                    // 3. Top inner specular dome arc
+                    if (pressFraction > 0.01f) {
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.10f * pressFraction),
+                            cornerRadius = cr
+                        )
+                    }
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0x80E6FCF9), Color.Transparent),
+                            colors = listOf(Color(0x3BE6FCF9), Color.Transparent),
                             startY = 0f,
-                            endY = size.height * 0.45f
+                            endY = size.height * 0.36f
                         ),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.3.dp.toPx())
+                        style = Stroke(width = 1.1.dp.toPx())
                     )
                 } else {
-                    // Carved recessed switch cavity when OFF
-                    val outerCatchlight = if (palette.isDark) Color(0x18FFFFFF) else Color(0xD8FFFFFF)
+                    val outerCatchlight = if (palette.isDark) Color(0x14FFFFFF) else Color(0x88FFFFFF)
                     drawRoundRect(
                         color = outerCatchlight,
-                        topLeft = Offset(0f, 1.2.dp.toPx()),
+                        topLeft = Offset(0f, 1.1.dp.toPx()),
                         size = Size(size.width, size.height),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.1.dp.toPx())
+                        style = Stroke(width = 1.0.dp.toPx())
                     )
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -655,15 +684,14 @@ fun ClaySwitch(
                         ),
                         cornerRadius = cr
                     )
-                    // Top inner cavity shadow
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                if (palette.isDark) Color(0x88000000) else Color(0x2E523F2D),
+                                if (palette.isDark) Color(0x70000000) else Color(0x22523F2D),
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = size.height * 0.5f
+                            endY = size.height * 0.48f
                         ),
                         cornerRadius = cr
                     )
@@ -685,7 +713,7 @@ fun ClaySwitch(
                 indication = null,
                 enabled = enabled
             ) {
-                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                JarvisHaptics.perform(context, HapticStyle.MEDIUM)
                 onCheckedChange(!checked)
             }
             .padding(horizontal = 3.5.dp),
@@ -696,39 +724,38 @@ fun ClaySwitch(
                 .graphicsLayer {
                     val travelPx = (52.dp - 30.dp).toPx()
                     translationX = travelPx * thumbProgress
+                    val kScale = 1f - (0.06f * pressFraction)
+                    scaleX = kScale
+                    scaleY = kScale
                 }
                 .size(23.dp)
                 .drawBehind {
                     val r = size.minDimension / 2f
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    // 1. Contact drop shadow
                     drawCircle(
-                        color = Color(0x42000000),
+                        color = Color(0x2E000000),
                         radius = r,
-                        center = Offset(center.x, center.y + 2.2.dp.toPx())
+                        center = Offset(center.x, center.y + 1.8.dp.toPx())
                     )
-                    // 2. Crisp 1.8dp physical porcelain thumb bottom lip
                     drawCircle(
                         color = if (palette.isDark) Color(0xFFBEB3A2) else Color(0xFFD0C4B2),
                         radius = r,
-                        center = Offset(center.x, center.y + 1.5.dp.toPx())
+                        center = Offset(center.x, center.y + 1.3.dp.toPx())
                     )
-                    // 3. Sculpted porcelain dome face
                     drawCircle(
                         brush = Brush.linearGradient(
-                            colors = listOf(Color(0xFFFFFFFF), Color(0xFFF7F1E7), Color(0xFFEBE2D3)),
+                            colors = listOf(Color(0xFFFCF9F4), Color(0xFFF3ECE1), Color(0xFFE7DDD0)),
                             start = Offset(0f, 0f),
                             end = Offset(size.width, size.height)
                         ),
                         radius = r,
                         center = center
                     )
-                    // 4. Specular highlight dot on top-left of thumb dome
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0xE6FFFFFF), Color.Transparent),
-                            center = Offset(center.x - r * 0.32f, center.y - r * 0.32f),
-                            radius = r * 0.65f
+                            colors = listOf(Color(0x52FFFFFF), Color.Transparent),
+                            center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
+                            radius = r * 0.6f
                         ),
                         radius = r,
                         center = center

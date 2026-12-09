@@ -191,12 +191,12 @@ class PipelineAndBridgeIntegrationTest {
         vault.upsertContact(
             ContactRecord(
                 id = "ct_qa_1",
-                name = "Rupam Khan",
+                name = "Alex Sharma",
                 phone = "+919876543210",
                 nickname = "Boss"
             )
         )
-        vault.upsertAlias("Boss", "Rupam Khan", "+919876543210")
+        vault.upsertAlias("Boss", "Alex Sharma", "+919876543210")
         vault.upsertReminder(ReminderItem("rem_qa_1", "Deploy Release APK", notes = "After 5 gates"))
 
         settingsStore.updateAndPersist {
@@ -245,8 +245,19 @@ class PipelineAndBridgeIntegrationTest {
         val importedCount = BackupVaultManager.importFromRawJson(exportedJson, settingsStore, vault)
         assertTrue(importedCount >= 6)
         assertTrue(vault.memories.value.any { it.id == "mem_qa_1" && it.importance == 5 })
+        // Verify visible chat archive preserves Conversation History while clearing chat window
         assertEquals(2, vault.chatMessages.value.size)
-        assertTrue(vault.contacts.value.any { it.name == "Rupam Khan" && it.nickname == "Boss" })
+        assertEquals(2, vault.historyMessages.value.size)
+        vault.archiveActiveChatView()
+        assertTrue(vault.chatMessages.value.isEmpty())
+        assertEquals(2, vault.historyMessages.value.size)
+        assertTrue(vault.historyMessages.value.all { it.isArchivedFromChat })
+
+        vault.clearChatHistory()
+        assertTrue(vault.chatMessages.value.isEmpty())
+        assertTrue(vault.historyMessages.value.isEmpty())
+
+        assertTrue(vault.contacts.value.any { it.name == "Alex Sharma" && it.nickname == "Boss" })
         assertTrue(vault.contactAliases.value.any { it.alias == "Boss" })
         assertTrue(vault.reminders.value.any { it.id == "rem_qa_1" })
         assertEquals(AssistantLanguage.BENGLISH, settingsStore.current.language)

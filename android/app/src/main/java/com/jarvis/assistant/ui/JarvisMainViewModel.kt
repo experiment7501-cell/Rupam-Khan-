@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.assistant.JarvisVoiceService
+import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
 import com.jarvis.assistant.autopilot.CallBriefingPlaybackState
@@ -138,6 +139,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     val settings: StateFlow<JarvisSettings> = settingsStore.settings
     val chatMessages: StateFlow<List<ChatMessageItem>> = vault.chatMessages
+    val historyMessages: StateFlow<List<ChatMessageItem>> = vault.historyMessages
     val memories: StateFlow<List<MemoryItem>> = vault.memories
     val navigationGuides: StateFlow<List<NavigationGuideItem>> = vault.navigationGuides
     val contacts: StateFlow<List<ContactRecord>> = vault.contacts
@@ -202,6 +204,28 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val bridgeStatusText: StateFlow<String> = _bridgeStatusText.asStateFlow()
 
     private val assistantTurnBuffer = StringBuilder()
+
+    private data class InternalLiveTurn(
+        val mode: String,
+        val userText: String,
+        val assistantText: String,
+        val timestampMs: Long = System.currentTimeMillis()
+    )
+
+    private val internalLiveTurns = ArrayDeque<InternalLiveTurn>()
+    private val internalLiveLock = Any()
+
+    private fun recordInternalLiveTurn(mode: String, userText: String, assistantText: String) {
+        val cleanUser = userText.trim()
+        val cleanAssistant = assistantText.trim()
+        if (cleanUser.isEmpty() && cleanAssistant.isEmpty()) return
+        synchronized(internalLiveLock) {
+            internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = cleanUser, assistantText = cleanAssistant))
+            while (internalLiveTurns.size > 24) {
+                internalLiveTurns.removeFirst()
+            }
+        }
+    }
 
     val offlineSpeechFallback: OfflineSpeechFallbackManager = OfflineSpeechFallbackManager(
         appContext = appContext,
@@ -286,24 +310,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     val completedText = assistantTurnBuffer.toString().trim()
                     if (completedText.isNotEmpty()) {
                         val userLine = _liveState.value.liveUserTranscript.trim()
-                        viewModelScope.launch(Dispatchers.IO) {
-                            if (userLine.isNotEmpty()) {
-                                vault.upsertChatMessage(
-                                    ChatMessageItem(
-                                        id = "live_u_${UUID.randomUUID().toString().take(8)}",
-                                        role = "user",
-                                        text = userLine
-                                    )
-                                )
-                            }
-                            vault.upsertChatMessage(
-                                ChatMessageItem(
-                                    id = "live_a_${UUID.randomUUID().toString().take(8)}",
-                                    role = "assistant",
-                                    text = completedText
-                                )
-                            )
+                        val mode = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
+                            "live_vision"
+                        } else {
+                            "live_voice"
                         }
+                        recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
                     }
                     assistantTurnBuffer.clear()
                 }
@@ -474,13 +486,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val lang = settings.value.language
         _liveState.update { it.copy(liveUserTranscript = utterance) }
         viewModelScope.launch(Dispatchers.IO) {
-            vault.upsertChatMessage(
-                ChatMessageItem(
-                    id = "off_u_${UUID.randomUUID().toString().take(8)}",
-                    role = "user",
-                    text = utterance
-                )
-            )
             val intent = OfflineCommandRouter.parse(utterance, lang)
             val reply = if (intent != null) {
                 _liveState.update { it.copy(activeToolStatus = "Offline: ${intent.toolName}...") }
@@ -490,13 +495,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 OfflineCommandRouter.buildLocalizedOfflineFallbackReply(utterance, lang)
             }
-            vault.upsertChatMessage(
-                ChatMessageItem(
-                    id = "off_a_${UUID.randomUUID().toString().take(8)}",
-                    role = "assistant",
-                    text = reply
-                )
-            )
+            _liveState.update { it.copy(liveAssistantTranscript = reply) }
+            recordInternalLiveTurn(mode = "offline_voice", userText = utterance, assistantText = reply)
             if (voiceSessionRequested.get() && _liveState.value.isOfflineFallback) {
                 offlineSpeechFallback.speakAndContinueListening(reply, lang)
             }
@@ -611,6 +611,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         val autoCfg = autoPilotConfig.value
         val pc = companionStatus.value
+        val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
+            appContext = appContext,
+            settingsStore = settingsStore,
+            vault = vault,
+            deviceController = deviceController,
+            pcCompanionClient = pcCompanionClient,
+            isLiveActive = true,
+            cameraVisionActive = withCamera,
+            screenVisionActive = _liveState.value.screenVisionActive
+        )
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
             language = currentSettings.language,
             userName = autoCfg.userName,
@@ -621,7 +631,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             isLiveVoice = true,
             isCameraVision = withCamera,
             pcCompanionConnected = pc.connected,
-            pcTools = pc.tools
+            pcTools = pc.tools,
+            selfAwarenessSnapshot = selfSnapshot
         )
         val declarations = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -844,6 +855,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             val autoCfg = autoPilotConfig.value
             val pc = companionStatus.value
+            val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
+                appContext = appContext,
+                settingsStore = settingsStore,
+                vault = vault,
+                deviceController = deviceController,
+                pcCompanionClient = pcCompanionClient,
+                isLiveActive = _liveState.value.isActive,
+                cameraVisionActive = _liveState.value.cameraVisionActive,
+                screenVisionActive = _liveState.value.screenVisionActive
+            )
             val systemPrompt = AssistantPersonality.buildSystemInstruction(
                 language = currentSettings.language,
                 userName = autoCfg.userName,
@@ -854,7 +875,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 isLiveVoice = false,
                 pcCompanionConnected = pc.connected,
                 pcTools = pc.tools,
-                recallQuery = effectivePrompt
+                recallQuery = effectivePrompt,
+                selfAwarenessSnapshot = selfSnapshot
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -938,7 +960,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             val spoke = try {
                 CallerIntelligencePipeline.getInstance(appContext)
-                    .speakAndAwaitCompletion(text.take(550), currentSettings.language.bcp47)
+                    .speakAndAwaitCompletion(
+                        text = text.take(550),
+                        languageCode = currentSettings.language.bcp47,
+                        forInAppAssistant = true
+                    )
             } catch (_: Exception) {
                 false
             }
@@ -964,7 +990,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             val spoke = try {
                 CallerIntelligencePipeline.getInstance(appContext)
-                    .speakAndAwaitCompletion(sample, lang.bcp47)
+                    .speakAndAwaitCompletion(
+                        text = sample,
+                        languageCode = lang.bcp47,
+                        forInAppAssistant = true
+                    )
             } catch (_: Exception) {
                 false
             }
@@ -977,10 +1007,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun clearVisibleChat() {
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.archiveActiveChatView()
+            showToast("Chat cleared. Saved in Conversation History.")
+        }
+    }
+
     fun clearChatHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             vault.clearChatHistory()
-            showToast("Chat history cleared.")
+            showToast("All conversation history cleared.")
         }
     }
 
@@ -1152,6 +1189,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun updateNavigationGuide(id: String, appName: String, trigger: String, steps: String) {
+        if (appName.isBlank() || steps.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.upsertNavigationGuide(appName, trigger, steps, id = id)
+            scheduleDebouncedAutoBackup()
+        }
+    }
+
     fun deleteNavigationGuide(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             vault.deleteNavigationGuide(id)
@@ -1310,7 +1355,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             settings = settingsStore.current,
             memories = vault.memories.value,
             guides = vault.navigationGuides.value,
-            chats = vault.chatMessages.value,
+            chats = vault.historyMessages.value,
             contacts = vault.contacts.value,
             aliases = vault.contactAliases.value,
             reminders = vault.reminders.value
@@ -1325,6 +1370,41 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 -1
             }
             showToast(if (count >= 0) "Imported $count items from clipboard JSON." else "Clipboard does not contain valid JARVIS JSON.")
+        }
+    }
+
+    fun resetAllAppData() {
+        stopLiveSession()
+        stopChatGeneration()
+        stopRecordingPlayback()
+        stopBackgroundVoiceStandby(keepAlive = false)
+        screenVisionController.stop()
+        offlineTts.stop()
+
+        synchronized(internalLiveLock) {
+            internalLiveTurns.clear()
+        }
+        assistantTurnBuffer.clear()
+        triggeredReminderKeys.clear()
+        _activeTimers.value = emptyList()
+        _ringingReminders.value = emptyList()
+        _pendingImageBase64.value = null
+        _apiKeyValidationStatus.value = ""
+        _isValidatingApiKey.value = false
+        _streamingAssistantDraft.value = ""
+        _liveState.value = LiveSessionUiState()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.clearAllVaultData()
+            autonomousDb.clearAllData()
+            JarvisNotificationListenerService.clearAllCaches()
+            BackupVaultManager.clearAllBackups(appContext)
+            settingsStore.resetToDefaults()
+            autoPilotConfigRepo.resetToDefaults()
+            _recentRecordings.value = emptyList()
+            _recentIncomingChats.value = emptyList()
+            refreshPermissionsHealth()
+            showToast("All local app data reset.")
         }
     }
 

@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +72,7 @@ import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -412,8 +412,7 @@ fun RemindersSheet(
                                     .fillMaxWidth()
                                     .clayInset(palette, cornerRadius = 14.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    .clayTactileClickable(cornerRadius = 14.dp) {
                                         val cal = Calendar.getInstance().apply {
                                             timeInMillis = dueAtMsDraft ?: (System.currentTimeMillis() + 60 * 60_000L)
                                         }
@@ -476,7 +475,7 @@ fun RemindersSheet(
                                         tint = palette.inkMuted,
                                         modifier = Modifier
                                             .size(18.dp)
-                                            .clickable { dueAtMsDraft = null }
+                                            .clayTactileClickable(cornerRadius = 9.dp) { dueAtMsDraft = null }
                                     )
                                 }
                             }
@@ -553,8 +552,7 @@ fun RemindersSheet(
                                     .fillMaxWidth()
                                     .clayInset(palette, cornerRadius = 14.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    .clayTactileClickable(cornerRadius = 14.dp) {
                                         repeatDropdownOpen = !repeatDropdownOpen
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -597,8 +595,7 @@ fun RemindersSheet(
                                                 .background(
                                                     if (active) palette.terracottaMid.copy(alpha = 0.14f) else Color.Transparent
                                                 )
-                                                .clickable {
-                                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                .clayTactileClickable(cornerRadius = 11.dp) {
                                                     repeatOption = opt.label
                                                     repeatDropdownOpen = false
                                                 }
@@ -907,8 +904,7 @@ fun RemindersSheet(
                                         }
                                     )
                                     .clip(CircleShape)
-                                    .clickable {
-                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                    .clayTactileClickable(cornerRadius = 14.dp) {
                                         onToggleReminder(rem.id)
                                     },
                                 contentAlignment = Alignment.Center

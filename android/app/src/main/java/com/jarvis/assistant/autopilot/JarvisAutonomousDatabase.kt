@@ -527,6 +527,28 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         writableDatabase.delete(TABLE_CALLS, "id = ?", arrayOf(id.toString()))
     }
 
+    @Synchronized
+    fun clearAllData() {
+        val existing = getRecentCalls(200)
+        existing.forEach { rec ->
+            if (rec.filePath.isNotBlank()) {
+                try {
+                    val f = File(rec.filePath)
+                    if (f.exists()) f.delete()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_CALLS, null, null)
+            writableDatabase.delete(TABLE_CONTACT_LANGUAGE, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
     private fun readEntity(c: Cursor): CallRecordingEntity {
         val colBridgeId = c.getColumnIndex("bridge_id")
         val colDirection = c.getColumnIndex("direction")

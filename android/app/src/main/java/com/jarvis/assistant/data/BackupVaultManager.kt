@@ -2,7 +2,6 @@ package com.jarvis.assistant.data
 
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,6 +82,7 @@ object BackupVaultManager {
                     put("role", c.role)
                     put("text", c.text)
                     put("timestamp", c.timestampMs)
+                    if (c.isArchivedFromChat) put("archivedFromChat", true)
                 }
             )
         }
@@ -269,7 +269,7 @@ object BackupVaultManager {
                 settings = settings,
                 memories = vault.memories.value,
                 guides = vault.navigationGuides.value,
-                chats = vault.chatMessages.value,
+                chats = vault.historyMessages.value,
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value
@@ -341,7 +341,7 @@ object BackupVaultManager {
                 settings = settings,
                 memories = vault.memories.value,
                 guides = vault.navigationGuides.value,
-                chats = vault.chatMessages.value,
+                chats = vault.historyMessages.value,
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value
@@ -405,14 +405,11 @@ object BackupVaultManager {
             settingsStore.updateAndPersist { it.copy(geminiApiKey = legacyKey) }
         }
 
-        // 2. Scan known previous-APK backup vault files
+        // 2. Scan known previous-APK app-private backup vault files only
+        // (Public Downloads auto-import is disabled for privacy on shared devices.)
         val candidateFiles = buildList {
             add(File(context.filesDir, AUTO_BACKUP_FILENAME))
             context.getExternalFilesDir(null)?.let { add(File(it, AUTO_BACKUP_FILENAME)) }
-            runCatching {
-                val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (downloads != null) add(File(downloads, AUTO_BACKUP_FILENAME))
-            }
         }
 
         for (file in candidateFiles) {
@@ -430,6 +427,22 @@ object BackupVaultManager {
 
         settingsStore.updateAndPersist { it.copy(firstLaunchMigrationCompleted = true) }
         return imported
+    }
+
+    fun clearAllBackups(context: Context) {
+        runCatching { File(context.filesDir, AUTO_BACKUP_FILENAME).delete() }
+        runCatching {
+            val backupDir = File(context.filesDir, "jarvis_backups")
+            if (backupDir.exists()) {
+                backupDir.listFiles()?.forEach { runCatching { it.delete() } }
+                backupDir.delete()
+            }
+        }
+        runCatching {
+            context.getExternalFilesDir(null)?.let { extDir ->
+                File(extDir, AUTO_BACKUP_FILENAME).delete()
+            }
+        }
     }
 
     private fun extractArray(storage: JSONObject, key: String): JSONArray {
@@ -511,7 +524,8 @@ object BackupVaultManager {
                     id = o.optString("id", "chat_${UUID.randomUUID().toString().take(8)}"),
                     role = role,
                     text = text,
-                    timestampMs = o.optLong("timestamp", System.currentTimeMillis())
+                    timestampMs = o.optLong("timestamp", System.currentTimeMillis()),
+                    isArchivedFromChat = o.optBoolean("archivedFromChat", false)
                 )
             )
         }

@@ -56,6 +56,8 @@ class NativeToolExecutor(
             "search_contacts", "list_contacts" -> "resolve_contact"
             "android_inspect_screen", "android_ui_automation" -> "screen_action"
             "android_system_control" -> "control_device"
+            "inspect_jarvis_status", "self_diagnostics", "jarvis_status" -> "get_jarvis_self_status"
+            "discover_apps", "installed_apps" -> "list_installed_apps"
             else -> lowerName
         }
 
@@ -69,6 +71,29 @@ class NativeToolExecutor(
                 val targetApp = args.optString("app_name", args.optString("app", args.optString("target", "")))
                 val (ok, msg) = deviceController.launchApp(targetApp)
                 JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "list_installed_apps" -> {
+                val filter = args.optString("filter", args.optString("query", "")).trim()
+                val apps = deviceController.listInstalledApps(filter.ifBlank { null }, limit = 60)
+                val arr = JSONArray()
+                apps.forEach { entry ->
+                    arr.put(
+                        JSONObject()
+                            .put("name", entry.label)
+                            .put("package", entry.packageName)
+                            .put("workProfile", entry.isWorkProfile)
+                    )
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("count", apps.size)
+                    .put("apps", arr)
+                    .put(
+                        "message",
+                        if (apps.isEmpty()) "No launchable apps matched '$filter'."
+                        else "Found ${apps.size} installed app(s): ${apps.take(15).joinToString(", ") { it.label }}."
+                    )
             }
 
             "close_android_app" -> {
@@ -331,6 +356,14 @@ class NativeToolExecutor(
             }
 
             "get_device_status" -> deviceController.getDeviceStatusJson()
+
+            "get_jarvis_self_status" -> JarvisSelfAwareness.buildStatusJson(
+                appContext = appContext,
+                settingsStore = settingsStore,
+                vault = vault,
+                deviceController = deviceController,
+                pcCompanionClient = pcCompanionClient
+            )
 
             "manage_reminder" -> handleReminderTool(args, lowerName)
 

@@ -52,9 +52,9 @@ class JarvisPhase2Test {
     fun memoryRecallEngine_prioritizesQueryOverlapAndHighImportanceProfile() {
         val memories = listOf(
             MemoryItem("1", MemoryCategory.FACTS, "Likes black coffee every morning", 0.9f, importance = 2, updatedAtMs = 1000L),
-            MemoryItem("2", MemoryCategory.USER_PROFILE, "Rupam lives in Kolkata and speaks Bengali and Hindi", 1.0f, importance = 5, updatedAtMs = 900L),
+            MemoryItem("2", MemoryCategory.USER_PROFILE, "Rohan lives in Kolkata and speaks Benglish and Hinglish", 1.0f, importance = 5, updatedAtMs = 900L),
             MemoryItem("3", MemoryCategory.PREFERENCES, "Preferred IDE theme is dark mode", 0.8f, importance = 3, updatedAtMs = 1200L),
-            MemoryItem("4", MemoryCategory.CORRECTIONS, "Always address user as Rupam Sir on work calls", 0.95f, importance = 4, updatedAtMs = 1500L)
+            MemoryItem("4", MemoryCategory.CORRECTIONS, "Always address user as Rohan Sir on work calls", 0.95f, importance = 4, updatedAtMs = 1500L)
         )
 
         val kolkataRecall = MemoryRecallEngine.recallTopK(memories, query = "Kolkata mein weather kaisa hai?", maxResults = 2)
@@ -122,20 +122,49 @@ class JarvisPhase2Test {
     @Test
     fun contactResolver_resolvesFuzzyTyposAndBengaliHindiTransliterationVariants() {
         val contacts = listOf(
-            ContactRecord("1", "Roopam Banerjee", "+919830011223", nickname = "Rups"),
+            ContactRecord("1", "Sumanth Banerjee", "+919830011223", nickname = "Sam"),
             ContactRecord("2", "Aniruddha Ghosh", "+919874455667")
         )
         val aliases = listOf(
             ContactAliasRecord("al1", "Didi", "Aniruddha Ghosh", "+919874455667")
         )
 
-        val phoneticVariant = ContactResolver.resolve("Rupam Banerji", contacts, aliases)
+        val phoneticVariant = ContactResolver.resolve("Suman Banerji", contacts, aliases)
         assertTrue(phoneticVariant.isNotEmpty())
         assertEquals("1", phoneticVariant.first().contact.id)
 
         val typoVariant = ContactResolver.resolve("Anirudha", contacts, aliases)
         assertTrue(typoVariant.isNotEmpty())
         assertEquals("2", typoVariant.first().contact.id)
+    }
+
+    @Test
+    fun appDiscoveryMatcher_resolvesNicknamesCategoriesAndTyposToClosestApp() {
+        val installed = listOf(
+            com.jarvis.assistant.automation.InstalledAppEntry("YouTube", "com.google.android.youtube"),
+            com.jarvis.assistant.automation.InstalledAppEntry("Instagram", "com.instagram.android"),
+            com.jarvis.assistant.automation.InstalledAppEntry("Google Pay", "com.google.android.apps.nbu.paisa.user"),
+            com.jarvis.assistant.automation.InstalledAppEntry("WhatsApp", "com.whatsapp"),
+            com.jarvis.assistant.automation.InstalledAppEntry("Chrome", "com.android.chrome")
+        )
+
+        assertEquals("com.google.android.youtube", com.jarvis.assistant.automation.AppDiscoveryMatcher.findClosestMatch("yt", installed)?.entry?.packageName)
+        assertEquals("com.instagram.android", com.jarvis.assistant.automation.AppDiscoveryMatcher.findClosestMatch("insta app kholo", installed)?.entry?.packageName)
+        assertEquals("com.google.android.apps.nbu.paisa.user", com.jarvis.assistant.automation.AppDiscoveryMatcher.findClosestMatch("gpay", installed)?.entry?.packageName)
+        assertEquals("com.whatsapp", com.jarvis.assistant.automation.AppDiscoveryMatcher.findClosestMatch("watsap", installed)?.entry?.packageName)
+        assertEquals("com.android.chrome", com.jarvis.assistant.automation.AppDiscoveryMatcher.findClosestMatch("browser", installed)?.entry?.packageName)
+    }
+
+    @Test
+    fun offlineCommandRouter_parsesSelfStatusAndQuickAppIntents() {
+        val selfStatus = OfflineCommandRouter.parse("Jarvis apne bare mein settings aur permission status batao", AssistantLanguage.HINGLISH)
+        assertNotNull(selfStatus)
+        assertEquals("get_jarvis_self_status", selfStatus!!.toolName)
+
+        val ytOpen = OfflineCommandRouter.parse("yt kholo", AssistantLanguage.HINGLISH)
+        assertNotNull(ytOpen)
+        assertEquals("open_app", ytOpen!!.toolName)
+        assertEquals("yt", ytOpen.args.getString("app_name"))
     }
 
     @Test

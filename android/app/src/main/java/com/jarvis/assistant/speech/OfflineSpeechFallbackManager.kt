@@ -13,6 +13,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.voice.AssistantAudioFocusController
 import com.jarvis.assistant.voice.OfflineTtsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,7 +91,18 @@ object OfflineCommandRouter {
             )
         }
 
-        // 5. Battery & Device Status
+        // 5. JARVIS Self-Status / Diagnostics / Why Not Working & Battery Status
+        if (lower.containsAny(
+                "jarvis status", "your status", "self status", "permission status",
+                "what is missing", "why not working", "not working", "apne bare", "apne baare",
+                "settings status", "fix tip", "tumhara status", "tomar status"
+            )
+        ) {
+            return OfflineToolIntent(
+                toolName = "get_jarvis_self_status",
+                args = JSONObject()
+            )
+        }
         if (lower.containsAny("battery", "status", "बैटरी", "ব্যাটারি")) {
             return OfflineToolIntent(
                 toolName = "get_device_status",
@@ -125,7 +137,7 @@ object OfflineCommandRouter {
         }
 
         // 7. Open an app
-        val openPrefixes = listOf("open ", "launch ", "start ", "खोलो ", "খোলো ")
+        val openPrefixes = listOf("open app ", "open ", "launch ", "start ", "chalao ", "kholo ", "খোলো ", "खोलो ")
         for (prefix in openPrefixes) {
             if (lower.startsWith(prefix)) {
                 val app = raw.substring(prefix.length).trim()
@@ -137,8 +149,10 @@ object OfflineCommandRouter {
                 }
             }
         }
-        if (lower.endsWith(" kholo") || lower.endsWith(" खोलो") || lower.endsWith(" খোলো")) {
-            val app = raw.replace(Regex("(?i)\\s+(kholo|खोलो|খোলো)$"), "").trim()
+        if (lower.endsWith(" kholo") || lower.endsWith(" khulo") || lower.endsWith(" chalao") ||
+            lower.endsWith(" खोलो") || lower.endsWith(" খোলো")
+        ) {
+            val app = raw.replace(Regex("(?i)\\s+(kholo|khulo|chalao|खोलो|খোলো)$"), "").trim()
             if (app.isNotEmpty()) {
                 return OfflineToolIntent(
                     toolName = "open_app",
@@ -306,6 +320,7 @@ class OfflineSpeechFallbackManager(
     private val callbacks: OfflineSpeechCallbacks
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
@@ -371,6 +386,7 @@ class OfflineSpeechFallbackManager(
         activeLanguage = language
         listeningLoopEnabled.set(true)
         _isFallbackActive.value = true
+        focusController.acquire(FOCUS_TAG_OFFLINE_STT)
 
         if (announceSwitch) {
             val intro = when (language) {
@@ -406,6 +422,7 @@ class OfflineSpeechFallbackManager(
         offlineTts.stop()
         mainHandler.removeCallbacksAndMessages(null)
         stopRecognizerOnly()
+        focusController.release(FOCUS_TAG_OFFLINE_STT)
     }
 
     fun release() {
@@ -513,5 +530,9 @@ class OfflineSpeechFallbackManager(
             }
             speechRecognizer = null
         }
+    }
+
+    companion object {
+        private const val FOCUS_TAG_OFFLINE_STT = "offline_stt"
     }
 }

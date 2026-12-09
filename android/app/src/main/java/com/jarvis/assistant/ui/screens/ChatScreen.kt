@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,12 +37,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -72,7 +72,6 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,6 +113,7 @@ import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -271,7 +271,7 @@ fun ChatScreen(
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val isKeyboardOpen = imeBottomPx > with(density) { 80.dp.toPx() }
     val dockClearanceDp by animateDpAsState(
-        targetValue = if (isKeyboardOpen) 8.dp else 88.dp,
+        targetValue = if (isKeyboardOpen) 8.dp else 104.dp,
         animationSpec = tween(durationMillis = 220, easing = EaseOutExpo),
         label = "composerDockClearance"
     )
@@ -286,7 +286,6 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding()
             .testTag("chat_workspace_root")
     ) {
         // Minimal Satin Cotton Subheader matching v87 (44dp bar with pulsing teal dot)
@@ -301,7 +300,7 @@ fun ChatScreen(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = !hasGeminiApiKey) { onOpenSettings() }
+                    .clayTactileClickable(enabled = !hasGeminiApiKey, cornerRadius = 10.dp) { onOpenSettings() }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -330,8 +329,10 @@ fun ChatScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .testTag("chat_clear_button")
-                        .clickable {
-                            JarvisHaptics.perform(context, HapticStyle.MEDIUM)
+                        .clayTactileClickable(
+                            hapticStyle = HapticStyle.MEDIUM,
+                            cornerRadius = 12.dp
+                        ) {
                             editingMessageId = null
                             onClearHistory()
                         }
@@ -397,7 +398,7 @@ fun ChatScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Ask anything in Hindi, Bengali, or English, attach photos or videos, or swipe right to use Voice Hub.",
+                            text = "Ask anything in Hinglish, Benglish, or English, attach photos or videos, or swipe right to use Voice Hub.",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp
@@ -502,12 +503,12 @@ fun ChatScreen(
             }
         }
 
-        // Solid Canvas Footer Container with Top 1dp Hairline Divider + Exact v87 Dock Clearance (Zero overlap!)
+        // Solid Canvas Footer Container with Top 1dp Hairline Divider + Union(IME, NavBar) + Dock Clearance
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.canvas)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             HorizontalDivider(thickness = 1.dp, color = palette.divider)
 
@@ -533,8 +534,11 @@ fun ChatScreen(
                         color = palette.ink,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(
+                    ClayButtonContainer(
                         onClick = onClearPendingImage,
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 10.dp,
+                        enforceMinTouchTarget = false,
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
@@ -820,7 +824,7 @@ private fun ChatBubbleRow(
                             Text(
                                 text = "Save & Send",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
+                                color = if (editDraft.isNotBlank()) Color.White else palette.inkMuted,
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         }
@@ -866,8 +870,7 @@ private fun ChatBubbleRow(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                        .clayTactileClickable(cornerRadius = 10.dp) {
                             onStartEdit()
                         }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -991,7 +994,7 @@ private fun ChatBubbleRow(
                                     Row(
                                         modifier = Modifier
                                             .claySoftSurface(palette, cornerRadius = 11.dp)
-                                            .clickable {
+                                            .clayTactileClickable(cornerRadius = 11.dp) {
                                                 runCatching { uriHandler.openUri(source.url) }
                                             }
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1034,8 +1037,7 @@ private fun ChatBubbleRow(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                .clayTactileClickable(cornerRadius = 10.dp) {
                                     onSpeak()
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1058,8 +1060,7 @@ private fun ChatBubbleRow(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !isProcessing) {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                .clayTactileClickable(enabled = !isProcessing, cornerRadius = 10.dp) {
                                     onRetry()
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1082,8 +1083,10 @@ private fun ChatBubbleRow(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    JarvisHaptics.perform(context, HapticStyle.SUCCESS)
+                                .clayTactileClickable(
+                                    hapticStyle = HapticStyle.SUCCESS,
+                                    cornerRadius = 10.dp
+                                ) {
                                     copied = true
                                     onCopy()
                                 }
@@ -1176,7 +1179,10 @@ private fun AssistantFormattedBody(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
+                                .clayTactileClickable(
+                                    hapticStyle = HapticStyle.SUCCESS,
+                                    cornerRadius = 8.dp
+                                ) {
                                     codeCopied = true
                                     onCopyCode(seg.content)
                                 }

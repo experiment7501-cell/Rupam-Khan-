@@ -4,7 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -101,6 +104,7 @@ import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import kotlin.math.roundToInt
 
 private enum class InlineMemoryTab(val label: String) {
@@ -134,6 +138,7 @@ fun SettingsSheet(
     onDeleteMemory: (String) -> Unit = {},
     onClearAllMemories: () -> Unit = {},
     onAddGuide: (String, String, String) -> Unit = { _, _, _ -> },
+    onUpdateGuide: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteGuide: (String) -> Unit = {},
     onToggleScreenShare: (Boolean) -> Unit = {},
     onRequestFullScreenShare: () -> Unit = {},
@@ -141,6 +146,7 @@ fun SettingsSheet(
     onImportBackupFile: () -> Unit,
     onCopyBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
+    onResetAllData: () -> Unit = {},
     onSavePcBridge: (String, String) -> Unit,
     onTogglePcAutoConnect: (Boolean) -> Unit,
     onTestPcBridge: () -> Unit,
@@ -181,24 +187,32 @@ fun SettingsSheet(
         label = "pcBridgeChevron"
     )
 
-    // Inline Backup Paste Drawer matching v87 DataBackupRestoreCard
+    // Inline Backup Paste Drawer & Reset All Data confirmation state
     var showPasteBackupDrawer by remember { mutableStateOf(false) }
     var pasteBackupDraft by remember { mutableStateOf("") }
+    var confirmResetAllData by remember { mutableStateOf(false) }
 
-    // Inline Memory Bank state
+    // Strict v87 Inline Memory Bank & Navigation Guides editor state
     var memoryTab by remember { mutableStateOf(InlineMemoryTab.MEMORIES) }
     var showAddMemoryDrawer by remember { mutableStateOf(false) }
     var memoryFilterCategory by remember { mutableStateOf<MemoryCategory?>(null) }
     var memoryDraft by remember { mutableStateOf("") }
     var memoryCategory by remember { mutableStateOf(MemoryCategory.FACTS) }
+    var memoryImportance by remember { mutableIntStateOf(3) }
     var editingMemoryId by remember { mutableStateOf<String?>(null) }
     var editingMemoryDraft by remember { mutableStateOf("") }
     var editingMemoryCategory by remember { mutableStateOf(MemoryCategory.FACTS) }
-    var editingMemoryImportance by remember { mutableStateOf(3) }
+    var editingMemoryImportance by remember { mutableIntStateOf(3) }
+    var showAllInlineMemories by remember { mutableStateOf(false) }
+    var showAllInlineGuides by remember { mutableStateOf(false) }
     var confirmClearAllMemories by remember { mutableStateOf(false) }
     var guideAppDraft by remember { mutableStateOf("") }
     var guideTriggerDraft by remember { mutableStateOf("") }
     var guideStepsDraft by remember { mutableStateOf("") }
+    var editingGuideId by remember { mutableStateOf<String?>(null) }
+    var editingGuideApp by remember { mutableStateOf("") }
+    var editingGuideTrigger by remember { mutableStateOf("") }
+    var editingGuideSteps by remember { mutableStateOf("") }
 
     val hapticPercent = (settings.hapticsIntensity * 100f).roundToInt().coerceIn(10, 100)
     val hapticLabel = JarvisHaptics.labelForIntensity(hapticPercent)
@@ -409,8 +423,11 @@ fun SettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                        .clayTactileClickable(
+                            role = Role.Button,
+                            hapticStyle = HapticStyle.LIGHT,
+                            cornerRadius = 12.dp
+                        ) {
                             hapticsExpanded = !hapticsExpanded
                         }
                         .padding(vertical = 2.dp),
@@ -620,8 +637,11 @@ fun SettingsSheet(
                                 }
                             )
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            .clayTactileClickable(
+                                role = Role.RadioButton,
+                                hapticStyle = HapticStyle.LIGHT,
+                                cornerRadius = 16.dp
+                            ) {
                                 onUpdateSettings { it.copy(voiceEngine = engine) }
                             }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -772,33 +792,52 @@ fun SettingsSheet(
                     }
                 )
 
-                // Category filter strip matching v87 MemoryBankCard
+                // Category filter strip matching v87 MemoryBankCard (All, Profile, Prefs, Habits, Facts, Saved, Corrections)
                 if (memoryTab == InlineMemoryTab.MEMORIES && memories.isNotEmpty()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val filterOptions: List<Pair<MemoryCategory?, String>> = listOf(
-                            null to "All",
-                            MemoryCategory.USER_PROFILE to "Profile",
-                            MemoryCategory.PREFERENCES to "Prefs",
-                            MemoryCategory.FACTS to "Facts"
-                        )
-                        filterOptions.forEach { (cat, label) ->
+                        val allSelected = memoryFilterCategory == null
+                        ClayButtonContainer(
+                            modifier = Modifier.height(30.dp),
+                            tone = if (allSelected) ClayTone.TEAL else ClayTone.SOFT,
+                            cornerRadius = 10.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = { memoryFilterCategory = null }
+                        ) {
+                            Text(
+                                text = "All (${memories.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = if (allSelected) Color.White else palette.ink,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                maxLines = 1
+                            )
+                        }
+                        MemoryCategory.entries.forEach { cat ->
                             val selected = memoryFilterCategory == cat
+                            val shortCat = when (cat) {
+                                MemoryCategory.USER_PROFILE -> "Profile"
+                                MemoryCategory.PREFERENCES -> "Prefs"
+                                MemoryCategory.HABITS_ROUTINES -> "Habits"
+                                MemoryCategory.FACTS -> "Facts"
+                                MemoryCategory.SAVED -> "Saved"
+                                MemoryCategory.CORRECTIONS -> "Corrections"
+                            }
                             ClayButtonContainer(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(30.dp),
+                                modifier = Modifier.height(30.dp),
                                 tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
                                 cornerRadius = 10.dp,
                                 enforceMinTouchTarget = false,
                                 onClick = { memoryFilterCategory = cat }
                             ) {
                                 Text(
-                                    text = label,
+                                    text = shortCat,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                     color = if (selected) Color.White else palette.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp),
                                     maxLines = 1
                                 )
                             }
@@ -816,20 +855,15 @@ fun SettingsSheet(
                     ) {
                         if (memoryTab == InlineMemoryTab.MEMORIES) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf(
-                                    MemoryCategory.USER_PROFILE,
-                                    MemoryCategory.PREFERENCES,
-                                    MemoryCategory.HABITS_ROUTINES,
-                                    MemoryCategory.FACTS
-                                ).forEach { cat ->
+                                MemoryCategory.entries.forEach { cat ->
                                     val active = memoryCategory == cat
                                     ClayButtonContainer(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(32.dp),
+                                        modifier = Modifier.height(32.dp),
                                         tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
                                         cornerRadius = 10.dp,
                                         enforceMinTouchTarget = false,
@@ -839,9 +873,46 @@ fun SettingsSheet(
                                             text = cat.label,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                             color = if (active) Color.White else palette.ink,
+                                            modifier = Modifier.padding(horizontal = 10.dp),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Priority",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = palette.inkSecondary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    listOf(5, 4, 3, 2, 1).forEach { level ->
+                                        val active = memoryImportance == level
+                                        ClayButtonContainer(
+                                            modifier = Modifier.height(28.dp),
+                                            tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
+                                            cornerRadius = 9.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = { memoryImportance = level }
+                                        ) {
+                                            Text(
+                                                text = "P$level",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 10.5.sp
+                                                ),
+                                                color = if (active) Color.White else palette.ink,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -861,8 +932,9 @@ fun SettingsSheet(
                                 enforceMinTouchTarget = false,
                                 onClick = {
                                     if (memoryDraft.isNotBlank()) {
-                                        onAddMemory(memoryDraft.trim(), memoryCategory, 3)
+                                        onAddMemory(memoryDraft.trim(), memoryCategory, memoryImportance)
                                         memoryDraft = ""
+                                        memoryImportance = 3
                                         showAddMemoryDrawer = false
                                     }
                                 }
@@ -955,7 +1027,12 @@ fun SettingsSheet(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (memoryTab == InlineMemoryTab.MEMORIES) {
-                            filteredMemories.take(5).forEach { mem ->
+                            val visibleMemories = if (showAllInlineMemories) {
+                                filteredMemories
+                            } else {
+                                filteredMemories.take(5)
+                            }
+                            visibleMemories.forEach { mem ->
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -964,6 +1041,64 @@ fun SettingsSheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     if (editingMemoryId == mem.id) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            MemoryCategory.entries.forEach { cat ->
+                                                val active = editingMemoryCategory == cat
+                                                ClayButtonContainer(
+                                                    modifier = Modifier.height(28.dp),
+                                                    tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                                    cornerRadius = 9.dp,
+                                                    enforceMinTouchTarget = false,
+                                                    onClick = { editingMemoryCategory = cat }
+                                                ) {
+                                                    Text(
+                                                        text = cat.label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                        color = if (active) Color.White else palette.ink,
+                                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Priority",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                color = palette.inkMuted
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                listOf(5, 4, 3, 2, 1).forEach { level ->
+                                                    val active = editingMemoryImportance == level
+                                                    ClayButtonContainer(
+                                                        modifier = Modifier.height(26.dp),
+                                                        tone = if (active) ClayTone.PRIMARY else ClayTone.SOFT,
+                                                        cornerRadius = 8.dp,
+                                                        enforceMinTouchTarget = false,
+                                                        onClick = { editingMemoryImportance = level }
+                                                    ) {
+                                                        Text(
+                                                            text = "P$level",
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontFamily = JetBrainsMonoFontFamily,
+                                                                fontSize = 10.sp
+                                                            ),
+                                                            color = if (active) Color.White else palette.ink,
+                                                            modifier = Modifier.padding(horizontal = 7.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         ClayTextField(
                                             value = editingMemoryDraft,
                                             onValueChange = { editingMemoryDraft = it },
@@ -1014,32 +1149,44 @@ fun SettingsSheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = mem.category.label.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 9.5.sp
-                                                ),
-                                                color = palette.tealAccentText
-                                            )
-                                            Text(
-                                                text = mem.fact,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = palette.ink,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${mem.category.label.uppercase()} · P${mem.importance}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = if (mem.importance >= 4) {
+                                                        palette.terracottaAccentText
+                                                    } else {
+                                                        palette.tealAccentText
+                                                    }
+                                                )
+                                                Text(
+                                                    text = mem.fact,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.ink,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
-                                                    .size(28.dp)
+                                                    .size(30.dp)
                                                     .clip(CircleShape)
-                                                    .clickable {
-                                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                    .clayTactileClickable(
+                                                        role = Role.Button,
+                                                        hapticStyle = HapticStyle.LIGHT,
+                                                        cornerRadius = 15.dp
+                                                    ) {
                                                         editingMemoryId = mem.id
                                                         editingMemoryDraft = mem.fact
                                                         editingMemoryCategory = mem.category
-                                                        editingMemoryImportance = mem.importance
+                                                        editingMemoryImportance = mem.importance.coerceIn(1, 5)
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -1052,10 +1199,13 @@ fun SettingsSheet(
                                             }
                                             Box(
                                                 modifier = Modifier
-                                                    .size(28.dp)
+                                                    .size(30.dp)
                                                     .clip(CircleShape)
-                                                    .clickable {
-                                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                    .clayTactileClickable(
+                                                        role = Role.Button,
+                                                        hapticStyle = HapticStyle.LIGHT,
+                                                        cornerRadius = 15.dp
+                                                    ) {
                                                         onDeleteMemory(mem.id)
                                                     },
                                                 contentAlignment = Alignment.Center
@@ -1072,44 +1222,145 @@ fun SettingsSheet(
                                 }
                             }
                         } else {
-                            guides.take(3).forEach { guide ->
-                                Row(
+                            val visibleGuides = if (showAllInlineGuides) {
+                                guides
+                            } else {
+                                guides.take(5)
+                            }
+                            visibleGuides.forEach { guide ->
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clayInset(palette, cornerRadius = 13.dp)
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = guide.appName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.terracottaAccentText
-                                    )
-                                    Text(
-                                        text = guide.trigger,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                                onDeleteGuide(guide.id)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Delete guide",
-                                            tint = palette.inkMuted,
-                                            modifier = Modifier.size(16.dp)
+                                    if (editingGuideId == guide.id) {
+                                        ClayTextField(
+                                            value = editingGuideApp,
+                                            onValueChange = { editingGuideApp = it },
+                                            placeholder = "App name"
                                         )
+                                        ClayTextField(
+                                            value = editingGuideTrigger,
+                                            onValueChange = { editingGuideTrigger = it },
+                                            placeholder = "Spoken trigger"
+                                        )
+                                        ClayTextField(
+                                            value = editingGuideSteps,
+                                            onValueChange = { editingGuideSteps = it },
+                                            placeholder = "Navigation steps",
+                                            singleLine = false,
+                                            maxLines = 3
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ClayButtonContainer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                tone = ClayTone.SOFT,
+                                                cornerRadius = 10.dp,
+                                                enforceMinTouchTarget = false,
+                                                onClick = { editingGuideId = null }
+                                            ) {
+                                                Text("Cancel", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                                            }
+                                            ClayButtonContainer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                tone = ClayTone.TEAL,
+                                                cornerRadius = 10.dp,
+                                                enforceMinTouchTarget = false,
+                                                onClick = {
+                                                    if (editingGuideApp.isNotBlank() && editingGuideSteps.isNotBlank()) {
+                                                        onUpdateGuide(
+                                                            guide.id,
+                                                            editingGuideApp.trim(),
+                                                            editingGuideTrigger.trim().ifBlank { editingGuideApp.trim() },
+                                                            editingGuideSteps.trim()
+                                                        )
+                                                        editingGuideId = null
+                                                    }
+                                                }
+                                            ) {
+                                                Text("Save", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = listOf(guide.appName, guide.trigger)
+                                                        .filter { it.isNotBlank() }
+                                                        .joinToString(" · "),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = palette.terracottaAccentText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = guide.steps,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.ink,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clayTactileClickable(
+                                                        role = Role.Button,
+                                                        hapticStyle = HapticStyle.LIGHT,
+                                                        cornerRadius = 15.dp
+                                                    ) {
+                                                        editingGuideId = guide.id
+                                                        editingGuideApp = guide.appName
+                                                        editingGuideTrigger = guide.trigger
+                                                        editingGuideSteps = guide.steps
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = "Edit guide",
+                                                    tint = palette.inkMuted,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clayTactileClickable(
+                                                        role = Role.Button,
+                                                        hapticStyle = HapticStyle.LIGHT,
+                                                        cornerRadius = 15.dp
+                                                    ) {
+                                                        onDeleteGuide(guide.id)
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteOutline,
+                                                    contentDescription = "Delete guide",
+                                                    tint = palette.inkMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1117,46 +1368,73 @@ fun SettingsSheet(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 13.dp,
-                        enforceMinTouchTarget = false,
-                        onClick = { onOpenSubSheet(ActiveModalSheet.MEMORY_AND_GUIDES) }
+                val hasMoreItems = if (memoryTab == InlineMemoryTab.MEMORIES) {
+                    filteredMemories.size > 5
+                } else {
+                    guides.size > 5
+                }
+                if (hasMoreItems || (memories.isNotEmpty() && memoryTab == InlineMemoryTab.MEMORIES)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Manage Full Memory Bank",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = palette.ink
-                        )
-                    }
-                    if (memories.isNotEmpty() && memoryTab == InlineMemoryTab.MEMORIES) {
-                        ClayButtonContainer(
-                            modifier = Modifier.height(40.dp),
-                            tone = if (confirmClearAllMemories) ClayTone.DANGER else ClayTone.SOFT,
-                            cornerRadius = 13.dp,
-                            enforceMinTouchTarget = false,
-                            onClick = {
-                                if (!confirmClearAllMemories) {
-                                    confirmClearAllMemories = true
-                                } else {
-                                    confirmClearAllMemories = false
-                                    onClearAllMemories()
+                        if (hasMoreItems) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    if (memoryTab == InlineMemoryTab.MEMORIES) {
+                                        showAllInlineMemories = !showAllInlineMemories
+                                    } else {
+                                        showAllInlineGuides = !showAllInlineGuides
+                                    }
                                 }
+                            ) {
+                                val expandedList = if (memoryTab == InlineMemoryTab.MEMORIES) {
+                                    showAllInlineMemories
+                                } else {
+                                    showAllInlineGuides
+                                }
+                                val total = if (memoryTab == InlineMemoryTab.MEMORIES) {
+                                    filteredMemories.size
+                                } else {
+                                    guides.size
+                                }
+                                Text(
+                                    text = if (expandedList) "Show Less" else "Show All ($total)",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                    color = palette.ink
+                                )
                             }
-                        ) {
-                            Text(
-                                text = if (confirmClearAllMemories) "Confirm Clear" else "Clear All",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                color = if (confirmClearAllMemories) Color.White else palette.terracottaAccentText,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
+                        }
+                        if (memories.isNotEmpty() && memoryTab == InlineMemoryTab.MEMORIES) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .then(if (!hasMoreItems) Modifier.weight(1f) else Modifier)
+                                    .height(40.dp),
+                                tone = if (confirmClearAllMemories) ClayTone.DANGER else ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    if (!confirmClearAllMemories) {
+                                        confirmClearAllMemories = true
+                                    } else {
+                                        confirmClearAllMemories = false
+                                        onClearAllMemories()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = if (confirmClearAllMemories) "Confirm Clear All" else "Clear All Memories",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = if (confirmClearAllMemories) Color.White else palette.terracottaAccentText,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1464,7 +1742,13 @@ fun SettingsSheet(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(CircleShape)
-                                .clickable { showApiKeyPlain = !showApiKeyPlain },
+                                .clayTactileClickable(
+                                    role = Role.Button,
+                                    hapticStyle = HapticStyle.LIGHT,
+                                    cornerRadius = 16.dp
+                                ) {
+                                    showApiKeyPlain = !showApiKeyPlain
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1492,6 +1776,15 @@ fun SettingsSheet(
                     )
                 }
 
+                val cleanDraftKey = JarvisSettings.sanitizeGeminiApiKey(apiKeyDraft)
+                val cleanSavedKey = JarvisSettings.sanitizeGeminiApiKey(settings.geminiApiKey)
+                val hasSavedKey = cleanSavedKey.isNotEmpty()
+                val hasUnsavedKeyChanges = cleanDraftKey != cleanSavedKey
+                val canSaveApiKey = !isValidatingApiKey &&
+                    cleanDraftKey.isNotEmpty() &&
+                    (hasUnsavedKeyChanges || !hasSavedKey)
+                val canClearApiKey = !isValidatingApiKey && (hasSavedKey || apiKeyDraft.isNotEmpty())
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1503,7 +1796,7 @@ fun SettingsSheet(
                             .testTag("settings_save_api_key"),
                         tone = ClayTone.PRIMARY,
                         cornerRadius = 15.dp,
-                        enabled = !isValidatingApiKey,
+                        enabled = canSaveApiKey,
                         onClick = {
                             val clean = JarvisSettings.sanitizeGeminiApiKey(apiKeyDraft)
                             if (clean.isNotEmpty()) {
@@ -1520,21 +1813,24 @@ fun SettingsSheet(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color.White
+                                    color = if (canSaveApiKey) Color.White else palette.inkMuted
                                 )
                             }
                             Text(
                                 text = if (isValidatingApiKey) "Validating..." else "Save Key",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
+                                color = if (canSaveApiKey) Color.White else palette.inkMuted
                             )
                         }
                     }
 
                     ClayButtonContainer(
-                        modifier = Modifier.height(46.dp),
+                        modifier = Modifier
+                            .height(46.dp)
+                            .testTag("settings_clear_api_key"),
                         tone = ClayTone.SOFT,
                         cornerRadius = 15.dp,
+                        enabled = canClearApiKey,
                         onClick = {
                             apiKeyDraft = ""
                             onSaveApiKey("")
@@ -1543,7 +1839,7 @@ fun SettingsSheet(
                         Text(
                             text = "Clear",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.ink,
+                            color = if (canClearApiKey) palette.ink else palette.inkMuted,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
@@ -1750,6 +2046,87 @@ fun SettingsSheet(
                     }
                 }
 
+                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Reset All Data",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Erase all memories, chats, contacts, keys & settings",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    if (!confirmResetAllData) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("settings_reset_all_data"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = { confirmResetAllData = true }
+                        ) {
+                            Text(
+                                text = "Reset All",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = palette.terracottaAccentText,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ClayButtonContainer(
+                                modifier = Modifier.height(40.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { confirmResetAllData = false }
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = palette.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("settings_reset_all_data_confirm"),
+                                tone = ClayTone.DANGER,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                hapticStyle = HapticStyle.MEDIUM,
+                                onClick = {
+                                    confirmResetAllData = false
+                                    apiKeyDraft = ""
+                                    onResetAllData()
+                                }
+                            ) {
+                                Text(
+                                    text = "Confirm",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1772,8 +2149,11 @@ fun SettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                        .clayTactileClickable(
+                            role = Role.Button,
+                            hapticStyle = HapticStyle.LIGHT,
+                            cornerRadius = 12.dp
+                        ) {
                             pcBridgeExpanded = !pcBridgeExpanded
                         },
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1962,14 +2342,15 @@ private fun SettingsNavRow(
     onClick: () -> Unit
 ) {
     val palette = JarvisTheme.clay
-    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
-                JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                onClick()
-            }
+            .clayTactileClickable(
+                role = Role.Button,
+                hapticStyle = HapticStyle.LIGHT,
+                cornerRadius = 0.dp,
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

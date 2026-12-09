@@ -52,12 +52,25 @@ class JarvisHapticsAndOemParityTest {
     }
 
     @Test
-    fun hapticsAmplitude_clampsSafelyBetween26And255() {
-        assertEquals(26, JarvisHaptics.amplitudeForIntensity(0))
-        assertEquals(26, JarvisHaptics.amplitudeForIntensity(10))
-        assertEquals(178, JarvisHaptics.amplitudeForIntensity(70))
+    fun hapticsAmplitude_andDurationScaleMonotonicallyWithSlider() {
+        assertEquals(28, JarvisHaptics.amplitudeForIntensity(0))
+        assertEquals(28, JarvisHaptics.amplitudeForIntensity(10))
         assertEquals(255, JarvisHaptics.amplitudeForIntensity(100))
         assertEquals(255, JarvisHaptics.amplitudeForIntensity(150))
+
+        val ampGentle = JarvisHaptics.amplitudeForIntensity(15)
+        val ampBalanced = JarvisHaptics.amplitudeForIntensity(55)
+        val ampStrong = JarvisHaptics.amplitudeForIntensity(100)
+        assertTrue(ampGentle < ampBalanced && ampBalanced < ampStrong)
+
+        val ermLow = JarvisHaptics.durationForStyle(HapticStyle.MEDIUM, 10, hasAmplitudeControl = false)
+        val ermMid = JarvisHaptics.durationForStyle(HapticStyle.MEDIUM, 55, hasAmplitudeControl = false)
+        val ermHigh = JarvisHaptics.durationForStyle(HapticStyle.MEDIUM, 100, hasAmplitudeControl = false)
+        assertTrue(ermLow < ermMid && ermMid < ermHigh)
+
+        val pressLow = JarvisHaptics.durationForStyle(HapticStyle.PRESS_DOWN, 10, hasAmplitudeControl = true)
+        val pressHigh = JarvisHaptics.durationForStyle(HapticStyle.PRESS_DOWN, 100, hasAmplitudeControl = true)
+        assertTrue(pressLow < pressHigh)
     }
 
     @Test

@@ -502,7 +502,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     // SAFEGUARD 2 (Strict MessagingStyle Self-Sender Check):
                     // Per Android MessagingStyle contract, person == null (or blank name) explicitly denotes the
                     // local user's own message. Also drop if sender matches "You", EXTRA_SELF_DISPLAY_NAME,
-                    // MessagingStyle.user, configured userName, assistantName, or user's Self Aliases (e.g. MR.RUPAM).
+                    // MessagingStyle.user, configured userName, assistantName, or user's Self Aliases (e.g. MR.ALEX).
                     if (lastPerson == null ||
                         lastSender.isEmpty() ||
                         isSelfSender(
@@ -850,9 +850,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
             }
 
-            // Automatic title-prefixed handle matching (e.g., "MR.RUPAM", "Mr Rupam", "@official_rupam")
+            // Automatic title-prefixed handle matching (e.g., "MR.ALEX", "Mr Alex", "@official_alex")
             // even before the user manually enters the alias in Profile, while avoiding false positives
-            // on unrelated contacts who share a first name (e.g., "Rupam Sharma").
+            // on unrelated contacts who share a first name (e.g., "Alex Sharma").
             val userBaseNorm = normalizeIdentityToken(cfg.userName)
             if (userBaseNorm.length >= 3) {
                 val senderParts = senderNorm
@@ -1536,6 +1536,22 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 emitIncomingEvent(updated)
             }
             return true
+        }
+
+        @JvmStatic
+        fun clearAllCaches() {
+            cachedReplyActions.clear()
+            recentSignatures.clear()
+            sentReplyEchoCache.clear()
+            postReplyCooldownBySbnKey.clear()
+            perContactHistory.clear()
+            perContactJarvisReplies.clear()
+            synchronized(pendingBursts) {
+                pendingBursts.clear()
+            }
+            synchronized(recentMessages) {
+                recentMessages.clear()
+            }
         }
     }
 }

@@ -267,7 +267,7 @@ fun AutoPilotSettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Auto-detects system display names plus handles you add (e.g. MR.RUPAM) so JARVIS never replies to itself.",
+                            text = "Auto-detects system display names plus handles you add (e.g. MR.ALEX) so JARVIS never replies to itself.",
                             color = Color(0xFFA89C8E),
                             fontSize = 11.sp
                         )
@@ -279,7 +279,7 @@ fun AutoPilotSettingsScreen(
                             OutlinedTextField(
                                 value = selfAliasInput,
                                 onValueChange = { selfAliasInput = it },
-                                label = { Text("e.g. MR.RUPAM, @rupam_k") },
+                                label = { Text("e.g. MR.ALEX, @alex_k") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)

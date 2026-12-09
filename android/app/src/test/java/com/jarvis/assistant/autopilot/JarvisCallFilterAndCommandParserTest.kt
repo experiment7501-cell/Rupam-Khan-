@@ -224,16 +224,18 @@ class JarvisCallFilterAndCommandParserTest {
     }
 
     @Test
-    fun `normalizeLanguageInput and languageLabelForCode map Indian regional languages`() {
+    fun `normalizeLanguageInput and languageLabelForCode map strict three supported languages`() {
         assertEquals("bn-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("Bengali"))
+        assertEquals("bn-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("Benglish"))
         assertEquals("bn-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("বাংলা"))
         assertEquals("hi-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("Hinglish"))
-        assertEquals("ta-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("Tamil"))
+        assertEquals("hi-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("Hindi"))
+        assertEquals("", PreCallGeoLanguageResolver.normalizeLanguageInput("Tamil"))
         assertEquals("en-IN", PreCallGeoLanguageResolver.normalizeLanguageInput("en-US"))
 
-        assertEquals("Bengali", PreCallGeoLanguageResolver.languageLabelForCode("bn-IN"))
-        assertEquals("Hindi", PreCallGeoLanguageResolver.languageLabelForCode("hi-IN"))
+        assertEquals("Benglish", PreCallGeoLanguageResolver.languageLabelForCode("bn-IN"))
+        assertEquals("Hinglish", PreCallGeoLanguageResolver.languageLabelForCode("hi-IN"))
         assertEquals("English", PreCallGeoLanguageResolver.languageLabelForCode("en-IN"))
-        assertEquals("Marathi", PreCallGeoLanguageResolver.languageLabelForCode("mr-IN"))
+        assertEquals("Hinglish", PreCallGeoLanguageResolver.languageLabelForCode("mr-IN"))
     }
 }

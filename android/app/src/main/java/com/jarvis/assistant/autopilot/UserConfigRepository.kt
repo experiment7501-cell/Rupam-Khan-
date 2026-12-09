@@ -42,7 +42,7 @@ enum class MessagingAutoPilotMode(val wireValue: String) {
 }
 
 data class UserPersonalizationConfig(
-    val userName: String = "Rupam",
+    val userName: String = "",
     val userHonorific: String = "Sir",
     val assistantName: String = "JARVIS",
     val selfAliases: Set<String> = emptySet(),
@@ -62,7 +62,7 @@ data class UserPersonalizationConfig(
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
-     * E.g. "Rupam Sir", "Rupam Bhai", or "Rupam" if honorific is empty/None.
+     * E.g. "Alex Sir", "Alex Bhai", or "Alex" if honorific is empty/None.
      */
     val formattedUserTitle: String
         get() {
@@ -76,22 +76,10 @@ data class UserPersonalizationConfig(
         }
 
     /**
-     * Hindi transliteration of common default names/honorifics for natural Devanagari TTS output.
+     * Romanized title used in Hinglish/Benglish phrases so non-Latin Indic scripts never appear.
      */
     val formattedHindiUserTitle: String
-        get() {
-            val cleanName = userName.trim().ifEmpty { "यूज़र" }
-            val hindiName = if (cleanName.equals("Rupam", ignoreCase = true)) "रुपम" else cleanName
-            val cleanHon = userHonorific.trim()
-            val hindiHon = when {
-                cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true) -> ""
-                cleanHon.equals("Sir", ignoreCase = true) -> "सर"
-                cleanHon.equals("Ma'am", ignoreCase = true) || cleanHon.equals("Mam", ignoreCase = true) -> "मैम"
-                cleanHon.equals("Bhai", ignoreCase = true) -> "भाई"
-                else -> cleanHon
-            }
-            return if (hindiHon.isEmpty()) hindiName else "$hindiName $hindiHon"
-        }
+        get() = formattedUserTitle
 
     val effectiveAutoPilotActive: Boolean
         get() = voiceOverrideActive || autoPilotEnabled
@@ -136,54 +124,45 @@ data class UserPersonalizationConfig(
 
     /**
      * Dynamically injects {{USER_NAME}}, {{HONORIFIC}}, and {{ASSISTANT_NAME}} into the initial
-     * call greeting. By default starts in Hindi/Hinglish as configured by the user, then auto-switches
-     * on the caller's first utterance.
+     * call greeting in strictly Roman-script Hinglish, Benglish, or English.
      */
     fun buildOpeningCallGreeting(languageCode: String = "hi-IN"): String {
         val lang = languageCode.lowercase()
         val assistantLabel = assistantName.trim().ifEmpty { "JARVIS" }
-        val hindiAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "जार्विस" else assistantLabel
-        val bengaliAssistant = if (assistantLabel.equals("JARVIS", ignoreCase = true)) "জার্ভিস" else assistantLabel
         return when {
             lang.startsWith("bn") ->
-                "নমস্কার, আমি $bengaliAssistant বলছি, $formattedUserTitle-এর পার্সোনাল অ্যাসিস্ট্যান্ট। উনি এখন একটু ব্যস্ত আছেন—বলুন, আমি কীভাবে সাহায্য করতে পারি?"
+                "Nomoshkar, ami $assistantLabel bolchi, $formattedUserTitle-er personal assistant. Uni ekhon ektu busy achen—bolun, ami ki bhabe shahajjo korte pari?"
             lang.startsWith("en") ->
                 "Hello! This is $assistantLabel, $formattedUserTitle's personal assistant. They're unavailable at the moment—how may I help you?"
             else ->
-                "नमस्ते, मैं $hindiAssistant बोल रहा हूँ, $formattedHindiUserTitle का पर्सनल असिस्टेंट। वे अभी थोड़ा व्यस्त हैं—बताइए, मैं आपकी क्या मदद कर सकता हूँ?"
+                "Namaste, main $assistantLabel bol raha hoon, $formattedUserTitle ka personal assistant. Woh abhi thoda busy hain—bataiye, main aapki kya madad kar sakta hoon?"
         }
     }
 
     /**
-     * Mandatory polite call wrap-up in the caller's detected language before disconnecting.
+     * Mandatory polite call wrap-up in strictly Hinglish, Benglish, or English before disconnecting.
      */
     fun buildPoliteCallClosing(languageCode: String = "hi-IN"): String {
         val lang = languageCode.lowercase()
         return when {
             lang.startsWith("bn") ->
-                "নিশ্চয়ই, আমি আপনার পুরো কথাটা $formattedUserTitle-কে এক্ষুনি জানিয়ে দিচ্ছি। উনি ফ্রি হলেই আপনাকে কল ব্যাক করবেন। ভালো থাকবেন!"
-            lang.startsWith("mr") ->
-                "नक्कीच, मी तुमचा निरोप $formattedUserTitle यांना लगेच कळवतो, ते मोकळे होताच तुम्हाला कॉल करतील. धन्यवाद!"
-            lang.startsWith("ta") ->
-                "நிச்சயமாக, $formattedUserTitle வந்ததும் நான் உடனடியாகத் தெரிவிக்கிறேன், அவர் உங்களைத் திரும்ப அழைத்துப் பேசுவார். நன்றி!"
-            lang.startsWith("te") ->
-                "తప్పకుండా, $formattedUserTitle రాగానే నేను వెంటనే తెలియజేస్తాను, వారు మీకు తిరిగి కాల్ చేసి మాట్లాడతారు. ధన్యవాదాలు!"
+                "Nishchoi, ami apnar puro kotha-ta $formattedUserTitle-ke ekhoni janiye dicchi. Uni free holei apnake call back korben. Bhalo thakben!"
             lang.startsWith("en") ->
                 "Of course, I'll pass this right along to $formattedUserTitle, and they'll get back to you as soon as they're free. Take care!"
             else ->
-                "जी बिल्कुल, मैं आपकी पूरी बात अभी $formattedHindiUserTitle तक पहुँचा दूँगा, वे फ्री होते ही आपसे संपर्क कर लेंगे। अपना ध्यान रखिए, नमस्कार!"
+                "Ji bilkul, main aapki poori baat abhi $formattedUserTitle tak pahuncha doonga, woh free hote hi aapse sampark kar lenge. Apna dhyan rakhiye, namaste!"
         }
     }
 
     /**
-     * Proactive return briefing announcement (strictly zero text summary; direct audio playback offer).
+     * Proactive return briefing announcement in Hinglish (strictly Roman script).
      */
     fun buildReturnBriefingPrompt(callerDisplay: String, unbriefedCount: Int = 1): String {
         val cleanCaller = callerDisplay.trim().ifEmpty { "Unknown Caller" }
         return if (unbriefedCount > 1) {
-            "वेलकम बैक $formattedHindiUserTitle, आपकी अनुपस्थिति में $cleanCaller सहित $unbriefedCount कॉल आए थे। क्या मैं कॉल रिकॉर्डिंग चला दूँ?"
+            "Welcome back $formattedUserTitle, aapki absence mein $cleanCaller sahit $unbriefedCount calls aaye the. Kya main call recording chala doon?"
         } else {
-            "वेलकम बैक $formattedHindiUserTitle, आपकी अनुपस्थिति में $cleanCaller का कॉल आया था। क्या मैं कॉल रिकॉर्डिंग चला दूँ?"
+            "Welcome back $formattedUserTitle, aapki absence mein $cleanCaller ka call aaya tha. Kya main call recording chala doon?"
         }
     }
 
@@ -281,7 +260,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     ?: _configFlow.value.whitelistedPackages
                 val migratedWhitelist = migrateMessagingPackagesIfNeeded(rawWhitelist)
                 val loaded = UserPersonalizationConfig(
-                    userName = prefs[Keys.USER_NAME]?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName,
+                    userName = prefs[Keys.USER_NAME]?.trim() ?: _configFlow.value.userName,
                     userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
                     assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName,
                     selfAliases = prefs[Keys.SELF_ALIASES] ?: _configFlow.value.selfAliases,
@@ -340,7 +319,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val savedVip = syncPrefs.getStringSet("vip_excluded_numbers", null)
             val savedAliases = syncPrefs.getStringSet("self_aliases", null)
             UserPersonalizationConfig(
-                userName = syncPrefs.getString("user_name", "Rupam")?.trim()?.ifEmpty { "Rupam" } ?: "Rupam",
+                userName = syncPrefs.getString("user_name", "")?.trim() ?: "",
                 userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
                 assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
                 selfAliases = if (savedAliases != null) HashSet(savedAliases) else emptySet(),
@@ -399,7 +378,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     }
 
     fun updateIdentity(userName: String?, userHonorific: String?, assistantName: String?) {
-        val nextName = userName?.trim()?.ifEmpty { "Rupam" } ?: _configFlow.value.userName
+        val nextName = userName?.trim() ?: _configFlow.value.userName
         val nextHon = userHonorific?.trim() ?: _configFlow.value.userHonorific
         val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName
         val nextCfg = _configFlow.value.copy(
@@ -562,6 +541,19 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
                 prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
             }
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        val defaults = UserPersonalizationConfig()
+        _configFlow.value = defaults
+        try {
+            syncPrefs.edit().clear().commit()
+        } catch (_: Exception) {
+        }
+        try {
+            appContext.jarvisAutoPilotDataStore.edit { it.clear() }
+        } catch (_: Exception) {
         }
     }
 

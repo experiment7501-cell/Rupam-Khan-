@@ -228,6 +228,25 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         }
     }
 
+    suspend fun resetToDefaults(): JarvisSettings {
+        val cleanDefaults = JarvisSettings(firstLaunchMigrationCompleted = true)
+        synchronized(stateLock) {
+            pendingWrites.incrementAndGet()
+            _settings.value = cleanDefaults
+        }
+        try {
+            persistMutex.withLock {
+                appContext.jarvisCoreSettingsDataStore.edit { it.clear() }
+                writeSyncGeminiKey("")
+                persist(cleanDefaults)
+            }
+        } finally {
+            pendingWrites.decrementAndGet()
+        }
+        applySideEffects(cleanDefaults)
+        return cleanDefaults
+    }
+
     companion object {
         private const val SYNC_PREFS_NAME = "jarvis_native_sync_prefs"
         private const val SYNC_KEY_GEMINI_API_KEY = "gemini_api_key"

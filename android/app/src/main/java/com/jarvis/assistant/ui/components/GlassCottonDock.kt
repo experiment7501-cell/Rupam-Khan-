@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,8 +35,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,14 +70,11 @@ import com.jarvis.assistant.ui.theme.drawSharpBottomBevelLip
 import kotlin.math.roundToInt
 
 /**
- * Exact 1:1 Floating Glass Cotton Dock matching `v87` (`GlassCottonDock.tsx` & `src/index.css`):
- * - 74dp tall floating cotton glass dock (24dp corner radius, 14dp margin, max 448dp)
- * - Creamy diffused ambient shadow + crisp 2.2dp physical bottom lip + spring-sliding 3D active lens pill
- * - Automatically tucks down & hides when the Android IME keyboard opens so it never collides with Chat input
- * - Signature 36dp x 36dp (12dp radius, 3.2dp crisp bevel lip) 3D sculpted clay icon tiles on ALL 4 slots:
- *   - Home & Chat: Soft porcelain 3D tile (inactive) -> Terracotta 3D tile (active)
- *   - Call: Always sculpted Teal 3D tile + crisp white phone icon + teal label
- *   - Camera: Always sculpted Espresso 3D tile + crisp white camera icon + ink label
+ * Floating Warm Frosted Glass Dock:
+ * - 74dp tall floating frosted cotton glass dock (24dp corner radius, 14dp margin, max 448dp)
+ * - Soft diffused ambient shadow + crisp physical bottom lip + spring-sliding 3D active lens pill
+ * - Automatically tucks down & hides when the Android IME keyboard opens
+ * - Tactile mechanical press depression + dual-phase haptics on every dock tab & 3D icon tile
  */
 @Composable
 fun GlassCottonDock(
@@ -143,24 +144,26 @@ fun GlassCottonDock(
                     val cr = CornerRadius(r, r)
                     val dockLipColor = if (palette.isDark) Color(0xFF100D0B) else Color(0xFFDAD0C0)
 
-                    // 1. Soft diffused floating dock shadow
+                    // 1. Calm diffused floating dock shadow
                     drawDiffusedShadow(
                         cornerRadiusPx = r,
-                        blurRadiusPx = 18.dp.toPx(),
-                        offsetY = 7.dp.toPx(),
+                        blurRadiusPx = 15.dp.toPx(),
+                        offsetY = 6.dp.toPx(),
                         shadowColor = palette.cardAmbientShadow,
                         insetPx = 2.dp.toPx()
                     )
-                    // 2. Crisp 2.2dp physical bottom bevel lip on the floating dock shell
+                    // 2. Crisp 2.1dp physical bottom bevel lip on the floating dock shell
                     drawSharpBottomBevelLip(
                         cornerRadius = cr,
-                        lipHeightPx = 2.2.dp.toPx(),
+                        lipHeightPx = 2.1.dp.toPx(),
                         bevelColor = dockLipColor
                     )
-                    // 3. Translucent satin cotton glass shell
+                    // 3. Diagonal warm frosted glass dock surface
                     drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(palette.dockTop, palette.dockBottom)
+                        brush = Brush.linearGradient(
+                            colors = listOf(palette.dockTop, palette.dockBottom),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width * 0.45f, size.height)
                         ),
                         cornerRadius = cr
                     )
@@ -169,22 +172,22 @@ fun GlassCottonDock(
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                if (palette.isDark) Color(0x36000000) else Color(0x18B29C82)
+                                if (palette.isDark) Color(0x28000000) else Color(0x12B29C82)
                             ),
-                            startY = size.height * 0.70f,
+                            startY = size.height * 0.72f,
                             endY = size.height
                         ),
                         cornerRadius = cr
                     )
-                    // 5. Top specular highlight rim
+                    // 5. Restrained frosted top rim highlight
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(palette.cardHighlightTop, Color.Transparent),
                             startY = 0f,
-                            endY = 16.dp.toPx()
+                            endY = 12.dp.toPx()
                         ),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.5.dp.toPx())
+                        style = Stroke(width = 1.1.dp.toPx())
                     )
                     drawRoundRect(
                         color = palette.cardBorder,
@@ -196,7 +199,7 @@ fun GlassCottonDock(
         ) {
             val slotWidth = maxWidth / tabs.size
 
-            // Spring-sliding active sculpted 3D glass lens pill (`.cotton-dock-active-pill`)
+            // Spring-sliding active frosted glass lens pill
             Box(
                 modifier = Modifier
                     .width(slotWidth)
@@ -211,15 +214,14 @@ fun GlassCottonDock(
 
                         drawDiffusedShadow(
                             cornerRadiusPx = r,
-                            blurRadiusPx = 9.dp.toPx(),
-                            offsetY = 3.dp.toPx(),
-                            shadowColor = if (palette.isDark) Color(0x66000000) else Color(0x22664F39),
+                            blurRadiusPx = 7.dp.toPx(),
+                            offsetY = 2.5.dp.toPx(),
+                            shadowColor = if (palette.isDark) Color(0x52000000) else Color(0x1A664F39),
                             insetPx = 1.5.dp.toPx()
                         )
-                        // Crisp 2.4dp physical bottom bevel lip on active lens pill
                         drawSharpBottomBevelLip(
                             cornerRadius = cr,
-                            lipHeightPx = 2.4.dp.toPx(),
+                            lipHeightPx = 2.2.dp.toPx(),
                             bevelColor = lensLipColor
                         )
                         drawRoundRect(
@@ -230,15 +232,14 @@ fun GlassCottonDock(
                             ),
                             cornerRadius = cr
                         )
-                        // Top inner specular dome arc on active lens pill
                         drawRoundRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(palette.cardHighlightTop, Color.Transparent),
                                 startY = 0f,
-                                endY = size.height * 0.42f
+                                endY = size.height * 0.34f
                             ),
                             cornerRadius = cr,
-                            style = Stroke(width = 1.4.dp.toPx())
+                            style = Stroke(width = 1.dp.toPx())
                         )
                         drawRoundRect(
                             color = palette.cardBorder,
@@ -278,10 +279,38 @@ fun GlassCottonDock(
                     }
 
                     val interaction = remember { MutableInteractionSource() }
+                    val isPressed by interaction.collectIsPressedAsState()
+                    var wasPressed by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(isPressed, shouldHideDock) {
+                        if (!shouldHideDock && isPressed && !wasPressed) {
+                            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
+                        }
+                        wasPressed = isPressed
+                    }
+
+                    val pressFraction by animateFloatAsState(
+                        targetValue = if (isPressed && !shouldHideDock) 1f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.66f,
+                            stiffness = 780f
+                        ),
+                        label = "dockSlotPress120Hz"
+                    )
+
+                    val restingLipDp = if (isSelected || tab == MainTab.CALL && isLiveCallActive) 3.4f else 3.0f
+                    val compressedLipDp = (restingLipDp * (1f - pressFraction * 0.85f)).dp
+
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .graphicsLayer {
+                                val s = 1f - (0.04f * pressFraction)
+                                scaleX = s
+                                scaleY = s
+                                translationY = 2.4.dp.toPx() * pressFraction
+                            }
                             .clip(RoundedCornerShape(19.dp))
                             .testTag("dock_tab_${tab.route}")
                             .clickable(
@@ -303,7 +332,7 @@ fun GlassCottonDock(
                                     palette = palette,
                                     tone = tileTone,
                                     cornerRadius = 12.dp,
-                                    lipDp = if (isSelected || tab == MainTab.CALL && isLiveCallActive) 3.4.dp else 3.0.dp
+                                    lipDp = compressedLipDp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {

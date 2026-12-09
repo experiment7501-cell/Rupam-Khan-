@@ -3,9 +3,7 @@ package com.jarvis.assistant.voice
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -52,13 +50,20 @@ class NativeAudioEngine(private val appContext: Context) {
 
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
-    private var focusRequest: AudioFocusRequest? = null
+    private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
 
     @Volatile
     private var pcmCaptureCallback: ((ByteArray) -> Unit)? = null
 
     fun setMuted(isMuted: Boolean) {
         muted.set(isMuted)
+        if (running.get()) {
+            if (isMuted) {
+                focusController.release(FOCUS_TAG_LIVE_LISTENING)
+            } else {
+                focusController.acquire(FOCUS_TAG_LIVE_LISTENING)
+            }
+        }
         if (isMuted && !aiSpeaking.get()) {
             _audioLevelFlow.value = 0f
         }
@@ -76,7 +81,9 @@ class NativeAudioEngine(private val appContext: Context) {
         }
         pcmCaptureCallback = onPcmChunkCaptured
         playbackQueue.clear()
-        requestAudioFocus()
+        if (!muted.get()) {
+            focusController.acquire(FOCUS_TAG_LIVE_LISTENING)
+        }
 
         val minRecBuf = AudioRecord.getMinBufferSize(
             CAPTURE_SAMPLE_RATE,
@@ -84,17 +91,7 @@ class NativeAudioEngine(private val appContext: Context) {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(3200)
 
-        val record = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                CAPTURE_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minRecBuf * 2
-            )
-        } catch (_: Exception) {
-            null
-        }
+        val record = tryCreateAudioRecord(minRecBuf * 2)
 
         if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
             record?.release()
@@ -113,7 +110,7 @@ class NativeAudioEngine(private val appContext: Context) {
         ).coerceAtLeast(4800)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -178,11 +175,14 @@ class NativeAudioEngine(private val appContext: Context) {
                     if (pcm == null) {
                         if (aiSpeaking.get() && playbackQueue.isEmpty()) {
                             aiSpeaking.set(false)
+                            focusController.release(FOCUS_TAG_LIVE_SPEAKING)
                         }
                         continue
                     }
                     val activeTrack = audioTrack ?: break
-                    aiSpeaking.set(true)
+                    if (!aiSpeaking.getAndSet(true)) {
+                        focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
+                    }
                     val rms = computeNormalizedRms(pcm)
                     _audioLevelFlow.value = (_audioLevelFlow.value * 0.45f + rms * 0.55f).coerceIn(0f, 1f)
                     if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -193,6 +193,7 @@ class NativeAudioEngine(private val appContext: Context) {
             } catch (_: Exception) {
             } finally {
                 aiSpeaking.set(false)
+                focusController.release(FOCUS_TAG_LIVE_SPEAKING)
             }
         }, "JarvisPcmPlayback").apply {
             isDaemon = true
@@ -204,6 +205,7 @@ class NativeAudioEngine(private val appContext: Context) {
 
     fun enqueuePlaybackPcm(pcm24kMono: ByteArray) {
         if (!running.get() || pcm24kMono.isEmpty()) return
+        focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
         if (!playbackQueue.offer(pcm24kMono)) {
             playbackQueue.poll()
             playbackQueue.offer(pcm24kMono)
@@ -216,6 +218,7 @@ class NativeAudioEngine(private val appContext: Context) {
     fun interruptPlayback() {
         playbackQueue.clear()
         aiSpeaking.set(false)
+        focusController.release(FOCUS_TAG_LIVE_SPEAKING)
         val track = audioTrack ?: return
         try {
             track.pause()
@@ -291,37 +294,36 @@ class NativeAudioEngine(private val appContext: Context) {
         agc = null
     }
 
-    private fun requestAudioFocus() {
-        try {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(attrs)
-                    .setWillPauseWhenDucked(false)
-                    .build()
-                focusRequest?.let { am.requestAudioFocus(it) }
+    @SuppressLint("MissingPermission")
+    private fun tryCreateAudioRecord(bufferSizeBytes: Int): AudioRecord? {
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord(
+                    source,
+                    CAPTURE_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSizeBytes
+                )
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                return candidate
+            }
+            candidate?.release()
         }
+        return null
     }
 
     private fun abandonAudioFocus() {
-        try {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { am.abandonAudioFocusRequest(it) }
-            }
-            am.mode = AudioManager.MODE_NORMAL
-        } catch (_: Exception) {
-        }
-        focusRequest = null
+        focusController.release(FOCUS_TAG_LIVE_SPEAKING)
+        focusController.release(FOCUS_TAG_LIVE_LISTENING)
     }
 
     companion object {
@@ -329,6 +331,8 @@ class NativeAudioEngine(private val appContext: Context) {
         const val PLAYBACK_SAMPLE_RATE = 24_000
         // ~40ms frame at 16kHz 16-bit mono = 1280 bytes
         const val CAPTURE_CHUNK_BYTES = 1280
+        private const val FOCUS_TAG_LIVE_LISTENING = "live_listening"
+        private const val FOCUS_TAG_LIVE_SPEAKING = "live_speaking"
 
         fun computeNormalizedRms(pcm16Le: ByteArray): Float {
             if (pcm16Le.size < 2) return 0f

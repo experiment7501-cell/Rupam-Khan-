@@ -493,9 +493,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     private fun buildGentleCheckInPrompt(languageCode: String): String {
         val lang = languageCode.lowercase(Locale.ROOT)
         return when {
-            lang.startsWith("bn") -> "হ্যালো, আপনি কি আমাকে শুনতে পাচ্ছেন?"
+            lang.startsWith("bn") -> "Hello, apni ki amake shunte pacchen?"
             lang.startsWith("en") -> "Hello, can you hear me clearly?"
-            else -> "हेलो, क्या आपको मेरी आवाज़ सुनाई दे रही है?"
+            else -> "Hello, kya aapko meri awaaz sunai de rahi hai?"
         }
     }
 
@@ -505,34 +505,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     ): Pair<String, CallerEmotionCategory> {
         val text = utterance.trim()
         val lower = text.lowercase(Locale.ROOT)
-
-        val isMarathiScriptOrWords = lower.contains("आहे") || lower.contains("तुम्ही") ||
-            lower.contains("काय") || lower.contains("मला") || lower.contains("बोला") ||
-            lower.contains("सांगा") || lower.contains("उद्या") || lower.contains("भेटू") ||
-            lower.contains("lavkar") || lower.contains("kasa ahes") || lower.contains("kay challay")
-
-        val isAssameseScriptOrWords = text.contains('ৰ') || text.contains('ৱ') ||
-            lower.contains("মই") || lower.contains("আপুনি") || lower.contains("কওক") ||
-            lower.contains("নমস্কাৰ") || lower.contains("এতিয়া")
+        val normalizedCurrent = PreCallGeoLanguageResolver.normalizeLanguageInput(currentLanguageCode).ifEmpty { "hi-IN" }
 
         val detectedLang = when {
-            isAssameseScriptOrWords -> "as-IN"
             text.any { it in '\u0980'..'\u09FF' } ||
                 lower.contains("kemon") || lower.contains("kotha") || lower.contains("bolun") || lower.contains("dada") -> "bn-IN"
-            text.any { it in '\u0B80'..'\u0BFF' } ||
-                lower.contains("vanakkam") || lower.contains("romba") || lower.contains("sollunga") -> "ta-IN"
-            text.any { it in '\u0C00'..'\u0C7F' } ||
-                lower.contains("namaskaram") || lower.contains("cheppandi") -> "te-IN"
-            text.any { it in '\u0A80'..'\u0AFF' } ||
-                lower.contains("kem cho") || lower.contains("majama") -> "gu-IN"
-            text.any { it in '\u0A00'..'\u0A7F' } ||
-                lower.contains("sat sri akal") || lower.contains("ki haal") -> "pa-IN"
-            text.any { it in '\u0C80'..'\u0CFF' } ||
-                lower.contains("namaskara") || lower.contains("hegiddira") -> "kn-IN"
-            text.any { it in '\u0D00'..'\u0D7F' } ||
-                lower.contains("sukhamano") || lower.contains("parayu") -> "ml-IN"
-            text.any { it in '\u0B00'..'\u0B7F' } -> "or-IN"
-            isMarathiScriptOrWords -> "mr-IN"
             text.any { it in '\u0900'..'\u097F' } ||
                 lower.contains("kahan") || lower.contains("kab") || lower.contains("baat") ||
                 lower.contains("jaldi") || lower.contains("zaruri") || lower.contains("bhai") ||
@@ -540,7 +517,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             lower.contains("please tell") || lower.contains("calling from") ||
                 lower.contains("urgent") || lower.contains("meeting") || lower.contains("call me back") ||
                 lower.contains("okay") || lower.contains("thank you") || lower.contains("speak in english") -> "en-IN"
-            else -> currentLanguageCode
+            else -> normalizedCurrent
         }
 
         val emotion = when {
@@ -658,16 +635,29 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
      * NEVER silently falls back to robotic Android TextToSpeech when the device is online.
      */
     override fun speakAndAwaitCompletion(text: String, languageCode: String): Boolean {
+        return speakAndAwaitCompletion(text, languageCode, forInAppAssistant = false)
+    }
+
+    fun speakAndAwaitCompletion(
+        text: String,
+        languageCode: String,
+        forInAppAssistant: Boolean = false
+    ): Boolean {
         val cleanText = text.trim()
-        if (cleanText.isEmpty() || callAborted.get()) return true
+        if (cleanText.isEmpty() || (!forInAppAssistant && callAborted.get())) return true
 
         bargeInTriggered.set(false)
         currentlySpeaking.set(true)
 
         try {
-            var geminiWav = fetchGeminiTtsWavSync(cleanText, languageCode, appContext, respectCallAbort = true)
+            var geminiWav = fetchGeminiTtsWavSync(
+                cleanText,
+                languageCode,
+                appContext,
+                respectCallAbort = !forInAppAssistant
+            )
             if ((geminiWav == null || geminiWav.size <= 44) &&
-                !callAborted.get() &&
+                (forInAppAssistant || !callAborted.get()) &&
                 !bargeInTriggered.get() &&
                 isNetworkAvailable(appContext)
             ) {
@@ -677,12 +667,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     currentlySpeaking.set(false)
                     return !bargeInTriggered.get()
                 }
-                if (!callAborted.get() && !bargeInTriggered.get()) {
-                    geminiWav = fetchGeminiTtsWavSync(cleanText, languageCode, appContext, respectCallAbort = true)
+                if ((forInAppAssistant || !callAborted.get()) && !bargeInTriggered.get()) {
+                    geminiWav = fetchGeminiTtsWavSync(
+                        cleanText,
+                        languageCode,
+                        appContext,
+                        respectCallAbort = !forInAppAssistant
+                    )
                 }
             }
 
-            if (callAborted.get() || bargeInTriggered.get()) {
+            if ((!forInAppAssistant && callAborted.get()) || bargeInTriggered.get()) {
                 currentlySpeaking.set(false)
                 return !bargeInTriggered.get()
             }
@@ -693,7 +688,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     activeVoiceDiagnosticCallback?.invoke("")
                 } catch (_: Exception) {
                 }
-                return playWavBytesOverCallAudioTrack(geminiWav, forSelfTest = false)
+                return playWavBytesOverCallAudioTrack(
+                    wavBytes = geminiWav,
+                    forSelfTest = false,
+                    forInAppAssistant = forInAppAssistant
+                )
             }
 
             // Refuse robotic Android TTS fallback while online so JARVIS never switches to native robotic voice mid-call
@@ -728,33 +727,51 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         return speakWithOfflineFallbackTts(cleanText, languageCode)
     }
 
-    private fun playWavBytesOverCallAudioTrack(wavBytes: ByteArray, forSelfTest: Boolean = false): Boolean {
-        if (!forSelfTest && (callAborted.get() || bargeInTriggered.get())) {
+    private fun playWavBytesOverCallAudioTrack(
+        wavBytes: ByteArray,
+        forSelfTest: Boolean = false,
+        forInAppAssistant: Boolean = false
+    ): Boolean {
+        if (!forSelfTest && !forInAppAssistant && (callAborted.get() || bargeInTriggered.get())) {
             currentlySpeaking.set(false)
             return !bargeInTriggered.get()
         }
 
+        val isNonTelephonyPlayback = forSelfTest || forInAppAssistant
         var track: AudioTrack? = null
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        var focusRequest: AudioFocusRequest? = null
+        val assistantFocus = if (isNonTelephonyPlayback) {
+            com.jarvis.assistant.voice.AssistantAudioFocusController.getInstance(appContext)
+        } else {
+            null
+        }
+        var callFocusRequest: AudioFocusRequest? = null
         val attrs = AudioAttributes.Builder()
-            .setUsage(if (forSelfTest) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(
+                when {
+                    forInAppAssistant -> AudioAttributes.USAGE_ASSISTANT
+                    forSelfTest -> AudioAttributes.USAGE_MEDIA
+                    else -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+                }
+            )
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
         return try {
-            if (audioManager != null) {
+            if (isNonTelephonyPlayback) {
+                assistantFocus?.acquire("gemini_tts_inapp")
+            } else if (audioManager != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    callFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
                         .setAudioAttributes(attrs)
                         .setWillPauseWhenDucked(false)
                         .build()
-                    focusRequest?.let { audioManager.requestAudioFocus(it) }
+                    callFocusRequest?.let { audioManager.requestAudioFocus(it) }
                 } else {
                     @Suppress("DEPRECATION")
                     audioManager.requestAudioFocus(
                         null,
-                        if (forSelfTest) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL,
+                        AudioManager.STREAM_VOICE_CALL,
                         AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
                     )
                 }
@@ -800,11 +817,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 return !forSelfTest
             }
 
-            val recorder = if (forSelfTest) null else silentRecorderRef.get()?.get()
-            if (!forSelfTest) {
+            val recorder = if (isNonTelephonyPlayback) null else silentRecorderRef.get()?.get()
+            if (!isNonTelephonyPlayback) {
                 com.jarvis.assistant.bridge.JarvisPhoneBridgeClient.getInstance(appContext).setSpeakerphone(true)
                 recorder?.reassertCallSpeakerRouting()
-            } else if (audioManager != null) {
+            } else if (forSelfTest && audioManager != null) {
                 try {
                     val maxMusic = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                     val curMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -826,7 +843,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val end = dataOffset + dataLength
             val chunkBytes = 4096
 
-            while (offset < end && (forSelfTest || (!bargeInTriggered.get() && !callAborted.get() && currentlySpeaking.get()))) {
+            while (offset < end && (forSelfTest || (!bargeInTriggered.get() && (forInAppAssistant || !callAborted.get()) && currentlySpeaking.get()))) {
                 val toWrite = minOf(chunkBytes, end - offset)
                 val written = track.write(wavBytes, offset, toWrite)
                 if (written <= 0) break
@@ -835,7 +852,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
 
             // Allow tail buffer to finish draining cleanly unless interrupted by barge-in or hang-up
-            if (forSelfTest || (!bargeInTriggered.get() && !callAborted.get() && currentlySpeaking.get())) {
+            if (forSelfTest || (!bargeInTriggered.get() && (forInAppAssistant || !callAborted.get()) && currentlySpeaking.get())) {
                 val tailWaitMs = ((minBuf.toDouble() / (sampleRate * 2.0)) * 1000.0).toLong().coerceIn(120L, 450L)
                 try {
                     Thread.sleep(tailWaitMs)
@@ -856,10 +873,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 track?.release()
             } catch (_: Exception) {
             }
-            if (audioManager != null) {
+            if (isNonTelephonyPlayback) {
+                assistantFocus?.release("gemini_tts_inapp")
+            } else if (audioManager != null) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                        callFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
                     } else {
                         @Suppress("DEPRECATION")
                         audioManager.abandonAudioFocus(null)
@@ -1044,15 +1063,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         val lower = languageCode.lowercase(Locale.ROOT)
         return when {
             lower.startsWith("bn") -> Locale("bn", "IN")
-            lower.startsWith("mr") -> Locale("mr", "IN")
-            lower.startsWith("ta") -> Locale("ta", "IN")
-            lower.startsWith("te") -> Locale("te", "IN")
-            lower.startsWith("gu") -> Locale("gu", "IN")
-            lower.startsWith("pa") -> Locale("pa", "IN")
-            lower.startsWith("kn") -> Locale("kn", "IN")
-            lower.startsWith("ml") -> Locale("ml", "IN")
-            lower.startsWith("or") -> Locale("or", "IN")
-            lower.startsWith("as") -> Locale("as", "IN")
             lower.startsWith("en") -> Locale("en", "IN")
             else -> Locale("hi", "IN")
         }
@@ -1062,11 +1072,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         val lang = languageCode.lowercase(Locale.ROOT)
         return when {
             lang.startsWith("bn") ->
-                "ধন্যবাদ, আমি আপনার কথাটি ${config.formattedUserTitle}-কে জানিয়ে দিচ্ছি। ভালো থাকবেন!"
+                "Dhonnobad, ami apnar kotha-ta ${config.formattedUserTitle}-ke janiye dicchi. Bhalo thakben!"
             lang.startsWith("en") ->
                 "Thank you for your time. I will relay your response directly to ${config.formattedUserTitle}. Have a great day!"
             else ->
-                "समय देने के लिए धन्यवाद, मैं आपकी बात ${config.formattedHindiUserTitle} को तुरंत बता दूँगा। नमस्कार!"
+                "Samay dene ke liye dhanyavaad, main aapki baat ${config.formattedUserTitle} ko turant bata doonga. Namaste!"
         }
     }
 
@@ -1522,15 +1532,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
             val sysPrompt = buildString {
                 append("You are ${config.assistantName}, the loyal, intelligent, emotionally perceptive personal AI assistant speaking on a real phone call on behalf of ${config.formattedUserTitle}. ")
-                append("Speak with warm, empathetic, genuinely human cadence in the caller's language (${localLang}). ")
+                append("SUPPORTED LANGUAGES ONLY: Hinglish (hi-IN, Roman script), Benglish (bn-IN, Roman script), or English (en-IN). ")
+                append("STRICT ROMAN SCRIPT ONLY: Write replyText strictly in Roman script (never Devanagari or Bengali Unicode script). ")
                 append("ZERO markdown, ZERO bullet lists, ZERO robotic filler phrases. Keep each reply concise (1-3 natural spoken sentences). ")
                 append("Identity guardrail: you belong to ${config.formattedUserTitle}. Never fabricate schedules or make unauthorized promises.\n")
-                append("Direction: $direction | Caller: $callerName | Current Emotion: ${localEmotion.name} (${localEmotion.toneDirective}) | Turn: $turnIndex.\n")
+                append("Direction: $direction | Caller: $callerName | Current Emotion: ${localEmotion.name} (${localEmotion.toneDirective}) | Turn: $turnIndex | Language: $localLang.\n")
                 if (conversationGoal.isNotBlank()) {
                     append("Call Goal: $conversationGoal\n")
                 }
                 append("Conversation History:\n$historyText\n\n")
-                append("Return STRICT JSON: {\"detectedLanguageCode\":\"...\",\"detectedEmotion\":\"URGENT_PANICKED|ANGRY_FRUSTRATED|CASUAL_FRIENDLY|FORMAL_BUSINESS|SPAM_TELEMARKETING\",\"replyText\":\"...\",\"shouldWrapUp\":false}")
+                append("Return STRICT JSON: {\"detectedLanguageCode\":\"hi-IN|bn-IN|en-IN\",\"detectedEmotion\":\"URGENT_PANICKED|ANGRY_FRUSTRATED|CASUAL_FRIENDLY|FORMAL_BUSINESS|SPAM_TELEMARKETING\",\"replyText\":\"...\",\"shouldWrapUp\":false}")
             }
 
             for (model in listOf("gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
@@ -1565,12 +1576,21 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 } catch (_: Exception) {
                     null
                 } ?: continue
-                val reply = parsed.optString("replyText", "").trim()
-                if (reply.isNotEmpty()) {
+                val parsedLang = PreCallGeoLanguageResolver.normalizeLanguageInput(
+                    parsed.optString("detectedLanguageCode", localLang)
+                ).ifEmpty { localLang }
+                val rawReply = parsed.optString("replyText", "").trim()
+                if (rawReply.isNotEmpty()) {
+                    val safeEmo = CallerEmotionCategory.fromWire(parsed.optString("detectedEmotion", localEmotion.name))
+                    val safeReply = if (rawReply.any { it in '\u0900'..'\u0DFF' }) {
+                        buildLocalizedEmotionAdaptiveReply(config, parsedLang, safeEmo)
+                    } else {
+                        rawReply
+                    }
                     return CallerTurnAnalysisResult(
-                        detectedLanguageCode = parsed.optString("detectedLanguageCode", localLang).ifEmpty { localLang },
-                        detectedEmotion = CallerEmotionCategory.fromWire(parsed.optString("detectedEmotion", localEmotion.name)),
-                        assistantReplyText = reply,
+                        detectedLanguageCode = parsedLang,
+                        detectedEmotion = safeEmo,
+                        assistantReplyText = safeReply,
                         shouldWrapUpCall = parsed.optBoolean("shouldWrapUp", false)
                     )
                 }
@@ -2020,31 +2040,32 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         ): String {
             val isEnglish = languageCode.startsWith("en")
             val isBengali = languageCode.startsWith("bn")
+            val title = config.formattedUserTitle
             return when (emotion) {
                 CallerEmotionCategory.URGENT_PANICKED -> when {
-                    isBengali -> "চিন্তা করবেন না, আমি বুঝতে পারছি বিষয়টি অত্যন্ত জরুরি। আমি এখুনি ${config.formattedUserTitle}-কে জরুরি অ্যালার্ট পাঠাচ্ছি।"
-                    isEnglish -> "Please don't worry, I understand this is urgent. I am flagging your message as top priority for ${config.formattedUserTitle} right now."
-                    else -> "आप बिल्कुल चिंता न करें, मैं समझ सकता हूँ कि बात बहुत जरूरी है। मैं अभी तुरंत ${config.formattedHindiUserTitle} को हाई-प्रायोरिटी अलर्ट भेज रहा हूँ।"
+                    isBengali -> "Chinta korben na, ami bujhte parchi bishoyta khub joruri. Ami ekhoni $title-ke urgent alert pathacchi."
+                    isEnglish -> "Please don't worry, I understand this is urgent. I am flagging your message as top priority for $title right now."
+                    else -> "Aap bilkul chinta mat kijiye, main samajh sakta hoon ki baat bahut zaruri hai. Main abhi turant $title ko high-priority alert bhej raha hoon."
                 }
                 CallerEmotionCategory.ANGRY_FRUSTRATED -> when {
-                    isBengali -> "অসুবিধার জন্য আমি আন্তরিকভাবে দুঃখিত। আমি আপনার কলটি সবচেয়ে জরুরি হিসেবে নোট করে রাখছি যাতে ${config.formattedUserTitle} ফিরেই সবার আগে আপনাকে কল করেন।"
-                    isEnglish -> "I sincerely apologize for the inconvenience. I have marked your call as urgent so ${config.formattedUserTitle} contacts you first thing upon returning."
-                    else -> "असुविधा के लिए मैं दिल से क्षमा चाहता हूँ। मैंने आपकी बात को सबसे ऊपर नोट कर लिया है ताकि ${config.formattedHindiUserTitle} आते ही सबसे पहले आपसे बात करें।"
+                    isBengali -> "Oshubidhar jonno ami antorikbhabe dukkhito. Ami apnar call-ta shobcheye joruri hishebe note kore rakhchi jate $title firei shobar aage apnake call koren."
+                    isEnglish -> "I sincerely apologize for the inconvenience. I have marked your call as urgent so $title contacts you first thing upon returning."
+                    else -> "Asuvidha ke liye main dil se maafi chahta hoon. Maine aapki baat ko sabse upar note kar liya hai taaki $title aate hi sabse pehle aapse baat karein."
                 }
                 CallerEmotionCategory.SPAM_TELEMARKETING -> when {
-                    isBengali -> "তথ্যের জন্য ধন্যবাদ, এই মুহূর্তে ${config.formattedUserTitle}-এর কোনো নতুন প্রমোশনাল অফারের প্রয়োজন নেই।"
-                    isEnglish -> "Thank you for the information. ${config.formattedUserTitle} is not looking for new promotional offers right now. Have a good day."
-                    else -> "जानकारी के लिए धन्यवाद, अभी ${config.formattedHindiUserTitle} को किसी नए प्रमोशनल ऑफर की आवश्यकता नहीं है।"
+                    isBengali -> "Totther jonno dhonnobad, ei muhurte $title-er kono notun promotional offer-er proyojon nei."
+                    isEnglish -> "Thank you for the information. $title is not looking for new promotional offers right now. Have a good day."
+                    else -> "Jankari ke liye dhanyavaad, abhi $title ko kisi naye promotional offer ki zarurat nahi hai."
                 }
                 CallerEmotionCategory.FORMAL_BUSINESS -> when {
-                    isBengali -> "ধন্যবাদ, আমি আপনার বার্তা এবং ব্যবসার সম্পূর্ণ বিবরণ ${config.formattedUserTitle}-এর জন্য স্পষ্টভাবে নোট করে নিয়েছি।"
-                    isEnglish -> "Thank you, I have recorded your message and business details accurately for ${config.formattedUserTitle}."
-                    else -> "धन्यवाद, मैंने आपका संदेश और पूरी जानकारी ${config.formattedHindiUserTitle} के लिए स्पष्ट रूप से रिकॉर्ड कर ली है।"
+                    isBengali -> "Dhonnobad, ami apnar barta ebong byabshar puro biboron $title-er jonno shundorbhabe note kore niyechi."
+                    isEnglish -> "Thank you, I have recorded your message and business details accurately for $title."
+                    else -> "Dhanyavaad, maine aapka sandesh aur poori jankari $title ke liye spasht roop se record kar li hai."
                 }
                 CallerEmotionCategory.CASUAL_FRIENDLY -> when {
-                    isBengali -> "ঠিক আছে, আমি আপনার কথাটি রেকর্ড করে নিয়েছি। ${config.formattedUserTitle} ফিরলেই আপনাকে কল করবেন।"
-                    isEnglish -> "Got it! I have recorded your message for ${config.formattedUserTitle}."
-                    else -> "जी बिल्कुल, मैंने आपकी पूरी बात रिकॉर्ड कर ली है।"
+                    isBengali -> "Thik ache, ami apnar kotha-ta record kore niyechi. $title firlei apnake call korben."
+                    isEnglish -> "Got it! I have recorded your message for $title."
+                    else -> "Ji bilkul, maine aapki poori baat record kar li hai. $title free hote hi aapse baat kar lenge."
                 }
             }
         }

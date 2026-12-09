@@ -13,7 +13,7 @@ data class ContactMatchResult(
  * Priority order:
  * 1. Exact spoken alias / nickname match
  * 2. Exact normalized full name match
- * 3. Indic phonetic softKey & consonant skeleton match (handles Bengali/Hindi transliteration variants like Rupam/Roopam, Shubham/Subham, Didi/Di)
+ * 3. Indic phonetic softKey & consonant skeleton match (handles Hinglish/Benglish transliteration variants like Suman/Sumanth, Shubham/Subham, Didi/Di)
  * 4. Damerau-Levenshtein fuzzy & token prefix match
  */
 object ContactResolver {

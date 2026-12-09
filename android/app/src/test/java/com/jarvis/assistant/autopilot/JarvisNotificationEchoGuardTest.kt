@@ -8,14 +8,14 @@ import org.junit.Test
 class JarvisNotificationEchoGuardTest {
 
     private val defaultConfig = UserPersonalizationConfig(
-        userName = "Rupam",
+        userName = "Alex",
         userHonorific = "Sir",
         assistantName = "JARVIS",
-        selfAliases = setOf("MR.RUPAM", "@rupam_official")
+        selfAliases = setOf("MR.ALEX", "@alex_official")
     )
 
     private val configWithoutAliases = UserPersonalizationConfig(
-        userName = "Rupam",
+        userName = "Alex",
         userHonorific = "Sir",
         assistantName = "JARVIS",
         selfAliases = emptySet()
@@ -148,17 +148,17 @@ class JarvisNotificationEchoGuardTest {
         )
         assertTrue(
             JarvisNotificationListenerService.isSelfSender(
-                senderName = "MR.RUPAM",
+                senderName = "MR.ALEX",
                 senderKey = null,
                 styleUserKey = null,
-                extraSelfDisplayName = "MR.RUPAM",
+                extraSelfDisplayName = "MR.ALEX",
                 styleUserName = null,
                 cfg = configWithoutAliases
             )
         )
         assertTrue(
             JarvisNotificationListenerService.isSelfSender(
-                senderName = "MR.RUPAM",
+                senderName = "MR.ALEX",
                 senderKey = null,
                 styleUserKey = null,
                 extraSelfDisplayName = null,
@@ -168,7 +168,7 @@ class JarvisNotificationEchoGuardTest {
         )
         assertTrue(
             JarvisNotificationListenerService.isSelfSender(
-                senderName = "rupam_official",
+                senderName = "alex_official",
                 senderKey = null,
                 styleUserKey = null,
                 extraSelfDisplayName = null,
@@ -179,7 +179,7 @@ class JarvisNotificationEchoGuardTest {
         // Automatic title-prefixed handle detection even without manual selfAliases configured
         assertTrue(
             JarvisNotificationListenerService.isSelfSender(
-                senderName = "MR.RUPAM",
+                senderName = "MR.ALEX",
                 senderKey = null,
                 styleUserKey = null,
                 extraSelfDisplayName = null,
@@ -207,17 +207,17 @@ class JarvisNotificationEchoGuardTest {
                 senderName = "Rahul",
                 senderKey = "contact_rahul",
                 styleUserKey = "user_self",
-                extraSelfDisplayName = "MR.RUPAM",
+                extraSelfDisplayName = "MR.ALEX",
                 styleUserName = "You",
                 cfg = defaultConfig
             )
         )
         assertFalse(
             JarvisNotificationListenerService.isSelfSender(
-                senderName = "Rupam Sharma",
-                senderKey = "contact_rupam_sharma",
+                senderName = "Alex Sharma",
+                senderKey = "contact_alex_sharma",
                 styleUserKey = "user_self",
-                extraSelfDisplayName = "MR.RUPAM",
+                extraSelfDisplayName = "MR.ALEX",
                 styleUserName = "You",
                 cfg = configWithoutAliases
             )
@@ -233,7 +233,7 @@ class JarvisNotificationEchoGuardTest {
         val t0 = 5_000_000L
         val sbnKey = "0|com.instagram.android|77|null|10235"
         val origConvKey = "com.instagram.android|Rahul"
-        val mutatedConvKey = "com.instagram.android|MR.RUPAM"
+        val mutatedConvKey = "com.instagram.android|MR.ALEX"
         val sentReply = "Bhai abhi thoda busy hoon, baad mein text karta hoon!"
 
         JarvisNotificationListenerService.preRegisterOutgoingReplyEchoGuard(
@@ -246,15 +246,15 @@ class JarvisNotificationEchoGuardTest {
             nowMs = t0
         )
 
-        // Instagram re-posts echo under MR.RUPAM with smart punctuation & prefix
+        // Instagram re-posts echo under MR.ALEX with smart punctuation & prefix
         assertTrue(
             "Expected echo with mutated sender name to be caught within 2 min",
             JarvisNotificationListenerService.isRecentlySentReplyEcho(
                 sbnKey = sbnKey,
                 convKey = mutatedConvKey,
                 packageName = "com.instagram.android",
-                senderName = "MR.RUPAM",
-                incomingText = "MR.RUPAM: $sentReply",
+                senderName = "MR.ALEX",
+                incomingText = "MR.ALEX: $sentReply",
                 nowMs = t0 + 1_500L
             )
         )
@@ -292,7 +292,7 @@ class JarvisNotificationEchoGuardTest {
                 sbnKey = sbnKey,
                 convKey = mutatedConvKey,
                 packageName = "com.instagram.android",
-                senderName = "MR.RUPAM",
+                senderName = "MR.ALEX",
                 incomingText = sentReply,
                 nowMs = t0 + 120_000L
             )

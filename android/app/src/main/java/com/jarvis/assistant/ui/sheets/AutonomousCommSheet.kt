@@ -2,7 +2,6 @@ package com.jarvis.assistant.ui.sheets
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,6 +78,7 @@ import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -115,14 +114,9 @@ private val SUPPORTED_CHAT_APPS = listOf(
 )
 
 private val GREETING_PREVIEW_LANGUAGES = listOf(
-    "hi-IN" to "Hindi",
-    "bn-IN" to "Bengali",
-    "en-IN" to "English",
-    "mr-IN" to "Marathi",
-    "ta-IN" to "Tamil",
-    "gu-IN" to "Gujarati",
-    "te-IN" to "Telugu",
-    "kn-IN" to "Kannada"
+    "hi-IN" to "Hinglish",
+    "bn-IN" to "Benglish",
+    "en-IN" to "English"
 )
 
 // Exact 28-bar waveform profile matching v87 AutonomousCommunicationSheet.tsx
@@ -509,8 +503,7 @@ fun AutonomousCommSheet(
                                             tint = palette.inkMuted,
                                             modifier = Modifier
                                                 .size(14.dp)
-                                                .clickable {
-                                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                .clayTactileClickable(cornerRadius = 7.dp) {
                                                     onUpdateVipNumbers(config.vipExcludedNumbers - number)
                                                 }
                                         )
@@ -1130,18 +1123,32 @@ fun AutonomousCommSheet(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                IconButton(onClick = { onShareRecording(rec) }) {
+                                ClayButtonContainer(
+                                    modifier = Modifier.size(40.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 13.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onShareRecording(rec) }
+                                ) {
                                     Icon(
                                         imageVector = Icons.Filled.Share,
                                         contentDescription = "Share WAV Recording",
-                                        tint = palette.ink
+                                        tint = palette.ink,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(onClick = { onDeleteRecording(rec.id) }) {
+                                ClayButtonContainer(
+                                    modifier = Modifier.size(40.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 13.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onDeleteRecording(rec.id) }
+                                ) {
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
                                         contentDescription = "Delete Recording",
-                                        tint = palette.inkMuted
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1405,13 +1412,8 @@ private fun buildLocalizedGreetingPreview(
     assistantName: String,
     addressedOwner: String
 ): String = when (localeCode) {
-    "hi-IN" -> "नमस्ते, मैं $assistantName बोल रहा हूँ, $addressedOwner का AI असिस्टेंट। बताइए मैं आपकी क्या मदद कर सकता हूँ?"
-    "bn-IN" -> "হ্যালো, আমি $assistantName বলছি, $addressedOwner-এর AI অ্যাসিস্ট্যান্ট। বলুন কীভাবে সাহায্য করতে পারি?"
-    "mr-IN" -> "नमस्कार, मी $assistantName बोलत आहे, $addressedOwner यांचा AI असिस्टंट. मी तुमची कशी मदत करू शकतो?"
-    "ta-IN" -> "வணக்கம், நான் $assistantName பேசுகிறேன், $addressedOwner அவர்களின் AI உதவியாளர். நான் எப்படி உதவ முடியும்?"
-    "gu-IN" -> "નમસ્તે, હું $assistantName બોલું છું, $addressedOwner નો AI આસિસ્ટન્ટ. હું તમને કેવી રીતે મદદ કરી શકું?"
-    "te-IN" -> "నమస్కారం, నేను $assistantName మాట్లాడుతున్నాను, $addressedOwner యొక్క AI అసిస్టెంట్. నేను మీకు ఎలా సహాయం చేయగలను?"
-    "kn-IN" -> "ನಮಸ್ಕಾರ, ನಾನು $assistantName ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ, $addressedOwner ಅವರ AI ಸಹಾಯಕ. ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?"
+    "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka AI assistant. Bataiye main aapki kya madad kar sakta hoon?"
+    "bn-IN" -> "Hello, ami $assistantName bolchi, $addressedOwner-er AI assistant. Bolun ami apnake ki bhabe shahajjo korte pari?"
     else -> "Hello, this is $assistantName, $addressedOwner's AI assistant. How may I help you?"
 }
 

@@ -6,10 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +61,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 
 /**
  * Exact 1:1 Persistent Warm Cotton Top Header Bar matching reference screenshots (Images 7, 28, 32):
@@ -103,159 +103,167 @@ fun JarvisTopHeaderBar(
             .statusBarsPadding()
             .graphicsLayer { alpha = headerAlpha.value }
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Left: 34dp Terracotta 3D Brand Badge + wide-kerned Bricolage "JARVIS"
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < 375.dp
+            val tileSize = if (narrow) 36.dp else 40.dp
+            val tileCorner = if (narrow) 12.dp else 13.dp
+            val tileSpacing = if (narrow) 5.dp else 6.dp
+            val iconSize = if (narrow) 17.dp else 18.dp
+            val brandBadgeSize = if (narrow) 31.dp else 33.dp
+
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .testTag("top_brand_home_button")
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onNavigateHome
-                    )
-                    .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                JarvisBrandBadge(size = 33.dp, cornerRadius = 11.dp)
-                Text(
-                    text = "JARVIS",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = BricolageFontFamily,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.1.sp
-                    ),
-                    color = palette.ink
-                )
-            }
-
-            // Right: 5 Rounded-Square Sculpted Soft-Clay Action Tiles (40dp x 40dp, 6dp gap)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = if (narrow) 12.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Notifications Bell
-                Box {
+                // Left: Terracotta 3D Brand Badge + wide-kerned Bricolage "JARVIS"
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .testTag("top_brand_home_button")
+                        .clayTactileClickable(
+                            role = Role.Button,
+                            cornerRadius = 14.dp,
+                            onClick = onNavigateHome
+                        )
+                        .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp)
+                ) {
+                    JarvisBrandBadge(size = brandBadgeSize, cornerRadius = 11.dp)
+                    Text(
+                        text = "JARVIS",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = BricolageFontFamily,
+                            fontSize = if (narrow) 13.5.sp else 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = if (narrow) 1.6.sp else 2.1.sp
+                        ),
+                        color = palette.ink
+                    )
+                }
+
+                // Right: 5 Rounded-Square Sculpted Soft-Clay Action Tiles
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(tileSpacing),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 1. Notifications Bell
+                    Box {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(tileSize)
+                                .testTag("top_notifications_button"),
+                            tone = if (showNotificationsPopover) ClayTone.PRIMARY else ClayTone.SOFT,
+                            cornerRadius = tileCorner,
+                            enforceMinTouchTarget = false,
+                            onClick = { showNotificationsPopover = !showNotificationsPopover }
+                        ) {
+                            IconReminderBellVector(
+                                size = iconSize,
+                                tint = if (showNotificationsPopover) Color.White else palette.ink,
+                                modifier = Modifier.semantics { contentDescription = "Notifications" }
+                            )
+                        }
+                        if (pendingRemindersCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 3.dp, end = 3.dp)
+                                    .size(8.dp)
+                                    .background(palette.terracottaMid, CircleShape)
+                            )
+                        }
+                    }
+
+                    // 2. Theme Toggle (Moon in Warm Cotton / Warm Amber Sun in Warm Espresso)
                     ClayButtonContainer(
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("top_notifications_button"),
-                        tone = if (showNotificationsPopover) ClayTone.PRIMARY else ClayTone.SOFT,
-                        cornerRadius = 13.dp,
+                            .size(tileSize)
+                            .testTag("top_theme_toggle_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = tileCorner,
                         enforceMinTouchTarget = false,
-                        onClick = { showNotificationsPopover = !showNotificationsPopover }
+                        onClick = onToggleTheme
                     ) {
-                        IconReminderBellVector(
-                            size = 18.dp,
-                            tint = if (showNotificationsPopover) Color.White else palette.ink,
-                            modifier = Modifier.semantics { contentDescription = "Notifications" }
+                        Icon(
+                            imageVector = if (palette.isDark) Icons.Filled.LightMode else Icons.Outlined.DarkMode,
+                            contentDescription = if (palette.isDark) "Switch to Light Theme" else "Switch to Dark Theme",
+                            tint = if (palette.isDark) Color(0xFFF0B46B) else palette.ink,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
-                    if (pendingRemindersCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 3.dp, end = 3.dp)
-                                .size(8.dp)
-                                .background(palette.terracottaMid, CircleShape)
+
+                    // 3. Contacts
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .size(tileSize)
+                            .testTag("top_contacts_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = tileCorner,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            showNotificationsPopover = false
+                            onOpenSheet(ActiveModalSheet.CONTACTS)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Group,
+                            contentDescription = "Contacts",
+                            tint = palette.ink,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
-                }
 
-                // 2. Theme Toggle (Moon in Warm Cotton / Warm Amber Sun in Warm Espresso)
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("top_theme_toggle_button"),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = onToggleTheme
-                ) {
-                    Icon(
-                        imageVector = if (palette.isDark) Icons.Filled.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = if (palette.isDark) "Switch to Light Theme" else "Switch to Dark Theme",
-                        tint = if (palette.isDark) Color(0xFFF0B46B) else palette.ink,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 3. Contacts
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("top_contacts_button"),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        showNotificationsPopover = false
-                        onOpenSheet(ActiveModalSheet.CONTACTS)
+                    // 4. History
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .size(tileSize)
+                            .testTag("top_history_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = tileCorner,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            showNotificationsPopover = false
+                            onOpenSheet(ActiveModalSheet.HISTORY)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "Conversation History",
+                            tint = palette.ink,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Group,
-                        contentDescription = "Contacts",
-                        tint = palette.ink,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
 
-                // 4. History
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("top_history_button"),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        showNotificationsPopover = false
-                        onOpenSheet(ActiveModalSheet.HISTORY)
+                    // 5. Settings Gear (exposes home_settings_button / chat_settings_button for tests)
+                    val settingsTag = if (selectedTab == MainTab.CHAT) {
+                        "chat_settings_button"
+                    } else {
+                        "home_settings_button"
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.History,
-                        contentDescription = "Conversation History",
-                        tint = palette.ink,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 5. Settings Gear (exposes home_settings_button / chat_settings_button for tests)
-                val settingsTag = if (selectedTab == MainTab.CHAT) {
-                    "chat_settings_button"
-                } else {
-                    "home_settings_button"
-                }
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag(settingsTag),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        showNotificationsPopover = false
-                        onOpenSheet(ActiveModalSheet.SETTINGS)
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .size(tileSize)
+                            .testTag(settingsTag),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = tileCorner,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            showNotificationsPopover = false
+                            onOpenSheet(ActiveModalSheet.SETTINGS)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Open Settings",
+                            tint = palette.ink,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Open Settings",
-                        tint = palette.ink,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
@@ -295,7 +303,7 @@ fun JarvisTopHeaderBar(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
+                                .clayTactileClickable(cornerRadius = 8.dp) {
                                     showNotificationsPopover = false
                                     onOpenSheet(ActiveModalSheet.REMINDERS)
                                 }

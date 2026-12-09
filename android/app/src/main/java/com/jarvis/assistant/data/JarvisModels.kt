@@ -8,15 +8,15 @@ enum class AssistantLanguage(
     val nativeLabel: String,
     val bcp47: String
 ) {
-    HINGLISH("hinglish", "Hindi / Hinglish", "हिन्दी", "hi-IN"),
-    BENGLISH("benglish", "Bengali / Benglish", "বাংলা", "bn-IN"),
+    HINGLISH("hinglish", "Hinglish", "Hinglish", "hi-IN"),
+    BENGLISH("benglish", "Benglish", "Benglish", "bn-IN"),
     ENGLISH("english", "English", "English", "en-IN");
 
     companion object {
         fun fromWire(raw: String?): AssistantLanguage {
             val clean = raw?.trim()?.lowercase().orEmpty()
             return when {
-                clean.startsWith("bn") || clean.contains("beng") -> BENGLISH
+                clean.startsWith("bn") || clean.contains("beng") || clean.contains("bangla") -> BENGLISH
                 clean.startsWith("en") -> ENGLISH
                 else -> HINGLISH
             }
@@ -190,7 +190,8 @@ data class ChatMessageItem(
     val isStreaming: Boolean = false,
     val attachmentBase64: String? = null,
     val toolLogs: List<ToolLogEntry> = emptyList(),
-    val groundingSources: List<GroundingSource> = emptyList()
+    val groundingSources: List<GroundingSource> = emptyList(),
+    val isArchivedFromChat: Boolean = false
 )
 
 @Immutable

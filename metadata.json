@@ -1,6 +1,6 @@
 {
   "name": "JARVIS AI Assistant",
-  "description": "Rupam Khan (rupamkhan753) — JARVIS AI Assistant Official Android APK (com.jarvis.assistant) & Personal AI Voice Assistant with Live Voice, Screen Vision, Hindi/Bengali/English support, Android Automation, and PC Script.",
+  "description": "JARVIS AI Assistant — Native Android AI Voice Assistant with Live Voice, Camera & Screen Vision, Hinglish/Benglish/English support, Android Automation, and Desktop Companion.",
   "requestFramePermissions": [
     "microphone",
     "camera",

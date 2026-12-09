@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +83,7 @@ import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -112,6 +112,7 @@ fun JarvisApp(
     val activeTimers by viewModel.activeTimers.collectAsStateWithLifecycle()
     val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val historyMessages by viewModel.historyMessages.collectAsStateWithLifecycle()
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
     val streamingDraft by viewModel.streamingAssistantDraft.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageBase64.collectAsStateWithLifecycle()
@@ -297,7 +298,7 @@ fun JarvisApp(
                                     onEditUserMessage = viewModel::editUserMessage,
                                     onRetryAiMessage = viewModel::retryAiMessage,
                                     onSpeakMessage = viewModel::speakReply,
-                                    onClearHistory = viewModel::clearChatHistory,
+                                    onClearHistory = viewModel::clearVisibleChat,
                                     onClearPendingImage = viewModel::clearPendingAttachment,
                                     onOpenCameraTab = { viewModel.selectTab(MainTab.CAMERA) },
                                     onOpenCallTab = { viewModel.selectTab(MainTab.CALL) },
@@ -453,7 +454,9 @@ fun JarvisApp(
                 ModalBottomSheet(
                     onDismissRequest = viewModel::dismissSheet,
                     sheetState = sheetState,
-                    containerColor = palette.canvas,
+                    containerColor = palette.cardTop.copy(alpha = 0.96f),
+                    contentColor = palette.ink,
+                    scrimColor = if (palette.isDark) Color(0x99080605) else Color(0x52342618),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                 ) {
                     when (activeSheet) {
@@ -465,7 +468,7 @@ fun JarvisApp(
                             isValidatingApiKey = isValidatingApiKey,
                             memories = memories,
                             guides = guides,
-                            chatsCount = chatMessages.size,
+                            chatsCount = historyMessages.size,
                             contactsCount = contacts.size,
                             screenShareActive = screenVisionState.active || permissions.screenShareRunning,
                             onDismiss = viewModel::dismissSheet,
@@ -480,6 +483,7 @@ fun JarvisApp(
                             onDeleteMemory = viewModel::deleteMemory,
                             onClearAllMemories = viewModel::clearAllMemories,
                             onAddGuide = viewModel::addNavigationGuide,
+                            onUpdateGuide = viewModel::updateNavigationGuide,
                             onDeleteGuide = viewModel::deleteNavigationGuide,
                             onToggleScreenShare = { start ->
                                 if (start) onRequestScreenShare() else viewModel.stopScreenVision()
@@ -492,6 +496,7 @@ fun JarvisApp(
                                 viewModel.buildBackupJsonForClipboard()
                             },
                             onImportBackupJson = viewModel::importBackupFromClipboard,
+                            onResetAllData = viewModel::resetAllAppData,
                             onSavePcBridge = viewModel::updatePcBridgeConfig,
                             onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
                             onTestPcBridge = viewModel::checkPcCompanion,
@@ -598,7 +603,7 @@ fun JarvisApp(
                         )
 
                         ActiveModalSheet.HISTORY -> ConversationHistorySheet(
-                            messages = chatMessages,
+                            messages = historyMessages,
                             onDismiss = viewModel::dismissSheet,
                             onOpenChat = {
                                 viewModel.dismissSheet()
@@ -683,14 +688,13 @@ private fun ConversationHistorySheet(
                 }
             }
         } else {
-            items(messages.reversed().take(40), key = { it.id }) { msg ->
+            items(messages.reversed().take(100), key = { it.id }) { msg ->
                 val isUser = msg.role == "user"
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .claySoftSurface(palette, cornerRadius = 18.dp)
-                        .clickable {
-                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                        .clayTactileClickable(cornerRadius = 18.dp) {
                             onOpenChat()
                         }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -701,11 +705,23 @@ private fun ConversationHistorySheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isUser) "You" else "JARVIS",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = palette.ink
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isUser) "You" else "JARVIS",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = palette.ink
+                            )
+                            if (msg.isArchivedFromChat) {
+                                Text(
+                                    text = "Cleared",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.terracottaAccentText
+                                )
+                            }
+                        }
                         Text(
                             text = timeFormatter.format(Date(msg.timestampMs)),
                             style = MaterialTheme.typography.labelSmall.copy(

@@ -3,6 +3,8 @@ package com.jarvis.assistant.qa
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -131,6 +133,10 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         assertTrue(vm.settings.value.hasGeminiApiKey)
         assertEquals("AIzaSyRobolectricTestKey1234567890", vm.settings.value.geminiApiKey)
+        composeRule.onNodeWithTag("settings_save_api_key").assertIsNotEnabled()
+        composeRule.onNodeWithTag("settings_api_key_input").performTextInput("X")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_save_api_key").assertIsEnabled()
 
         // Toggle boolean preference switches & verify real state mutation
         val prevKeepAwake = vm.settings.value.keepAwake

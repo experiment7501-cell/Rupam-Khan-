@@ -77,7 +77,7 @@ class VoiceOverrideController private constructor(private val appContext: Contex
         JarvisAutonomousCallService.ensureRunning(appContext)
 
         val confirmation =
-            "जी ${cfg.formattedHindiUserTitle}, ऑटो-पायलट वॉयस ओवरराइड एक्टिवेट हो गया है। अब जो भी मैसेज या कॉल आएगा, मैं खुद देख कर संभाल लूँगा।"
+            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override activate ho gaya hai. Ab jo bhi message ya call aayega, main khud dekh kar sambhal loonga."
         val next = VoiceOverrideState(
             active = true,
             triggerUtterance = reason,
@@ -92,7 +92,7 @@ class VoiceOverrideController private constructor(private val appContext: Contex
         val cfg = configRepo.currentConfig
         configRepo.setVoiceOverride(false, "")
         val confirmation =
-            "जी ${cfg.formattedHindiUserTitle}, ऑटो-पायलट वॉयस ओवरराइड बंद कर दिया गया है।"
+            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override band kar diya gaya hai."
         val next = VoiceOverrideState(
             active = false,
             triggerUtterance = reason,

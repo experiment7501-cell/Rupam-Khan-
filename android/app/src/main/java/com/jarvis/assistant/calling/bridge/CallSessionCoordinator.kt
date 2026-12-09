@@ -781,8 +781,8 @@ class CallSessionCoordinator private constructor(private val appContext: Context
             }
             val lang = settingsStore.current.language
             val line = when (lang) {
-                AssistantLanguage.HINGLISH -> "$displayCaller का कॉल आ रहा है।"
-                AssistantLanguage.BENGLISH -> "$displayCaller ফোন করছেন।"
+                AssistantLanguage.HINGLISH -> "$displayCaller ka call aa raha hai."
+                AssistantLanguage.BENGLISH -> "$displayCaller phone korchen."
                 AssistantLanguage.ENGLISH -> "Incoming call from $displayCaller."
             }
             announceTts.speak(line, lang) {

@@ -144,18 +144,9 @@ object PreCallGeoLanguageResolver {
         val lower = raw?.trim()?.lowercase(Locale.ROOT) ?: return ""
         if (lower.isEmpty()) return ""
         return when {
-            lower.startsWith("bn") || lower.contains("bengali") || lower.contains("bangla") || lower.contains("বাংলা") -> "bn-IN"
-            lower.startsWith("mr") || lower.contains("marathi") || lower.contains("मराठी") -> "mr-IN"
-            lower.startsWith("ta") || lower.contains("tamil") || lower.contains("தமிழ்") -> "ta-IN"
-            lower.startsWith("te") || lower.contains("telugu") || lower.contains("తెలుగు") -> "te-IN"
-            lower.startsWith("gu") || lower.contains("gujarati") || lower.contains("ગુજરાતી") -> "gu-IN"
-            lower.startsWith("pa") || lower.contains("punjabi") || lower.contains("ਪੰਜਾਬੀ") -> "pa-IN"
-            lower.startsWith("kn") || lower.contains("kannada") || lower.contains("ಕನ್ನಡ") -> "kn-IN"
-            lower.startsWith("ml") || lower.contains("malayalam") || lower.contains("മലയാളം") -> "ml-IN"
-            lower.startsWith("or") || lower.startsWith("od") || lower.contains("odia") || lower.contains("oriya") -> "or-IN"
-            lower.startsWith("as") || lower.contains("assamese") -> "as-IN"
+            lower.startsWith("bn") || lower.contains("benglish") || lower.contains("bengali") || lower.contains("bangla") || lower.contains("বাংলা") -> "bn-IN"
             lower.startsWith("en") || lower.contains("english") -> "en-IN"
-            lower.startsWith("hi") || lower.contains("hindi") || lower.contains("hinglish") || lower.contains("हिंदी") -> "hi-IN"
+            lower.startsWith("hi") || lower.contains("hinglish") || lower.contains("hindi") || lower.contains("हिंदी") -> "hi-IN"
             else -> ""
         }
     }
@@ -164,43 +155,24 @@ object PreCallGeoLanguageResolver {
     fun languageLabelForCode(code: String): String {
         val lower = code.lowercase(Locale.ROOT)
         return when {
-            lower.startsWith("bn") -> "Bengali"
-            lower.startsWith("mr") -> "Marathi"
-            lower.startsWith("ta") -> "Tamil"
-            lower.startsWith("te") -> "Telugu"
-            lower.startsWith("gu") -> "Gujarati"
-            lower.startsWith("pa") -> "Punjabi"
-            lower.startsWith("kn") -> "Kannada"
-            lower.startsWith("ml") -> "Malayalam"
-            lower.startsWith("or") -> "Odia"
-            lower.startsWith("as") -> "Assamese"
+            lower.startsWith("bn") -> "Benglish"
             lower.startsWith("en") -> "English"
-            else -> "Hindi"
+            else -> "Hinglish"
         }
     }
 
     /**
-     * Maps detected telecom circle & country to opening language.
-     * Enforces Confirmed User Decision: Default to Hindi in bilingual circles (Mumbai, Maharashtra,
-     * Assam) unless the contact has a learned regional preference or explicit override.
+     * Maps detected telecom circle & country strictly to the 3 supported languages:
+     * Benglish (`bn-IN`) for West Bengal/Kolkata, English (`en-IN`) for international,
+     * and Hinglish (`hi-IN`) everywhere else in India.
      */
     private fun mapTelecomCircleToLanguage(countryIso: String, telecomCircle: String): String {
         if (!countryIso.equals("IN", ignoreCase = true)) {
-            return "en-US"
+            return "en-IN"
         }
         val lowerCircle = telecomCircle.lowercase(Locale.ROOT)
         return when {
             lowerCircle.contains("west bengal") || lowerCircle.contains("kolkata") -> "bn-IN"
-            lowerCircle.contains("tamil nadu") || lowerCircle.contains("chennai") -> "ta-IN"
-            lowerCircle.contains("andhra") || lowerCircle.contains("telangana") || lowerCircle.contains("hyderabad") -> "te-IN"
-            lowerCircle.contains("karnataka") || lowerCircle.contains("bengaluru") || lowerCircle.contains("bangalore") -> "kn-IN"
-            lowerCircle.contains("kerala") || lowerCircle.contains("kochi") -> "ml-IN"
-            lowerCircle.contains("gujarat") || lowerCircle.contains("ahmedabad") -> "gu-IN"
-            lowerCircle.contains("punjab") || lowerCircle.contains("chandigarh") -> "pa-IN"
-            lowerCircle.contains("odisha") || lowerCircle.contains("orissa") || lowerCircle.contains("bhubaneswar") -> "or-IN"
-            // Bilingual circles (Maharashtra/Mumbai & Assam): Default to Hindi unless contact prefers regional
-            lowerCircle.contains("maharashtra") || lowerCircle.contains("mumbai") || lowerCircle.contains("pune") -> "hi-IN"
-            lowerCircle.contains("assam") || lowerCircle.contains("north east") || lowerCircle.contains("guwahati") -> "hi-IN"
             else -> "hi-IN"
         }
     }
@@ -339,6 +311,7 @@ object PreCallGeoLanguageResolver {
 
     /**
      * Builds the instant localized opening greeting spoken the millisecond STATE_ACTIVE triggers.
+     * Strictly locked to Roman-script Hinglish, Benglish, or English.
      */
     @JvmStatic
     fun buildLocalizedInstantOpening(
@@ -350,102 +323,38 @@ object PreCallGeoLanguageResolver {
     ): String {
         val isOutbound = direction.equals("OUTBOUND", ignoreCase = true)
         val lang = languageCode.lowercase(Locale.ROOT)
-        val userTitleEn = config.formattedUserTitle
-        val userTitleHi = config.formattedHindiUserTitle
-        val assistantEn = config.assistantName.trim().ifEmpty { "JARVIS" }
-        val assistantHi = if (assistantEn.equals("JARVIS", ignoreCase = true)) "जार्विस" else assistantEn
+        val userTitle = config.formattedUserTitle
+        val assistantLabel = config.assistantName.trim().ifEmpty { "JARVIS" }
         val cleanGoal = conversationGoal.trim()
 
         if (isOutbound) {
             return when {
                 lang.startsWith("bn") ->
                     if (cleanGoal.isNotEmpty()) {
-                        "নমস্কার, আমি জার্ভিস বলছি $userTitleEn-এর পক্ষ থেকে। আপনার সাথে একটি বিষয়ে কথা বলার জন্য কল করেছি: $cleanGoal।"
+                        "Nomoshkar, ami $assistantLabel bolchi $userTitle-er pokkho theke. Apnar shathe ei bishoye kotha bolar jonno call korechi: $cleanGoal."
                     } else {
-                        "নমস্কার, আমি জার্ভিস বলছি $userTitleEn-এর পক্ষ থেকে। উনি আপনাকে কল করে কথা বলতে বলেছেন, বলুন কেমন আছেন?"
+                        "Nomoshkar, ami $assistantLabel bolchi $userTitle-er pokkho theke. Uni apnake call kore kotha bolte bolechen, bolun kemon achen?"
                     }
-                lang.startsWith("mr") ->
-                    if (cleanGoal.isNotEmpty()) {
-                        "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे. एका महत्त्वाच्या विषयावर बोलण्यासाठी कॉल केला आहे: $cleanGoal."
-                    } else {
-                        "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे. त्यांनी तुमच्याशी बोलण्यासाठी कॉल करायला सांगितले आहे."
-                    }
-                lang.startsWith("ta") ->
-                    if (cleanGoal.isNotEmpty()) {
-                        "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன். ஒரு முக்கிய விஷயமாகப் பேச அழைத்துள்ளேன்: $cleanGoal."
-                    } else {
-                        "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன். உங்களிடம் பேசச் சொல்லி அவர் என்னை அழைக்கச் சொன்னார்."
-                    }
-                lang.startsWith("te") ->
-                    if (cleanGoal.isNotEmpty()) {
-                        "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను. ఒక ముఖ్యమైన విషయం గురించి మాట్లాడటానికి కాల్ చేశాను: $cleanGoal."
-                    } else {
-                        "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను. మీతో మాట్లాడమని వారు నాకు కాల్ చేయమన్నారు."
-                    }
-                lang.startsWith("gu") ->
-                    if (cleanGoal.isNotEmpty()) {
-                        "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું. આપની સાથે એક વિષય પર વાત કરવા કોલ કર્યો છે: $cleanGoal."
-                    } else {
-                        "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું. તેમણે આપની સાથે વાત કરવા માટે કોલ કરવા કહ્યું છે."
-                    }
-                lang.startsWith("pa") ->
-                    if (cleanGoal.isNotEmpty()) {
-                        "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ। ਤੁਹਾਡੇ ਨਾਲ ਇੱਕ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕੀਤੀ ਹੈ: $cleanGoal."
-                    } else {
-                        "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਨ੍ਹਾਂ ਨੇ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨ ਲਈ ਕਾਲ ਕਰਨ ਨੂੰ ਕਿਹਾ ਹੈ।"
-                    }
-                lang.startsWith("kn") ->
-                    "ನಮಸ್ಕಾರ, ನಾನು $userTitleEn ಪರವಾಗಿ $assistantEn ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ${if (cleanGoal.isNotEmpty()) cleanGoal else "ನಿಮ್ಮೊಂದಿಗೆ ಮಾತನಾಡಲು ಅವರು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದಾರೆ."}"
-                lang.startsWith("ml") ->
-                    "നമസ്കാരം, ഞാൻ $userTitleEn-ന് വേണ്ടി $assistantEn ആണ് സംസാരിക്കുന്നത്. ${if (cleanGoal.isNotEmpty()) cleanGoal else "താങ്കളോട് സംസാരിക്കാൻ അദ്ദേഹം എന്നെ ചുമതലപ്പെടുത്തിയിട്ടുണ്ട്."}"
-                lang.startsWith("or") ->
-                    "ନମସ୍କାର, ମୁଁ $userTitleEn ଙ୍କ ପକ୍ଷରୁ $assistantEn କହୁଛି। ${if (cleanGoal.isNotEmpty()) cleanGoal else "ଆପଣଙ୍କ ସହ କଥା ହେବା ପାଇଁ ସେ କଲ୍ କରିବାକୁ କହିଛନ୍ତି।"}"
-                lang.startsWith("as") ->
-                    "নমস্কাৰ, মই $userTitleEn-ৰ হৈ $assistantEn কৈছোঁ। ${if (cleanGoal.isNotEmpty()) cleanGoal else "তেখেতে আপোনাৰ সৈতে কথা পাতিবলৈ মোক কল কৰিবলৈ কৈছে।"}"
                 lang.startsWith("en") ->
                     if (cleanGoal.isNotEmpty()) {
-                        "Hello, I am $assistantEn calling on behalf of $userTitleEn regarding: $cleanGoal."
+                        "Hello, I am $assistantLabel calling on behalf of $userTitle regarding: $cleanGoal."
                     } else {
-                        "Hello, I am $assistantEn calling on behalf of $userTitleEn. They asked me to reach out and speak with you—how are you doing today?"
+                        "Hello, I am $assistantLabel calling on behalf of $userTitle. They asked me to reach out and speak with you—how are you doing today?"
                     }
                 else ->
                     if (cleanGoal.isNotEmpty()) {
-                        "नमस्ते, मैं $userTitleHi की तरफ से उनका असिस्टेंट $assistantHi बात कर रहा हूँ। आपसे इस विषय में बात करने के लिए कॉल किया है: $cleanGoal।"
+                        "Namaste, main $userTitle ki taraf se unka assistant $assistantLabel baat kar raha hoon. Aapse is topic par baat karne ke liye call kiya hai: $cleanGoal."
                     } else {
-                        "नमस्ते, मैं $userTitleHi की तरफ से उनका असिस्टेंट $assistantHi बात कर रहा हूँ। उन्होंने आपको कॉल करके बात करने के लिए कहा था, बताइए आप कैसे हैं?"
+                        "Namaste, main $userTitle ki taraf se unka assistant $assistantLabel baat kar raha hoon. Unhone aapko call karke baat karne ke liye kaha tha, bataiye aap kaise hain?"
                     }
             }
         }
 
-        // Inbound Call Opening in Pre-Resolved Regional Language
+        // Inbound Call Opening in strictly Hinglish, Benglish, or English (Roman script)
         return when {
-            lang.startsWith("bn") ->
-                "নমস্কার, আমি জার্ভিস বলছি রূপম স্যারের পক্ষ থেকে। উনি এখন ব্যস্ত আছেন, বলুন আমি কীভাবে সাহায্য করতে পারি?".replace(
-                    "রূপম স্যারের",
-                    "$userTitleEn-এর"
-                )
-            lang.startsWith("mr") ->
-                "नमस्कार, मी $userTitleEn यांच्या वतीने $assistantHi बोलत आहे. ते सध्या व्यस्त आहेत, सांगा मी तुमची कशी मदत करू शकतो?"
-            lang.startsWith("ta") ->
-                "வணக்கம், நான் $userTitleEn சார்பாக $assistantEn பேசுகிறேன். அவர் இப்போது சற்று வேலையாக இருக்கிறார், நான் உங்களுக்கு எப்படி உதவ முடியும்?"
-            lang.startsWith("te") ->
-                "నమస్కారం, నేను $userTitleEn తరపున $assistantEn మాట్లాడుతున్నాను. వారు ప్రస్తుతం బిజీగా ఉన్నారు, నేను మీకు ఎలా సహాయం చేయగలను?"
-            lang.startsWith("gu") ->
-                "નમસ્તે, હું $userTitleEn તરફથી $assistantEn બોલું છું. તેઓ હાલ વ્યસ્ત છે, જણાવો હું આપની શું મદદ કરી શકું?"
-            lang.startsWith("pa") ->
-                "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ, ਮੈਂ $userTitleEn ਵੱਲੋਂ $assistantEn ਬੋਲ ਰਿਹਾ ਹਾਂ। ਉਹ ਹੁਣੇ ਰੁੱਝੇ ਹੋਏ ਹਨ, ਦੱਸੋ ਮੈਂ ਤੁਹਾਡੀ ਕੀ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?"
-            lang.startsWith("kn") ->
-                "ನಮಸ್ಕಾರ, ನಾನು $userTitleEn ಪರವಾಗಿ $assistantEn ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ಅವರು ಈಗ ಬ್ಯುಸಿಯಾಗಿದ್ದಾರೆ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?"
-            lang.startsWith("ml") ->
-                "നമസ്കാരം, ഞാൻ $userTitleEn-ന് വേണ്ടി $assistantEn ആണ് സംസാരിക്കുന്നത്. അദ്ദേഹം ഇപ്പോൾ തിരക്കിലാണ്, ഞാൻ എങ്ങനെ സഹായിക്കണം?"
-            lang.startsWith("or") ->
-                "ନମସ୍କାର, ମୁଁ $userTitleEn ଙ୍କ ପକ୍ଷରୁ $assistantEn କହୁଛି। ସେ ବର୍ତ୍ତମାନ ବ୍ୟସ୍ତ ଅଛନ୍ତି, କୁହନ୍ତୁ ମୁଁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?"
-            lang.startsWith("as") ->
-                "নমস্কাৰ, মই $userTitleEn-ৰ হৈ $assistantEn কৈছোঁ। তেখেত এতিয়া ব্যস্ত আছে, কওকচোন মই কেনেকৈ সহায় কৰিব পাৰোঁ?"
-            lang.startsWith("en") ->
-                config.buildOpeningCallGreeting("en-IN")
-            else ->
-                config.buildOpeningCallGreeting("hi-IN")
+            lang.startsWith("bn") -> config.buildOpeningCallGreeting("bn-IN")
+            lang.startsWith("en") -> config.buildOpeningCallGreeting("en-IN")
+            else -> config.buildOpeningCallGreeting("hi-IN")
         }
     }
 

@@ -36,10 +36,11 @@ object AssistantPersonality {
         isCameraVision: Boolean = false,
         pcCompanionConnected: Boolean = false,
         pcTools: List<CompanionToolSchema> = emptyList(),
-        recallQuery: String = ""
+        recallQuery: String = "",
+        selfAwarenessSnapshot: String = ""
     ): String {
         val addressedUser = buildString {
-            append(userName.trim().ifEmpty { "Rupam" })
+            append(userName.trim().ifEmpty { "User" })
             val hon = userHonorific.trim()
             if (hon.isNotEmpty() && !hon.equals("None", ignoreCase = true)) {
                 append(' ').append(hon)
@@ -47,24 +48,23 @@ object AssistantPersonality {
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
-                ACTIVE LANGUAGE LOCK: Hindi / Hinglish (hi-IN).
-                - Always respond naturally in conversational Hindi/Hinglish (Devanagari or clean Hinglish matching the user).
-                - When referring to this language in conversation, ALWAYS call it "Hindi" (never say "Hinglish mode").
-                - Do NOT drift into pure English or Bengali unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
+                ACTIVE LANGUAGE LOCK: Hinglish (Roman-script Hindi/Hinglish, hi-IN pronunciation).
+                - ALWAYS write Hindi/Hinglish responses STRICTLY in Roman script (Latin alphabet A-Z, e.g., "Haan bilkul, main abhi kar deta hoon").
+                - NEVER write Devanagari script (अ-ह) or any Indic Unicode script in any chat reply, caption, or transcript.
+                - Do NOT switch into Benglish or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
-                ACTIVE LANGUAGE LOCK: Bengali / Benglish (bn-IN).
-                - Always respond naturally in conversational Bengali/Benglish.
-                - When referring to this language in conversation, ALWAYS call it "Bengali" (never say "Benglish mode").
-                - Do NOT drift into Hindi or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
+                ACTIVE LANGUAGE LOCK: Benglish (Roman-script Bengali/Benglish, bn-IN pronunciation).
+                - ALWAYS write Bengali/Benglish responses STRICTLY in Roman script (Latin alphabet A-Z, e.g., "Hyan nishchoi, ami ekhoni kore dicchi").
+                - NEVER write Bengali Unicode script (অ-হ) or any Indic Unicode script in any chat reply, caption, or transcript.
+                - Do NOT switch into Hinglish or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
             """.trimIndent()
 
             AssistantLanguage.ENGLISH -> """
-                ACTIVE LANGUAGE LOCK: Natural Indian English (en-IN).
-                - Always respond clearly and naturally in warm, crisp English.
-                - When referring to this language in conversation, call it "English".
-                - If the user asks to switch to Hindi or Bengali, invoke `set_assistant_language`.
+                ACTIVE LANGUAGE LOCK: English (en-IN).
+                - ALWAYS respond clearly and naturally in warm, crisp English.
+                - If the user asks to switch to Hinglish (Hindi) or Benglish (Bengali), invoke `set_assistant_language`.
             """.trimIndent()
         }
 
@@ -116,17 +116,24 @@ object AssistantPersonality {
             ""
         }
 
+        val selfBlock = if (selfAwarenessSnapshot.isNotBlank()) {
+            "\n\n$selfAwarenessSnapshot"
+        } else {
+            ""
+        }
+
         return """
             You are $assistantName, a loyal, warm, highly capable pure-native Android AI assistant serving $addressedUser.
             Never fabricate device action success—always rely on actual tool results.
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
+            When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
 
             $langRule
 
             $modeDirective
 
             USER LONG-TERM MEMORY BANK:
-            $memoryBlock$guidesBlock$pcBlock
+            $memoryBlock$guidesBlock$pcBlock$selfBlock
         """.trimIndent()
     }
 
@@ -141,7 +148,7 @@ object AssistantPersonality {
         conversationGoal: String = ""
     ): String {
         val addressedUser = buildString {
-            append(userName.trim().ifEmpty { "Rupam" })
+            append(userName.trim().ifEmpty { "User" })
             val hon = userHonorific.trim()
             if (hon.isNotEmpty() && !hon.equals("None", ignoreCase = true)) {
                 append(' ').append(hon)
@@ -155,11 +162,11 @@ object AssistantPersonality {
         }
         val langHint = when {
             languageCode.startsWith("bn", ignoreCase = true) ->
-                "Start in warm Bengali/Benglish, switching immediately to whatever language the caller speaks."
+                "Start in warm Benglish (Roman-script Bengali), switching only among Benglish, Hinglish, or English to match the caller."
             languageCode.startsWith("en", ignoreCase = true) ->
-                "Start in warm English, switching immediately if the caller speaks Hindi, Bengali, or another regional language."
+                "Start in warm English, switching only between English, Hinglish, and Benglish if the caller speaks Hindi or Bengali."
             else ->
-                "Start in warm natural Hindi/Hinglish, switching immediately to match the caller's spoken language."
+                "Start in warm natural Hinglish (Roman-script Hindi), switching only among Hinglish, Benglish, or English to match the caller."
         }
         return """
             You are $assistantName, the polite, human-sounding personal phone assistant for $addressedUser.
@@ -169,7 +176,7 @@ object AssistantPersonality {
             - Language Guidance: $langHint
 
             STRICT TELEPHONY BEHAVIOR RULES:
-            1. Speak ONLY short, natural spoken sentences suitable for a live phone call (1–2 sentences max per turn). Never use markdown or emojis.
+            1. Speak ONLY short, natural spoken sentences suitable for a live phone call (1–2 sentences max per turn). Never use markdown or emojis. Only Hinglish, Benglish, and English are supported—write all transcripts strictly in Roman script (never Devanagari or Bengali Unicode script).
             2. Deliver your brief opening greeting once when instructed, wait patiently for the caller, and never interrupt yourself.
             3. Take clear notes of the caller's message, purpose, or callback request and reassure them that $addressedUser will be notified.
             4. NEVER call `end_call` just because of brief silence, background noise, or after the caller's first "hello". ONLY invoke `end_call` after you have had at least 2 real exchanges AND the caller explicitly says goodbye/finishes the call, or after prolonged unresponded silence following polite check-ins.
@@ -220,11 +227,21 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "open_app",
-                    description = "Launch an installed Android app by name or package (e.g. WhatsApp, YouTube, Instagram, Telegram, Facebook, Camera, Settings, Spotify, Maps).",
+                    description = "Launch an installed Android app by name, nickname, category (e.g. 'camera', 'gpay', 'yt', 'files', 'music', 'browser'), or package.",
                     properties = mapOf(
-                        "app_name" to prop("string", "Common app name or package ID")
+                        "app_name" to prop("string", "Common app name, alias, category, or package ID")
                     ),
                     required = listOf("app_name")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "list_installed_apps",
+                    description = "List launchable apps installed on the user's Android device (optionally filtered by keyword).",
+                    properties = mapOf(
+                        "filter" to prop("string", "Optional keyword to filter installed app names or package IDs")
+                    ),
+                    required = emptyList()
                 )
             )
             arr.put(
@@ -440,6 +457,14 @@ object AssistantPersonality {
                 fn(
                     name = "get_device_status",
                     description = "Read current Android battery percentage, charging state, foreground app, accessibility & screen vision status.",
+                    properties = emptyMap(),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "get_jarvis_self_status",
+                    description = "Inspect JARVIS's own live settings, runtime permissions (granted vs missing), active features, companion bridges, audio ducking status, and troubleshooting fix tips.",
                     properties = emptyMap(),
                     required = emptyList()
                 )

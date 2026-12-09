@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +49,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 
 /**
  * Non-blocking floating top active reminder alert toast + consolidated Missed Reminders banner
@@ -248,8 +248,7 @@ fun ReminderAlertOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                            .clayTactileClickable(cornerRadius = 12.dp) {
                                 dismissedMissedCount = missedCount
                                 onOpenReminders()
                             }

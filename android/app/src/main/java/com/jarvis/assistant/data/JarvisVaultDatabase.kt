@@ -26,6 +26,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val _historyMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
+    val historyMessages: StateFlow<List<ChatMessageItem>> = _historyMessages.asStateFlow()
+
     private val _chatMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessageItem>> = _chatMessages.asStateFlow()
 
@@ -58,7 +61,8 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 role TEXT NOT NULL,
                 text TEXT NOT NULL,
                 timestamp_ms INTEGER NOT NULL,
-                tool_logs_json TEXT NOT NULL DEFAULT '[]'
+                tool_logs_json TEXT NOT NULL DEFAULT '[]',
+                archived_from_chat INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -138,6 +142,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             addColumnIfMissing(db, "memories", "created_at_ms", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "contacts_vault", "photo_uri", "TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 3) {
+            addColumnIfMissing(db, "chat_messages", "archived_from_chat", "INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
@@ -155,7 +162,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     @Synchronized
     fun reloadAll() {
-        _chatMessages.value = queryChatMessages()
+        refreshChatFlows()
         _memories.value = queryMemories()
         _navigationGuides.value = queryNavigationGuides()
         _contacts.value = queryContacts()
@@ -163,15 +170,23 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         _reminders.value = queryReminders()
     }
 
-    // ── Chat Messages ───────────────────────────────────────────────────────
+    // ── Chat Messages & Persistent Conversation History ─────────────────────
 
     @Synchronized
-    fun queryChatMessages(limit: Int = 200): List<ChatMessageItem> {
+    private fun refreshChatFlows() {
+        val allHistory = queryChatMessages(limit = 200, includeArchived = true)
+        _historyMessages.value = allHistory
+        _chatMessages.value = allHistory.filterNot { it.isArchivedFromChat }
+    }
+
+    @Synchronized
+    fun queryChatMessages(limit: Int = 200, includeArchived: Boolean = false): List<ChatMessageItem> {
         val list = mutableListOf<ChatMessageItem>()
+        val selection = if (includeArchived) null else "archived_from_chat = 0"
         val cursor = readableDatabase.query(
             "chat_messages",
             null,
-            null,
+            selection,
             null,
             null,
             null,
@@ -179,15 +194,18 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             limit.coerceIn(1, 500).toString()
         )
         cursor.use { c ->
+            val archivedIdx = c.getColumnIndex("archived_from_chat")
             while (c.moveToNext()) {
                 val logsJson = c.getString(c.getColumnIndexOrThrow("tool_logs_json")) ?: "[]"
+                val archived = archivedIdx >= 0 && c.getInt(archivedIdx) != 0
                 list.add(
                     ChatMessageItem(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
                         role = c.getString(c.getColumnIndexOrThrow("role")),
                         text = c.getString(c.getColumnIndexOrThrow("text")),
                         timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
-                        toolLogs = parseToolLogs(logsJson)
+                        toolLogs = parseToolLogs(logsJson),
+                        isArchivedFromChat = archived
                     )
                 )
             }
@@ -203,21 +221,56 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             put("text", item.text)
             put("timestamp_ms", item.timestampMs)
             put("tool_logs_json", serializeToolLogs(item.toolLogs))
+            put("archived_from_chat", if (item.isArchivedFromChat) 1 else 0)
         }
         writableDatabase.insertWithOnConflict("chat_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        _chatMessages.value = queryChatMessages()
+        refreshChatFlows()
     }
 
     @Synchronized
     fun deleteChatMessage(id: String) {
         writableDatabase.delete("chat_messages", "id = ?", arrayOf(id))
-        _chatMessages.value = queryChatMessages()
+        refreshChatFlows()
     }
 
+    /**
+     * Clears the active Chat screen while keeping all saved messages inside Conversation History.
+     */
+    @Synchronized
+    fun archiveActiveChatView() {
+        val cv = ContentValues().apply {
+            put("archived_from_chat", 1)
+        }
+        writableDatabase.update("chat_messages", cv, "archived_from_chat = 0", null)
+        refreshChatFlows()
+    }
+
+    /**
+     * Permanently deletes all entries from both Chat and Conversation History.
+     */
     @Synchronized
     fun clearChatHistory() {
         writableDatabase.delete("chat_messages", null, null)
         _chatMessages.value = emptyList()
+        _historyMessages.value = emptyList()
+    }
+
+    @Synchronized
+    fun clearAllVaultData() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("chat_messages", null, null)
+            db.delete("memories", null, null)
+            db.delete("navigation_guides", null, null)
+            db.delete("contacts_vault", null, null)
+            db.delete("contact_aliases", null, null)
+            db.delete("reminders", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        reloadAll()
     }
 
     // ── Memory Bank ─────────────────────────────────────────────────────────
@@ -628,6 +681,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     put("text", ch.text)
                     put("timestamp_ms", ch.timestampMs)
                     put("tool_logs_json", serializeToolLogs(ch.toolLogs))
+                    put("archived_from_chat", if (ch.isArchivedFromChat) 1 else 0)
                 }
                 db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
@@ -710,7 +764,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     companion object {
         private const val DB_NAME = "jarvis_native_vault_v1.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
 
         @Volatile
         private var INSTANCE: JarvisVaultDatabase? = null

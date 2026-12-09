@@ -12,15 +12,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -80,6 +82,7 @@ import com.jarvis.assistant.ui.theme.LucideShieldCheckVector
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 import com.jarvis.assistant.vision.ScreenVisionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -219,11 +222,18 @@ fun HomeHubScreen(
         if (!permissions.overlayAllowed) add("Overlay")
     }
 
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("home_hub_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 114.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 110.dp + navBottomPadding
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -791,13 +801,16 @@ fun HomeHubScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("quick_prompt_$idx")
-                                .clickable(enabled = showSecondaryUi) {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                    if (item.timerSeconds != null && item.timerLabel != null) {
-                                        onQuickTimer(item.timerSeconds, item.timerLabel)
+                                .clayTactileClickable(
+                                    enabled = showSecondaryUi,
+                                    cornerRadius = 14.dp,
+                                    onClick = {
+                                        if (item.timerSeconds != null && item.timerLabel != null) {
+                                            onQuickTimer(item.timerSeconds, item.timerLabel)
+                                        }
+                                        onQuickPrompt(item.prompt)
                                     }
-                                    onQuickPrompt(item.prompt)
-                                }
+                                )
                                 .padding(horizontal = 18.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -834,10 +847,11 @@ fun HomeHubScreen(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = showSecondaryUi) {
-                            JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                            onSelectTab(MainTab.CHAT)
-                        }
+                        .clayTactileClickable(
+                            enabled = showSecondaryUi,
+                            cornerRadius = 14.dp,
+                            onClick = { onSelectTab(MainTab.CHAT) }
+                        )
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

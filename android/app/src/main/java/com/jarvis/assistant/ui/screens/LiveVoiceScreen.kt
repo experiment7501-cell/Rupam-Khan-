@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -132,8 +133,9 @@ fun LiveVoiceScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        val compactHeight = maxHeight < 580.dp
+        val compactHeight = maxHeight < 620.dp
         val compactWidth = maxWidth < 360.dp
         val horizontalPad = if (compactWidth) 14.dp else 18.dp
         val orbSize = when {
@@ -151,7 +153,7 @@ fun LiveVoiceScreen(
                     start = horizontalPad,
                     end = horizontalPad,
                     top = if (compactHeight) 8.dp else 12.dp,
-                    bottom = if (compactHeight) 92.dp else 104.dp
+                    bottom = if (compactHeight) 104.dp else 112.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -386,127 +388,156 @@ fun LiveVoiceScreen(
                 }
             }
 
-            // 3. Bottom 4-Action Labeled Circular Footer matching Image 12 (`Mute`, `Screen`, `End`, `Camera`)
+            // 3. Bottom 4-Action Labeled Circular Footer (`Mute`, `Screen`, `End`, `Camera`)
+            // Equal weights + fixed primaryBtnSize button boxes guarantee center-aligned circles and one label baseline above GlassCottonDock
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 400.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 // Mute
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(secondaryBtnSize)
-                            .testTag("live_mute_button"),
-                        tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
-                        cornerRadius = secondaryBtnSize / 2,
-                        enabled = liveState.isActive,
-                        onClick = onToggleMute
+                    Box(
+                        modifier = Modifier.size(primaryBtnSize),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                            contentDescription = if (liveState.isMuted) "Unmute" else "Mute",
-                            tint = if (liveState.isMuted) Color.White else palette.ink,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(secondaryBtnSize)
+                                .testTag("live_mute_button"),
+                            tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
+                            cornerRadius = secondaryBtnSize / 2,
+                            enabled = liveState.isActive,
+                            onClick = onToggleMute
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                                contentDescription = if (liveState.isMuted) "Unmute" else "Mute",
+                                tint = if (liveState.isMuted) Color.White else palette.ink,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                     Text(
                         text = if (liveState.isMuted) "Unmute" else "Mute",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = palette.inkSecondary
+                        color = palette.inkSecondary,
+                        maxLines = 1
                     )
                 }
 
                 // Screen Share
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(secondaryBtnSize)
-                            .testTag("live_screen_vision_button"),
-                        tone = if (liveState.screenVisionActive) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = secondaryBtnSize / 2,
-                        onClick = onToggleScreenVision
+                    Box(
+                        modifier = Modifier.size(primaryBtnSize),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (liveState.screenVisionActive) {
-                                Icons.Filled.ScreenShare
-                            } else {
-                                Icons.Filled.StopScreenShare
-                            },
-                            contentDescription = "Toggle Screen Vision",
-                            tint = if (liveState.screenVisionActive) Color.White else palette.ink,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(secondaryBtnSize)
+                                .testTag("live_screen_vision_button"),
+                            tone = if (liveState.screenVisionActive) ClayTone.TEAL else ClayTone.SOFT,
+                            cornerRadius = secondaryBtnSize / 2,
+                            onClick = onToggleScreenVision
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.screenVisionActive) {
+                                    Icons.Filled.ScreenShare
+                                } else {
+                                    Icons.Filled.StopScreenShare
+                                },
+                                contentDescription = "Toggle Screen Vision",
+                                tint = if (liveState.screenVisionActive) Color.White else palette.ink,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     Text(
                         text = "Screen",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = palette.inkSecondary
+                        color = palette.inkSecondary,
+                        maxLines = 1
                     )
                 }
 
                 // Prominent 66dp Crimson End / Start Call
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(primaryBtnSize)
-                            .testTag("live_call_toggle_button"),
-                        tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
-                        cornerRadius = primaryBtnSize / 2,
-                        hapticStyle = HapticStyle.MEDIUM,
-                        onClick = {
-                            if (liveState.isActive) onStopLive() else onStartLive()
-                        }
+                    Box(
+                        modifier = Modifier.size(primaryBtnSize),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Call,
-                            contentDescription = if (liveState.isActive) "End Live Call" else "Start Live Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(primaryBtnSize)
+                                .testTag("live_call_toggle_button"),
+                            tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
+                            cornerRadius = primaryBtnSize / 2,
+                            hapticStyle = HapticStyle.MEDIUM,
+                            onClick = {
+                                if (liveState.isActive) onStopLive() else onStartLive()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Call,
+                                contentDescription = if (liveState.isActive) "End Live Call" else "Start Live Call",
+                                tint = Color.White,
+                                modifier = Modifier.size(25.dp)
+                            )
+                        }
                     }
                     Text(
                         text = if (liveState.isActive) "End" else "Call",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = palette.inkSecondary
+                        color = palette.inkSecondary,
+                        maxLines = 1
                     )
                 }
 
                 // Camera Switch
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(secondaryBtnSize)
-                            .testTag("live_camera_switch_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = secondaryBtnSize / 2,
-                        onClick = onSwitchToCamera
+                    Box(
+                        modifier = Modifier.size(primaryBtnSize),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = "Switch to Camera Vision",
-                            tint = palette.ink,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(secondaryBtnSize)
+                                .testTag("live_camera_switch_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = secondaryBtnSize / 2,
+                            onClick = onSwitchToCamera
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = "Switch to Camera Vision",
+                                tint = palette.ink,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     Text(
                         text = "Camera",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = palette.inkSecondary
+                        color = palette.inkSecondary,
+                        maxLines = 1
                     )
                 }
             }

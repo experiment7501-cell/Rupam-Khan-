@@ -184,6 +184,7 @@ object OutboundCallCommandParser {
     internal fun extractExplicitLanguageFromCommand(text: String): String {
         val lower = text.lowercase(Locale.ROOT)
         val patterns = listOf(
+            "in benglish" to "bn-IN",
             "in bengali" to "bn-IN",
             "in bangla" to "bn-IN",
             "বাংলায়" to "bn-IN",
@@ -191,18 +192,9 @@ object OutboundCallCommandParser {
             "in english" to "en-IN",
             "अंग्रेजी में" to "en-IN",
             "इंग्लिश में" to "en-IN",
+            "in hinglish" to "hi-IN",
             "in hindi" to "hi-IN",
-            "हिंदी में" to "hi-IN",
-            "in marathi" to "mr-IN",
-            "मराठी में" to "mr-IN",
-            "in tamil" to "ta-IN",
-            "in telugu" to "te-IN",
-            "in gujarati" to "gu-IN",
-            "in punjabi" to "pa-IN",
-            "in kannada" to "kn-IN",
-            "in malayalam" to "ml-IN",
-            "in odia" to "or-IN",
-            "in assamese" to "as-IN"
+            "हिंदी में" to "hi-IN"
         )
         for ((phrase, code) in patterns) {
             if (lower.contains(phrase)) return code
@@ -214,7 +206,7 @@ object OutboundCallCommandParser {
     internal fun extractContactAndGoalFromText(text: String): Pair<String, String> {
         val clean = text
             .replace(
-                Regex("\\b(in|using)\\s+(bengali|bangla|english|hindi|marathi|tamil|telugu|gujarati|punjabi|kannada|malayalam|odia|assamese)\\b", RegexOption.IGNORE_CASE),
+                Regex("\\b(in|using)\\s+(benglish|bengali|bangla|english|hinglish|hindi)\\b", RegexOption.IGNORE_CASE),
                 ""
             )
             .trim()

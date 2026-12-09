@@ -439,91 +439,112 @@ fun CameraVisionScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 320.dp),
+                    .widthIn(max = 340.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 // 1. Left: 56dp Circular Warm Clay Mute Button
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("camera_mute_button"),
-                        tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
-                        cornerRadius = 28.dp,
-                        onClick = onToggleMute
+                    Box(
+                        modifier = Modifier.size(64.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                            contentDescription = if (liveState.isMuted) "Unmute microphone" else "Mute microphone",
-                            tint = if (liveState.isMuted) Color.White else palette.ink,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("camera_mute_button"),
+                            tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
+                            cornerRadius = 28.dp,
+                            onClick = onToggleMute
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                                contentDescription = if (liveState.isMuted) "Unmute microphone" else "Mute microphone",
+                                tint = if (liveState.isMuted) Color.White else palette.ink,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                     Text(
                         text = if (liveState.isMuted) "Unmute" else "Mute",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = Color(0xFFFFFDF9)
+                        color = Color(0xFFFFFDF9),
+                        maxLines = 1
                     )
                 }
 
                 // 2. Center: 64dp Crimson-Red End Button
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .testTag("camera_toggle_live_vision_button"),
-                        tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
-                        cornerRadius = 32.dp,
-                        hapticStyle = HapticStyle.MEDIUM,
-                        onClick = onToggleLiveVision
+                    Box(
+                        modifier = Modifier.size(64.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Videocam,
-                            contentDescription = if (liveState.isActive) "End live camera session" else "Start live camera session",
-                            tint = Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .testTag("camera_toggle_live_vision_button"),
+                            tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
+                            cornerRadius = 32.dp,
+                            hapticStyle = HapticStyle.MEDIUM,
+                            onClick = onToggleLiveVision
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Videocam,
+                                contentDescription = if (liveState.isActive) "End live camera session" else "Start live camera session",
+                                tint = Color.White,
+                                modifier = Modifier.size(25.dp)
+                            )
+                        }
                     }
                     Text(
                         text = if (liveState.isActive) "End" else "Start",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = Color(0xFFFFFDF9)
+                        color = Color(0xFFFFFDF9),
+                        maxLines = 1
                     )
                 }
 
                 // 3. Right: 56dp Terracotta Aperture "Ask Photo" Button
                 Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("camera_snapshot_to_chat_button"),
-                        tone = ClayTone.PRIMARY,
-                        cornerRadius = 28.dp,
-                        enabled = hasCameraPermission,
-                        hapticStyle = HapticStyle.MEDIUM,
-                        onClick = onCaptureSnapshotToChat
+                    Box(
+                        modifier = Modifier.size(64.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Camera,
-                            contentDescription = "Ask Photo",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("camera_snapshot_to_chat_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 28.dp,
+                            enabled = hasCameraPermission,
+                            hapticStyle = HapticStyle.MEDIUM,
+                            onClick = onCaptureSnapshotToChat
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Camera,
+                                contentDescription = "Ask Photo",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                     Text(
                         text = "Ask Photo",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = Color(0xFFFFFDF9)
+                        color = Color(0xFFFFFDF9),
+                        maxLines = 1
                     )
                 }
             }

@@ -39,7 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,9 +111,17 @@ fun JarvisClayOrb(
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
 
     val isBootCalibrating = bootIntroPhase == BootIntroPhase.BOOT
     val isIntroActive = bootIntroPhase.isIntroActive
+
+    LaunchedEffect(isPressed, isBootCalibrating) {
+        if (!isBootCalibrating && isPressed && !wasPressed) {
+            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
+        }
+        wasPressed = isPressed
+    }
 
     val isListening = !isIntroActive && (
         connectionState == LiveConnectionState.LISTENING ||
@@ -216,17 +226,25 @@ fun JarvisClayOrb(
     )
 
     val targetScale = when {
-        isPressed && !isBootCalibrating -> 0.955f
+        isPressed && !isBootCalibrating -> 0.945f
         isListening || isSpeaking -> 1.035f
         else -> 1.0f
     }
     val springScale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = 0.68f,
+            stiffness = 700f
         ),
         label = "orbSpringScale"
+    )
+    val pressFraction by animateFloatAsState(
+        targetValue = if (isPressed && !isBootCalibrating) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.66f,
+            stiffness = 760f
+        ),
+        label = "orbPressFraction"
     )
 
     // Exact sphere tones matching Images 12, 32, 34, 36 & VoiceHub.tsx (stays signature Terracotta during boot intro)
@@ -379,7 +397,8 @@ fun JarvisClayOrb(
                 val wellRadius = this.size.minDimension * 0.445f
                 val baseSphereRadius = this.size.minDimension * 0.345f
                 val sphereRadius = baseSphereRadius * sphereIntroScale.value
-                val sphereCenter = Offset(center.x, center.y + sphereIntroOffsetY.value.dp.toPx())
+                val pressDepthPx = 3.2.dp.toPx() * pressFraction
+                val sphereCenter = Offset(center.x, center.y + sphereIntroOffsetY.value.dp.toPx() + pressDepthPx)
 
                 // 1. Delicate outer ambient embossed ring
                 drawCircle(
@@ -409,15 +428,15 @@ fun JarvisClayOrb(
                     center = center,
                     style = Stroke(width = 6.dp.toPx())
                 )
-                // Bottom 1.2dp warm catchlight rim on the carved cradle
+                // Bottom 1.2dp restrained catchlight rim on the carved cradle
                 drawArc(
-                    color = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.88f),
+                    color = if (palette.isDark) Color.White.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.48f),
                     startAngle = 20f,
                     sweepAngle = 140f,
                     useCenter = false,
                     topLeft = Offset(center.x - wellRadius, center.y - wellRadius),
                     size = Size(wellRadius * 2f, wellRadius * 2f),
-                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawCircle(
                     color = if (isListening || isThinking) cradleRingColor else palette.insetBorder,
@@ -440,15 +459,15 @@ fun JarvisClayOrb(
                     )
                 }
 
-                // 3. True diffused Gaussian ambient shadow beneath the 3D sphere (never blurring over the physical lip)
-                val lipOffset = if (isPressed && !isBootCalibrating) 1.2.dp.toPx() else 4.6.dp.toPx()
+                // 3. Calm diffused ambient shadow beneath the 3D sphere
+                val lipOffset = 4.6.dp.toPx() * (1f - pressFraction * 0.88f)
                 drawIntoCanvas { canvas ->
-                    orbShadowPaint.color = shadowTone.copy(alpha = 0.08f).toArgb()
+                    orbShadowPaint.color = shadowTone.copy(alpha = 0.05f * (1f - pressFraction * 0.6f)).toArgb()
                     orbShadowPaint.setShadowLayer(
-                        18.dp.toPx(),
+                        (14.dp.toPx()) * (1f - pressFraction * 0.55f),
                         0f,
-                        10.dp.toPx(),
-                        shadowTone.toArgb()
+                        (8.dp.toPx()) * (1f - pressFraction * 0.6f),
+                        shadowTone.copy(alpha = 0.24f * (1f - pressFraction * 0.55f)).toArgb()
                     )
                     canvas.nativeCanvas.drawCircle(
                         sphereCenter.x,
@@ -459,14 +478,14 @@ fun JarvisClayOrb(
                     orbShadowPaint.clearShadowLayer()
                 }
 
-                // 4. Razor-sharp 100% opaque 3D physical bottom bevel lip (box-shadow: 0 4.5px 0 #9A2B19)
+                // 4. Crisp 3D physical bottom bevel lip (compresses smoothly on press)
                 drawCircle(
                     color = sphereLip,
                     radius = sphereRadius,
                     center = Offset(sphereCenter.x, sphereCenter.y + lipOffset)
                 )
 
-                // 5. Plush 3-stop 160deg sculpted sphere face
+                // 5. Plush 3-stop sculpted matte sphere face
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(sphereTop, sphereMid, sphereBottom),
@@ -477,29 +496,38 @@ fun JarvisClayOrb(
                     center = sphereCenter
                 )
 
-                // 5B. Inner bottom contour shadow arc (inset 0 -3px 5px rgba(0, 0, 0, 0.18))
+                // 5A. Pressed-face matte shade wash when physically depressed
+                if (pressFraction > 0.01f) {
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.085f * pressFraction),
+                        radius = sphereRadius,
+                        center = sphereCenter
+                    )
+                }
+
+                // 5B. Inner bottom contour shadow arc
                 drawCircle(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.19f)),
-                        startY = sphereCenter.y + sphereRadius * 0.25f,
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                        startY = sphereCenter.y + sphereRadius * 0.28f,
                         endY = sphereCenter.y + sphereRadius
                     ),
                     radius = sphereRadius,
                     center = sphereCenter
                 )
 
-                // 6. Soft upper-left porcelain specular dome bloom
+                // 6. Subtle matte satin crown tint (no harsh white spotlight glare)
                 val highlightCenter = Offset(
-                    x = sphereCenter.x - sphereRadius * 0.24f,
-                    y = sphereCenter.y - sphereRadius * 0.34f
+                    x = sphereCenter.x - sphereRadius * 0.22f,
+                    y = sphereCenter.y - sphereRadius * 0.30f
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0x6EFFF6EE), Color.Transparent),
+                        colors = listOf(Color(0x28FFF6EE), Color.Transparent),
                         center = highlightCenter,
-                        radius = sphereRadius * 0.70f
+                        radius = sphereRadius * 0.68f
                     ),
-                    radius = sphereRadius * 0.70f,
+                    radius = sphereRadius * 0.68f,
                     center = highlightCenter
                 )
 
@@ -536,16 +564,16 @@ fun JarvisClayOrb(
                     }
                 }
 
-                // 7. Crisp inner top specular dome rim (inset 0 2px 2px rgba(255, 255, 255, 0.36))
+                // 7. Restrained matte top rim catchlight
                 drawCircle(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color(0x88FFF2E8), Color.Transparent),
+                        colors = listOf(Color(0x38FFF2E8), Color.Transparent),
                         startY = sphereCenter.y - sphereRadius,
-                        endY = sphereCenter.y
+                        endY = sphereCenter.y - sphereRadius * 0.15f
                     ),
-                    radius = sphereRadius - 0.9.dp.toPx(),
+                    radius = sphereRadius - 0.8.dp.toPx(),
                     center = sphereCenter,
-                    style = Stroke(width = 1.7.dp.toPx())
+                    style = Stroke(width = 1.2.dp.toPx())
                 )
             }
 

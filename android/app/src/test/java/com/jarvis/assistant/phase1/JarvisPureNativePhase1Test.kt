@@ -43,7 +43,7 @@ class JarvisPureNativePhase1Test {
             MemoryItem(
                 id = "m1",
                 category = MemoryCategory.USER_PROFILE,
-                fact = "User is Rupam from Kolkata",
+                fact = "User is Alex from Kolkata",
                 confidence = 0.95f,
                 importance = 5,
                 updatedAtMs = 1000L
@@ -54,7 +54,7 @@ class JarvisPureNativePhase1Test {
         )
         val chats = listOf(
             ChatMessageItem("c1", "user", "Hello JARVIS", 3000L),
-            ChatMessageItem("c2", "assistant", "Namaste Rupam Sir!", 3100L)
+            ChatMessageItem("c2", "assistant", "Namaste Alex Sir!", 3100L)
         )
         val contacts = listOf(
             ContactRecord("ct1", "Sunita Devi", "+919876543210", nickname = "Mom", source = "device_sync")
@@ -90,7 +90,7 @@ class JarvisPureNativePhase1Test {
         assertEquals("secret-token-99", restoredSettings.pcBridgeToken)
         assertEquals(0.85f, restoredSettings.hapticsIntensity, 0.01f)
         assertEquals(1, parsed.memories.size)
-        assertEquals("User is Rupam from Kolkata", parsed.memories.first().fact)
+        assertEquals("User is Alex from Kolkata", parsed.memories.first().fact)
         assertEquals(1, parsed.guides.size)
         assertEquals(2, parsed.chats.size)
         assertEquals(1, parsed.contacts.size)
@@ -159,14 +159,15 @@ class JarvisPureNativePhase1Test {
     fun geminiLiveClient_buildsValidSetupAndRealtimePayloads() {
         val prompt = AssistantPersonality.buildSystemInstruction(
             language = AssistantLanguage.HINGLISH,
-            userName = "Rupam",
+            userName = "Alex",
             userHonorific = "Sir",
             assistantName = "JARVIS",
             memories = emptyList(),
             guides = emptyList(),
             isLiveVoice = true
         )
-        assertTrue(prompt.contains("Hindi"))
+        assertTrue(prompt.contains("Hinglish"))
+        assertTrue(prompt.contains("Roman script"))
 
         val decls = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = true,

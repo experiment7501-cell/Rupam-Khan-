@@ -11,7 +11,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
@@ -106,9 +105,7 @@ public class JarvisVoiceService extends Service {
     private final Object captureLock = new Object();
     private final Object audioRecordReleaseLock = new Object();
 
-    private Object replyAudioFocusRequest = null;
     private boolean hasReplyDuckFocus = false;
-    private final AudioManager.OnAudioFocusChangeListener duckFocusListener = focusChange -> {};
     private final Runnable abandonDuckFocusRunnable = this::abandonReplyDuckAudioFocus;
 
     public static boolean isServiceRunning() {
@@ -803,32 +800,11 @@ public class JarvisVoiceService extends Service {
 
     private void requestReplyDuckAudioFocus() {
         if (hasReplyDuckFocus) return;
-        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return;
+        hasReplyDuckFocus = true;
         try {
-            int res;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build();
-                AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(attrs)
-                    .setAcceptsDelayedFocusGain(false)
-                    .setOnAudioFocusChangeListener(duckFocusListener)
-                    .build();
-                replyAudioFocusRequest = req;
-                res = am.requestAudioFocus(req);
-            } else {
-                @SuppressWarnings("deprecation")
-                int legacyRes = am.requestAudioFocus(
-                    duckFocusListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                );
-                res = legacyRes;
-            }
-            hasReplyDuckFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            com.jarvis.assistant.voice.AssistantAudioFocusController
+                .getInstance(this)
+                .acquire("voice_service_reply");
         } catch (Exception ignored) {
         }
     }
@@ -837,18 +813,12 @@ public class JarvisVoiceService extends Service {
         mainHandler.removeCallbacks(abandonDuckFocusRunnable);
         if (!hasReplyDuckFocus) return;
         hasReplyDuckFocus = false;
-        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return;
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && replyAudioFocusRequest instanceof AudioFocusRequest) {
-                am.abandonAudioFocusRequest((AudioFocusRequest) replyAudioFocusRequest);
-            } else {
-                @SuppressWarnings("deprecation")
-                int ignored = am.abandonAudioFocus(duckFocusListener);
-            }
+            com.jarvis.assistant.voice.AssistantAudioFocusController
+                .getInstance(this)
+                .release("voice_service_reply");
         } catch (Exception ignored) {
         } finally {
-            replyAudioFocusRequest = null;
             if (!isRunning && !keepAliveRequested) {
                 stopSelf();
             }
