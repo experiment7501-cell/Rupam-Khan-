@@ -619,11 +619,17 @@ object AssistantPersonality {
     }
 
     private fun sanitizeMcpSchemaForGemini(rawJson: String): JSONObject? {
+        if (rawJson.isBlank()) return null
         return try {
             val obj = JSONObject(rawJson)
+            val rawType = obj.optString("type", "object").trim().uppercase()
+            val rawProps = obj.optJSONObject("properties")
+            if (rawType == "OBJECT" && (rawProps == null || rawProps.length() == 0)) {
+                return null
+            }
             val sanitized = sanitizeSchemaNode(obj)
             val props = sanitized.optJSONObject("properties")
-            if (sanitized.optString("type") == "OBJECT" && (props == null || props.length() == 0)) {
+            if (sanitized.optString("type") != "OBJECT" || props == null || props.length() == 0) {
                 null
             } else {
                 sanitized
