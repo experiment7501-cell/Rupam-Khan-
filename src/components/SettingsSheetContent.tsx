@@ -1,6 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Users, PhoneCall, ChevronRight, ChevronDown, ChevronUp, Monitor, Languages } from 'lucide-react';
+import {
+  Users,
+  PhoneCall,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Monitor,
+  Languages,
+  History,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type {
   AppSettings,
   AssistantLanguage,
@@ -114,6 +125,10 @@ export interface SettingsSheetContentProps {
   onOpenAutonomousCommunication?: () => void;
   isPreviewingVoice?: boolean;
   voicePreviewError?: string | null;
+  chatSessionsCount?: number;
+  unpinnedSessionsCount?: number;
+  chatMessagesCount?: number;
+  onRequestBulkClearHistory?: (mode: 'unpinned' | 'all') => void;
 }
 
 const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
@@ -137,6 +152,10 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
   onOpenAutonomousCommunication,
   isPreviewingVoice = false,
   voicePreviewError = null,
+  chatSessionsCount = 0,
+  unpinnedSessionsCount = 0,
+  chatMessagesCount = 0,
+  onRequestBulkClearHistory,
 }) => {
   const isDesktopPc = !isAndroidDevice();
   const [showHapticsSlider, setShowHapticsSlider] = useState(false);
@@ -519,6 +538,62 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
           <MobileAutomationBridgeCard />
           {isDesktopPc && <LocalBridgeCard />}
           <GeminiApiKeyCard />
+
+          {/* Local Chat History Bulk Controls (Strictly isolated from Long-Term Memory) */}
+          {onRequestBulkClearHistory && (
+            <div className="rounded-3xl clay-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#C94B30] dark:text-[#F07A5B] shrink-0">
+                    <History size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                      Chat History Storage
+                    </p>
+                    <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] font-mono tabular-nums truncate">
+                      {chatSessionsCount} {chatSessionsCount === 1 ? 'chat' : 'chats'} ·{' '}
+                      {chatMessagesCount} {chatMessagesCount === 1 ? 'message' : 'messages'} · 100% local
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl clay-inset px-3 py-2 flex items-center gap-2 text-[11px] font-medium text-[#2C6769] dark:text-[#63BEB9]">
+                <ShieldCheck size={14} className="shrink-0" />
+                <span>Your saved JARVIS memories will remain safe.</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={unpinnedSessionsCount === 0}
+                  onClick={() => {
+                    haptics.light();
+                    onRequestBulkClearHistory('unpinned');
+                  }}
+                  className="min-h-[42px] px-3 py-2 rounded-2xl text-xs font-semibold clay-btn-soft text-[#1F1B18] dark:text-[#F4EEE6] flex items-center justify-center gap-1.5 disabled:opacity-45"
+                >
+                  <Trash2 size={13} className="text-[#C94B30] dark:text-[#F07A5B]" />
+                  <span>Delete Unpinned ({unpinnedSessionsCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={chatSessionsCount === 0}
+                  onClick={() => {
+                    haptics.medium();
+                    onRequestBulkClearHistory('all');
+                  }}
+                  className="min-h-[42px] px-3 py-2 rounded-2xl text-xs font-semibold clay-btn-danger flex items-center justify-center gap-1.5 disabled:opacity-45"
+                >
+                  <Trash2 size={13} />
+                  <span>Clear All Chat History</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <DataBackupRestoreCard />
         </div>
       </section>

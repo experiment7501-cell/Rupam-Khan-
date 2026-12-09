@@ -15,6 +15,11 @@ import {
   loadNativePersistentBackup,
   saveNativePersistentBackup,
 } from '../lib/automationBridge';
+import {
+  exportChatHistoryForBackup,
+  getChatVaultStats,
+  importChatHistoryFromBackup,
+} from '../lib/chatHistoryVault';
 
 export const JARVIS_BACKUP_STORAGE_KEYS = [
   'jarvis_memory_bank_v1',
@@ -22,6 +27,8 @@ export const JARVIS_BACKUP_STORAGE_KEYS = [
   'jarvis_conversation_ledger_v1',
   'jarvis_reminders_v1',
   'jarvis_navigation_guides_v1',
+  'jarvis_chat_sessions_v2',
+  'jarvis_chat_messages_v2',
   'jarvis_chat_history_v1',
   'jarvis_settings_v5',
   'jarvis_action_verification_mode_v1',
@@ -46,6 +53,7 @@ export interface JarvisBackupBundle {
   stats: {
     memoriesCount: number;
     navigationGuidesCount?: number;
+    sessionsCount?: number;
     messagesCount: number;
     contactsCount: number;
     hasCustomApiKey: boolean;
@@ -95,6 +103,23 @@ export function buildBackupBundle(): JarvisBackupBundle {
   };
 }
 
+export async function buildBackupBundleAsync(): Promise<JarvisBackupBundle> {
+  const base = buildBackupBundle();
+  try {
+    const idbExport = await exportChatHistoryForBackup();
+    if (idbExport.sessionsCount > 0 || idbExport.messagesCount > 0) {
+      base.storage.jarvis_chat_sessions_v2 = idbExport.sessionsJson;
+      base.storage.jarvis_chat_messages_v2 = idbExport.messagesJson;
+      base.storage.jarvis_chat_history_v1 = idbExport.legacyHistoryJson;
+      base.stats.sessionsCount = idbExport.sessionsCount;
+      base.stats.messagesCount = idbExport.messagesCount;
+    }
+  } catch {
+    // Keep base localStorage snapshot if IndexedDB is unavailable
+  }
+  return base;
+}
+
 export function parseAndRestoreBundle(rawJson: string): {
   ok: boolean;
   message: string;
@@ -119,6 +144,10 @@ export function parseAndRestoreBundle(rawJson: string): {
 
     let restoredKeys = 0;
     for (const key of JARVIS_BACKUP_STORAGE_KEYS) {
+      if (key === 'jarvis_chat_sessions_v2' || key === 'jarvis_chat_messages_v2') {
+        if (typeof storageObj[key] === 'string') restoredKeys += 1;
+        continue;
+      }
       const value = storageObj[key];
       if (typeof value === 'string') {
         window.localStorage.setItem(key, value);
@@ -145,15 +174,27 @@ export function parseAndRestoreBundle(rawJson: string): {
         ? storageObj.jarvis_navigation_guides_v1
         : null
     );
-    const messagesCount = safeCountJsonArray(
-      typeof storageObj.jarvis_chat_history_v1 === 'string'
-        ? storageObj.jarvis_chat_history_v1
+    const sessionsCount = safeCountJsonArray(
+      typeof storageObj.jarvis_chat_sessions_v2 === 'string'
+        ? storageObj.jarvis_chat_sessions_v2
         : null
     );
+    const messagesCount = safeCountJsonArray(
+      typeof storageObj.jarvis_chat_messages_v2 === 'string'
+        ? storageObj.jarvis_chat_messages_v2
+        : typeof storageObj.jarvis_chat_history_v1 === 'string'
+          ? storageObj.jarvis_chat_history_v1
+          : null
+    );
+
+    const chatLabel =
+      sessionsCount > 0
+        ? `${sessionsCount} chat sessions (${messagesCount} messages)`
+        : `${messagesCount} messages`;
 
     return {
       ok: true,
-      message: `Restored ${memoriesCount} memories, ${guidesCount} navigation guides, ${messagesCount} messages, and all settings.`,
+      message: `Restored ${memoriesCount} memories, ${guidesCount} navigation guides, ${chatLabel}, and all settings.`,
     };
   } catch {
     return {
@@ -164,6 +205,34 @@ export function parseAndRestoreBundle(rawJson: string): {
 }
 
 /**
+ * Full async restore: restores localStorage keys AND imports v2 multi-session chat
+ * history (or legacy v1 fallback) directly into browser IndexedDB.
+ */
+export async function parseAndRestoreBundleAsync(rawJson: string): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  const baseResult = parseAndRestoreBundle(rawJson);
+  if (!baseResult.ok) return baseResult;
+
+  try {
+    const parsed = JSON.parse(rawJson.trim()) as Partial<JarvisBackupBundle> &
+      Record<string, unknown>;
+    const storageObj =
+      parsed && typeof parsed.storage === 'object' && parsed.storage !== null
+        ? (parsed.storage as Record<string, unknown>)
+        : null;
+    if (storageObj) {
+      await importChatHistoryFromBackup(storageObj);
+    }
+  } catch {
+    // Non-fatal: localStorage keys are already restored
+  }
+
+  return baseResult;
+}
+
+/**
  * Automatically mirrors user data to `Downloads/JARVIS_AutoBackup_Vault.json` on Android
  * whenever meaningful user data exists, and automatically restores it on a fresh install
  * if local storage was wiped during a one-time APK signature transition.
@@ -171,10 +240,11 @@ export function parseAndRestoreBundle(rawJson: string): {
 export async function syncNativeAndroidAutoBackupOnStartup(): Promise<boolean> {
   if (!isNativeApp() || typeof window === 'undefined') return false;
   try {
-    const bundle = buildBackupBundle();
+    const bundle = await buildBackupBundleAsync();
     const hasLocalData =
       bundle.stats.memoriesCount > 0 ||
       (bundle.stats.navigationGuidesCount ?? 0) > 0 ||
+      (bundle.stats.sessionsCount ?? 0) > 0 ||
       bundle.stats.messagesCount > 0 ||
       bundle.stats.contactsCount > 0 ||
       bundle.stats.hasCustomApiKey;
@@ -182,7 +252,7 @@ export async function syncNativeAndroidAutoBackupOnStartup(): Promise<boolean> {
     if (!hasLocalData) {
       const loaded = await loadNativePersistentBackup();
       if (loaded.success && loaded.json) {
-        const res = parseAndRestoreBundle(loaded.json);
+        const res = await parseAndRestoreBundleAsync(loaded.json);
         if (res.ok) {
           return true;
         }
@@ -205,18 +275,43 @@ export const DataBackupRestoreCard: React.FC = () => {
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteText, setPasteText] = useState('');
 
+  const [vaultStats, setVaultStats] = useState<{ sessionsCount: number; messagesCount: number }>({
+    sessionsCount: 0,
+    messagesCount: 0,
+  });
+
   const bundlePreview = buildBackupBundle();
+
+  useEffect(() => {
+    let active = true;
+    void getChatVaultStats()
+      .then((stats) => {
+        if (active) {
+          setVaultStats({
+            sessionsCount: stats.sessionsCount,
+            messagesCount: stats.messagesCount,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isNativeApp()) return;
     const hasData =
       bundlePreview.stats.memoriesCount > 0 ||
       (bundlePreview.stats.navigationGuidesCount ?? 0) > 0 ||
+      vaultStats.sessionsCount > 0 ||
       bundlePreview.stats.messagesCount > 0 ||
       bundlePreview.stats.contactsCount > 0 ||
       bundlePreview.stats.hasCustomApiKey;
     if (hasData) {
-      void saveNativePersistentBackup(JSON.stringify(bundlePreview, null, 2));
+      void buildBackupBundleAsync().then((full) =>
+        saveNativePersistentBackup(JSON.stringify(full, null, 2))
+      );
     }
   }, [
     bundlePreview.stats.memoriesCount,
@@ -224,12 +319,13 @@ export const DataBackupRestoreCard: React.FC = () => {
     bundlePreview.stats.messagesCount,
     bundlePreview.stats.contactsCount,
     bundlePreview.stats.hasCustomApiKey,
+    vaultStats.sessionsCount,
   ]);
 
   const handleDownloadBackup = async () => {
     haptics.medium();
     setIsError(false);
-    const bundle = buildBackupBundle();
+    const bundle = await buildBackupBundleAsync();
     const jsonString = JSON.stringify(bundle, null, 2);
     const dateStamp = new Date().toISOString().slice(0, 10);
     const fileName = `jarvis-backup-${dateStamp}.json`;
@@ -292,7 +388,8 @@ export const DataBackupRestoreCard: React.FC = () => {
   const handleCopyBackup = async () => {
     haptics.light();
     setIsError(false);
-    const jsonString = JSON.stringify(buildBackupBundle(), null, 2);
+    const bundle = await buildBackupBundleAsync();
+    const jsonString = JSON.stringify(bundle, null, 2);
     if (isNativeApp()) {
       void saveNativePersistentBackup(jsonString);
     }
@@ -314,7 +411,7 @@ export const DataBackupRestoreCard: React.FC = () => {
     if (!file) return;
     try {
       const text = await file.text();
-      const result = parseAndRestoreBundle(text);
+      const result = await parseAndRestoreBundleAsync(text);
       if (result.ok) {
         haptics.success();
         setIsError(false);
@@ -339,7 +436,7 @@ export const DataBackupRestoreCard: React.FC = () => {
     if (isNativeApp()) {
       const loaded = await loadNativePersistentBackup();
       if (loaded.success && loaded.json) {
-        const result = parseAndRestoreBundle(loaded.json);
+        const result = await parseAndRestoreBundleAsync(loaded.json);
         if (result.ok) {
           haptics.success();
           setIsError(false);
@@ -372,7 +469,7 @@ export const DataBackupRestoreCard: React.FC = () => {
       return;
     }
 
-    const result = parseAndRestoreBundle(candidate);
+    const result = await parseAndRestoreBundleAsync(candidate);
     if (result.ok) {
       haptics.success();
       setIsError(false);
@@ -400,8 +497,11 @@ export const DataBackupRestoreCard: React.FC = () => {
               Backup &amp; Restore Data
             </p>
             <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] truncate">
-              {bundlePreview.stats.memoriesCount} memories · {bundlePreview.stats.messagesCount} chats ·{' '}
-              {bundlePreview.stats.contactsCount} saved contacts
+              {bundlePreview.stats.memoriesCount} memories ·{' '}
+              {vaultStats.sessionsCount > 0
+                ? `${vaultStats.sessionsCount} sessions`
+                : `${bundlePreview.stats.messagesCount} chats`}{' '}
+              · {bundlePreview.stats.contactsCount} saved contacts
             </p>
           </div>
         </div>

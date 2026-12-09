@@ -27,6 +27,9 @@ import {
   Volume2,
   ExternalLink,
   Users,
+  History,
+  Pin,
+  Plus,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -72,6 +75,10 @@ interface ChatWorkspaceProps {
   onCancelAutomation?: (messageId: string, logId: string) => void;
   isMobileLayout?: boolean;
   isMobileKeyboardOpen?: boolean;
+  activeSessionTitle?: string | null;
+  activeSessionPinned?: boolean;
+  onOpenHistory?: () => void;
+  onNewChat?: () => void;
 }
 
 function extractTextFromNode(node: React.ReactNode): string {
@@ -1012,6 +1019,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
     onCancelAutomation,
     isMobileLayout = false,
     isMobileKeyboardOpen = false,
+    activeSessionTitle = null,
+    activeSessionPinned = false,
+    onOpenHistory,
+    onNewChat,
   }) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
@@ -1103,48 +1114,109 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = React.memo(
     return (
       <div className="h-full w-full flex flex-col min-h-0 relative">
         {/* Minimal Subheader — solid satin cotton (zero scroll blur jank) */}
-        <div className="shrink-0 px-4 sm:px-6 h-11 border-b border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between bg-[#F6F2EA] dark:bg-[#191512]">
-          <div
-            role="status"
-            aria-live="polite"
-            className="text-xs flex items-center gap-2"
-          >
-            <span className="relative flex h-2.5 w-2.5 shrink-0">
-              {isOnline && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2C6E63]/60 dark:bg-[#63BEB9]/55 opacity-75" />
-              )}
-              <span
-                className={`relative inline-flex rounded-full h-2.5 w-2.5 transition-colors duration-200 ${
-                  isOnline
-                    ? 'bg-[#2C6E63] dark:bg-[#63BEB9]'
-                    : 'bg-[#C94B30] dark:bg-[#F07A5B]'
-                }`}
-              />
-            </span>
-            <span
-              className={`font-semibold transition-colors duration-200 ${
-                isOnline
-                  ? 'text-[#1F1B18] dark:text-[#F4EEE6]'
-                  : 'text-[#B93232] dark:text-[#F27D76]'
-              }`}
-            >
-              {isOnline ? 'JARVIS is online' : 'JARVIS is offline'}
-            </span>
+        <div className="shrink-0 px-3 sm:px-6 min-h-[46px] py-1.5 border-b border-[#1F1B18]/[0.07] dark:border-[#F4EEE6]/[0.09] flex items-center justify-between gap-2 bg-[#F6F2EA] dark:bg-[#191512]">
+          <div className="min-w-0 flex items-center gap-2 flex-1">
+            {onOpenHistory ? (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  onOpenHistory();
+                }}
+                aria-label="Open chat history"
+                title="Switch or search chats"
+                className="min-h-[34px] max-w-[min(62vw,300px)] px-2.5 rounded-xl clay-btn-soft flex items-center gap-2 text-left"
+              >
+                <span className="relative flex h-2 w-2 shrink-0" title={isOnline ? 'Online' : 'Offline'}>
+                  {isOnline && (
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2C6E63]/60 dark:bg-[#63BEB9]/55 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      isOnline
+                        ? 'bg-[#2C6E63] dark:bg-[#63BEB9]'
+                        : 'bg-[#C94B30] dark:bg-[#F07A5B]'
+                    }`}
+                  />
+                </span>
+                {activeSessionPinned && (
+                  <Pin size={11} className="text-[#2C6769] dark:text-[#63BEB9] shrink-0" />
+                )}
+                <span className="text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
+                  {activeSessionTitle || 'New chat'}
+                </span>
+                <History size={12} className="text-[#7A7066] dark:text-[#9A8E80] shrink-0" />
+              </button>
+            ) : (
+              <div
+                role="status"
+                aria-live="polite"
+                className="text-xs flex items-center gap-2"
+              >
+                <span className="relative flex h-2.5 w-2.5 shrink-0">
+                  {isOnline && (
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2C6E63]/60 dark:bg-[#63BEB9]/55 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2.5 w-2.5 transition-colors duration-200 ${
+                      isOnline
+                        ? 'bg-[#2C6E63] dark:bg-[#63BEB9]'
+                        : 'bg-[#C94B30] dark:bg-[#F07A5B]'
+                    }`}
+                  />
+                </span>
+                <span
+                  className={`font-semibold transition-colors duration-200 ${
+                    isOnline
+                      ? 'text-[#1F1B18] dark:text-[#F4EEE6]'
+                      : 'text-[#B93232] dark:text-[#F27D76]'
+                  }`}
+                >
+                  {isOnline ? 'JARVIS is online' : 'JARVIS is offline'}
+                </span>
+              </div>
+            )}
+            {!isOnline && onOpenHistory && (
+              <span className="text-[11px] font-semibold text-[#B93232] dark:text-[#F27D76] shrink-0 hidden sm:inline">
+                Offline
+              </span>
+            )}
           </div>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                setEditingMessageId(null);
-                onClearChat();
-              }}
-              className="min-h-[34px] px-2.5 rounded-xl text-xs font-medium text-[#6B6259] hover:text-[#B93232] hover:bg-[#C93B3B]/10 dark:text-[#A89C8E] dark:hover:text-[#F27D76] dark:hover:bg-[#F27D76]/14 flex items-center gap-1.5 transition"
-            >
-              <Trash2 size={14} />
-              <span>Clear</span>
-            </button>
-          )}
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onNewChat && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  setEditingMessageId(null);
+                  onNewChat();
+                }}
+                aria-label="Start a new chat"
+                title="Start a new chat"
+                className="min-h-[34px] px-2.5 rounded-xl clay-btn-soft text-xs font-semibold text-[#2C6769] dark:text-[#63BEB9] flex items-center gap-1"
+              >
+                <Plus size={14} strokeWidth={2.3} />
+                <span>New</span>
+              </button>
+            )}
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  setEditingMessageId(null);
+                  onClearChat();
+                }}
+                aria-label="Delete current chat"
+                title="Delete current chat"
+                className="min-h-[34px] px-2.5 rounded-xl text-xs font-medium text-[#6B6259] hover:text-[#B93232] hover:bg-[#C93B3B]/10 dark:text-[#A89C8E] dark:hover:text-[#F27D76] dark:hover:bg-[#F27D76]/14 flex items-center gap-1.5 transition"
+              >
+                <Trash2 size={14} />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Message Feed */}

@@ -101,10 +101,41 @@ export interface ChatMediaAttachment {
   fileUri?: string;
   uploadMode?: 'inline' | 'files_api';
   rawFile?: File;
+  /** References a persisted Blob inside IndexedDB `media_blobs` for cross-reload rendering */
+  mediaBlobId?: string;
+}
+
+export type ChatSessionMode = 'chat' | 'voice' | 'live_call' | 'live_vision';
+
+export type HistoryTimeBucket =
+  | 'Pinned'
+  | 'Today'
+  | 'Yesterday'
+  | 'Previous 7 Days'
+  | 'Older';
+
+export interface ChatSessionRecord {
+  id: string;
+  title: string;
+  isTitleCustom: boolean;
+  isPinned: boolean;
+  pinnedAt: number | null;
+  mode: ChatSessionMode;
+  lastMessagePreview: string;
+  messageCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PendingSessionDelete {
+  session: ChatSessionRecord;
+  wasActive: boolean;
+  expiresAt: number;
 }
 
 export interface Message {
   id: string;
+  sessionId?: string;
   role: 'user' | 'ai' | 'system';
   text: string;
   timestamp: number;
@@ -117,6 +148,7 @@ export interface Message {
   isRateLimited?: boolean;
   retryAfterSeconds?: number;
   retryReadyAt?: number;
+  metadataJson?: string;
 }
 
 export type VoiceEngineType = 'piper' | 'browser' | 'gemini';

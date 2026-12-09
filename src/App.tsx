@@ -13,7 +13,6 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Settings,
   History,
-  Trash2,
   RefreshCw,
   AlertTriangle,
   Brain,
@@ -32,10 +31,13 @@ import type {
   ChatContentPart,
   ChatContentTurn,
   ChatMediaAttachment,
+  ChatSessionMode,
+  ChatSessionRecord,
   GroundingSource,
   MemoryCategory,
   MemoryItem,
   Message,
+  PendingSessionDelete,
   ToolCallItem,
   VoiceEngineType,
 } from './types';
@@ -114,8 +116,35 @@ import {
   updateNavigationGuideById,
   upsertNavigationGuide,
 } from './lib/navigationGuides';
-import { buildBackupBundle } from './components/DataBackupRestoreCard';
+import { buildBackupBundleAsync } from './components/DataBackupRestoreCard';
 import type { NavigationGuide } from './types';
+import {
+  appendTurnToSession,
+  clearAllChatHistory,
+  createSession,
+  createSessionUuid,
+  deleteAllUnpinnedSessions,
+  deleteSessionCascade,
+  getSavedActiveSessionId,
+  initChatHistoryVault,
+  listSessions,
+  loadSessionMessages,
+  renameSession,
+  revokeAllHydratedUrls,
+  revokeHydratedUrlsForSession,
+  saveActiveSessionId,
+  searchSessions,
+  syncSessionMessages,
+  togglePinSession,
+  type ChatSessionSearchHit,
+} from './lib/chatHistoryVault';
+import { refineSessionTitleWithGemini } from './lib/sessionTitleGenerator';
+import {
+  BulkClearHistoryModal,
+  HistoryDrawer,
+  UndoDeleteSnackbar,
+  type BulkClearMode,
+} from './components/HistoryDrawer';
 import {
   checkPiperModelCached,
   downloadPiperVoiceModel,
@@ -164,7 +193,7 @@ import {
   IconGpuCore,
   IconRamModule,
   IconPanelDrawer,
-  IconSidebarDock,
+  IconHistoryClock,
   IconReminderBell,
 } from './components/DesktopIcons';
 import {
@@ -491,9 +520,15 @@ function JarvisShell() {
   const [reminderNowMs, setReminderNowMs] = useState<number>(() => Date.now());
   const [activePane, setActivePane] = useState<ActivePane>('hub');
   const [overlay, setOverlay] = useState<ActiveOverlay>('none');
+  const [sessions, setSessions] = useState<ChatSessionRecord[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingSessionDelete | null>(null);
+  const [bulkClearModalMode, setBulkClearModalMode] = useState<BulkClearMode | null>(null);
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
+  const [historySearchHits, setHistorySearchHits] = useState<ChatSessionSearchHit[] | null>(null);
+  const [isSearchingHistory, setIsSearchingHistory] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
-  const [chatHistoryPinned, setChatHistoryPinned] = useState(false);
   const [bridgeHealth, setBridgeHealth] = useState<BridgeHealthResult | null>(null);
   const [hardwareStats, setHardwareStats] = useState<BridgeHardwareStats | null>(null);
   const [isCheckingBridge, setIsCheckingBridge] = useState(false);
@@ -525,6 +560,15 @@ function JarvisShell() {
   );
 
   const messagesRef = useRef(messages);
+  const sessionsRef = useRef(sessions);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  const vaultReadyRef = useRef(false);
+  const pendingDeleteRef = useRef<PendingSessionDelete | null>(pendingDelete);
+  const pendingDeleteTimerRef = useRef<number | null>(null);
+  const titleRefinedSessionIdsRef = useRef<Set<string>>(new Set());
+  const liveCallSessionIdRef = useRef<string | null>(null);
+  const liveVisionSessionIdRef = useRef<string | null>(null);
+  const bgVoiceSessionRef = useRef<{ id: string; lastTurnAt: number } | null>(null);
   const attachmentsRef = useRef(attachments);
   const settingsRef = useRef(settings);
   const memoriesRef = useRef(memories);
@@ -537,6 +581,10 @@ function JarvisShell() {
   const persistTimerRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  sessionsRef.current = sessions;
+  activeSessionIdRef.current = activeSessionId;
+  pendingDeleteRef.current = pendingDelete;
 
   useEffect(() => installGlobalButtonHaptics(), []);
 
@@ -562,12 +610,9 @@ function JarvisShell() {
       }
       nativeGuidesBackupTimerRef.current = window.setTimeout(() => {
         nativeGuidesBackupTimerRef.current = null;
-        try {
-          const json = JSON.stringify(buildBackupBundle());
-          void saveNativePersistentBackup(json).catch(() => {});
-        } catch {
-          // ignore backup serialization errors
-        }
+        void buildBackupBundleAsync()
+          .then((bundle) => saveNativePersistentBackup(JSON.stringify(bundle)))
+          .catch(() => {});
       }, 900);
     };
 
@@ -616,31 +661,147 @@ function JarvisShell() {
     };
   }, []);
 
-  // Debounced + idle-scheduled persistence prevents 60fps synchronous localStorage stalls during streaming
+  const refreshSessionsList = useCallback(async () => {
+    const all = await listSessions();
+    const pendingId = pendingDeleteRef.current?.session.id;
+    const filtered = pendingId ? all.filter((s) => s.id !== pendingId) : all;
+    setSessions(filtered);
+    return filtered;
+  }, []);
+
+  const flushPendingDeleteNow = useCallback(() => {
+    if (pendingDeleteTimerRef.current !== null) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+    }
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+    pendingDeleteRef.current = null;
+    setPendingDelete(null);
+    void deleteSessionCascade(pending.session.id)
+      .then(() => refreshSessionsList())
+      .catch(() => {});
+  }, [refreshSessionsList]);
+
+  // Boot 100% local IndexedDB multi-session vault & run non-destructive legacy migration
+  useEffect(() => {
+    let cancelled = false;
+    void initChatHistoryVault()
+      .then(async () => {
+        const list = await listSessions();
+        if (cancelled) return;
+        vaultReadyRef.current = true;
+        setSessions(list);
+
+        if (list.length === 0) {
+          setActiveSessionId(null);
+          activeSessionIdRef.current = null;
+          setMessages([]);
+          return;
+        }
+
+        const savedId = getSavedActiveSessionId();
+        const target = (savedId && list.find((s) => s.id === savedId)) || list[0];
+        setActiveSessionId(target.id);
+        activeSessionIdRef.current = target.id;
+        saveActiveSessionId(target.id);
+
+        const hydrated = await loadSessionMessages(target.id);
+        if (!cancelled) {
+          setMessages(hydrated);
+        }
+      })
+      .catch(() => {
+        vaultReadyRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 150ms debounced full-text search across session titles & message bodies
+  useEffect(() => {
+    const q = historySearchQuery.trim();
+    if (!q) {
+      setHistorySearchHits(null);
+      setIsSearchingHistory(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearchingHistory(true);
+    const timerId = window.setTimeout(() => {
+      const excluded = pendingDeleteRef.current
+        ? new Set([pendingDeleteRef.current.session.id])
+        : undefined;
+      void searchSessions(q, excluded)
+        .then((hits) => {
+          if (!cancelled) {
+            setHistorySearchHits(hits);
+            setIsSearchingHistory(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setHistorySearchHits([]);
+            setIsSearchingHistory(false);
+          }
+        });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [historySearchQuery, sessions, pendingDelete]);
+
+  // Debounced + idle-scheduled persistence to IndexedDB & rolling localStorage cache
   useEffect(() => {
     messagesRef.current = messages;
     if (persistTimerRef.current !== null) {
       window.clearTimeout(persistTimerRef.current);
     }
+    const targetSessionId = activeSessionIdRef.current;
     persistTimerRef.current = window.setTimeout(() => {
       persistTimerRef.current = null;
-      const runSave = () => persistMessages(messagesRef.current);
+      const runSave = () => {
+        persistMessages(messagesRef.current);
+        if (vaultReadyRef.current && targetSessionId && targetSessionId === activeSessionIdRef.current) {
+          void syncSessionMessages(targetSessionId, messagesRef.current)
+            .then((updated) => {
+              if (!updated) return;
+              setSessions((prev) => {
+                const exists = prev.some((s) => s.id === updated.id);
+                const next = exists
+                  ? prev.map((s) => (s.id === updated.id ? updated : s))
+                  : [updated, ...prev];
+                return [...next].sort((a, b) => {
+                  if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+                  if (a.isPinned && b.isPinned) {
+                    return (b.pinnedAt ?? b.updatedAt) - (a.pinnedAt ?? a.updatedAt);
+                  }
+                  return b.updatedAt - a.updatedAt;
+                });
+              });
+            })
+            .catch(() => {});
+        }
+      };
       if ('requestIdleCallback' in window) {
         (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void })
           .requestIdleCallback(runSave, { timeout: 1500 });
       } else {
         runSave();
       }
-    }, 800);
+    }, 550);
     return () => {
       if (persistTimerRef.current !== null) {
         window.clearTimeout(persistTimerRef.current);
         persistTimerRef.current = null;
       }
     };
-  }, [messages]);
+  }, [messages, activeSessionId]);
 
-  // Flush pending messages synchronously and silently sync pending diagnostic issues to external Notes when backgrounded
+  // Flush pending messages, pending soft-deletes, and silent diagnostic notes on lifecycle transitions
   useEffect(() => {
     let lastSilentNotesFlushAttemptMs = 0;
     const maybeFlushPendingNotesSilently = () => {
@@ -655,11 +816,16 @@ function JarvisShell() {
 
     const flushNow = () => {
       persistMessages(messagesRef.current);
+      if (vaultReadyRef.current && activeSessionIdRef.current) {
+        void syncSessionMessages(activeSessionIdRef.current, messagesRef.current).catch(() => {});
+      }
+      flushPendingDeleteNow();
       maybeFlushPendingNotesSilently();
     };
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') flushNow();
     };
+    window.addEventListener('beforeunload', flushNow);
     window.addEventListener('pagehide', flushNow);
     document.addEventListener('visibilitychange', onVisChange);
 
@@ -677,11 +843,12 @@ function JarvisShell() {
     }
 
     return () => {
+      window.removeEventListener('beforeunload', flushNow);
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVisChange);
       void appStateHandle?.remove().catch(() => {});
     };
-  }, []);
+  }, [flushPendingDeleteNow]);
 
   useEffect(() => {
     attachmentsRef.current = attachments;
@@ -801,8 +968,14 @@ function JarvisShell() {
     isDark,
     onCloseOverlay: () => {
       setOverlay((prev) => {
-        if (prev === 'voice' && !settingsRef.current.wakeWord) {
-          setSettings((s) => (s.wakeWord ? s : { ...s, wakeWord: true }));
+        if (prev === 'voice') {
+          liveCallSessionIdRef.current = null;
+          if (!settingsRef.current.wakeWord) {
+            setSettings((s) => (s.wakeWord ? s : { ...s, wakeWord: true }));
+          }
+        }
+        if (prev === 'camera') {
+          liveVisionSessionIdRef.current = null;
         }
         return 'none';
       });
@@ -820,6 +993,9 @@ function JarvisShell() {
       }
       if (dictationHandoffTimerRef.current !== null) {
         window.clearTimeout(dictationHandoffTimerRef.current);
+      }
+      if (pendingDeleteTimerRef.current !== null) {
+        window.clearTimeout(pendingDeleteTimerRef.current);
       }
     };
   }, []);
@@ -917,6 +1093,28 @@ function JarvisShell() {
     });
   }, []);
 
+  const scheduleAiSessionTitleRefinement = useCallback(
+    (sessionId: string, userText: string, aiText: string) => {
+      if (!sessionId || titleRefinedSessionIdsRef.current.has(sessionId)) return;
+      const current = sessionsRef.current.find((s) => s.id === sessionId);
+      if (current?.isTitleCustom) return;
+      titleRefinedSessionIdsRef.current.add(sessionId);
+
+      void refineSessionTitleWithGemini(userText, aiText)
+        .then(async (refined) => {
+          if (!refined) return;
+          const updated = await renameSession(sessionId, refined, false);
+          if (updated) {
+            await refreshSessionsList();
+          }
+        })
+        .catch(() => {
+          // Best-effort non-blocking title polish; fallback title stays intact
+        });
+    },
+    [refreshSessionsList]
+  );
+
   /**
    * Unified cross-mode turn logger + self-learning pipeline for Live Voice,
    * Background Voice, Live Vision, and Chat. Persists timestamped exchanges and
@@ -944,6 +1142,69 @@ function JarvisShell() {
       );
       conversationLedgerRef.current = updatedLedger;
       setConversationLedger(updatedLedger);
+
+      // Persist Voice, Live Voice Call, and Live Camera turns into dedicated local IndexedDB sessions
+      if (turn.mode !== 'chat') {
+        const sessionMode: ChatSessionMode =
+          turn.mode === 'live_vision'
+            ? 'live_vision'
+            : turn.mode === 'live_voice'
+              ? 'live_call'
+              : 'voice';
+        const VOICE_CONTINUITY_WINDOW_MS = 15 * 60_000;
+        let targetSessionId: string;
+        if (turn.mode === 'live_vision') {
+          if (!liveVisionSessionIdRef.current) {
+            liveVisionSessionIdRef.current = createSessionUuid();
+          }
+          targetSessionId = liveVisionSessionIdRef.current;
+        } else if (turn.mode === 'live_voice') {
+          if (!liveCallSessionIdRef.current) {
+            liveCallSessionIdRef.current = createSessionUuid();
+          }
+          targetSessionId = liveCallSessionIdRef.current;
+        } else if (
+          bgVoiceSessionRef.current &&
+          turn.timestamp - bgVoiceSessionRef.current.lastTurnAt <= VOICE_CONTINUITY_WINDOW_MS
+        ) {
+          targetSessionId = bgVoiceSessionRef.current.id;
+          bgVoiceSessionRef.current = {
+            id: targetSessionId,
+            lastTurnAt: turn.timestamp,
+          };
+        } else {
+          targetSessionId = createSessionUuid();
+          bgVoiceSessionRef.current = {
+            id: targetSessionId,
+            lastTurnAt: turn.timestamp,
+          };
+        }
+
+        void appendTurnToSession({
+          sessionId: targetSessionId,
+          mode: sessionMode,
+          userText: cleanUser,
+          aiText: cleanAi,
+          timestamp: turn.timestamp,
+        })
+          .then(async (result) => {
+            if (!result) return;
+            if (activeSessionIdRef.current === result.session.id) {
+              const additions = [result.userMsg, result.aiMsg].filter(
+                (m): m is Message => Boolean(m)
+              );
+              if (additions.length > 0) {
+                setMessages((prev) => [...prev, ...additions]);
+              }
+            }
+
+            await refreshSessionsList();
+            if (result.isNewSession) {
+              scheduleAiSessionTitleRefinement(result.session.id, cleanUser, cleanAi);
+            }
+          })
+          .catch(() => {});
+      }
 
       if (!settingsRef.current.memory || !cleanUser) return;
 
@@ -991,7 +1252,7 @@ function JarvisShell() {
           });
       }
     },
-    [showMemoryToast]
+    [showMemoryToast, refreshSessionsList, scheduleAiSessionTitleRefinement]
   );
 
   const handleAddNavigationGuide = useCallback(
@@ -1072,7 +1333,276 @@ function JarvisShell() {
     setActiveToolLabel(null);
   }, []);
 
+  // Starts a clean in-memory chat without writing any ghost session row until the first turn is sent
+  const handleNewChat = useCallback(() => {
+    handleStopGeneration();
+    const prevId = activeSessionIdRef.current;
+    if (prevId) {
+      if (messagesRef.current.length > 0) {
+        void syncSessionMessages(prevId, messagesRef.current).catch(() => {});
+      }
+      revokeHydratedUrlsForSession(prevId);
+    }
+    for (const msg of messagesRef.current) {
+      msg.attachments?.forEach(revokeAttachmentPreview);
+    }
+    attachmentsRef.current.forEach(revokeAttachmentPreview);
+
+    activeSessionIdRef.current = null;
+    setActiveSessionId(null);
+    saveActiveSessionId(null);
+    setMessages([]);
+    setAttachments([]);
+    setAttachmentNotice(null);
+    setLiveTranscript('');
+    setOverlay('none');
+    setRemindersOpen(false);
+    setActivePane('chat');
+  }, [handleStopGeneration]);
+
+  const handleSelectSession = useCallback(
+    async (sessionId: string) => {
+      if (!sessionId) return;
+      if (sessionId === activeSessionIdRef.current) {
+        setOverlay('none');
+        setRemindersOpen(false);
+        setActivePane('chat');
+        return;
+      }
+
+      handleStopGeneration();
+      const prevId = activeSessionIdRef.current;
+      if (prevId) {
+        if (messagesRef.current.length > 0) {
+          void syncSessionMessages(prevId, messagesRef.current).catch(() => {});
+        }
+        revokeHydratedUrlsForSession(prevId);
+      }
+      attachmentsRef.current.forEach(revokeAttachmentPreview);
+      setAttachments([]);
+      setAttachmentNotice(null);
+      setLiveTranscript('');
+
+      activeSessionIdRef.current = sessionId;
+      setActiveSessionId(sessionId);
+      saveActiveSessionId(sessionId);
+      setOverlay('none');
+      setRemindersOpen(false);
+      setActivePane('chat');
+
+      try {
+        const hydrated = await loadSessionMessages(sessionId);
+        if (activeSessionIdRef.current === sessionId) {
+          setMessages(hydrated);
+          persistMessages(hydrated);
+        }
+      } catch {
+        if (activeSessionIdRef.current === sessionId) {
+          setMessages([]);
+        }
+      }
+    },
+    [handleStopGeneration]
+  );
+
+  const handleTogglePinSession = useCallback(
+    async (sessionId: string) => {
+      const updated = await togglePinSession(sessionId);
+      if (!updated) return;
+      await refreshSessionsList();
+      showMemoryToast(updated.isPinned ? 'Chat pinned' : 'Chat unpinned');
+    },
+    [refreshSessionsList, showMemoryToast]
+  );
+
+  const handleRenameSession = useCallback(
+    async (sessionId: string, newTitle: string) => {
+      const updated = await renameSession(sessionId, newTitle, true);
+      if (!updated) return;
+      await refreshSessionsList();
+      showMemoryToast('Chat renamed');
+    },
+    [refreshSessionsList, showMemoryToast]
+  );
+
+  const handleDeleteSession = useCallback(
+    (sessionId: string) => {
+      // Commit any prior pending deletion first so rapid back-to-back deletes never lose state
+      flushPendingDeleteNow();
+
+      const target = sessionsRef.current.find((s) => s.id === sessionId);
+      if (!target) return;
+
+      if (liveCallSessionIdRef.current === sessionId) liveCallSessionIdRef.current = null;
+      if (liveVisionSessionIdRef.current === sessionId) liveVisionSessionIdRef.current = null;
+      if (bgVoiceSessionRef.current?.id === sessionId) bgVoiceSessionRef.current = null;
+
+      const remaining = sessionsRef.current.filter((s) => s.id !== sessionId);
+      setSessions(remaining);
+
+      const wasActive = activeSessionIdRef.current === sessionId;
+      if (wasActive) {
+        handleStopGeneration();
+        revokeHydratedUrlsForSession(sessionId);
+        attachmentsRef.current.forEach(revokeAttachmentPreview);
+        setAttachments([]);
+        setAttachmentNotice(null);
+        setLiveTranscript('');
+
+        const nextSession = remaining[0] ?? null;
+        if (nextSession) {
+          activeSessionIdRef.current = nextSession.id;
+          setActiveSessionId(nextSession.id);
+          saveActiveSessionId(nextSession.id);
+          void loadSessionMessages(nextSession.id)
+            .then((hydrated) => {
+              if (activeSessionIdRef.current === nextSession.id) {
+                setMessages(hydrated);
+                persistMessages(hydrated);
+              }
+            })
+            .catch(() => {});
+        } else {
+          activeSessionIdRef.current = null;
+          setActiveSessionId(null);
+          saveActiveSessionId(null);
+          setMessages([]);
+          try {
+            localStorage.removeItem(STORAGE_MESSAGES_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const pending: PendingSessionDelete = {
+        session: target,
+        wasActive,
+        expiresAt: Date.now() + 4000,
+      };
+      pendingDeleteRef.current = pending;
+      setPendingDelete(pending);
+      pendingDeleteTimerRef.current = window.setTimeout(() => {
+        flushPendingDeleteNow();
+      }, 4000);
+    },
+    [flushPendingDeleteNow, handleStopGeneration]
+  );
+
+  const handleUndoDeleteSession = useCallback(() => {
+    if (pendingDeleteTimerRef.current !== null) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+    }
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+    pendingDeleteRef.current = null;
+    setPendingDelete(null);
+
+    void refreshSessionsList().then(async () => {
+      if (pending.wasActive) {
+        const prevId = activeSessionIdRef.current;
+        if (prevId && prevId !== pending.session.id) {
+          revokeHydratedUrlsForSession(prevId);
+        }
+        activeSessionIdRef.current = pending.session.id;
+        setActiveSessionId(pending.session.id);
+        saveActiveSessionId(pending.session.id);
+        const hydrated = await loadSessionMessages(pending.session.id);
+        if (activeSessionIdRef.current === pending.session.id) {
+          setMessages(hydrated);
+          persistMessages(hydrated);
+        }
+      }
+      showMemoryToast(`Restored "${pending.session.title}"`);
+    });
+  }, [refreshSessionsList, showMemoryToast]);
+
+  const handleConfirmBulkClearHistory = useCallback(
+    async (mode: BulkClearMode) => {
+      flushPendingDeleteNow();
+      setBulkClearModalMode(null);
+
+      // Strictly deletes chat sessions/messages/media ONLY — Long-Term Memory Bank is never touched
+      if (mode === 'all') {
+        handleStopGeneration();
+        revokeAllHydratedUrls();
+        attachmentsRef.current.forEach(revokeAttachmentPreview);
+        setAttachments([]);
+        setAttachmentNotice(null);
+        setLiveTranscript('');
+        liveCallSessionIdRef.current = null;
+        liveVisionSessionIdRef.current = null;
+        bgVoiceSessionRef.current = null;
+
+        const removed = await clearAllChatHistory();
+        activeSessionIdRef.current = null;
+        setActiveSessionId(null);
+        saveActiveSessionId(null);
+        setMessages([]);
+        setSessions([]);
+        try {
+          localStorage.removeItem(STORAGE_MESSAGES_KEY);
+        } catch {
+          // ignore
+        }
+        showMemoryToast(
+          removed > 0
+            ? `Cleared ${removed} ${removed === 1 ? 'chat' : 'chats'} · Memories safe`
+            : 'Chat history cleared · Memories safe'
+        );
+        return;
+      }
+
+      const removed = await deleteAllUnpinnedSessions();
+      const remaining = await refreshSessionsList();
+      const activeStillExists =
+        activeSessionIdRef.current !== null &&
+        remaining.some((s) => s.id === activeSessionIdRef.current);
+
+      if (!activeStillExists) {
+        handleStopGeneration();
+        if (activeSessionIdRef.current) {
+          revokeHydratedUrlsForSession(activeSessionIdRef.current);
+        }
+        const fallback = remaining[0] ?? null;
+        if (fallback) {
+          activeSessionIdRef.current = fallback.id;
+          setActiveSessionId(fallback.id);
+          saveActiveSessionId(fallback.id);
+          const hydrated = await loadSessionMessages(fallback.id);
+          if (activeSessionIdRef.current === fallback.id) {
+            setMessages(hydrated);
+            persistMessages(hydrated);
+          }
+        } else {
+          activeSessionIdRef.current = null;
+          setActiveSessionId(null);
+          saveActiveSessionId(null);
+          setMessages([]);
+          try {
+            localStorage.removeItem(STORAGE_MESSAGES_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      showMemoryToast(
+        removed > 0
+          ? `Deleted ${removed} unpinned ${removed === 1 ? 'chat' : 'chats'} · Memories safe`
+          : 'No unpinned chats to delete'
+      );
+    },
+    [flushPendingDeleteNow, handleStopGeneration, refreshSessionsList, showMemoryToast]
+  );
+
   const handleClearChat = useCallback(() => {
+    const currentId = activeSessionIdRef.current;
+    if (currentId) {
+      handleDeleteSession(currentId);
+      return;
+    }
     handleStopGeneration();
     for (const msg of messagesRef.current) {
       msg.attachments?.forEach(revokeAttachmentPreview);
@@ -1087,7 +1617,7 @@ function JarvisShell() {
     } catch {
       // ignore
     }
-  }, [handleStopGeneration]);
+  }, [handleDeleteSession, handleStopGeneration]);
 
   const handleSelectMediaFiles = useCallback(async (files: FileList | File[]) => {
     setIsPreparingMedia(true);
@@ -1123,8 +1653,14 @@ function JarvisShell() {
 
   const closeOverlay = useCallback(() => {
     setOverlay((prev) => {
-      if (prev === 'voice' && !settingsRef.current.wakeWord) {
-        setSettings((s) => (s.wakeWord ? s : { ...s, wakeWord: true }));
+      if (prev === 'voice') {
+        liveCallSessionIdRef.current = null;
+        if (!settingsRef.current.wakeWord) {
+          setSettings((s) => (s.wakeWord ? s : { ...s, wakeWord: true }));
+        }
+      }
+      if (prev === 'camera') {
+        liveVisionSessionIdRef.current = null;
       }
       return 'none';
     });
@@ -1135,6 +1671,7 @@ function JarvisShell() {
   }, []);
 
   const handleEndLiveVoice = useCallback(() => {
+    liveCallSessionIdRef.current = null;
     setOverlay('none');
     setVoiceAutoStartedFromUrl(false);
     setBackgroundVoiceState(null);
@@ -1809,6 +2346,15 @@ function JarvisShell() {
             timestamp: Date.now(),
           });
 
+          // 1b. Non-blocking Gemini Flash-Lite auto-title polish on first reply of an uncustomized session
+          const activeId = targetUserMessage.sessionId ?? activeSessionIdRef.current;
+          if (activeId) {
+            const activeRecord = sessionsRef.current.find((s) => s.id === activeId);
+            if (!activeRecord?.isTitleCustom && baseMessages.length <= 2) {
+              scheduleAiSessionTitleRefinement(activeId, targetUserMessage.text, accumulatedText);
+            }
+          }
+
           // 2. Throttled autonomous self-learning loop: personal fact/correction cue AND max 1x per 5 turns
           if (
             !skipLearningCount &&
@@ -1908,6 +2454,7 @@ function JarvisShell() {
       handleScheduleTimer,
       handleOpenContacts,
       handleRecordLiveTurn,
+      scheduleAiSessionTitleRefinement,
       showMemoryToast,
       speakAndTrack,
     ]
@@ -1921,6 +2468,7 @@ function JarvisShell() {
         forceSpeakReply?: boolean;
         modelPromptOverride?: string;
         requireHighNoiseVerify?: boolean;
+        sessionMode?: ChatSessionMode;
       }
     ) => {
       const promptText = (text ?? '').trim();
@@ -1943,15 +2491,80 @@ function JarvisShell() {
             ? 'Analyze this video.'
             : 'Analyze this photo.');
 
+      const now = Date.now();
+      const desiredMode: ChatSessionMode = options?.sessionMode ?? 'chat';
+      let targetSessionId = activeSessionIdRef.current;
+      let historyBase = messagesRef.current;
+
+      // Lazy session creation: never create ghost rows until the first real turn is sent
+      if (desiredMode === 'voice') {
+        const VOICE_CONTINUITY_MS = 15 * 60_000;
+        const activeRec = targetSessionId
+          ? sessionsRef.current.find((s) => s.id === targetSessionId)
+          : null;
+        const canReuseActiveVoice =
+          Boolean(activeRec) &&
+          activeRec!.mode === 'voice' &&
+          now - activeRec!.updatedAt <= VOICE_CONTINUITY_MS;
+
+        if (!canReuseActiveVoice) {
+          const recentVoice = sessionsRef.current.find(
+            (s) => s.mode === 'voice' && now - s.updatedAt <= VOICE_CONTINUITY_MS
+          );
+          if (recentVoice) {
+            if (targetSessionId && targetSessionId !== recentVoice.id) {
+              revokeHydratedUrlsForSession(targetSessionId);
+            }
+            targetSessionId = recentVoice.id;
+            activeSessionIdRef.current = recentVoice.id;
+            setActiveSessionId(recentVoice.id);
+            saveActiveSessionId(recentVoice.id);
+            historyBase = await loadSessionMessages(recentVoice.id).catch(() => []);
+          } else {
+            if (targetSessionId) {
+              revokeHydratedUrlsForSession(targetSessionId);
+            }
+            const created = await createSession({
+              firstPrompt: displayUserText,
+              mode: 'voice',
+              createdAt: now,
+            });
+            targetSessionId = created.id;
+            activeSessionIdRef.current = created.id;
+            setActiveSessionId(created.id);
+            saveActiveSessionId(created.id);
+            historyBase = [];
+            void refreshSessionsList();
+          }
+        }
+      } else if (!targetSessionId) {
+        const created = await createSession({
+          firstPrompt: displayUserText,
+          mode: 'chat',
+          createdAt: now,
+        });
+        targetSessionId = created.id;
+        activeSessionIdRef.current = created.id;
+        setActiveSessionId(created.id);
+        saveActiveSessionId(created.id);
+        void refreshSessionsList();
+      }
+
       const userMessage: Message = {
         id: createId(),
+        sessionId: targetSessionId ?? undefined,
         role: 'user',
         text: displayUserText,
-        timestamp: Date.now(),
+        timestamp: now,
         attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
       };
 
-      const baseMessages = [...messagesRef.current, userMessage];
+      const baseMessages = [...historyBase, userMessage];
+      if (targetSessionId) {
+        void syncSessionMessages(targetSessionId, baseMessages)
+          .then(() => refreshSessionsList())
+          .catch(() => {});
+      }
 
       setLiveTranscript('');
       setAttachments([]);
@@ -1966,7 +2579,7 @@ function JarvisShell() {
         requireHighNoiseVerify: options?.requireHighNoiseVerify,
       });
     },
-    [executeAssistantTurn]
+    [executeAssistantTurn, refreshSessionsList]
   );
 
   const handleSendFromChat = useCallback(
@@ -2052,6 +2665,7 @@ function JarvisShell() {
     [closeOverlay, openOverlay, handleOpenReminders]
   );
   const handleSwitchVoiceToCamera = useCallback(() => {
+    liveCallSessionIdRef.current = null;
     setVoiceAutoStartedFromUrl(false);
     setOverlay('camera');
   }, []);
@@ -2069,27 +2683,49 @@ function JarvisShell() {
     (reportMarkdown: string, userQuery?: string) => {
       if (!reportMarkdown.trim()) return;
       const now = Date.now();
-      setMessages((prev) => {
-        const additions: Message[] = [];
-        if (userQuery?.trim()) {
+      const appendDiagnostic = (sessionId?: string) => {
+        setMessages((prev) => {
+          const additions: Message[] = [];
+          if (userQuery?.trim()) {
+            additions.push({
+              id: createId(),
+              sessionId,
+              role: 'user',
+              text: userQuery.trim(),
+              timestamp: now,
+            });
+          }
           additions.push({
             id: createId(),
-            role: 'user',
-            text: userQuery.trim(),
-            timestamp: now,
+            sessionId,
+            role: 'ai',
+            text: reportMarkdown.trim(),
+            timestamp: now + 1,
           });
-        }
-        additions.push({
-          id: createId(),
-          role: 'ai',
-          text: reportMarkdown.trim(),
-          timestamp: now + 1,
+          return [...prev, ...additions];
         });
-        return [...prev, ...additions];
-      });
+      };
+
+      if (activeSessionIdRef.current) {
+        appendDiagnostic(activeSessionIdRef.current);
+      } else {
+        void createSession({
+          firstPrompt: userQuery?.trim() || 'Diagnostic Report',
+          mode: 'chat',
+          createdAt: now,
+        })
+          .then((created) => {
+            activeSessionIdRef.current = created.id;
+            setActiveSessionId(created.id);
+            saveActiveSessionId(created.id);
+            appendDiagnostic(created.id);
+            void refreshSessionsList();
+          })
+          .catch(() => appendDiagnostic(undefined));
+      }
       showMemoryToast('Full diagnostic report saved to Chat');
     },
-    [showMemoryToast]
+    [showMemoryToast, refreshSessionsList]
   );
   const handleOpenContactsBlank = useCallback(() => handleOpenContacts(), [handleOpenContacts]);
   const handleOpenAutonomousCommunication = useCallback(
@@ -2231,7 +2867,12 @@ function JarvisShell() {
           openOverlay('voice');
           return;
         }
-        if (/\b(clear chat|chat clear|sab mita do|nayi chat)\b/.test(normalized)) {
+        if (/\b(new chat|nayi chat|start new chat)\b/.test(normalized)) {
+          haptics.light();
+          handleNewChat();
+          return;
+        }
+        if (/\b(clear chat|chat clear|sab mita do)\b/.test(normalized)) {
           haptics.light();
           handleClearChat();
           return;
@@ -2250,6 +2891,7 @@ function JarvisShell() {
 
       void sendMessage(transcript, undefined, {
         forceSpeakReply: true || fromWakeWord,
+        sessionMode: activePane === 'hub' ? 'voice' : 'chat',
         ...(lowConfidenceTurn
           ? {
               modelPromptOverride: formatAcousticVerifyTag(transcript, meta),
@@ -2258,7 +2900,15 @@ function JarvisShell() {
           : {}),
       });
     },
-    [openOverlay, handleClearChat, updateSetting, appendSystemNote, sendMessage]
+    [
+      openOverlay,
+      handleNewChat,
+      handleClearChat,
+      updateSetting,
+      appendSystemNote,
+      sendMessage,
+      activePane,
+    ]
   );
 
   const handleVoiceFinal = useCallback(
@@ -2437,12 +3087,27 @@ function JarvisShell() {
   }, [memories, conversationLedger, navigationGuides]);
   const savedUserName = useMemo(() => extractUserNameFromMemories(memories), [memories]);
 
+  const activeSession = useMemo(
+    () => (activeSessionId ? sessions.find((s) => s.id === activeSessionId) ?? null : null),
+    [sessions, activeSessionId]
+  );
+  const unpinnedSessionsCount = useMemo(
+    () => sessions.filter((s) => !s.isPinned).length,
+    [sessions]
+  );
+  const totalChatMessagesCount = useMemo(
+    () => sessions.reduce((sum, s) => sum + (s.messageCount || 0), 0),
+    [sessions]
+  );
+
   const latestAiMessage = useMemo(() => {
     const raw = [...messages]
       .reverse()
       .find((m) => m.role === 'ai' && !m.isError && m.text.trim())?.text;
-    return raw ? stripMarkdownPreview(raw) : undefined;
-  }, [messages]);
+    if (raw) return stripMarkdownPreview(raw);
+    const fallbackPreview = sessions[0]?.lastMessagePreview?.trim();
+    return fallbackPreview || undefined;
+  }, [messages, sessions]);
 
   const handleToggleWakeWord = useCallback(
     () => updateSetting('wakeWord', !settingsRef.current.wakeWord),
@@ -2899,17 +3564,17 @@ function JarvisShell() {
                     type="button"
                     onClick={() => {
                       haptics.light();
-                      setChatHistoryPinned((v) => !v);
+                      handleOpenHistory();
                     }}
-                    title="Toggle inline conversation history panel"
+                    title="Open conversation history drawer"
                     className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors ${
-                      chatHistoryPinned
+                      overlay === 'history'
                         ? 'bg-[#C94B30]/12 dark:bg-[#E85D2A]/16 border-[#C94B30]/30 dark:border-[#E85D2A]/35 text-[#C94B30] dark:text-[#FF7E52]'
                         : 'border-[#1F1B18]/10 dark:border-white/10 text-[#6B6259] dark:text-[#A89C8E] hover:text-[#1F1B18] dark:hover:text-[#F4EEE6]'
                     }`}
                   >
-                    <IconSidebarDock size={13} />
-                    <span>Turns</span>
+                    <IconHistoryClock size={13} />
+                    <span>History{sessions.length > 0 ? ` (${sessions.length})` : ''}</span>
                   </button>
                 )}
               </div>
@@ -3138,7 +3803,7 @@ function JarvisShell() {
                 isSpeakingTts={isSpeakingTts}
                 liveTranscript={liveTranscript}
                 latestAiMessage={latestAiMessage}
-                hasConversation={messages.length > 0}
+                hasConversation={messages.length > 0 || sessions.length > 0}
                 isOnline={isOnline}
                 suggestions={QUICK_SUGGESTIONS}
                 wakeWordEnabled={settings.wakeWord}
@@ -3185,7 +3850,7 @@ function JarvisShell() {
               </section>
             )}
 
-            {/* Stage 2: Conversation Workspace (with optional collapsible inline History Drawer on Desktop) */}
+            {/* Stage 2: Conversation Workspace */}
             <section
               aria-label="Chat Workspace"
               className={`h-full w-full min-h-0 ${
@@ -3198,61 +3863,6 @@ function JarvisShell() {
                     : 'hidden'
               }`}
             >
-              {viewport.isCommandCenterShell && chatHistoryPinned && (
-                <aside className="w-64 shrink-0 h-full border-r border-[#1F1B18]/[0.07] dark:border-white/[0.08] bg-[#F4EFE6]/60 dark:bg-[#161311]/70 flex flex-col overflow-hidden">
-                  <div className="px-3.5 py-2.5 border-b border-[#1F1B18]/[0.07] dark:border-white/[0.08] flex items-center justify-between">
-                    <span className="text-[11px] font-mono uppercase tracking-wider font-semibold text-[#6B6259] dark:text-[#A89C8E]">
-                      Recent Turns ({messages.filter((m) => m.role !== 'system').length})
-                    </span>
-                    {messages.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.medium();
-                          handleClearChat();
-                        }}
-                        className="text-[11px] font-medium text-[#C94B30] dark:text-[#FF7E52] hover:underline"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
-                    {messages.filter((m) => m.role !== 'system').length === 0 ? (
-                      <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] px-2 py-6 text-center">
-                        No messages in this session yet.
-                      </p>
-                    ) : (
-                      messages
-                        .filter((m) => m.role !== 'system')
-                        .slice()
-                        .reverse()
-                        .map((m) => (
-                          <div
-                            key={m.id}
-                            className="rounded-xl px-3 py-2 bg-[#1F1B18]/[0.03] dark:bg-white/[0.03] border border-[#1F1B18]/[0.06] dark:border-white/[0.06]"
-                          >
-                            <div className="flex items-center justify-between text-[10px] text-[#7D7369] dark:text-[#9A8E80] mb-0.5">
-                              <span className="font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
-                                {m.role === 'user' ? 'You' : 'JARVIS'}
-                              </span>
-                              <span className="font-mono">
-                                {new Date(m.timestamp).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#5E544B] dark:text-[#D4C9BC] line-clamp-2">
-                              {m.text}
-                            </p>
-                          </div>
-                        ))
-                    )}
-                  </div>
-                </aside>
-              )}
-
               <div className="flex-1 min-w-0 h-full">
                 <ChatWorkspace
                   messages={messages}
@@ -3266,6 +3876,10 @@ function JarvisShell() {
                   speakingMessageId={speakingMessageId}
                   activeToolLabel={activeToolLabel}
                   isOnline={isOnline}
+                  activeSessionTitle={activeSession?.title ?? null}
+                  activeSessionPinned={Boolean(activeSession?.isPinned)}
+                  onOpenHistory={handleOpenHistory}
+                  onNewChat={handleNewChat}
                   onSend={handleSendFromChat}
                   onStopGeneration={handleStopGeneration}
                   onToggleListening={handleToggleDictation}
@@ -3424,6 +4038,10 @@ function JarvisShell() {
             onOpenAutonomousCommunication={handleOpenAutonomousCommunication}
             isPreviewingVoice={voicePreviewBusy}
             voicePreviewError={voicePreviewError}
+            chatSessionsCount={sessions.length}
+            unpinnedSessionsCount={unpinnedSessionsCount}
+            chatMessagesCount={totalChatMessagesCount}
+            onRequestBulkClearHistory={setBulkClearModalMode}
           />
         </Suspense>
       </MobileBottomSheet>
@@ -3456,73 +4074,40 @@ function JarvisShell() {
         </Suspense>
       )}
 
-      {/* History Bottom Sheet */}
-      <MobileBottomSheet
+      {/* Unified Gemini-Style Slide-Out Multi-Session History Drawer (Desktop & Mobile) */}
+      <HistoryDrawer
         isOpen={overlay === 'history'}
         onClose={closeOverlay}
-        title="Conversation History"
-        subtitle={`${messages.length} saved ${messages.length === 1 ? 'entry' : 'entries'} on this device`}
-        footer={
-          messages.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.medium();
-                handleClearChat();
-                closeOverlay();
-              }}
-              className="w-full min-h-[48px] rounded-2xl clay-btn-danger font-semibold text-sm flex items-center justify-center gap-2"
-            >
-              <Trash2 size={16} />
-              <span>Clear All History</span>
-            </button>
-          ) : undefined
-        }
-      >
-        {messages.length === 0 ? (
-          <div className="py-10 text-center">
-            <p className="text-sm text-[#1F1B18] dark:text-[#F4EEE6] font-semibold">No saved conversations yet</p>
-            <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] mt-1">
-              Your messages are cached locally so you can review them even offline.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {messages
-              .filter((m) => m.role !== 'system')
-              .slice()
-              .reverse()
-              .slice(0, 40)
-              .map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.light();
-                    closeOverlay();
-                    setActivePane('chat');
-                  }}
-                  className="w-full text-left rounded-2xl clay-btn-soft px-4 py-3"
-                >
-                  <div className="flex items-center justify-between text-[11px] text-[#7D7369] dark:text-[#9A8E80] mb-1">
-                    <span className="font-semibold text-[#1F1B18] dark:text-[#F4EEE6]">
-                      {m.role === 'user' ? 'You' : 'JARVIS'}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {new Date(m.timestamp).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#5E544B] dark:text-[#D4C9BC] line-clamp-2 leading-relaxed">
-                    {stripMarkdownPreview(m.text)}
-                  </p>
-                </button>
-              ))}
-          </div>
-        )}
-      </MobileBottomSheet>
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        searchQuery={historySearchQuery}
+        onSearchQueryChange={setHistorySearchQuery}
+        searchHits={historySearchHits}
+        isSearching={isSearchingHistory}
+        onNewChat={handleNewChat}
+        onSelectSession={(id) => void handleSelectSession(id)}
+        onTogglePin={(id) => void handleTogglePinSession(id)}
+        onRenameSession={(id, title) => void handleRenameSession(id, title)}
+        onDeleteSession={handleDeleteSession}
+        onRequestBulkClear={setBulkClearModalMode}
+      />
+
+      {/* 4-Second Undo Snackbar for Single-Session Soft Delete */}
+      <UndoDeleteSnackbar
+        pendingDelete={pendingDelete}
+        onUndo={handleUndoDeleteSession}
+        onDismiss={flushPendingDeleteNow}
+        liftForMobileDock={!viewport.isCommandCenterShell && overlay === 'none' && !remindersOpen}
+      />
+
+      {/* Memory-Safe Bulk Clear Confirmation Modal (Unpinned or All Chats) */}
+      <BulkClearHistoryModal
+        mode={bulkClearModalMode}
+        totalSessions={sessions.length}
+        unpinnedSessions={unpinnedSessionsCount}
+        onCancel={() => setBulkClearModalMode(null)}
+        onConfirm={(mode) => void handleConfirmBulkClearHistory(mode)}
+      />
 
       {/* Dedicated Full-Screen Reminders Page on Mobile */}
       {!viewport.isCommandCenterShell && remindersOpen && (
