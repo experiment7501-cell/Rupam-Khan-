@@ -186,12 +186,17 @@ object ContactFileImporter {
             return ContactImportResult(format = "csv", contacts = emptyList(), error = "CSV file has no contact rows.")
         }
 
-        val headers = rows.first().map { it.trim().lowercase(Locale.ROOT) }
-        fun colIndex(vararg names: String): Int {
+        val headers = rows.first().map { it.trim('\uFEFF', ' ', '\t').lowercase(Locale.ROOT) }
+        fun colIndexExact(vararg names: String): Int {
             for (n in names) {
                 val exact = headers.indexOfFirst { it == n }
                 if (exact >= 0) return exact
             }
+            return -1
+        }
+        fun colIndex(vararg names: String): Int {
+            val exact = colIndexExact(*names)
+            if (exact >= 0) return exact
             for (n in names) {
                 val partial = headers.indexOfFirst { it.contains(n) }
                 if (partial >= 0) return partial
@@ -199,7 +204,16 @@ object ContactFileImporter {
             return -1
         }
 
-        val nameIdx = colIndex("name", "full name", "display name", "contact name")
+        val nameIdx = colIndexExact(
+            "name",
+            "full name",
+            "full_name",
+            "display name",
+            "display_name",
+            "contact name",
+            "formatted name",
+            "fn"
+        )
         val givenIdx = colIndex("first name", "given name", "firstname")
         val middleIdx = colIndex("middle name", "additional name")
         val familyIdx = colIndex("last name", "family name", "surname", "lastname")

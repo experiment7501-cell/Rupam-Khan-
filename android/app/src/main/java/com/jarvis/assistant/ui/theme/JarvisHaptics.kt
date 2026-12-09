@@ -36,7 +36,7 @@ enum class HapticStyle {
 object JarvisHaptics {
     const val DEFAULT_INTENSITY_PERCENT = 70
     const val UNIFIED_TAP_MS = 32L
-    const val RAPID_TAP_THROTTLE_MS = 28L
+    const val RAPID_TAP_THROTTLE_MS = 42L
     const val PRESS_TICK_THROTTLE_MS = 16L
 
     @Volatile

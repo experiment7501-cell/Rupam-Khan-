@@ -1833,10 +1833,10 @@ fun SettingsSheet(
                 val cleanSavedKey = JarvisSettings.sanitizeGeminiApiKey(settings.geminiApiKey)
                 val hasSavedKey = cleanSavedKey.isNotEmpty()
                 val hasUnsavedKeyChanges = cleanDraftKey != cleanSavedKey
-                val canSaveApiKey = !isValidatingApiKey &&
-                    cleanDraftKey.isNotEmpty() &&
-                    (hasUnsavedKeyChanges || !hasSavedKey)
-                val canClearApiKey = !isValidatingApiKey && (hasSavedKey || apiKeyDraft.isNotEmpty())
+                val showValidating = isValidatingApiKey && !hasUnsavedKeyChanges
+                val canSaveApiKey = cleanDraftKey.isNotEmpty() &&
+                    (hasUnsavedKeyChanges || (!hasSavedKey && !isValidatingApiKey))
+                val canClearApiKey = !showValidating && (hasSavedKey || apiKeyDraft.isNotEmpty())
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1862,7 +1862,7 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isValidatingApiKey) {
+                            if (showValidating) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
@@ -1870,7 +1870,7 @@ fun SettingsSheet(
                                 )
                             }
                             Text(
-                                text = if (isValidatingApiKey) "Validating..." else "Save Key",
+                                text = if (showValidating) "Validating..." else "Save Key",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (canSaveApiKey) Color.White else palette.inkMuted
                             )

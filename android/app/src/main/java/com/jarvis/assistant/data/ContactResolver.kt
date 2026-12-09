@@ -233,16 +233,39 @@ object ContactResolver {
                     consider(contact, 0.78, "substring", ContactMatchKind.PREFIX)
 
                 else -> {
-                    val tokens = (nameNorm.split(" ") + nickNorms.flatMap { it.split(" ") }).filter { it.length >= 3 }
-                    val bestDist = tokens.minOfOrNull { token ->
-                        damerauLevenshtein(phoneticSoftKey(token), softQuery)
-                    } ?: Int.MAX_VALUE
-                    val maxLen = maxOf(softQuery.length, 3)
-                    val sim = 1.0 - (bestDist.toDouble() / maxLen.toDouble())
-                    if (bestDist <= 2 && sim >= 0.65) {
+                    val nameTokens = nameNorm.split(" ").filter { it.length >= 3 }
+                    val nickTokens = nickNorms.flatMap { it.split(" ") }.filter { it.length >= 3 }
+                    val candidateStrings = (listOf(nameNorm) + nickNorms + nameTokens + nickTokens)
+                        .map { it.trim() }
+                        .filter { it.length >= 3 }
+                        .distinct()
+                    val bestPair = candidateStrings.minOfOrNull { candidate ->
+                        val cSoft = phoneticSoftKey(candidate)
+                        val dist = damerauLevenshtein(cSoft, softQuery)
+                        val maxLen = maxOf(softQuery.length, cSoft.length, 3)
+                        dist to (1.0 - dist.toDouble() / maxLen.toDouble())
+                    }
+                    val bestDist = bestPair?.first ?: Int.MAX_VALUE
+                    val sim = bestPair?.second ?: 0.0
+
+                    val queryTokens = strippedQuery.split(" ").filter { it.length >= 3 }
+                    val allCandidateTokens = (nameTokens + nickTokens).map { phoneticSoftKey(it) }.filter { it.length >= 3 }
+                    val multiTokenMatch = queryTokens.size >= 2 &&
+                        allCandidateTokens.isNotEmpty() &&
+                        queryTokens.all { qt ->
+                            val qSoft = phoneticSoftKey(qt)
+                            allCandidateTokens.any { ct ->
+                                val d = damerauLevenshtein(qSoft, ct)
+                                val m = maxOf(qSoft.length, ct.length, 3)
+                                d <= 1 || (d <= 2 && 1.0 - d.toDouble() / m.toDouble() >= 0.65)
+                            }
+                        }
+
+                    if ((bestDist <= 2 && sim >= 0.65) || multiTokenMatch) {
+                        val effectiveSim = if (bestDist <= 2 && sim >= 0.65) sim else 0.85
                         consider(
                             contact,
-                            (0.60 + sim * 0.25).coerceAtMost(0.83),
+                            (0.60 + effectiveSim * 0.25).coerceAtMost(0.83),
                             "fuzzy_phonetic",
                             ContactMatchKind.FUZZY
                         )

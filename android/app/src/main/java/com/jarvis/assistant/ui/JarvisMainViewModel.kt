@@ -211,6 +211,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isValidatingApiKey = MutableStateFlow(false)
     val isValidatingApiKey: StateFlow<Boolean> = _isValidatingApiKey.asStateFlow()
+    private var apiKeyValidationJob: Job? = null
 
     private val _activeTimers = MutableStateFlow<List<ActiveTimerItem>>(emptyList())
     val activeTimers: StateFlow<List<ActiveTimerItem>> = _activeTimers.asStateFlow()
@@ -1276,8 +1277,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveGeminiApiKey(key: String) {
+        apiKeyValidationJob?.cancel()
         val clean = JarvisSettings.sanitizeGeminiApiKey(key)
         if (clean.isEmpty()) {
+            _isValidatingApiKey.value = false
             settingsStore.update { it.copy(geminiApiKey = "") }
             CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
@@ -1285,6 +1288,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         if (!JarvisSettings.isValidGeminiApiKeyFormat(clean)) {
+            _isValidatingApiKey.value = false
             _apiKeyValidationStatus.value = "Invalid key format (at least 10 chars, no spaces)."
             showToast("Enter a valid Gemini API key (at least 10 chars, no spaces).")
             return
@@ -1294,8 +1298,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _isValidatingApiKey.value = true
         _apiKeyValidationStatus.value = "Validating key..."
         showToast("Gemini API key saved locally.")
-        viewModelScope.launch {
+        apiKeyValidationJob = viewModelScope.launch {
             val (ok, msg) = GeminiLiveClient.validateApiKey(clean)
+            if (settings.value.geminiApiKey != clean) return@launch
             _isValidatingApiKey.value = false
             _apiKeyValidationStatus.value = msg
             if (!ok && !msg.startsWith("Network unreachable")) {
