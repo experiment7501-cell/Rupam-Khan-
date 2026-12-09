@@ -1,6 +1,7 @@
 package com.jarvis.assistant.automation
 
 import android.content.Context
+import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
@@ -11,10 +12,15 @@ import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.vision.HardwareTorchController
+import com.jarvis.assistant.vision.ScreenVisionGate
 import com.jarvis.assistant.voice.GeminiChatClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.Executors
 
 /**
  * Direct Zero-Hop Native Tool Executor shared by `GeminiLiveClient` and `GeminiChatClient`.
@@ -31,6 +37,10 @@ class NativeToolExecutor(
     private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> }
 ) {
     private val webSearchClient = GeminiChatClient()
+    private val automationExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "JarvisAutomationWorker").apply { isDaemon = true }
+    }
+    private val automationDispatcher = automationExecutor.asCoroutineDispatcher()
 
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
         val cleanName = toolName.trim()
@@ -51,6 +61,8 @@ class NativeToolExecutor(
             "open_android_app" -> "open_app"
             "make_call" -> "make_phone_call"
             "send_whatsapp", "send_telegram", "send_instagram", "send_facebook", "send_sms" -> "send_message"
+            "read_notification", "get_notifications", "check_notifications", "list_notifications" -> "read_notifications"
+            "reply_to_notification", "send_notification_reply" -> "reply_notification"
             "set_alarm", "set_timer_alarm" -> "set_alarm_or_timer"
             "create_reminder", "list_reminders", "update_reminder", "complete_or_delete_reminder" -> "manage_reminder"
             "search_contacts", "list_contacts" -> "resolve_contact"
@@ -69,8 +81,12 @@ class NativeToolExecutor(
 
             "open_app" -> {
                 val targetApp = args.optString("app_name", args.optString("app", args.optString("target", "")))
-                val (ok, msg) = deviceController.launchApp(targetApp)
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Opening $targetApp") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.launchApp(targetApp)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "list_installed_apps" -> {
@@ -98,13 +114,21 @@ class NativeToolExecutor(
 
             "close_android_app" -> {
                 val targetApp = args.optString("app_name", args.optString("app", ""))
-                val (ok, msg) = deviceController.closeAppFromRecents(targetApp)
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Closing app") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.closeAppFromRecents(targetApp)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "clear_recent_apps" -> {
-                val (ok, msg) = deviceController.clearAllRecentApps()
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Clearing recent apps") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.clearAllRecentApps()
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "toggle_flashlight" -> {
@@ -220,8 +244,90 @@ class NativeToolExecutor(
                 val best = matches.firstOrNull()?.contact
                 val targetName = best?.name ?: recipient
                 val targetPhone = best?.phone ?: resolvePhoneOrRaw(recipient)
-                val (ok, msg) = deviceController.placeWhatsAppVideoCall(targetName, targetPhone)
-                JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+                ScreenVisionGate.withAutomationGate("WhatsApp video call") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.placeWhatsAppVideoCall(targetName, targetPhone)
+                        JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+                    }
+                }
+            }
+
+            "read_notifications" -> {
+                val query = args.optString("query", args.optString("sender", "")).trim()
+                val platform = args.optString("platform", args.optString("app", "")).trim()
+                val activeOnly = args.optBoolean("active_only", true)
+                withContext(Dispatchers.IO) {
+                    deviceController.readNotificationsBypassingRedaction(
+                        query = query,
+                        platform = platform,
+                        activeOnly = activeOnly,
+                        limit = 15
+                    )
+                }
+            }
+
+            "reply_notification" -> {
+                val recipient = args.optString("recipient", args.optString("sender", args.optString("target", ""))).trim()
+                val message = args.optString("message", args.optString("text", "")).trim()
+                val platform = args.optString("platform", args.optString("app", "")).trim()
+                if (message.isEmpty()) {
+                    JSONObject().put("ok", false).put("error", "Please provide a reply message.")
+                } else {
+                    val matches = if (recipient.isNotEmpty()) {
+                        ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
+                    } else {
+                        emptyList()
+                    }
+                    val best = matches.firstOrNull()?.contact
+                    val targetName = best?.name ?: recipient
+                    val altNames = buildList {
+                        if (recipient.isNotEmpty()) add(recipient)
+                        best?.let {
+                            if (it.name.isNotBlank()) add(it.name)
+                            if (it.nickname.isNotBlank()) add(it.nickname)
+                        }
+                    }.distinct()
+
+                    val directOutcome = withContext(Dispatchers.IO) {
+                        JarvisNotificationListenerService.replyToActiveNotification(
+                            context = appContext,
+                            recipientQuery = targetName,
+                            message = message,
+                            platformOrApp = platform.ifBlank { null },
+                            alternateNames = altNames
+                        )
+                    }
+                    if (directOutcome.success) {
+                        JSONObject()
+                            .put("ok", true)
+                            .put("method", "direct_remote_input")
+                            .put("platform", directOutcome.appLabel)
+                            .put("recipient", directOutcome.senderName)
+                            .put("message", directOutcome.message)
+                    } else if (platform.isNotBlank() && targetName.isNotBlank()) {
+                        val targetPhone = best?.phone ?: recipient.filter { it.isDigit() || it == '+' }
+                        ScreenVisionGate.withAutomationGate("Replying via $platform") {
+                            withContext(automationDispatcher) {
+                                val (ok, msg) = deviceController.sendPlatformMessage(
+                                    platform = platform,
+                                    recipientName = targetName,
+                                    phoneNumber = targetPhone,
+                                    message = message,
+                                    mode = "auto"
+                                )
+                                JSONObject()
+                                    .put("ok", ok)
+                                    .put("method", "app_ui_fallback")
+                                    .put("recipient", targetName)
+                                    .put("message", msg)
+                            }
+                        }
+                    } else {
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", directOutcome.fallbackReason.ifBlank { "No matching active replyable notification found." })
+                    }
+                }
             }
 
             "send_message" -> {
@@ -236,7 +342,7 @@ class NativeToolExecutor(
                 val platform = args.optString("platform", inferredPlatform).ifBlank { inferredPlatform }
                 val recipient = args.optString("recipient", args.optString("target", "")).trim()
                 val message = args.optString("message", args.optString("text", "")).trim()
-                val mode = args.optString("mode", "auto")
+                val mode = args.optString("mode", "auto").trim()
                 val matches = if (recipient.isNotEmpty()) {
                     ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
                 } else {
@@ -245,40 +351,105 @@ class NativeToolExecutor(
                 val best = matches.firstOrNull()?.contact
                 val targetName = best?.name ?: recipient
                 val targetPhone = best?.phone ?: recipient.filter { it.isDigit() || it == '+' }
-                val (ok, msg) = deviceController.sendPlatformMessage(platform, targetName, targetPhone, message, mode)
-                JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+                val altNames = buildList {
+                    if (recipient.isNotEmpty()) add(recipient)
+                    best?.let {
+                        if (it.name.isNotBlank()) add(it.name)
+                        if (it.nickname.isNotBlank()) add(it.nickname)
+                    }
+                    matches.take(3).forEach { m ->
+                        if (m.contact.name.isNotBlank()) add(m.contact.name)
+                        if (m.contact.nickname.isNotBlank()) add(m.contact.nickname)
+                    }
+                }.distinct()
+
+                // Phase 1 confirmed priority: silent RemoteInput notification reply first, then app UI fallback
+                val directOutcome = if (!mode.equals("open_chat", ignoreCase = true) && message.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        JarvisNotificationListenerService.replyToActiveNotification(
+                            context = appContext,
+                            recipientQuery = targetName,
+                            message = message,
+                            platformOrApp = platform.ifBlank { null },
+                            alternateNames = altNames
+                        )
+                    }
+                } else {
+                    null
+                }
+
+                if (directOutcome != null && directOutcome.success) {
+                    JSONObject()
+                        .put("ok", true)
+                        .put("method", "direct_remote_input")
+                        .put("recipient", directOutcome.senderName.ifBlank { targetName })
+                        .put("message", directOutcome.message)
+                } else {
+                    ScreenVisionGate.withAutomationGate("Sending via $platform") {
+                        withContext(automationDispatcher) {
+                            val (ok, msg) = deviceController.sendPlatformMessage(
+                                platform = platform,
+                                recipientName = targetName,
+                                phoneNumber = targetPhone,
+                                message = message,
+                                mode = mode
+                            )
+                            JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+                        }
+                    }
+                }
             }
 
             "search_youtube" -> {
                 val query = args.optString("query", args.optString("text", "")).trim()
-                val (ok, msg) = deviceController.searchAndPlayYouTube(query)
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Opening YouTube") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.searchAndPlayYouTube(query)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "view_whatsapp_status" -> {
                 val contactName = args.optString("contact_name", args.optString("recipient", "")).trim()
-                val (ok, msg) = deviceController.openWhatsAppStatus(contactName.ifBlank { null })
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Viewing WhatsApp Status") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.openWhatsAppStatus(contactName.ifBlank { null })
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "view_instagram_stories" -> {
                 val username = args.optString("username", args.optString("contact_name", "")).trim()
-                val (ok, msg) = deviceController.openInstagramStories(username.ifBlank { null })
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Viewing Instagram Stories") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.openInstagramStories(username.ifBlank { null })
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "view_facebook_stories" -> {
                 val name = args.optString("name", args.optString("contact_name", "")).trim()
-                val (ok, msg) = deviceController.openFacebookStories(name.ifBlank { null })
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Viewing Facebook Stories") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.openFacebookStories(name.ifBlank { null })
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "control_story_status" -> {
                 val action = args.optString("action", "next")
                 val count = args.optInt("count", 1)
                 val platform = args.optString("platform", "").ifBlank { null }
-                val (ok, msg) = deviceController.controlStoryOrStatus(action, count, platform)
-                JSONObject().put("ok", ok).put("message", msg)
+                ScreenVisionGate.withAutomationGate("Controlling story") {
+                    withContext(automationDispatcher) {
+                        val (ok, msg) = deviceController.controlStoryOrStatus(action, count, platform)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
             }
 
             "save_note" -> {
@@ -288,7 +459,11 @@ class NativeToolExecutor(
                 if (content.isEmpty()) {
                     JSONObject().put("ok", false).put("error", "Missing note content.")
                 } else {
-                    val (ok, msg) = deviceController.saveExternalNote(title, content, preferredApp)
+                    val (ok, msg) = ScreenVisionGate.withAutomationGate("Saving note") {
+                        withContext(automationDispatcher) {
+                            deviceController.saveExternalNote(title, content, preferredApp)
+                        }
+                    }
                     val fact = if (title.isNotBlank()) "$title: $content" else content
                     vault.upsertMemory(fact = fact, category = MemoryCategory.SAVED, importance = 3)
                     JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
@@ -320,6 +495,14 @@ class NativeToolExecutor(
                         val (ok, msg) = deviceController.setDoNotDisturb(enabled)
                         JSONObject().put("ok", ok).put("message", msg)
                     }
+                    "toggle_quick_tile" -> {
+                        ScreenVisionGate.withAutomationGate("Toggling quick tile") {
+                            withContext(automationDispatcher) {
+                                val (ok, msg) = deviceController.executeSystemControl(act, valStr)
+                                JSONObject().put("ok", ok).put("message", msg)
+                            }
+                        }
+                    }
                     else -> {
                         val (ok, msg) = deviceController.executeSystemControl(act, valStr)
                         JSONObject().put("ok", ok).put("message", msg)
@@ -343,16 +526,34 @@ class NativeToolExecutor(
 
             "screen_action" -> {
                 val defaultAction = if (lowerName == "android_inspect_screen") "inspect" else "inspect"
-                deviceController.executeScreenAction(
-                    action = args.optString("action", defaultAction),
-                    target = args.optString("target", ""),
-                    text = args.optString("text", ""),
-                    x = args.optDouble("x", -1.0),
-                    y = args.optDouble("y", -1.0),
-                    index = args.optInt("index", -1),
-                    endX = args.optDouble("end_x", args.optDouble("endX", -1.0)),
-                    endY = args.optDouble("end_y", args.optDouble("endY", -1.0))
-                )
+                val screenAct = args.optString("action", defaultAction).trim()
+                val targetArg = args.optString("target", "")
+                val textArg = args.optString("text", "")
+                if (screenAct.equals("read_notifications", ignoreCase = true)) {
+                    withContext(Dispatchers.IO) {
+                        deviceController.readNotificationsBypassingRedaction(
+                            query = targetArg.ifBlank { textArg },
+                            platform = "",
+                            activeOnly = true,
+                            limit = 15
+                        )
+                    }
+                } else {
+                    ScreenVisionGate.withAutomationGate("UI action: $screenAct") {
+                        withContext(automationDispatcher) {
+                            deviceController.executeScreenAction(
+                                action = screenAct,
+                                target = targetArg,
+                                text = textArg,
+                                x = args.optDouble("x", -1.0),
+                                y = args.optDouble("y", -1.0),
+                                index = args.optInt("index", -1),
+                                endX = args.optDouble("end_x", args.optDouble("endX", -1.0)),
+                                endY = args.optDouble("end_y", args.optDouble("endY", -1.0))
+                            )
+                        }
+                    }
+                }
             }
 
             "get_device_status" -> deviceController.getDeviceStatusJson()

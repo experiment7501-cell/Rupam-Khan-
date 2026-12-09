@@ -2,6 +2,7 @@ package com.jarvis.assistant.automation
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -33,6 +34,8 @@ import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
+import com.jarvis.assistant.vision.ScreenVisionGate
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
@@ -66,7 +69,8 @@ class NativeDeviceController(private val appContext: Context) {
                 PackageManager.PERMISSION_GRANTED,
             notifications = notificationsGranted,
             accessibilityEnabled = JarvisAccessibilityService.isConnected(appContext),
-            notificationListenerEnabled = JarvisNotificationListenerService.isConnected(),
+            notificationListenerEnabled = JarvisNotificationListenerService.isPermissionGranted(appContext) ||
+                JarvisNotificationListenerService.isConnected(),
             overlayAllowed = Settings.canDrawOverlays(appContext),
             writeSettingsAllowed = Settings.System.canWrite(appContext),
             batteryOptimizationIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false,
@@ -74,6 +78,34 @@ class NativeDeviceController(private val appContext: Context) {
             screenShareRunning = JarvisScreenShareService.isRunning(),
             oemSkin = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
         )
+    }
+
+    /**
+     * Launches external app intents reliably even while JARVIS is in the background during
+     * active Screen Sharing (Android 10-16 Background Activity Launch exemption via AccessibilityService
+     * + Android 14+ MODE_BACKGROUND_ACTIVITY_START_ALLOWED).
+     */
+    private fun startActivityBackgroundSafe(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val a11y = JarvisAccessibilityService.getInstance()
+        if (a11y != null) {
+            val startedViaA11y = runCatching {
+                a11y.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (startedViaA11y) return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opts = ActivityOptions.makeBasic().apply {
+                setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            }
+            runCatching { appContext.startActivity(intent, opts.toBundle()) }
+                .onFailure { appContext.startActivity(intent) }
+        } else {
+            appContext.startActivity(intent)
+        }
     }
 
     fun openAndroidSettingsScreen(target: String) {
@@ -203,11 +235,11 @@ class NativeDeviceController(private val appContext: Context) {
         runCatching {
             val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getInstalledApplications(
-                    PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                    PackageManager.ApplicationInfoFlags.of(0L)
                 )
             } else {
                 @Suppress("DEPRECATION")
-                pm.getInstalledApplications(PackageManager.MATCH_ALL)
+                pm.getInstalledApplications(0)
             }
             for (appInfo in installed) {
                 val pkg = appInfo.packageName ?: continue
@@ -288,7 +320,7 @@ class NativeDeviceController(private val appContext: Context) {
             if (directIntent != null && !entry.isWorkProfile) {
                 return try {
                     directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    appContext.startActivity(directIntent)
+                    startActivityBackgroundSafe(directIntent)
                     true to "Opened ${entry.label}."
                 } catch (e: Exception) {
                     false to "Failed to launch ${entry.label}: ${e.message ?: "error"}"
@@ -319,7 +351,7 @@ class NativeDeviceController(private val appContext: Context) {
             if (directIntent != null) {
                 return try {
                     directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    appContext.startActivity(directIntent)
+                    startActivityBackgroundSafe(directIntent)
                     true to "Opened ${entry.label}."
                 } catch (e: Exception) {
                     false to "Failed to launch ${entry.label}: ${e.message ?: "error"}"
@@ -334,7 +366,7 @@ class NativeDeviceController(private val appContext: Context) {
                 val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                appContext.startActivity(camIntent)
+                startActivityBackgroundSafe(camIntent)
                 true
             }.getOrDefault(false)
             if (camOk) return true to "Opened Camera."
@@ -346,7 +378,7 @@ class NativeDeviceController(private val appContext: Context) {
             if (pkgIntent != null) {
                 return runCatching {
                     pkgIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    appContext.startActivity(pkgIntent)
+                    startActivityBackgroundSafe(pkgIntent)
                     true to "Opened $rawTrimmed."
                 }.getOrElse {
                     false to "Failed to launch $rawTrimmed: ${it.message ?: "error"}"
@@ -519,7 +551,7 @@ class NativeDeviceController(private val appContext: Context) {
                     setPackage("com.whatsapp")
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                appContext.startActivity(intent)
+                startActivityBackgroundSafe(intent)
                 true to "WhatsApp video call armed & opened for ${recipientName.ifBlank { phoneNumber }}."
             } else {
                 launchApp("whatsapp").let { (ok, msg) ->
@@ -544,7 +576,7 @@ class NativeDeviceController(private val appContext: Context) {
                 putExtra("query", cleanQuery)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            appContext.startActivity(intent)
+            startActivityBackgroundSafe(intent)
             true to "Searching YouTube and auto-playing '$cleanQuery'."
         } catch (_: Exception) {
             try {
@@ -552,7 +584,7 @@ class NativeDeviceController(private val appContext: Context) {
                 val viewIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                appContext.startActivity(viewIntent)
+                startActivityBackgroundSafe(viewIntent)
                 true to "Opened YouTube search for '$cleanQuery'."
             } catch (e: Exception) {
                 false to "Could not launch YouTube: ${e.message ?: "error"}"
@@ -628,11 +660,11 @@ class NativeDeviceController(private val appContext: Context) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 if (pm.resolveActivity(shareIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-                    appContext.startActivity(shareIntent)
+                    startActivityBackgroundSafe(shareIntent)
                 } else {
                     pm.getLaunchIntentForPackage(pkg)?.let {
                         it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        appContext.startActivity(it)
+                        startActivityBackgroundSafe(it)
                     }
                 }
             }
@@ -775,7 +807,7 @@ class NativeDeviceController(private val appContext: Context) {
                         setPackage("com.whatsapp")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    appContext.startActivity(intent)
+                    startActivityBackgroundSafe(intent)
                     true to "WhatsApp armed & opened for ${recipientName.ifBlank { phoneNumber }}."
                 } catch (_: Exception) {
                     launchApp("whatsapp")
@@ -785,7 +817,8 @@ class NativeDeviceController(private val appContext: Context) {
             "telegram", "tg" -> {
                 if (a11y != null) {
                     val cleanRecipient = recipientName.trim()
-                    if (cleanMode == "notification") {
+                    val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
+                    if (cleanMode == "notification" && !screenSharingActive) {
                         val notifRes = a11y.replyToTelegramNotification(cleanRecipient.ifBlank { null }, message)
                         if (notifRes.success) return true to notifRes.message
                     }
@@ -813,7 +846,7 @@ class NativeDeviceController(private val appContext: Context) {
                                 ).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
-                                appContext.startActivity(intent)
+                                startActivityBackgroundSafe(intent)
                                 true
                             }.getOrDefault(false)
                         }
@@ -826,7 +859,7 @@ class NativeDeviceController(private val appContext: Context) {
                             ).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            appContext.startActivity(intent)
+                            startActivityBackgroundSafe(intent)
                             true
                         }.getOrDefault(false)
                     }
@@ -865,7 +898,8 @@ class NativeDeviceController(private val appContext: Context) {
             "facebook", "fb", "messenger" -> {
                 if (a11y != null) {
                     val cleanRecipient = recipientName.trim()
-                    if (cleanMode == "notification") {
+                    val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
+                    if (cleanMode == "notification" && !screenSharingActive) {
                         val notifRes = a11y.replyToFacebookNotification(cleanRecipient.ifBlank { null }, message)
                         if (notifRes.success) return true to notifRes.message
                     }
@@ -900,7 +934,7 @@ class NativeDeviceController(private val appContext: Context) {
                         putExtra("sms_body", message)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    appContext.startActivity(intent)
+                    startActivityBackgroundSafe(intent)
                     true to "SMS composer opened for ${recipientName.ifBlank { phoneNumber }}."
                 } catch (e: Exception) {
                     false to "SMS failed: ${e.message ?: "error"}"
@@ -909,6 +943,91 @@ class NativeDeviceController(private val appContext: Context) {
 
             else -> false to "Unsupported messaging platform: $platform"
         }
+    }
+
+    fun readNotificationsBypassingRedaction(
+        query: String = "",
+        platform: String = "",
+        activeOnly: Boolean = true,
+        limit: Int = 15
+    ): JSONObject {
+        val health = JarvisNotificationListenerService.getHealthSnapshot(appContext)
+        val entries = JarvisNotificationListenerService.getNotificationsSnapshot(
+            context = appContext,
+            query = query.ifBlank { null },
+            platformOrApp = platform.ifBlank { null },
+            activeOnly = activeOnly,
+            limit = limit
+        )
+        val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
+
+        if (entries.isNotEmpty()) {
+            val arr = JSONArray()
+            entries.forEach { arr.put(it.toJsonObject()) }
+            val summary = entries.take(6).joinToString(" | ") { item ->
+                val replyHint = if (item.hasDirectRemoteReply) " [reply ready]" else ""
+                "${item.appLabel} — ${item.senderName}: \"${item.messageText}\"$replyHint"
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("count", entries.size)
+                .put("redactionBypass", true)
+                .put("permissionGranted", health.permissionGranted)
+                .put("listenerConnected", health.listenerConnected)
+                .put("notifications", arr)
+                .put("message", "Notifications (${entries.size}): $summary")
+        }
+
+        if (!health.permissionGranted) {
+            if (screenSharingActive) {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("redactionBypass", false)
+                    .put("permissionGranted", false)
+                    .put("listenerConnected", false)
+                    .put(
+                        "error",
+                        "Notification Access is disabled and Android hides notification content while Screen Sharing is active. Enable Notification Access in Settings -> Permissions."
+                    )
+            }
+            val a11y = JarvisAccessibilityService.getInstance()
+            if (a11y != null) {
+                val res = a11y.readActiveNotificationsFromShade()
+                return JSONObject()
+                    .put("ok", res.success)
+                    .put("redactionBypass", false)
+                    .put("message", res.message)
+            }
+            return JSONObject()
+                .put("ok", false)
+                .put("permissionGranted", false)
+                .put("error", "Notification Access permission is not enabled. Enable Notif Access in Settings -> Permissions.")
+        }
+
+        if (!health.listenerConnected) {
+            return JSONObject()
+                .put("ok", false)
+                .put("redactionBypass", false)
+                .put("permissionGranted", true)
+                .put("listenerConnected", false)
+                .put(
+                    "error",
+                    "Notification Access is granted, but the listener is not bound yet. Toggle Notif Access OFF and back ON in Settings."
+                )
+        }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("count", 0)
+            .put("redactionBypass", true)
+            .put("permissionGranted", true)
+            .put("listenerConnected", true)
+            .put("notifications", JSONArray())
+            .put(
+                "message",
+                if (query.isBlank() && platform.isBlank()) "No active notifications right now."
+                else "No active notifications matched '${query.ifBlank { platform }}'."
+            )
     }
 
     fun executeScreenAction(
@@ -1083,8 +1202,12 @@ class NativeDeviceController(private val appContext: Context) {
             }
 
             "read_notifications" -> {
-                val res = a11y.readActiveNotificationsFromShade()
-                JSONObject().put("ok", res.success).put("message", res.message)
+                readNotificationsBypassingRedaction(
+                    query = target.ifBlank { text },
+                    platform = "",
+                    activeOnly = true,
+                    limit = 15
+                )
             }
 
             "clear_notifications" -> {

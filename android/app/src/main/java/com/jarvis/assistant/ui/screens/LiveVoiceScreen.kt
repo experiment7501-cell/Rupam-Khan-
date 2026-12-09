@@ -1,5 +1,9 @@
 package com.jarvis.assistant.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -41,10 +46,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.AssistantLanguage
@@ -58,7 +65,9 @@ import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisMarkIcon
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.vision.ScreenVisionGateState
 import com.jarvis.assistant.vision.ScreenVisionState
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -82,7 +91,8 @@ fun LiveVoiceScreen(
     onToggleScreenVision: () -> Unit,
     onSwitchToCamera: () -> Unit,
     onMinimize: () -> Unit = onStopLive,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState()
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -272,13 +282,45 @@ fun LiveVoiceScreen(
                     textAlign = TextAlign.Center
                 )
 
-                if (screenVisionState.active) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Screen Vision Active · ${screenVisionState.framesStreamed} frames",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.terracottaAccentText
-                    )
+                AnimatedVisibility(
+                    visible = screenVisionState.active || (liveState.screenVisionActive && screenVisionGateState.isPaused),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val isVisionPaused = screenVisionGateState.isPaused
+                    val pauseReason = screenVisionGateState.activeReasons.firstOrNull().orEmpty()
+                    val badgeLabel = if (isVisionPaused) {
+                        if (pauseReason.isNotBlank()) "Vision Paused · $pauseReason" else "Vision Paused"
+                    } else {
+                        "Screen Vision Active · ${screenVisionState.framesStreamed} frames"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .claySoftSurface(palette, cornerRadius = 14.dp)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("live_screen_vision_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isVisionPaused) palette.terracottaAccentText else palette.tealMid
+                                )
+                        )
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = if (isVisionPaused) palette.terracottaAccentText else palette.tealAccentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 if (liveState.connectionState.isTerminalError) {

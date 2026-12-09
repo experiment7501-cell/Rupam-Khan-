@@ -124,6 +124,7 @@ fun JarvisApp(
     val ringingReminders by viewModel.ringingReminders.collectAsStateWithLifecycle()
     val companionStatus by viewModel.companionStatus.collectAsStateWithLifecycle()
     val screenVisionState by viewModel.screenVisionState.collectAsStateWithLifecycle()
+    val screenVisionGateState by viewModel.screenVisionGateState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
     val autoPilotConfig by viewModel.autoPilotConfig.collectAsStateWithLifecycle()
     val recordings by viewModel.recentRecordings.collectAsStateWithLifecycle()
@@ -273,7 +274,10 @@ fun JarvisApp(
                                         }
                                     },
                                     onToggleAllTimeVoice = {
-                                        viewModel.setAllTimeBgVoice(!settings.allTimeBgVoice)
+                                        viewModel.setAllTimeBgVoice(
+                                            enabled = !settings.allTimeBgVoice,
+                                            onMissingMicPermission = onRequestRuntimePermissions
+                                        )
                                     },
                                     onSelectTab = viewModel::selectTab,
                                     onOpenSheet = viewModel::openSheet,
@@ -333,7 +337,8 @@ fun JarvisApp(
                         },
                         onSwitchToCamera = { viewModel.selectTab(MainTab.CAMERA) },
                         onMinimize = { viewModel.selectTab(MainTab.HOME) },
-                        onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) }
+                        onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
+                        screenVisionGateState = screenVisionGateState
                     )
                 } else {
                     CameraVisionScreen(
@@ -474,7 +479,12 @@ fun JarvisApp(
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
-                            onToggleAllTimeBgVoice = viewModel::setAllTimeBgVoice,
+                            onToggleAllTimeBgVoice = { enabled ->
+                                viewModel.setAllTimeBgVoice(
+                                    enabled = enabled,
+                                    onMissingMicPermission = onRequestRuntimePermissions
+                                )
+                            },
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = viewModel::testGeminiCallVoice,
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,

@@ -1627,6 +1627,14 @@ fun SettingsSheet(
                     )
                     HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
                     PermissionHealthRow(
+                        label = "Notification Access",
+                        granted = permissions.notificationListenerEnabled,
+                        actionLabel = "Enable",
+                        primaryAction = !permissions.notificationListenerEnabled,
+                        onAction = { onOpenSystemSettings("notification_listener") }
+                    )
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    PermissionHealthRow(
                         label = "Display Over Other Apps",
                         granted = permissions.overlayAllowed,
                         actionLabel = "Allow",

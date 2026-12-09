@@ -31,6 +31,19 @@ class JarvisLiveForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 onControlAction?.invoke(ACTION_STOP)
+                if (com.jarvis.assistant.JarvisScreenShareService.isRunning()) {
+                    val stopScreenIntent = Intent(this, com.jarvis.assistant.JarvisScreenShareService::class.java).apply {
+                        action = com.jarvis.assistant.JarvisScreenShareService.ACTION_STOP
+                    }
+                    runCatching { startService(stopScreenIntent) }
+                }
+                runCatching {
+                    com.jarvis.assistant.JarvisAccessibilityService.getInstance()?.stopAccessibilityScreenStream()
+                }
+                runCatching {
+                    com.jarvis.assistant.vision.ScreenVisionGate.setScreenVisionStreamActive(false)
+                    com.jarvis.assistant.vision.ScreenVisionGate.forceReset()
+                }
                 stopSelfSafe()
                 return START_NOT_STICKY
             }

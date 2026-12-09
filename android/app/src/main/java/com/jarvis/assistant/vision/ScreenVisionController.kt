@@ -6,10 +6,15 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -25,17 +30,30 @@ data class ScreenVisionState(
 
 /**
  * Pure-Kotlin Screen Vision Controller wrapping `JarvisScreenShareService` (Android 6–16
- * `MediaProjection` + `VirtualDisplay` + `ImageReader` + 720p JPEG + pixel-delta hash gating).
+ * `MediaProjection` + `VirtualDisplay` + `ImageReader` + 720p JPEG + pixel-delta hash gating)
+ * and Android 11+ `JarvisAccessibilityService` fallback streaming.
  *
- * Exposes an `@Immutable` StateFlow for 120Hz Compose UI badges and dispatches throttled
- * delta-filtered JPEG frames directly into Gemini Live without blocking the main thread.
+ * All frames are dispatched off the main/capture threads on `Dispatchers.Default` using a
+ * `Channel.CONFLATED` drop-oldest buffer synchronized with `ScreenVisionGate`.
  */
 class ScreenVisionController(private val appContext: Context) {
+
+    private data class ScreenFramePacket(
+        val base64Jpeg: String,
+        val screenWidth: Int,
+        val screenHeight: Int,
+        val timestampMs: Long,
+        val generationId: Long
+    )
+
+    private val dispatchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val frameChannel = Channel<ScreenFramePacket>(Channel.CONFLATED)
 
     private val _state = MutableStateFlow(
         ScreenVisionState(active = JarvisScreenShareService.isRunning())
     )
     val state: StateFlow<ScreenVisionState> = _state.asStateFlow()
+    val gateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
 
     private val frameCounter = AtomicLong(0L)
     private val usingA11yStream = AtomicBoolean(false)
@@ -45,6 +63,29 @@ class ScreenVisionController(private val appContext: Context) {
 
     @Volatile
     private var onStateChangedCallback: ((Boolean, String) -> Unit)? = null
+
+    init {
+        dispatchScope.launch {
+            for (packet in frameChannel) {
+                if (ScreenVisionGate.isPaused() || packet.generationId != ScreenVisionGate.currentGeneration()) {
+                    continue
+                }
+                val count = frameCounter.incrementAndGet()
+                _state.update {
+                    it.copy(
+                        active = true,
+                        screenWidth = packet.screenWidth,
+                        screenHeight = packet.screenHeight,
+                        framesStreamed = count,
+                        lastFrameAtMs = packet.timestampMs
+                    )
+                }
+                if (!ScreenVisionGate.isPaused() && packet.generationId == ScreenVisionGate.currentGeneration()) {
+                    onFrameCallback?.invoke(packet.base64Jpeg)
+                }
+            }
+        }
+    }
 
     fun attachListeners(
         onScreenFrameBase64: (String) -> Unit,
@@ -60,31 +101,32 @@ class ScreenVisionController(private val appContext: Context) {
                 screenHeight: Int,
                 timestampMs: Long
             ) {
-                val count = frameCounter.incrementAndGet()
-                _state.update {
-                    it.copy(
-                        active = true,
+                if (ScreenVisionGate.isPaused() || base64Jpeg.isBlank()) return
+                frameChannel.trySend(
+                    ScreenFramePacket(
+                        base64Jpeg = base64Jpeg,
                         screenWidth = screenWidth,
                         screenHeight = screenHeight,
-                        framesStreamed = count,
-                        lastFrameAtMs = timestampMs
+                        timestampMs = timestampMs,
+                        generationId = ScreenVisionGate.currentGeneration()
                     )
-                }
-                onFrameCallback?.invoke(base64Jpeg)
+                )
             }
 
             override fun onScreenShareStateChanged(active: Boolean, reason: String) {
                 if (!active) {
                     frameCounter.set(0L)
                 }
+                val streamStillActive = active || usingA11yStream.get()
+                ScreenVisionGate.setScreenVisionStreamActive(streamStillActive)
                 _state.update {
                     it.copy(
-                        active = active,
-                        framesStreamed = if (active) it.framesStreamed else 0L,
+                        active = streamStillActive,
+                        framesStreamed = if (streamStillActive) it.framesStreamed else 0L,
                         statusReason = reason
                     )
                 }
-                onStateChangedCallback?.invoke(active, reason)
+                onStateChangedCallback?.invoke(streamStillActive, reason)
             }
         })
     }
@@ -95,6 +137,7 @@ class ScreenVisionController(private val appContext: Context) {
         intervalMs: Long = DEFAULT_INTERVAL_MS
     ) {
         frameCounter.set(0L)
+        ScreenVisionGate.setScreenVisionStreamActive(true)
         val clampedInterval = intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
         val svcIntent = Intent(appContext, JarvisScreenShareService::class.java).apply {
             action = JarvisScreenShareService.ACTION_START
@@ -110,22 +153,21 @@ class ScreenVisionController(private val appContext: Context) {
         val started = a11y.startAccessibilityScreenStream(
             intervalMs.coerceIn(1200L, MAX_INTERVAL_MS),
             JarvisAccessibilityService.StreamFrameCallback { base64Jpeg, screenWidth, screenHeight, _, timestampMs ->
-                val count = frameCounter.incrementAndGet()
-                _state.update {
-                    it.copy(
-                        active = true,
+                if (ScreenVisionGate.isPaused() || base64Jpeg.isNullOrBlank()) return@StreamFrameCallback
+                frameChannel.trySend(
+                    ScreenFramePacket(
+                        base64Jpeg = base64Jpeg,
                         screenWidth = screenWidth,
                         screenHeight = screenHeight,
-                        framesStreamed = count,
-                        lastFrameAtMs = timestampMs,
-                        statusReason = "Accessibility Screen Vision"
+                        timestampMs = timestampMs,
+                        generationId = ScreenVisionGate.currentGeneration()
                     )
-                }
-                onFrameCallback?.invoke(base64Jpeg)
+                )
             }
         )
         if (started) {
             usingA11yStream.set(true)
+            ScreenVisionGate.setScreenVisionStreamActive(true)
             _state.update {
                 it.copy(active = true, statusReason = "Accessibility Screen Vision")
             }
@@ -135,28 +177,34 @@ class ScreenVisionController(private val appContext: Context) {
     }
 
     fun stopAccessibilityStream() {
-        if (usingA11yStream.getAndSet(false)) {
-            runCatching { JarvisAccessibilityService.getInstance()?.stopAccessibilityScreenStream() }
-            if (!JarvisScreenShareService.isRunning()) {
-                frameCounter.set(0L)
-                _state.update {
-                    it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped")
-                }
-                onStateChangedCallback?.invoke(false, "Stopped")
+        val wasA11y = usingA11yStream.getAndSet(false)
+        runCatching { JarvisAccessibilityService.getInstance()?.stopAccessibilityScreenStream() }
+        val projectionActive = JarvisScreenShareService.isRunning()
+        ScreenVisionGate.setScreenVisionStreamActive(projectionActive)
+        if (wasA11y && !projectionActive) {
+            frameCounter.set(0L)
+            _state.update {
+                it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped")
             }
+            onStateChangedCallback?.invoke(false, "Stopped")
         }
     }
 
     fun stop() {
         stopAccessibilityStream()
-        val intent = Intent(appContext, JarvisScreenShareService::class.java).apply {
-            action = JarvisScreenShareService.ACTION_STOP
+        if (JarvisScreenShareService.isRunning()) {
+            val intent = Intent(appContext, JarvisScreenShareService::class.java).apply {
+                action = JarvisScreenShareService.ACTION_STOP
+            }
+            runCatching { appContext.startService(intent) }
         }
-        runCatching { appContext.startService(intent) }
+        ScreenVisionGate.setScreenVisionStreamActive(false)
+        ScreenVisionGate.forceReset()
         frameCounter.set(0L)
         _state.update {
-            it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped by user")
+            it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped")
         }
+        onStateChangedCallback?.invoke(false, "Stopped")
     }
 
     fun getLatestCachedFrameBase64(maxAgeMs: Long = 5_000L): String? {

@@ -2,12 +2,17 @@ package com.jarvis.assistant.voice
 
 import android.util.Base64
 import com.jarvis.assistant.data.LiveConnectionState
+import com.jarvis.assistant.vision.ScreenVisionGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -18,9 +23,11 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 interface GeminiLiveCallbacks {
     fun onStateChanged(state: LiveConnectionState, detail: String = "")
@@ -45,7 +52,24 @@ class GeminiLiveClient(
     private val wsUrlOverride: String? = null,
     private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS
 ) {
+    private data class PendingVideoFrame(
+        val payload: String,
+        val generationId: Long
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val wsWriterExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "JarvisLiveWsWriter").apply { isDaemon = true }
+    }
+    private val wsWriteDispatcher = wsWriterExecutor.asCoroutineDispatcher()
+    private val prioritySendChannel = Channel<String>(capacity = 128)
+    private val audioSendChannel = Channel<String>(
+        capacity = 48,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val latestVideoFrame = AtomicReference<PendingVideoFrame?>(null)
+    private val writerWakeSignal = Channel<Unit>(Channel.CONFLATED)
+
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -72,6 +96,79 @@ class GeminiLiveClient(
 
     @Volatile
     private var activeWebSearchEnabled: Boolean = true
+
+    init {
+        startPriorityWriterLoop()
+    }
+
+    private fun startPriorityWriterLoop() {
+        scope.launch(wsWriteDispatcher) {
+            while (isActive) {
+                var didSend = false
+
+                // 1. Always drain control/toolResponse/clientContent turns first
+                while (true) {
+                    val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
+                    didSend = true
+                    if (!intentionallyClosed.get()) {
+                        runCatching { webSocket?.send(priorityPayload) }
+                    }
+                }
+
+                // 2. Drain live PCM audio while yielding immediately if a high-priority payload arrives
+                var audioBatchCount = 0
+                while (audioBatchCount < 6) {
+                    val preempt = prioritySendChannel.tryReceive().getOrNull()
+                    if (preempt != null) {
+                        didSend = true
+                        if (!intentionallyClosed.get()) {
+                            runCatching { webSocket?.send(preempt) }
+                        }
+                        continue
+                    }
+                    val audioPayload = audioSendChannel.tryReceive().getOrNull() ?: break
+                    didSend = true
+                    audioBatchCount++
+                    if (setupComplete.get() && !intentionallyClosed.get()) {
+                        runCatching { webSocket?.send(audioPayload) }
+                    }
+                }
+
+                // 3. Drain any newly arrived priority messages before dispatching lowest-priority video frame
+                while (true) {
+                    val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
+                    didSend = true
+                    if (!intentionallyClosed.get()) {
+                        runCatching { webSocket?.send(priorityPayload) }
+                    }
+                }
+
+                // 4. Lowest priority: emit only the freshest non-paused, current-generation video frame
+                val frame = latestVideoFrame.getAndSet(null)
+                if (frame != null &&
+                    setupComplete.get() &&
+                    !intentionallyClosed.get() &&
+                    !ScreenVisionGate.isPaused() &&
+                    frame.generationId == ScreenVisionGate.currentGeneration()
+                ) {
+                    didSend = true
+                    runCatching { webSocket?.send(frame.payload) }
+                }
+
+                if (!didSend) {
+                    writerWakeSignal.receive()
+                }
+            }
+        }
+    }
+
+    private fun clearOutboundQueues() {
+        latestVideoFrame.set(null)
+        while (prioritySendChannel.tryReceive().isSuccess) {
+        }
+        while (audioSendChannel.tryReceive().isSuccess) {
+        }
+    }
 
     val isSetupComplete: Boolean
         get() = setupComplete.get()
@@ -116,6 +213,7 @@ class GeminiLiveClient(
         setupComplete.set(false)
         reconnectJob?.cancel()
         reconnectJob = null
+        clearOutboundQueues()
         val activeWs = webSocket
         webSocket = null
         try {
@@ -134,27 +232,34 @@ class GeminiLiveClient(
     fun shutdown() {
         disconnect()
         scope.cancel()
+        runCatching { wsWriterExecutor.shutdownNow() }
         okHttp.dispatcher.executorService.shutdown()
     }
 
     fun sendPcmAudioChunk(pcm16kMono: ByteArray) {
-        if (!setupComplete.get() || pcm16kMono.isEmpty()) return
-        val ws = webSocket ?: return
+        if (!setupComplete.get() || intentionallyClosed.get() || pcm16kMono.isEmpty()) return
+        if (webSocket == null) return
         val b64 = Base64.encodeToString(pcm16kMono, Base64.NO_WRAP)
         val payload = buildRealtimeAudioPayload(b64)
-        ws.send(payload.toString())
+        audioSendChannel.trySend(payload.toString())
+        writerWakeSignal.trySend(Unit)
     }
 
     fun sendVisionJpegFrame(base64Jpeg: String) {
-        if (!setupComplete.get() || base64Jpeg.isBlank()) return
-        val ws = webSocket ?: return
+        if (!setupComplete.get() || intentionallyClosed.get() || base64Jpeg.isBlank()) return
+        if (ScreenVisionGate.isPaused()) return
+        if (webSocket == null) return
+        val generation = ScreenVisionGate.currentGeneration()
         val payload = buildRealtimeImagePayload(base64Jpeg)
-        ws.send(payload.toString())
+        if (!ScreenVisionGate.isPaused() && generation == ScreenVisionGate.currentGeneration()) {
+            latestVideoFrame.set(PendingVideoFrame(payload.toString(), generation))
+            writerWakeSignal.trySend(Unit)
+        }
     }
 
     fun sendUserTextTurn(text: String) {
-        if (!setupComplete.get() || text.isBlank()) return
-        val ws = webSocket ?: return
+        if (!setupComplete.get() || intentionallyClosed.get() || text.isBlank()) return
+        if (webSocket == null) return
         val payload = JSONObject().apply {
             put(
                 "clientContent",
@@ -172,7 +277,8 @@ class GeminiLiveClient(
                 }
             )
         }
-        ws.send(payload.toString())
+        prioritySendChannel.trySend(payload.toString())
+        writerWakeSignal.trySend(Unit)
     }
 
     private fun openSocketInternal() {
@@ -476,7 +582,10 @@ class GeminiLiveClient(
                         JSONObject().put("functionResponses", responses)
                     )
                 }
-                ws.send(toolResponsePayload.toString())
+                if (!intentionallyClosed.get()) {
+                    prioritySendChannel.send(toolResponsePayload.toString())
+                    writerWakeSignal.trySend(Unit)
+                }
             }
         }
     }

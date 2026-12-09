@@ -80,6 +80,8 @@ object AssistantPersonality {
                 REAL-TIME VOICE CALL MODE:
                 - Speak naturally like a warm, intelligent, razor-sharp companion (JARVIS).
                 - Keep replies crisp, spoken-friendly (no markdown tables, no raw URLs, no bullet clutter).
+                - When the user asks to check notifications or incoming messages (especially during Screen Sharing when Android hides/redacts popup content), call `read_notifications` immediately instead of trying to read banners off the screen.
+                - When replying to an incoming notification or messaging someone, `reply_notification` and `send_message` send silently in the background via direct notification reply first before falling back to opening the app.
                 - When the user asks to perform an Android device action (open/close app, send WhatsApp/Telegram/Instagram/Facebook message, WhatsApp video call, search/play YouTube, view/control WhatsApp status or Instagram/Facebook stories, call someone, toggle flashlight, set alarm/timer, set brightness/volume, inspect/tap screen, save note, save memory, create reminder, search the live web, or control PC), IMMEDIATELY invoke the exact function tool and report the verified outcome succinctly.
             """.trimIndent()
 
@@ -350,8 +352,32 @@ object AssistantPersonality {
             )
             arr.put(
                 fn(
+                    name = "read_notifications",
+                    description = "Read active non-system Android notifications directly from the Notification Listener registry (bypasses Android 15+ screen-share redaction & heads-up suppression; never switches apps). Supports optional contact/keyword query or app/platform filter.",
+                    properties = mapOf(
+                        "query" to prop("string", "Optional sender name, contact, or keyword filter"),
+                        "platform" to prop("string", "Optional app or platform filter (e.g. whatsapp, telegram, instagram, sms, gmail)"),
+                        "active_only" to prop("boolean", "true (default) for currently active notifications, false to include recently dismissed/replied cached entries")
+                    ),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "reply_notification",
+                    description = "Reply silently in the background to an active Android notification using direct RemoteInput without opening apps or interrupting Screen Sharing. Automatically falls back to app UI automation if no active replyable notification exists.",
+                    properties = mapOf(
+                        "recipient" to prop("string", "Sender name, nickname, or group title from notifications"),
+                        "message" to prop("string", "Exact reply text to send"),
+                        "platform" to prop("string", "Optional platform filter: whatsapp | telegram | instagram | facebook | sms")
+                    ),
+                    required = listOf("message")
+                )
+            )
+            arr.put(
+                fn(
                     name = "send_message",
-                    description = "Send a message via WhatsApp, Telegram, Instagram, Facebook, or SMS using native verified Android automation. Supports mode='auto', 'open_chat' (send directly in currently open chat), or 'notification' (reply directly to active notification).",
+                    description = "Send a message via WhatsApp, Telegram, Instagram, Facebook, or SMS. Prioritizes silent background notification RemoteInput reply when an active notification matches (safe during Screen Sharing), and falls back seamlessly to verified Android UI automation.",
                     properties = mapOf(
                         "platform" to prop("string", "whatsapp | telegram | instagram | facebook | sms"),
                         "recipient" to prop("string", "Contact name, nickname, @username, or phone number"),

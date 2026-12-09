@@ -4,12 +4,19 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +71,52 @@ data class IncomingChatNotification(
     }
 }
 
+data class ActiveNotificationEntry(
+    val key: String,
+    val packageName: String,
+    val appLabel: String,
+    val senderName: String,
+    val conversationTitle: String = "",
+    val messageText: String,
+    val timestampMs: Long,
+    val hasDirectRemoteReply: Boolean,
+    val isActive: Boolean = true,
+    val category: String = "",
+    val subText: String = ""
+) {
+    fun toJsonObject(): JSONObject {
+        return JSONObject().apply {
+            put("key", key)
+            put("packageName", packageName)
+            put("appLabel", appLabel)
+            put("senderName", senderName)
+            put("conversationTitle", conversationTitle)
+            put("messageText", messageText)
+            put("timestampMs", timestampMs)
+            put("hasDirectRemoteReply", hasDirectRemoteReply)
+            put("isActive", isActive)
+            put("category", category)
+            put("subText", subText)
+        }
+    }
+}
+
+data class NotificationListenerHealth(
+    val permissionGranted: Boolean,
+    val listenerConnected: Boolean,
+    val redactionBypassReady: Boolean,
+    val activeCount: Int,
+    val replyableActiveCount: Int
+)
+
+data class DirectReplyOutcome(
+    val success: Boolean,
+    val appLabel: String = "",
+    val senderName: String = "",
+    val message: String = "",
+    val fallbackReason: String = ""
+)
+
 class JarvisNotificationListenerService : NotificationListenerService() {
 
     private data class CachedRemoteReplyAction(
@@ -109,6 +162,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        scope.launch {
+            syncActiveNotificationsFromBinder()
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -136,11 +192,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
-        if (!cfg.whitelistedPackages.contains(pkg)) return
 
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val now = System.currentTimeMillis()
+        indexSbnIntoRegistryIfEligible(notificationSbn, cfg, now)
+
+        if (!cfg.whitelistedPackages.contains(pkg)) return
         val extras = notification.extras
         val remoteInputHistory = extractRemoteInputHistory(extras)
 
@@ -457,7 +515,149 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        // NotificationListenerService is dedicated strictly to WhatsApp & messaging automation.
+        val sbnKey = sbn?.key ?: return
+        markNotificationRemoved(sbnKey)
+        cachedReplyActions.remove(sbnKey)
+    }
+
+    private fun syncActiveNotificationsFromBinder() {
+        val activeList = runCatching { activeNotifications }.getOrNull() ?: return
+        val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
+        val now = System.currentTimeMillis()
+        val liveKeys = HashSet<String>(activeList.size)
+        for (sbn in activeList) {
+            val key = sbn?.key ?: continue
+            liveKeys.add(key)
+            val n = sbn.notification ?: continue
+            if ((n.flags and Notification.FLAG_GROUP_SUMMARY) == 0) {
+                indexSbnIntoRegistryIfEligible(sbn, cfg, now)
+            }
+        }
+        for ((key, entry) in activeNotificationRegistry.entries) {
+            if (entry.isActive && !liveKeys.contains(key)) {
+                activeNotificationRegistry[key] = entry.copy(
+                    isActive = false,
+                    hasDirectRemoteReply = false
+                )
+                cachedReplyActions.remove(key)
+            }
+        }
+    }
+
+    private fun indexSbnIntoRegistryIfEligible(
+        sbn: StatusBarNotification,
+        cfg: UserPersonalizationConfig,
+        nowMs: Long
+    ) {
+        val pkg = sbn.packageName ?: return
+        val sbnKey = sbn.key ?: return
+        val notification = sbn.notification ?: return
+        if (pkg == packageName) return
+        if (isSystemOrServiceNotification(applicationContext, pkg, notification)) return
+
+        val extras = notification.extras
+        val remoteInputHistory = extractRemoteInputHistory(extras)
+        val appLabel = resolveAppLabel(applicationContext, pkg)
+
+        val chatExtracted = extractMessagingStyleOrFallback(notification, cfg)
+        val senderName: String
+        val messageText: String
+        val conversationTitle: String
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+
+        if (chatExtracted != null) {
+            senderName = chatExtracted.senderName
+            messageText = chatExtracted.latestMessage
+            conversationTitle = chatExtracted.conversationTitle
+            val convKey = "$pkg|$senderName"
+            if (isRemoteInputEchoUpdate(
+                    remoteInputHistory = remoteInputHistory,
+                    latestMessage = messageText,
+                    senderName = senderName,
+                    rawText = chatExtracted.rawText,
+                    rawBigText = chatExtracted.rawBigText,
+                    sbnKey = sbnKey,
+                    convKey = convKey,
+                    packageName = pkg,
+                    nowMs = nowMs
+                ) || isRecentlySentReplyEcho(
+                    sbnKey = sbnKey,
+                    convKey = convKey,
+                    packageName = pkg,
+                    senderName = senderName,
+                    incomingText = messageText,
+                    nowMs = nowMs
+                )
+            ) {
+                return
+            }
+        } else {
+            val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+            val rawText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+            val rawBigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+            val inboxLines = runCatching {
+                extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
+                    ?.joinToString("\n")
+            }.getOrNull().orEmpty()
+            val body = rawBigText.ifBlank { rawText.ifBlank { inboxLines } }.trim()
+            if (body.isEmpty()) return
+            val cleanTitle = cleanSenderTitle(rawTitle).ifBlank { appLabel }
+            if (isSelfSender(
+                    senderName = cleanTitle,
+                    senderKey = null,
+                    styleUserKey = null,
+                    extraSelfDisplayName = extras?.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim(),
+                    styleUserName = null,
+                    cfg = cfg
+                )
+            ) {
+                return
+            }
+            senderName = cleanTitle
+            messageText = body
+            conversationTitle = rawTitle
+        }
+
+        if (senderName.isEmpty() || messageText.isEmpty()) return
+        if (isIgnoredSystemOrOngoingBanner(senderName, messageText)) return
+
+        val replyAction = findRemoteInputAction(notification)
+        val remoteInputs = replyAction?.remoteInputs
+        val actionIntent = replyAction?.actionIntent
+        val hasDirectReply = remoteInputs != null && remoteInputs.isNotEmpty() && actionIntent != null
+
+        if (hasDirectReply || notification.contentIntent != null) {
+            cachedReplyActions[sbnKey] = CachedRemoteReplyAction(
+                actionIntent = if (hasDirectReply) actionIntent else null,
+                remoteInputs = if (hasDirectReply) remoteInputs else null,
+                contentIntent = notification.contentIntent,
+                senderName = senderName,
+                packageName = pkg,
+                capturedAtMs = nowMs
+            )
+            if (cachedReplyActions.size > 100) {
+                val actionCutoff = nowMs - 30 * 60_000L
+                cachedReplyActions.entries.removeIf { it.value.capturedAtMs < actionCutoff }
+            }
+        }
+
+        val entryTimestamp = if (sbn.postTime > 0L) sbn.postTime else nowMs
+        indexNotificationForRegistry(
+            ActiveNotificationEntry(
+                key = sbnKey,
+                packageName = pkg,
+                appLabel = appLabel,
+                senderName = senderName,
+                conversationTitle = conversationTitle,
+                messageText = messageText,
+                timestampMs = entryTimestamp,
+                hasDirectRemoteReply = hasDirectReply,
+                isActive = true,
+                category = notification.category.orEmpty(),
+                subText = subText
+            )
+        )
     }
 
     private data class ExtractedChatPayload(
@@ -465,6 +665,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val latestMessage: String,
         val historyLines: List<String>,
         val isGroupConversation: Boolean,
+        val conversationTitle: String = "",
         val subText: String = "",
         val summaryText: String = "",
         val rawText: String = "",
@@ -554,6 +755,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         latestMessage = lastText,
                         historyLines = history,
                         isGroupConversation = isGroupConv,
+                        conversationTitle = convTitle.ifBlank { cleanedSender },
                         subText = subText,
                         summaryText = summaryText,
                         rawText = rawText,
@@ -708,6 +910,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         private var instance: JarvisNotificationListenerService? = null
 
         private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
+        private val activeNotificationRegistry = ConcurrentHashMap<String, ActiveNotificationEntry>()
         private val recentSignatures = ConcurrentHashMap<String, Long>()
         private val sentReplyEchoCache = ConcurrentHashMap<String, CopyOnWriteArrayList<SentReplyEchoEntry>>()
         private val postReplyCooldownBySbnKey = ConcurrentHashMap<String, PostReplyCooldownRecord>()
@@ -716,11 +919,362 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         private val pendingBursts = HashMap<String, PendingConversationBurst>()
         private val recentMessages = java.util.Collections.synchronizedList(mutableListOf<IncomingChatNotification>())
 
+        private val SYSTEM_NOISE_PACKAGES: Set<String> = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.bluetooth",
+            "com.android.nfc",
+            "com.android.providers.downloads",
+            "com.android.settings",
+            "com.android.shell",
+            "com.android.vending"
+        )
+
         private val _incomingFlow = MutableSharedFlow<IncomingChatNotification>(extraBufferCapacity = 48)
         val incomingFlow: SharedFlow<IncomingChatNotification> = _incomingFlow.asSharedFlow()
 
         @Volatile
         private var incomingChatListener: ((IncomingChatNotification) -> Unit)? = null
+
+        // =====================================================================
+        // SCREEN-SHARE REDACTION-BYPASS NOTIFICATION REGISTRY & DIRECT REPLY
+        // =====================================================================
+
+        @JvmStatic
+        fun isPermissionGranted(context: Context): Boolean {
+            if (instance != null) return true
+            val pkg = context.packageName
+            val compatGranted = runCatching {
+                NotificationManagerCompat.getEnabledListenerPackages(context).contains(pkg)
+            }.getOrDefault(false)
+            if (compatGranted) return true
+
+            val flat = runCatching {
+                Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+            }.getOrNull().orEmpty()
+            if (flat.isBlank()) return false
+            val expectedClass = JarvisNotificationListenerService::class.java.name
+            return flat.split(':').any { raw ->
+                val cn = ComponentName.unflattenFromString(raw)
+                cn != null && cn.packageName == pkg &&
+                    (cn.className == expectedClass || cn.className.endsWith(".JarvisNotificationListenerService"))
+            }
+        }
+
+        @JvmStatic
+        fun getHealthSnapshot(context: Context): NotificationListenerHealth {
+            val permGranted = isPermissionGranted(context)
+            val connected = isConnected()
+            if (connected && Looper.myLooper() != Looper.getMainLooper()) {
+                runCatching { instance?.syncActiveNotificationsFromBinder() }
+            }
+            val activeEntries = activeNotificationRegistry.values.filter { it.isActive }
+            return NotificationListenerHealth(
+                permissionGranted = permGranted,
+                listenerConnected = connected,
+                redactionBypassReady = permGranted && connected,
+                activeCount = activeEntries.size,
+                replyableActiveCount = activeEntries.count { it.hasDirectRemoteReply }
+            )
+        }
+
+        @JvmStatic
+        fun indexNotificationForRegistry(entry: ActiveNotificationEntry) {
+            if (entry.key.isBlank()) return
+            activeNotificationRegistry[entry.key] = entry
+            if (activeNotificationRegistry.size > 140) {
+                val toEvict = activeNotificationRegistry.values
+                    .sortedWith(compareBy<ActiveNotificationEntry> { it.isActive }.thenBy { it.timestampMs })
+                    .take(activeNotificationRegistry.size - 120)
+                for (old in toEvict) {
+                    activeNotificationRegistry.remove(old.key)
+                }
+            }
+        }
+
+        @JvmStatic
+        fun markNotificationRemoved(sbnKey: String) {
+            if (sbnKey.isBlank()) return
+            val existing = activeNotificationRegistry[sbnKey] ?: return
+            activeNotificationRegistry[sbnKey] = existing.copy(
+                isActive = false,
+                hasDirectRemoteReply = false
+            )
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun getNotificationsSnapshot(
+            context: Context? = null,
+            query: String? = null,
+            platformOrApp: String? = null,
+            activeOnly: Boolean = true,
+            limit: Int = 15
+        ): List<ActiveNotificationEntry> {
+            val svc = instance
+            if (svc != null && Looper.myLooper() != Looper.getMainLooper()) {
+                runCatching { svc.syncActiveNotificationsFromBinder() }
+            }
+            val cleanQuery = query?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val cleanPlatform = platformOrApp?.trim().orEmpty()
+            val maxItems = limit.coerceIn(1, 50)
+
+            return activeNotificationRegistry.values
+                .asSequence()
+                .filter { if (activeOnly) it.isActive else true }
+                .filter { entry ->
+                    if (cleanPlatform.isBlank()) true
+                    else matchesPlatformFilter(entry, cleanPlatform)
+                }
+                .filter { entry ->
+                    if (cleanQuery.isBlank()) {
+                        true
+                    } else {
+                        val haystack = buildString {
+                            append(entry.senderName).append(' ')
+                            append(entry.conversationTitle).append(' ')
+                            append(entry.messageText).append(' ')
+                            append(entry.appLabel).append(' ')
+                            append(entry.subText)
+                        }.lowercase(Locale.ROOT)
+                        haystack.contains(cleanQuery) ||
+                            cleanQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }.all { haystack.contains(it) }
+                    }
+                }
+                .sortedByDescending { it.timestampMs }
+                .take(maxItems)
+                .toList()
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun findBestReplyCandidate(
+            recipientQuery: String,
+            platformOrApp: String? = null,
+            alternateNames: List<String> = emptyList()
+        ): ActiveNotificationEntry? {
+            val svc = instance
+            if (svc != null && Looper.myLooper() != Looper.getMainLooper()) {
+                runCatching { svc.syncActiveNotificationsFromBinder() }
+            }
+            val cleanPlatform = platformOrApp?.trim().orEmpty()
+            val pool = activeNotificationRegistry.values
+                .filter { it.isActive && it.hasDirectRemoteReply }
+                .filter { entry ->
+                    if (cleanPlatform.isBlank()) true
+                    else matchesPlatformFilter(entry, cleanPlatform)
+                }
+            if (pool.isEmpty()) return null
+
+            val queries = (listOf(recipientQuery) + alternateNames)
+                .map { normalizeIdentityToken(it) }
+                .filter { it.isNotBlank() }
+                .distinct()
+
+            if (queries.isEmpty()) {
+                return pool.maxByOrNull { it.timestampMs }
+            }
+
+            var bestEntry: ActiveNotificationEntry? = null
+            var bestScore = 0
+            for (entry in pool) {
+                val normSender = normalizeIdentityToken(entry.senderName)
+                val normConv = normalizeIdentityToken(entry.conversationTitle)
+                val compactSender = compactIdentityToken(entry.senderName)
+                val compactConv = compactIdentityToken(entry.conversationTitle)
+                val senderTokens = normSender.split(Regex("[\\s._-]+")).filter { it.isNotBlank() }
+                val convTokens = normConv.split(Regex("[\\s._-]+")).filter { it.isNotBlank() }
+
+                var entryScore = 0
+                for (q in queries) {
+                    val compactQ = compactIdentityToken(q)
+                    val score = when {
+                        normSender == q || (normConv.isNotEmpty() && normConv == q) -> 1000
+                        normSender.startsWith(q) || (normConv.isNotEmpty() && normConv.startsWith(q)) -> 750
+                        senderTokens.any { it == q } || convTokens.any { it == q } -> 650
+                        (normSender.isNotEmpty() && (normSender.contains(q) || q.contains(normSender))) ||
+                            (normConv.isNotEmpty() && (normConv.contains(q) || q.contains(normConv))) -> 450
+                        compactQ.length >= 2 &&
+                            ((compactSender.isNotEmpty() && (compactSender.contains(compactQ) || compactQ.contains(compactSender))) ||
+                                (compactConv.isNotEmpty() && (compactConv.contains(compactQ) || compactQ.contains(compactConv)))) -> 300
+                        else -> 0
+                    }
+                    if (score > entryScore) {
+                        entryScore = score
+                    }
+                }
+                if (entryScore > 0) {
+                    val curBest = bestEntry
+                    if (entryScore > bestScore || (entryScore == bestScore && curBest != null && entry.timestampMs > curBest.timestampMs)) {
+                        bestScore = entryScore
+                        bestEntry = entry
+                    }
+                }
+            }
+            return bestEntry
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun replyToActiveNotification(
+            context: Context,
+            recipientQuery: String,
+            message: String,
+            platformOrApp: String? = null,
+            alternateNames: List<String> = emptyList()
+        ): DirectReplyOutcome {
+            val cleanMessage = message.trim()
+            if (cleanMessage.isEmpty()) {
+                return DirectReplyOutcome(
+                    success = false,
+                    fallbackReason = "Reply message cannot be empty."
+                )
+            }
+
+            val health = getHealthSnapshot(context)
+            if (!health.permissionGranted) {
+                return DirectReplyOutcome(
+                    success = false,
+                    fallbackReason = "Notification Access permission is disabled."
+                )
+            }
+            if (!health.listenerConnected) {
+                return DirectReplyOutcome(
+                    success = false,
+                    fallbackReason = "Notification Listener is not bound yet."
+                )
+            }
+
+            val candidate = findBestReplyCandidate(
+                recipientQuery = recipientQuery,
+                platformOrApp = platformOrApp,
+                alternateNames = alternateNames
+            ) ?: return DirectReplyOutcome(
+                success = false,
+                fallbackReason = "No active replyable notification matched '${recipientQuery.ifBlank { platformOrApp.orEmpty() }}'."
+            )
+
+            if (cachedReplyActions[candidate.key]?.actionIntent == null) {
+                instance?.syncActiveNotificationsFromBinder()
+            }
+
+            val cached = cachedReplyActions[candidate.key]
+            if (cached?.actionIntent == null || cached.remoteInputs.isNullOrEmpty()) {
+                return DirectReplyOutcome(
+                    success = false,
+                    appLabel = candidate.appLabel,
+                    senderName = candidate.senderName,
+                    fallbackReason = "Notification from ${candidate.senderName} on ${candidate.appLabel} has no active RemoteInput reply action."
+                )
+            }
+
+            val convKey = "${candidate.packageName}|${candidate.senderName}"
+            val dispatchToken = preRegisterOutgoingReplyEchoGuard(
+                sbnKey = candidate.key,
+                convKey = convKey,
+                packageName = candidate.packageName,
+                senderName = candidate.senderName,
+                repliedToMessage = candidate.messageText,
+                replyText = cleanMessage
+            )
+
+            val sent = sendDirectRemoteReply(candidate.key, cleanMessage)
+            if (sent) {
+                val assistantName = runCatching {
+                    UserConfigRepository.getInstance(context.applicationContext).currentConfig.assistantName
+                }.getOrDefault("JARVIS")
+                recordSentReplyHistory(convKey, assistantName, cleanMessage)
+                return DirectReplyOutcome(
+                    success = true,
+                    appLabel = candidate.appLabel,
+                    senderName = candidate.senderName,
+                    message = "Sent silent notification reply to ${candidate.senderName} on ${candidate.appLabel}."
+                )
+            }
+
+            rollbackPreRegisteredReplyEchoGuard(
+                sbnKey = candidate.key,
+                convKey = convKey,
+                packageName = candidate.packageName,
+                token = dispatchToken
+            )
+            return DirectReplyOutcome(
+                success = false,
+                appLabel = candidate.appLabel,
+                senderName = candidate.senderName,
+                fallbackReason = "Silent RemoteInput dispatch failed for ${candidate.senderName} on ${candidate.appLabel}."
+            )
+        }
+
+        private fun getApplicationInfoCompat(pm: PackageManager, pkg: String): ApplicationInfo? {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkg, 0)
+                }
+            }.getOrNull()
+        }
+
+        private fun isSystemOrServiceNotification(
+            context: Context,
+            pkg: String,
+            notification: Notification
+        ): Boolean {
+            if (SYSTEM_NOISE_PACKAGES.contains(pkg)) return true
+            if (pkg.startsWith("com.android.internal.")) return true
+            if ((notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) return true
+            val cat = notification.category.orEmpty()
+            if (cat == Notification.CATEGORY_SYSTEM ||
+                cat == Notification.CATEGORY_SERVICE ||
+                cat == Notification.CATEGORY_PROGRESS
+            ) {
+                return true
+            }
+            val pm = context.packageManager
+            val appInfo = getApplicationInfoCompat(pm, pkg) ?: return false
+            val isSystemPkg = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            if (isSystemPkg && pm.getLaunchIntentForPackage(pkg) == null) {
+                return true
+            }
+            return false
+        }
+
+        private fun resolveAppLabel(context: Context?, pkg: String): String {
+            val known = mapAppLabel(pkg)
+            if (known != pkg.substringAfterLast('.').replaceFirstChar { it.uppercase(Locale.ROOT) }) {
+                return known
+            }
+            if (context != null) {
+                val resolved = runCatching {
+                    val pm = context.packageManager
+                    val info = getApplicationInfoCompat(pm, pkg) ?: return@runCatching null
+                    pm.getApplicationLabel(info)?.toString()?.trim()
+                }.getOrNull()
+                if (!resolved.isNullOrEmpty()) return resolved
+            }
+            return known
+        }
+
+        private fun matchesPlatformFilter(entry: ActiveNotificationEntry, platformOrApp: String): Boolean {
+            val raw = platformOrApp.trim().lowercase(Locale.ROOT)
+            if (raw.isEmpty()) return true
+            val appLower = entry.appLabel.lowercase(Locale.ROOT)
+            val pkgLower = entry.packageName.lowercase(Locale.ROOT)
+            if (appLower.contains(raw) || pkgLower.contains(raw)) return true
+
+            val expanded = when (raw) {
+                "wa", "whatsapp" -> listOf("whatsapp", "com.whatsapp")
+                "ig", "insta", "instagram" -> listOf("instagram", "com.instagram")
+                "tg", "telegram" -> listOf("telegram", "challegram")
+                "fb", "facebook", "messenger" -> listOf("facebook", "messenger", "katana", "orca", "mlite")
+                "sms", "text", "messages" -> listOf("messages", "messaging", "sms", "mms")
+                else -> listOf(raw)
+            }
+            return expanded.any { token -> appLower.contains(token) || pkgLower.contains(token) }
+        }
 
         // =====================================================================
         // SAFEGUARD 1: RemoteInput History Echo Detection
@@ -1541,6 +2095,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         @JvmStatic
         fun clearAllCaches() {
             cachedReplyActions.clear()
+            activeNotificationRegistry.clear()
             recentSignatures.clear()
             sentReplyEchoCache.clear()
             postReplyCooldownBySbnKey.clear()

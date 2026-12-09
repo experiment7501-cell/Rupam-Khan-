@@ -92,7 +92,10 @@ public class JarvisVoiceService extends Service {
     private static volatile boolean assistantSpeaking = false;
     private static volatile long lastExternalMediaActiveAtMs = 0L;
     private static volatile long suppressSelfEchoUntilMs = 0L;
-    private static volatile String micNoiseFilterLevel = "strict";
+    private static volatile String micNoiseFilterLevel = "balanced";
+    private static final java.util.concurrent.atomic.AtomicLong standbySessionCounter = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static volatile long minValidStandbySessionToken = 0L;
+    public static final String EXTRA_SESSION_TOKEN = "standbySessionToken";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -134,11 +137,22 @@ public class JarvisVoiceService extends Service {
         }
     }
 
+    public static long beginStandbySession() {
+        long token = standbySessionCounter.incrementAndGet();
+        keepAliveRequested = true;
+        return token;
+    }
+
     public static Intent buildPendingStartIntent(Context ctx) {
+        long token = standbySessionCounter.get();
+        if (token <= 0L) {
+            token = standbySessionCounter.incrementAndGet();
+        }
         Intent intent = new Intent(ctx, JarvisVoiceService.class);
         intent.setAction(ACTION_START);
         intent.putExtra("status", pendingStatusText);
         intent.putExtra("nativeListen", pendingNativeListen);
+        intent.putExtra(EXTRA_SESSION_TOKEN, token);
         if (pendingLanguageTag != null && !pendingLanguageTag.isEmpty()) {
             intent.putExtra("languageTag", pendingLanguageTag);
         }
@@ -154,7 +168,37 @@ public class JarvisVoiceService extends Service {
     }
 
     public static void setMicNoiseFilterLevel(@Nullable String level) {
-        micNoiseFilterLevel = "strict";
+        if (level == null) {
+            micNoiseFilterLevel = "balanced";
+            return;
+        }
+        String normalized = level.trim().toLowerCase(java.util.Locale.US);
+        if ("low".equals(normalized) || "balanced".equals(normalized) || "strict".equals(normalized)) {
+            micNoiseFilterLevel = normalized;
+        } else {
+            micNoiseFilterLevel = "balanced";
+        }
+    }
+
+    /**
+     * Synchronously cancels any pending standby start, clears stream listeners, stops the capture thread,
+     * and waits for {@link AudioRecord#release()} to finish so {@link com.jarvis.assistant.voice.NativeAudioEngine}
+     * can acquire the microphone immediately without hardware contention.
+     */
+    public static void releaseMicSynchronouslyForLiveHandover() {
+        keepAliveRequested = false;
+        pendingNativeListen = false;
+        minValidStandbySessionToken = standbySessionCounter.incrementAndGet();
+        audioStreamListener = null;
+        JarvisVoiceService svc = activeServiceInstance;
+        if (svc != null) {
+            svc.nativeListenActive = false;
+            svc.assistantSpeaking = false;
+            svc.stopPersistentAudioStream();
+            synchronized (svc.audioRecordReleaseLock) {
+                // Fence ensuring AudioRecord.release() has finished cleanly.
+            }
+        }
     }
 
     public static void setReplySpeakingState(@Nullable Context ctx, boolean speaking) {
@@ -214,6 +258,7 @@ public class JarvisVoiceService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             keepAliveRequested = false;
+            minValidStandbySessionToken = standbySessionCounter.incrementAndGet();
             stopHandsFreeService();
             return START_NOT_STICKY;
         }
@@ -222,6 +267,17 @@ public class JarvisVoiceService extends Service {
             boolean speaking = intent.getBooleanExtra("speaking", false);
             handleReplyDuckingAction(speaking);
             return isRunning ? START_STICKY : START_NOT_STICKY;
+        }
+
+        long sessionToken = intent != null ? intent.getLongExtra(EXTRA_SESSION_TOKEN, -1L) : -1L;
+        if (sessionToken > 0L && sessionToken < minValidStandbySessionToken) {
+            // Cancelled before onStartCommand executed: satisfy foreground contract briefly if started via startForegroundService, then shut down immediately.
+            if (ensureForegroundStarted("Stopping standby...")) {
+                stopHandsFreeService();
+            } else {
+                stopSelf();
+            }
+            return START_NOT_STICKY;
         }
 
         keepAliveRequested = true;
@@ -260,6 +316,11 @@ public class JarvisVoiceService extends Service {
 
         if (!ensureForegroundStarted(statusText)) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (sessionToken > 0L && sessionToken < minValidStandbySessionToken) {
+            stopHandsFreeService();
             return START_NOT_STICKY;
         }
 
@@ -365,7 +426,7 @@ public class JarvisVoiceService extends Service {
         }
         if (threadToJoin != null && threadToJoin != Thread.currentThread()) {
             try {
-                threadToJoin.join(350L);
+                threadToJoin.join(700L);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }

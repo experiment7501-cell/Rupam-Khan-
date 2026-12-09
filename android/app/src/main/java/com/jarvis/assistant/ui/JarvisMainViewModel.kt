@@ -56,6 +56,8 @@ import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
 import com.jarvis.assistant.vision.CameraVisionController
 import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.vision.ScreenVisionController
+import com.jarvis.assistant.vision.ScreenVisionGate
+import com.jarvis.assistant.vision.ScreenVisionGateState
 import com.jarvis.assistant.vision.ScreenVisionState
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.GeminiChatClient
@@ -70,6 +72,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -132,6 +136,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private var activeChatJob: Job? = null
     private var bgVoiceConsecutiveSpeechCount = 0
     private var lastBgSpeechChunkMs = 0L
+
+    @Volatile
+    private var pendingEnableAllTimeBgVoice = false
+
+    @Volatile
+    private var bgVoiceStandbyRequested = false
+
+    @Volatile
+    private var lastLiveSessionStoppedAtMs = 0L
+
     private val triggeredReminderKeys = mutableSetOf<String>()
 
     private val _combinedAudioLevel = MutableStateFlow(0f)
@@ -148,6 +162,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val autoPilotConfig: StateFlow<UserPersonalizationConfig> = autoPilotConfigRepo.configFlow
     val companionStatus: StateFlow<CompanionStatus> = pcCompanionClient.status
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
+    val screenVisionGateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
     val isTorchOn: StateFlow<Boolean> = torchController.isTorchOn
     val callHudState: StateFlow<NativeCallHudState> = callCoordinator.hudState
     val callPlaybackState: StateFlow<CallBriefingPlaybackState> = briefingManager.stateFlow
@@ -278,11 +293,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     )
                 }
-                if (state.isTerminalError && detail.isNotBlank()) {
+                if (state.isTerminalError) {
                     voiceSessionRequested.set(false)
+                    voiceSessionWithCamera.set(false)
+                    lastLiveSessionStoppedAtMs = System.currentTimeMillis()
                     audioEngine.stop()
+                    stopScreenVision()
+                    _liveState.update { it.copy(cameraVisionActive = false, screenVisionActive = false) }
                     JarvisLiveForegroundService.stop(appContext)
-                    showToast(detail)
+                    if (detail.isNotBlank()) {
+                        showToast(detail)
+                    }
                 }
             }
 
@@ -434,8 +455,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        if (settingsStore.current.allTimeBgVoice) {
-            startBackgroundVoiceStandby()
+        viewModelScope.launch {
+            settingsStore.settings
+                .map { it.allTimeBgVoice }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled) {
+                        if (!_liveState.value.isActive && !voiceSessionRequested.get()) {
+                            startBackgroundVoiceStandby()
+                        }
+                    } else {
+                        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
+                    }
+                }
         }
     }
 
@@ -462,6 +494,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun enterOfflineFallbackMode(announceSwitch: Boolean) {
         val lang = settings.value.language
+        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         liveClient.disconnect()
         audioEngine.stop()
         _liveState.update {
@@ -536,7 +569,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun refreshPermissionsHealth() {
-        _permissionsHealth.value = deviceController.inspectPermissionsHealth()
+        val health = deviceController.inspectPermissionsHealth()
+        _permissionsHealth.value = health
+        if (health.recordAudio && pendingEnableAllTimeBgVoice) {
+            pendingEnableAllTimeBgVoice = false
+            setAllTimeBgVoice(true)
+        }
     }
 
     // ── Live Voice, Offline Fallback & Screen/Camera Vision ─────────────────
@@ -554,6 +592,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val currentSettings = settings.value
         if (!currentSettings.hasGeminiApiKey) {
             voiceSessionRequested.set(false)
+            lastLiveSessionStoppedAtMs = System.currentTimeMillis()
             _liveState.update {
                 it.copy(
                     connectionState = LiveConnectionState.AUTH_ERROR,
@@ -567,7 +606,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         offlineSpeechFallback.stopOfflineLoop()
         offlineTts.stop()
-        stopBackgroundVoiceStandby(keepAlive = false)
+        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
         _liveState.update {
             it.copy(
@@ -650,8 +689,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun stopLiveSession() {
         voiceSessionRequested.set(false)
         voiceSessionWithCamera.set(false)
+        lastLiveSessionStoppedAtMs = System.currentTimeMillis()
         offlineSpeechFallback.stopOfflineLoop()
-        screenVisionController.stopAccessibilityStream()
+        offlineTts.stop()
+        stopScreenVision()
         liveClient.disconnect()
         audioEngine.stop()
         JarvisLiveForegroundService.stop(appContext)
@@ -662,6 +703,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 connectionState = LiveConnectionState.IDLE,
                 isMuted = false,
                 cameraVisionActive = false,
+                screenVisionActive = false,
                 isOfflineFallback = false,
                 offlineLocaleTag = "",
                 activeToolStatus = "",
@@ -674,54 +716,70 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun setAllTimeBgVoice(enabled: Boolean) {
+    fun setAllTimeBgVoice(
+        enabled: Boolean,
+        onMissingMicPermission: (() -> Unit)? = null
+    ) {
         if (enabled) {
             val hasMic = ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             if (!hasMic) {
+                pendingEnableAllTimeBgVoice = true
                 settingsStore.update { it.copy(allTimeBgVoice = false) }
-                showToast("Grant Microphone permission first for All-Time Background Voice.")
+                onMissingMicPermission?.invoke()
+                showToast("Grant Microphone permission to enable All-Time Background Voice.")
                 return
             }
+            pendingEnableAllTimeBgVoice = false
             settingsStore.update { it.copy(allTimeBgVoice = true) }
-            if (!_liveState.value.isActive) {
-                startBackgroundVoiceStandby()
+            val started = if (_liveState.value.isActive) true else startBackgroundVoiceStandby()
+            if (started) {
+                showToast("All-Time Background Voice active.")
+            } else {
+                showToast("All-Time Voice saved. Reopen or tap Call if background mic was restricted.")
             }
-            showToast("All-Time Background Voice enabled.")
         } else {
+            pendingEnableAllTimeBgVoice = false
             settingsStore.update { it.copy(allTimeBgVoice = false) }
-            stopBackgroundVoiceStandby(keepAlive = false)
+            stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
             showToast("All-Time Background Voice disabled.")
         }
     }
 
-    private fun startBackgroundVoiceStandby() {
+    private fun startBackgroundVoiceStandby(): Boolean {
         val currentSettings = settingsStore.current
-        if (!currentSettings.allTimeBgVoice || _liveState.value.isActive) return
+        if (!currentSettings.allTimeBgVoice || _liveState.value.isActive || voiceSessionRequested.get()) {
+            return false
+        }
         val hasMic = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasMic) return
+        if (!hasMic) return false
 
         bgVoiceConsecutiveSpeechCount = 0
         lastBgSpeechChunkMs = 0L
-        JarvisVoiceService.setKeepAliveRequested(true)
+        bgVoiceStandbyRequested = true
+        JarvisVoiceService.setMicNoiseFilterLevel("balanced")
+        JarvisVoiceService.beginStandbySession()
         JarvisVoiceService.rememberRequestedConfig(
             true,
             currentSettings.language.bcp47,
             "All-Time Voice Standby — listening"
         )
         JarvisVoiceService.setAudioStreamListener { _, _, _, assistantSpeakingNow, activeSpeech ->
+            val now = System.currentTimeMillis()
+            if ((now - lastLiveSessionStoppedAtMs) < 2_500L) {
+                return@setAudioStreamListener
+            }
             if (!assistantSpeakingNow && activeSpeech &&
                 !_liveState.value.isActive &&
                 !voiceSessionRequested.get() &&
                 !callHudState.value.isBannerVisible
             ) {
-                val now = System.currentTimeMillis()
-                if (now - lastBgSpeechChunkMs <= 650L) {
+                if (now - lastBgSpeechChunkMs <= 750L) {
                     bgVoiceConsecutiveSpeechCount += 1
                 } else {
                     bgVoiceConsecutiveSpeechCount = 1
@@ -729,28 +787,52 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 lastBgSpeechChunkMs = now
                 if (bgVoiceConsecutiveSpeechCount >= 2) {
                     bgVoiceConsecutiveSpeechCount = 0
+                    val s = settingsStore.current
+                    if (!s.hasGeminiApiKey && offlineSpeechFallback.checkCurrentlyOnline()) {
+                        if ((now - lastLiveSessionStoppedAtMs) < 12_000L) {
+                            return@setAudioStreamListener
+                        }
+                    }
                     viewModelScope.launch(Dispatchers.Main) {
-                        if (settingsStore.current.allTimeBgVoice && !_liveState.value.isActive) {
+                        if (settingsStore.current.allTimeBgVoice &&
+                            !_liveState.value.isActive &&
+                            !voiceSessionRequested.get()
+                        ) {
                             startLiveSession(withCamera = false)
                         }
                     }
                 }
             }
         }
-        runCatching {
+        val started = runCatching {
             ContextCompat.startForegroundService(
                 appContext,
                 JarvisVoiceService.buildPendingStartIntent(appContext)
             )
+        }.isSuccess
+        if (!started) {
+            bgVoiceStandbyRequested = false
+            JarvisVoiceService.releaseMicSynchronouslyForLiveHandover()
         }
+        return started
     }
 
-    private fun stopBackgroundVoiceStandby(keepAlive: Boolean = false) {
+    private fun stopBackgroundVoiceStandby(
+        keepAlive: Boolean = false,
+        awaitAudioRelease: Boolean = false
+    ) {
+        val wasActiveOrRequested = bgVoiceStandbyRequested ||
+            JarvisVoiceService.isServiceRunning() ||
+            JarvisVoiceService.isKeepAliveRequested()
+        bgVoiceStandbyRequested = false
         JarvisVoiceService.setAudioStreamListener(null)
         if (!keepAlive) {
             JarvisVoiceService.setKeepAliveRequested(false)
         }
-        if (JarvisVoiceService.isServiceRunning()) {
+        if (awaitAudioRelease) {
+            JarvisVoiceService.releaseMicSynchronouslyForLiveHandover()
+        }
+        if (wasActiveOrRequested || JarvisVoiceService.isServiceRunning()) {
             val stopIntent = Intent(appContext, JarvisVoiceService::class.java).apply {
                 action = JarvisVoiceService.ACTION_STOP
             }
@@ -1374,11 +1456,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun resetAllAppData() {
+        pendingEnableAllTimeBgVoice = false
         stopLiveSession()
         stopChatGeneration()
         stopRecordingPlayback()
-        stopBackgroundVoiceStandby(keepAlive = false)
-        screenVisionController.stop()
+        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
+        stopScreenVision()
         offlineTts.stop()
 
         synchronized(internalLiveLock) {

@@ -28,6 +28,8 @@ import android.view.WindowManager;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
+import com.jarvis.assistant.vision.ScreenVisionGate;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 
@@ -267,6 +269,10 @@ public class JarvisScreenShareService extends Service {
             image = reader.acquireLatestImage();
             if (image == null) return;
 
+            if (ScreenVisionGate.isPaused()) {
+                return;
+            }
+
             long now = System.currentTimeMillis();
             if (lastEmittedMs > 0 && (now - lastEmittedMs) < frameIntervalMs) {
                 return;
@@ -417,6 +423,9 @@ public class JarvisScreenShareService extends Service {
     }
 
     private void notifyState(boolean active, String reason) {
+        JarvisAccessibilityService a11y = JarvisAccessibilityService.getInstance();
+        boolean anyVisionStreamActive = active || (a11y != null && a11y.isAccessibilityStreamActive());
+        ScreenVisionGate.setScreenVisionStreamActive(anyVisionStreamActive);
         FrameListener listener = frameListener;
         if (listener != null) {
             try {

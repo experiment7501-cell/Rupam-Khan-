@@ -29,6 +29,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
+import com.jarvis.assistant.vision.ScreenVisionGate;
+
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -193,9 +195,13 @@ private long screenshotStartedAtMs = 0L;
         @Override
         public void run() {
             if (!streamActive) return;
+            if (ScreenVisionGate.isPaused()) {
+                mainHandler.postDelayed(streamTickRunnable, 280L);
+                return;
+            }
             captureScreenshotBase64((b64, w, h, err) -> {
                 if (!streamActive) return;
-                if (b64 != null && !b64.isEmpty()) {
+                if (b64 != null && !b64.isEmpty() && !ScreenVisionGate.isPaused()) {
                     StreamFrameCallback cb = streamCallback;
                     if (cb != null) {
                         cb.onFrame(b64, w, h, getForegroundPackageName(), System.currentTimeMillis());
@@ -608,6 +614,7 @@ private long screenshotStartedAtMs = 0L;
         streamCallback = callback;
         streamIntervalMs = Math.max(1200L, Math.min(5000L, intervalMs));
         streamActive = true;
+        ScreenVisionGate.setScreenVisionStreamActive(true);
         mainHandler.removeCallbacks(streamTickRunnable);
         mainHandler.postDelayed(streamTickRunnable, 120L);
         return true;
@@ -617,6 +624,7 @@ private long screenshotStartedAtMs = 0L;
         streamActive = false;
         streamCallback = null;
         mainHandler.removeCallbacks(streamTickRunnable);
+        ScreenVisionGate.setScreenVisionStreamActive(JarvisScreenShareService.isRunning());
     }
 
     public String getForegroundPackageName() {
@@ -677,6 +685,11 @@ private long screenshotStartedAtMs = 0L;
         int[] screen = getRealScreenSize();
         int sw = screen[0];
         int sh = screen[1];
+
+        if (!forceFresh && ScreenVisionGate.isPaused()) {
+            callback.onResult(null, sw, sh, "Screen vision paused for automation");
+            return;
+        }
 
         // 1. If MediaProjection service already has a fresh frame (<1.8s), return it instantly
         String mpFrame = JarvisScreenShareService.getLatestFrameBase64(forceFresh ? 650L : 1800L);
