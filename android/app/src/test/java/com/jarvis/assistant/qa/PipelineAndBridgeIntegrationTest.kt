@@ -13,7 +13,6 @@ import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
-import com.jarvis.assistant.data.DiagnosticStatus
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisThemeMode
@@ -22,11 +21,9 @@ import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.data.ReminderItem
-import com.jarvis.assistant.diagnostics.HardwareDiagnosticsRunner
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
 import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
-import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
@@ -53,10 +50,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Layer 1 Automated Integration Suite (OkHttp MockWebServer + Vault DB + Bridges + Diagnostics):
+ * Layer 1 Automated Integration Suite (OkHttp MockWebServer + Vault DB + Bridges):
  * Verifies real WebSocket lifecycle, tool-call roundtrips, reconnect recovery, lossless v2 JSON
  * backup/restore parity, PC Companion MCP discovery/execution/timeouts, offline fallback
- * transitions, semantic UI tree pruning, and the 1-tap HardwareDiagnosticsRunner.
+ * transitions, semantic UI tree pruning, and API key sanitization.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -364,9 +361,7 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun accessibilityAndContactsAndDiagnostics_endToEndChecksPassCleanly() = runBlocking {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-
+    fun accessibilityContactsKeySanitizationAndLiveSetupTools_passCleanly() = runBlocking {
         // 1. Accessibility Tree Pruner on noisy YouTube/WhatsApp hierarchy
         val noisyTree = (1..60).map { i ->
             RawUiNode(
@@ -399,45 +394,34 @@ class PipelineAndBridgeIntegrationTest {
         assertEquals("1", ContactResolver.resolve("Dada", contacts, emptyList()).first().contact.id)
         assertEquals("2", ContactResolver.resolve("Priya", contacts, emptyList()).first().contact.id)
 
-        // 3. HardwareDiagnosticsRunner full 6-probe sweep against local MockWebServer PC Companion
-        val mockPc = MockWebServer()
-        mockPc.enqueue(
-            MockResponse().setResponseCode(200)
-                .setBody("""{"ok":true,"version":"4.4.0","hostname":"DIAG-PC","platform":"Linux"}""")
-        )
-        mockPc.enqueue(
-            MockResponse().setResponseCode(200)
-                .setBody("""{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"pc_ping","description":"Ping"}]}}""")
-        )
-        mockPc.start()
+        // 3. Gemini API key sanitization + format checks + synchronous persistence
+        assertEquals("AIzaSyCleanKey1234", JarvisSettings.sanitizeGeminiApiKey("  \"AIzaSyCleanKey1234\"  "))
+        assertTrue(JarvisSettings.isValidGeminiApiKeyFormat("AIzaSyCleanKey1234"))
+        assertFalse(JarvisSettings.isValidGeminiApiKeyFormat("short"))
+        assertFalse(JarvisSettings.isValidGeminiApiKeyFormat("bad key spaces"))
 
-        try {
-            val runner = HardwareDiagnosticsRunner(
-                appContext = ctx,
-                torchController = HardwareTorchController.getInstance(ctx),
-                phoneBridgeClient = JarvisPhoneBridgeClient.getInstance(ctx),
-                vault = JarvisVaultDatabase.getInstance(ctx),
-                autonomousDb = JarvisAutonomousDatabase.getInstance(ctx),
-                pcCompanionClient = PcCompanionClient(),
-                isVoiceOrCallMicBusy = { false }
-            )
-            val report = runner.runFullSelfCheck(
-                settings = JarvisSettings(
-                    geminiApiKey = "AIzaSySecretKeyNeverInDiagnosticReport",
-                    pcBridgeUrl = mockPc.url("/").toString().trimEnd('/')
-                )
-            ) {}
+        // 4. Live setup tools keep functionDeclarations & googleSearch mutually exclusive
+        val withDecls = GeminiLiveClient.buildSetupPayload(
+            systemInstruction = "Test",
+            functionDeclarations = AssistantPersonality.buildFunctionDeclarations(true, true),
+            webSearchEnabled = true
+        ).getJSONObject("setup").getJSONArray("tools")
+        assertEquals(1, withDecls.length())
+        assertTrue(withDecls.getJSONObject(0).has("functionDeclarations"))
+        assertFalse(withDecls.getJSONObject(0).has("googleSearch"))
 
-            assertFalse(report.isRunning)
-            assertEquals(6, report.probes.size)
-            val vaultProbe = report.probes.first { it.id == "room_vault_storage" }
-            assertEquals(DiagnosticStatus.PASS, vaultProbe.status)
-            val pcProbe = report.probes.first { it.id == "pc_companion" }
-            assertEquals(DiagnosticStatus.PASS, pcProbe.status)
-            assertFalse(report.lastReportJson.contains("AIzaSySecretKeyNeverInDiagnosticReport"))
-        } finally {
-            mockPc.shutdown()
-        }
+        val searchOnly = GeminiLiveClient.buildSetupPayload(
+            systemInstruction = "Test",
+            functionDeclarations = org.json.JSONArray(),
+            webSearchEnabled = true
+        ).getJSONObject("setup").getJSONArray("tools")
+        assertEquals(1, searchOnly.length())
+        assertTrue(searchOnly.getJSONObject(0).has("googleSearch"))
+
+        // 5. Offline command router expanded intents
+        assertEquals("clear_recent_apps", OfflineCommandRouter.parse("clear recent apps", AssistantLanguage.ENGLISH)?.toolName)
+        assertEquals("search_youtube", OfflineCommandRouter.parse("search youtube for lo-fi", AssistantLanguage.ENGLISH)?.toolName)
+        assertEquals("screen_action", OfflineCommandRouter.parse("go back", AssistantLanguage.ENGLISH)?.toolName)
     }
 
     @Test

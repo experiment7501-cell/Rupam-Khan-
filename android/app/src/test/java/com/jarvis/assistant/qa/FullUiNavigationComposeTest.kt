@@ -58,25 +58,22 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         val vm = viewModel()
 
-        // 1. Home Hub renders Warm Cotton controls, top header bar & 4-tab dock
+        // 1. Home Hub renders Warm Cotton controls, top header bar, All-Time Voice pill & 4-tab dock
         composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
         composeRule.onNodeWithTag("home_settings_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_torch_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_all_time_voice_button").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_chat").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_call").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_camera").assertIsDisplayed()
 
-        // Tap Home -> Torch interaction does not crash
-        composeRule.onNodeWithTag("home_torch_button").performClick()
-        composeRule.waitForIdle()
-
-        // 2. Navigate to Chat tab -> verify mic button when empty, then send button when typed
+        // 2. Navigate to Chat tab -> verify attachment, camera, mic button when empty, then send button when typed
         composeRule.onNodeWithTag("dock_tab_chat").performClick()
         composeRule.waitForIdle()
         assertEquals(MainTab.CHAT, vm.selectedTab.value)
         composeRule.onNodeWithTag("chat_message_input").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_file_attach_button").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_camera_attach_button").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_settings_button").assertIsDisplayed()
 
@@ -114,7 +111,7 @@ class FullUiNavigationComposeTest {
     }
 
     @Test
-    fun settingsSheet_togglesCallingModePreferencesAndRunsHardwareDiagnostics() {
+    fun settingsSheet_savesSanitizedApiKeyAndTogglesV87Preferences() {
         composeRule.waitForIdle()
         val vm = viewModel()
 
@@ -124,25 +121,16 @@ class FullUiNavigationComposeTest {
         assertEquals(ActiveModalSheet.SETTINGS, vm.activeSheet.value)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
-        // Toggle Calling Mode: FULL_AI_ASSISTANT <-> SMART_DIAL_AND_ANNOUNCE
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("calling_mode_smart_dial"))
-        composeRule.onNodeWithTag("calling_mode_smart_dial").clickInModalSheet()
-        composeRule.waitForIdle()
-        assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vm.settings.value.callingMode)
-
-        composeRule.onNodeWithTag("calling_mode_full_ai").clickInModalSheet()
-        composeRule.waitForIdle()
-        assertEquals(CallingMode.FULL_AI_ASSISTANT, vm.settings.value.callingMode)
-
-        // Enter & save Gemini API Key
+        // Enter & save Gemini API Key (with surrounding quotes/whitespace to verify sanitization)
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_api_key_input"))
         composeRule.onNodeWithTag("settings_api_key_input")
-            .performTextInput("AIzaSyRobolectricTestKey1234567890")
+            .performTextInput("  \"AIzaSyRobolectricTestKey1234567890\"  ")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_save_api_key"))
         composeRule.onNodeWithTag("settings_save_api_key").clickInModalSheet()
         composeRule.waitForIdle()
         assertTrue(vm.settings.value.hasGeminiApiKey)
+        assertEquals("AIzaSyRobolectricTestKey1234567890", vm.settings.value.geminiApiKey)
 
         // Toggle boolean preference switches & verify real state mutation
         val prevKeepAwake = vm.settings.value.keepAwake
@@ -156,24 +144,6 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("settings_toggle_web_search").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(!prevWebSearch, vm.settings.value.webSearchEnabled)
-
-        // Scroll to Hardware Self-Check Diagnostics Card & click Run + Copy Report
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_run_diagnostics_button"))
-        composeRule.onNodeWithTag("settings_run_diagnostics_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_run_diagnostics_button").clickInModalSheet()
-
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            !vm.diagnosticsState.value.isRunning && vm.diagnosticsState.value.lastRunAtMs > 0L
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_copy_diagnostics_button"))
-        composeRule.onNodeWithTag("settings_copy_diagnostics_button").clickInModalSheet()
-        composeRule.waitForIdle()
-        val diagJson = vm.buildDiagnosticsReportJson()
-        assertTrue(diagJson.contains("com.jarvis.assistant"))
-        assertTrue(diagJson.contains("probes"))
-        assertFalse(diagJson.contains("AIzaSyRobolectricTestKey"))
     }
 
     @Test

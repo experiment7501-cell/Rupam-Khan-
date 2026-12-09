@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
@@ -36,6 +38,7 @@ class ScreenVisionController(private val appContext: Context) {
     val state: StateFlow<ScreenVisionState> = _state.asStateFlow()
 
     private val frameCounter = AtomicLong(0L)
+    private val usingA11yStream = AtomicBoolean(false)
 
     @Volatile
     private var onFrameCallback: ((String) -> Unit)? = null
@@ -102,7 +105,50 @@ class ScreenVisionController(private val appContext: Context) {
         ContextCompat.startForegroundService(appContext, svcIntent)
     }
 
+    fun startAccessibilityStream(intervalMs: Long = 1600L): Boolean {
+        val a11y = JarvisAccessibilityService.getInstance() ?: return false
+        val started = a11y.startAccessibilityScreenStream(
+            intervalMs.coerceIn(1200L, MAX_INTERVAL_MS),
+            JarvisAccessibilityService.StreamFrameCallback { base64Jpeg, screenWidth, screenHeight, _, timestampMs ->
+                val count = frameCounter.incrementAndGet()
+                _state.update {
+                    it.copy(
+                        active = true,
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                        framesStreamed = count,
+                        lastFrameAtMs = timestampMs,
+                        statusReason = "Accessibility Screen Vision"
+                    )
+                }
+                onFrameCallback?.invoke(base64Jpeg)
+            }
+        )
+        if (started) {
+            usingA11yStream.set(true)
+            _state.update {
+                it.copy(active = true, statusReason = "Accessibility Screen Vision")
+            }
+            onStateChangedCallback?.invoke(true, "Accessibility Screen Vision")
+        }
+        return started
+    }
+
+    fun stopAccessibilityStream() {
+        if (usingA11yStream.getAndSet(false)) {
+            runCatching { JarvisAccessibilityService.getInstance()?.stopAccessibilityScreenStream() }
+            if (!JarvisScreenShareService.isRunning()) {
+                frameCounter.set(0L)
+                _state.update {
+                    it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped")
+                }
+                onStateChangedCallback?.invoke(false, "Stopped")
+            }
+        }
+    }
+
     fun stop() {
+        stopAccessibilityStream()
         val intent = Intent(appContext, JarvisScreenShareService::class.java).apply {
             action = JarvisScreenShareService.ACTION_STOP
         }
@@ -118,6 +164,7 @@ class ScreenVisionController(private val appContext: Context) {
     }
 
     fun detach() {
+        stopAccessibilityStream()
         onFrameCallback = null
         onStateChangedCallback = null
         JarvisScreenShareService.setFrameListener(null)

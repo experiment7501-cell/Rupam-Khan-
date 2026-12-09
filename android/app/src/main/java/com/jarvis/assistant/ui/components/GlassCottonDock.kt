@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -59,14 +62,16 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.PlusJakartaFontFamily
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.drawDiffusedShadow
+import com.jarvis.assistant.ui.theme.drawSharpBottomBevelLip
 import kotlin.math.roundToInt
 
 /**
- * Exact 1:1 Floating Glass Cotton Dock matching reference screenshots (Images 7, 32, 34, 36):
+ * Exact 1:1 Floating Glass Cotton Dock matching `v87` (`GlassCottonDock.tsx` & `src/index.css`):
  * - 74dp tall floating cotton glass dock (24dp corner radius, 14dp margin, max 448dp)
- * - Creamy diffused ambient shadow + spring-sliding translucent active lens pill (20dp radius)
- * - Signature 36dp x 36dp (12dp radius) 3D sculpted clay icon tiles on ALL 4 slots:
- *   - Home & Chat: Soft porcelain tile (inactive) -> Terracotta 3D tile (active)
+ * - Creamy diffused ambient shadow + crisp 2.2dp physical bottom lip + spring-sliding 3D active lens pill
+ * - Automatically tucks down & hides when the Android IME keyboard opens so it never collides with Chat input
+ * - Signature 36dp x 36dp (12dp radius, 3.2dp crisp bevel lip) 3D sculpted clay icon tiles on ALL 4 slots:
+ *   - Home & Chat: Soft porcelain 3D tile (inactive) -> Terracotta 3D tile (active)
  *   - Call: Always sculpted Teal 3D tile + crisp white phone icon + teal label
  *   - Camera: Always sculpted Espresso 3D tile + crisp white camera icon + ink label
  */
@@ -80,6 +85,11 @@ fun GlassCottonDock(
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isKeyboardOpen = imeBottomPx > with(density) { 48.dp.toPx() }
+    val shouldHideDock = isHiddenForIntro || isKeyboardOpen
+
     val tabs = MainTab.entries
     val activeIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
@@ -87,26 +97,30 @@ fun GlassCottonDock(
         targetValue = activeIndex.toFloat(),
         animationSpec = spring(
             dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMedium
+            stiffness = 520f
         ),
-        label = "dockLensSlide"
+        label = "dockLensSlide120Hz"
     )
     val dockAlpha by animateFloatAsState(
-        targetValue = if (isHiddenForIntro) 0f else 1f,
+        targetValue = if (shouldHideDock) 0f else 1f,
         animationSpec = tween(
-            durationMillis = 320,
+            durationMillis = 240,
             easing = EaseOutExpo
         ),
-        label = "dockIntroAlpha"
+        label = "dockVisibilityAlpha"
     )
     val dockOffsetY by animateFloatAsState(
-        targetValue = if (isHiddenForIntro) 24f else 0f,
+        targetValue = if (shouldHideDock) 88f else 0f,
         animationSpec = tween(
-            durationMillis = 320,
+            durationMillis = 260,
             easing = EaseOutExpo
         ),
-        label = "dockIntroOffsetY"
+        label = "dockVisibilityOffsetY"
     )
+
+    if (isKeyboardOpen && dockAlpha <= 0.02f) {
+        return
+    }
 
     Box(
         modifier = modifier
@@ -127,30 +141,50 @@ fun GlassCottonDock(
                 .drawBehind {
                     val r = 24.dp.toPx()
                     val cr = CornerRadius(r, r)
-                    // Soft diffused floating dock shadow
+                    val dockLipColor = if (palette.isDark) Color(0xFF100D0B) else Color(0xFFDAD0C0)
+
+                    // 1. Soft diffused floating dock shadow
                     drawDiffusedShadow(
                         cornerRadiusPx = r,
                         blurRadiusPx = 18.dp.toPx(),
                         offsetY = 7.dp.toPx(),
                         shadowColor = palette.cardAmbientShadow,
-                        fillColor = palette.dockBottom
+                        insetPx = 2.dp.toPx()
                     )
-                    // Translucent satin cotton glass shell
+                    // 2. Crisp 2.2dp physical bottom bevel lip on the floating dock shell
+                    drawSharpBottomBevelLip(
+                        cornerRadius = cr,
+                        lipHeightPx = 2.2.dp.toPx(),
+                        bevelColor = dockLipColor
+                    )
+                    // 3. Translucent satin cotton glass shell
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(palette.dockTop, palette.dockBottom)
                         ),
                         cornerRadius = cr
                     )
-                    // Top specular highlight rim
+                    // 4. Inner bottom contour shade
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                if (palette.isDark) Color(0x36000000) else Color(0x18B29C82)
+                            ),
+                            startY = size.height * 0.70f,
+                            endY = size.height
+                        ),
+                        cornerRadius = cr
+                    )
+                    // 5. Top specular highlight rim
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(palette.cardHighlightTop, Color.Transparent),
                             startY = 0f,
-                            endY = 14.dp.toPx()
+                            endY = 16.dp.toPx()
                         ),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.4.dp.toPx())
+                        style = Stroke(width = 1.5.dp.toPx())
                     )
                     drawRoundRect(
                         color = palette.cardBorder,
@@ -162,7 +196,7 @@ fun GlassCottonDock(
         ) {
             val slotWidth = maxWidth / tabs.size
 
-            // Spring-sliding active sculpted glass lens pill
+            // Spring-sliding active sculpted 3D glass lens pill (`.cotton-dock-active-pill`)
             Box(
                 modifier = Modifier
                     .width(slotWidth)
@@ -173,18 +207,38 @@ fun GlassCottonDock(
                     .drawBehind {
                         val r = 19.dp.toPx()
                         val cr = CornerRadius(r, r)
+                        val lensLipColor = if (palette.isDark) Color(0xFF14100D) else Color(0xFFD6CBBB)
+
                         drawDiffusedShadow(
                             cornerRadiusPx = r,
                             blurRadiusPx = 9.dp.toPx(),
-                            offsetY = 2.dp.toPx(),
-                            shadowColor = if (palette.isDark) Color(0x66000000) else Color(0x1E664F39),
-                            fillColor = palette.dockLensBottom
+                            offsetY = 3.dp.toPx(),
+                            shadowColor = if (palette.isDark) Color(0x66000000) else Color(0x22664F39),
+                            insetPx = 1.5.dp.toPx()
+                        )
+                        // Crisp 2.4dp physical bottom bevel lip on active lens pill
+                        drawSharpBottomBevelLip(
+                            cornerRadius = cr,
+                            lipHeightPx = 2.4.dp.toPx(),
+                            bevelColor = lensLipColor
                         )
                         drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(palette.dockLensTop, palette.dockLensBottom)
+                            brush = Brush.linearGradient(
+                                colors = listOf(palette.dockLensTop, palette.dockLensBottom),
+                                start = Offset(0f, 0f),
+                                end = Offset(size.width * 0.36f, size.height)
                             ),
                             cornerRadius = cr
+                        )
+                        // Top inner specular dome arc on active lens pill
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(palette.cardHighlightTop, Color.Transparent),
+                                startY = 0f,
+                                endY = size.height * 0.42f
+                            ),
+                            cornerRadius = cr,
+                            style = Stroke(width = 1.4.dp.toPx())
                         )
                         drawRoundRect(
                             color = palette.cardBorder,
@@ -233,6 +287,7 @@ fun GlassCottonDock(
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
+                                enabled = !shouldHideDock,
                                 role = Role.Tab
                             ) {
                                 JarvisHaptics.perform(context, HapticStyle.LIGHT)
@@ -243,12 +298,12 @@ fun GlassCottonDock(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(35.dp)
+                                .size(36.dp)
                                 .clayIconTile(
                                     palette = palette,
                                     tone = tileTone,
                                     cornerRadius = 12.dp,
-                                    lipDp = if (tab == MainTab.CALL && isLiveCallActive) 3.dp else 2.2.dp
+                                    lipDp = if (isSelected || tab == MainTab.CALL && isLiveCallActive) 3.4.dp else 3.0.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {

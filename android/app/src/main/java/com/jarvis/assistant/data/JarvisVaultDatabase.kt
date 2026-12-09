@@ -309,6 +309,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         return toDelete.size
     }
 
+    @Synchronized
+    fun clearAllMemories() {
+        writableDatabase.delete("memories", null, null)
+        _memories.value = emptyList()
+    }
+
     // ── Navigation Guides ───────────────────────────────────────────────────
 
     @Synchronized

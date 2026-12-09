@@ -1,11 +1,15 @@
 package com.jarvis.assistant.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
 import com.jarvis.assistant.autopilot.CallBriefingPlaybackState
@@ -24,7 +28,6 @@ import com.jarvis.assistant.calling.bridge.NativeCallHudState
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
-import com.jarvis.assistant.data.BackupSnapshotInfo
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
@@ -32,7 +35,6 @@ import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.ContactAliasRecord
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
-import com.jarvis.assistant.data.HardwareDiagnosticsState
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisSettingsStore
@@ -47,7 +49,6 @@ import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.data.ToolLogEntry
 import com.jarvis.assistant.data.VoiceEnginePreference
-import com.jarvis.assistant.diagnostics.HardwareDiagnosticsRunner
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
 import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
@@ -63,10 +64,13 @@ import com.jarvis.assistant.voice.JarvisLiveForegroundService
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -117,12 +121,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         vault = vault,
         deviceController = deviceController,
         torchController = torchController,
-        pcCompanionClient = pcCompanionClient
+        pcCompanionClient = pcCompanionClient,
+        onTimerScheduled = { sec, lbl -> scheduleActiveTimer(sec, lbl) }
     )
 
     private val voiceSessionRequested = AtomicBoolean(false)
     private val voiceSessionWithCamera = AtomicBoolean(false)
     private val pendingPcScreenshotForChat = AtomicReference<String?>(null)
+    private var activeChatJob: Job? = null
+    private var bgVoiceConsecutiveSpeechCount = 0
+    private var lastBgSpeechChunkMs = 0L
+    private val triggeredReminderKeys = mutableSetOf<String>()
 
     private val _combinedAudioLevel = MutableStateFlow(0f)
     val audioLevelFlow: StateFlow<Float> = _combinedAudioLevel.asStateFlow()
@@ -140,9 +149,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val isTorchOn: StateFlow<Boolean> = torchController.isTorchOn
     val callHudState: StateFlow<NativeCallHudState> = callCoordinator.hudState
     val callPlaybackState: StateFlow<CallBriefingPlaybackState> = briefingManager.stateFlow
-
-    private val _rotatingSnapshots = MutableStateFlow<List<BackupSnapshotInfo>>(emptyList())
-    val rotatingSnapshots: StateFlow<List<BackupSnapshotInfo>> = _rotatingSnapshots.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -183,6 +189,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _activeTimers = MutableStateFlow<List<ActiveTimerItem>>(emptyList())
     val activeTimers: StateFlow<List<ActiveTimerItem>> = _activeTimers.asStateFlow()
 
+    private val _ringingReminders = MutableStateFlow<List<ReminderItem>>(emptyList())
+    val ringingReminders: StateFlow<List<ReminderItem>> = _ringingReminders.asStateFlow()
+
     private val _recentRecordings = MutableStateFlow<List<CallRecordingEntity>>(emptyList())
     val recentRecordings: StateFlow<List<CallRecordingEntity>> = _recentRecordings.asStateFlow()
 
@@ -191,21 +200,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _bridgeStatusText = MutableStateFlow("Checking JARVIS Phone bridge...")
     val bridgeStatusText: StateFlow<String> = _bridgeStatusText.asStateFlow()
-
-    private val _diagnosticsState = MutableStateFlow(HardwareDiagnosticsState())
-    val diagnosticsState: StateFlow<HardwareDiagnosticsState> = _diagnosticsState.asStateFlow()
-
-    private val diagnosticsRunner = HardwareDiagnosticsRunner(
-        appContext = appContext,
-        torchController = torchController,
-        phoneBridgeClient = phoneBridgeClient,
-        vault = vault,
-        autonomousDb = autonomousDb,
-        pcCompanionClient = pcCompanionClient,
-        isVoiceOrCallMicBusy = {
-            audioEngine.isRunning() || callHudState.value.isBannerVisible
-        }
-    )
 
     private val assistantTurnBuffer = StringBuilder()
 
@@ -388,9 +382,48 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (migrated > 0) {
                 showToast("Migrated $migrated items from previous JARVIS backup.")
             }
-            refreshRotatingSnapshots()
             phoneBridgeClient.ensureBound(forceReconnect = false)
             refreshAutonomousCommData()
+        }
+
+        // Reminder scheduler loop: alerts as soon as any pending reminder crosses its due timestamp
+        viewModelScope.launch {
+            while (isActive) {
+                val now = System.currentTimeMillis()
+                val all = vault.reminders.value
+                var nextSoonestMs = Long.MAX_VALUE
+                val newlyDue = mutableListOf<ReminderItem>()
+                for (rem in all) {
+                    val due = rem.dueAtMs ?: continue
+                    if (rem.completed || due <= 0L) continue
+                    val key = "${rem.id}_$due"
+                    if (due <= now && triggeredReminderKeys.add(key)) {
+                        newlyDue.add(rem)
+                    } else if (due > now) {
+                        nextSoonestMs = minOf(nextSoonestMs, due - now)
+                    }
+                }
+                if (newlyDue.isNotEmpty()) {
+                    _ringingReminders.update { cur ->
+                        val existingIds = cur.map { it.id }.toSet()
+                        cur + newlyDue.filterNot { it.id in existingIds }
+                    }
+                    if (!_liveState.value.isActive && !callHudState.value.isBannerVisible) {
+                        val speakMsg = if (newlyDue.size == 1) {
+                            "Reminder: ${newlyDue.first().title}"
+                        } else {
+                            "You have ${newlyDue.size} due reminders"
+                        }
+                        offlineTts.speak(speakMsg, settingsStore.current.language)
+                    }
+                }
+                val pollDelay = if (nextSoonestMs <= 120_000L) 2_000L else 10_000L
+                delay(pollDelay)
+            }
+        }
+
+        if (settingsStore.current.allTimeBgVoice) {
+            startBackgroundVoiceStandby()
         }
     }
 
@@ -485,7 +518,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _activeSheet.value = sheet
         if (sheet == ActiveModalSheet.SETTINGS) {
             refreshPermissionsHealth()
-            refreshRotatingSnapshots()
         } else if (sheet == ActiveModalSheet.AUTONOMOUS_COMM) {
             refreshAutonomousCommData()
         }
@@ -535,6 +567,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         offlineSpeechFallback.stopOfflineLoop()
         offlineTts.stop()
+        stopBackgroundVoiceStandby(keepAlive = false)
         assistantTurnBuffer.clear()
         _liveState.update {
             it.copy(
@@ -570,6 +603,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             withCamera = withCamera
         )
 
+        if (!withCamera && currentSettings.autoScreenVisionEnabled && !_liveState.value.screenVisionActive) {
+            if (screenVisionController.startAccessibilityStream()) {
+                _liveState.update { it.copy(screenVisionActive = true) }
+            }
+        }
+
         val autoCfg = autoPilotConfig.value
         val pc = companionStatus.value
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
@@ -601,6 +640,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         voiceSessionRequested.set(false)
         voiceSessionWithCamera.set(false)
         offlineSpeechFallback.stopOfflineLoop()
+        screenVisionController.stopAccessibilityStream()
         liveClient.disconnect()
         audioEngine.stop()
         JarvisLiveForegroundService.stop(appContext)
@@ -617,6 +657,93 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 reconnectAttempt = 0,
                 sessionStartedAtMs = 0L
             )
+        }
+        if (settingsStore.current.allTimeBgVoice) {
+            startBackgroundVoiceStandby()
+        }
+    }
+
+    fun setAllTimeBgVoice(enabled: Boolean) {
+        if (enabled) {
+            val hasMic = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
+                settingsStore.update { it.copy(allTimeBgVoice = false) }
+                showToast("Grant Microphone permission first for All-Time Background Voice.")
+                return
+            }
+            settingsStore.update { it.copy(allTimeBgVoice = true) }
+            if (!_liveState.value.isActive) {
+                startBackgroundVoiceStandby()
+            }
+            showToast("All-Time Background Voice enabled.")
+        } else {
+            settingsStore.update { it.copy(allTimeBgVoice = false) }
+            stopBackgroundVoiceStandby(keepAlive = false)
+            showToast("All-Time Background Voice disabled.")
+        }
+    }
+
+    private fun startBackgroundVoiceStandby() {
+        val currentSettings = settingsStore.current
+        if (!currentSettings.allTimeBgVoice || _liveState.value.isActive) return
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return
+
+        bgVoiceConsecutiveSpeechCount = 0
+        lastBgSpeechChunkMs = 0L
+        JarvisVoiceService.setKeepAliveRequested(true)
+        JarvisVoiceService.rememberRequestedConfig(
+            true,
+            currentSettings.language.bcp47,
+            "All-Time Voice Standby — listening"
+        )
+        JarvisVoiceService.setAudioStreamListener { _, _, _, assistantSpeakingNow, activeSpeech ->
+            if (!assistantSpeakingNow && activeSpeech &&
+                !_liveState.value.isActive &&
+                !voiceSessionRequested.get() &&
+                !callHudState.value.isBannerVisible
+            ) {
+                val now = System.currentTimeMillis()
+                if (now - lastBgSpeechChunkMs <= 650L) {
+                    bgVoiceConsecutiveSpeechCount += 1
+                } else {
+                    bgVoiceConsecutiveSpeechCount = 1
+                }
+                lastBgSpeechChunkMs = now
+                if (bgVoiceConsecutiveSpeechCount >= 2) {
+                    bgVoiceConsecutiveSpeechCount = 0
+                    viewModelScope.launch(Dispatchers.Main) {
+                        if (settingsStore.current.allTimeBgVoice && !_liveState.value.isActive) {
+                            startLiveSession(withCamera = false)
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.startForegroundService(
+                appContext,
+                JarvisVoiceService.buildPendingStartIntent(appContext)
+            )
+        }
+    }
+
+    private fun stopBackgroundVoiceStandby(keepAlive: Boolean = false) {
+        JarvisVoiceService.setAudioStreamListener(null)
+        if (!keepAlive) {
+            JarvisVoiceService.setKeepAliveRequested(false)
+        }
+        if (JarvisVoiceService.isServiceRunning()) {
+            val stopIntent = Intent(appContext, JarvisVoiceService::class.java).apply {
+                action = JarvisVoiceService.ACTION_STOP
+            }
+            runCatching { appContext.startService(stopIntent) }
         }
     }
 
@@ -676,6 +803,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _pendingImageBase64.value = null
     }
 
+    fun attachImageBase64(b64: String) {
+        val clean = b64.trim()
+        if (clean.isNotEmpty()) {
+            _pendingImageBase64.value = clean
+        }
+    }
+
     fun startScreenVision(resultCode: Int, resultData: Intent) {
         screenVisionController.startWithProjectionResult(resultCode, resultData)
     }
@@ -689,19 +823,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun sendChatMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
-        if (prompt.isEmpty() || _isChatStreaming.value) return
-        val currentSettings = settings.value
         val attached = _pendingImageBase64.value
+        if ((prompt.isEmpty() && attached.isNullOrBlank()) || _isChatStreaming.value) return
+        val effectivePrompt = prompt.ifBlank { "Analyze this attached image." }
+        val currentSettings = settings.value
         _pendingImageBase64.value = null
 
         val userMsg = ChatMessageItem(
             id = "u_${UUID.randomUUID().toString().take(8)}",
             role = "user",
-            text = prompt,
+            text = effectivePrompt,
             attachmentBase64 = attached
         )
 
-        viewModelScope.launch(Dispatchers.IO) {
+        activeChatJob?.cancel()
+        activeChatJob = viewModelScope.launch(Dispatchers.IO) {
             vault.upsertChatMessage(userMsg)
             _isChatStreaming.value = true
             _streamingAssistantDraft.value = ""
@@ -718,7 +854,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 isLiveVoice = false,
                 pcCompanionConnected = pc.connected,
                 pcTools = pc.tools,
-                recallQuery = prompt
+                recallQuery = effectivePrompt
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -732,7 +868,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 apiKey = currentSettings.geminiApiKey,
                 systemInstruction = systemPrompt,
                 history = vault.chatMessages.value.dropLast(1),
-                userPrompt = prompt,
+                userPrompt = effectivePrompt,
                 attachmentBase64Jpeg = attached,
                 functionDeclarations = declarations,
                 webSearchEnabled = currentSettings.webSearchEnabled,
@@ -760,7 +896,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     id = "a_${UUID.randomUUID().toString().take(8)}",
                     role = "assistant",
                     text = replyText,
-                    toolLogs = toolLogs
+                    toolLogs = toolLogs,
+                    groundingSources = result.groundingSources
                 )
             )
             _streamingAssistantDraft.value = ""
@@ -768,6 +905,26 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             if (result.error == null && currentSettings.spokenRepliesEnabled && !_liveState.value.isActive) {
                 speakReply(replyText)
+            }
+        }
+    }
+
+    fun stopChatGeneration() {
+        chatClient.cancelActiveStream()
+        activeChatJob?.cancel()
+        activeChatJob = null
+        val draft = _streamingAssistantDraft.value.trim()
+        _streamingAssistantDraft.value = ""
+        _isChatStreaming.value = false
+        if (draft.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                vault.upsertChatMessage(
+                    ChatMessageItem(
+                        id = "a_stop_${UUID.randomUUID().toString().take(8)}",
+                        role = "assistant",
+                        text = draft
+                    )
+                )
             }
         }
     }
@@ -903,13 +1060,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveGeminiApiKey(key: String) {
-        val clean = key.trim()
-        settingsStore.update { it.copy(geminiApiKey = clean) }
+        val clean = JarvisSettings.sanitizeGeminiApiKey(key)
         if (clean.isEmpty()) {
+            settingsStore.update { it.copy(geminiApiKey = "") }
             _apiKeyValidationStatus.value = ""
             showToast("Gemini API key cleared.")
             return
         }
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(clean)) {
+            _apiKeyValidationStatus.value = "Invalid key format (at least 10 chars, no spaces)."
+            showToast("Enter a valid Gemini API key (at least 10 chars, no spaces).")
+            return
+        }
+        settingsStore.update { it.copy(geminiApiKey = clean) }
         _isValidatingApiKey.value = true
         _apiKeyValidationStatus.value = "Validating key..."
         showToast("Gemini API key saved locally.")
@@ -947,26 +1110,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun scheduleDebouncedAutoBackup() {
-        JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault) {
-            refreshRotatingSnapshots()
-        }
-    }
-
-    fun refreshRotatingSnapshots() {
-        viewModelScope.launch(Dispatchers.IO) {
-            _rotatingSnapshots.value = BackupVaultManager.listRotatingSnapshots(appContext)
-        }
-    }
-
-    fun restoreRotatingSnapshot(fileName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val count = try {
-                BackupVaultManager.restoreRotatingSnapshot(appContext, fileName, settingsStore, vault)
-            } catch (_: Exception) {
-                -1
-            }
-            showToast(if (count >= 0) "Restored $count items from snapshot." else "Unable to restore snapshot.")
-        }
+        JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
     }
 
     fun addMemory(fact: String, category: MemoryCategory, importance: Int = 3) {
@@ -989,6 +1133,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             vault.deleteMemory(id)
             scheduleDebouncedAutoBackup()
+        }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.clearAllMemories()
+            scheduleDebouncedAutoBackup()
+            showToast("All memories cleared.")
         }
     }
 
@@ -1072,16 +1224,65 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun updateReminder(id: String, title: String, notes: String, dueAtMs: Long?) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val existing = vault.reminders.value.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.upsertReminder(
+                existing.copy(
+                    title = cleanTitle,
+                    notes = notes.trim(),
+                    dueAtMs = dueAtMs
+                )
+            )
+            _ringingReminders.update { list -> list.filterNot { it.id == id } }
+            scheduleDebouncedAutoBackup()
+            showToast("Reminder updated.")
+        }
+    }
+
     fun toggleReminder(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             vault.toggleReminderCompleted(id)
+            _ringingReminders.update { list -> list.filterNot { it.id == id } }
             scheduleDebouncedAutoBackup()
+        }
+    }
+
+    fun snoozeReminder(id: String, minutes: Int) {
+        val existing = vault.reminders.value.firstOrNull { it.id == id } ?: return
+        val nextDue = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.upsertReminder(existing.copy(dueAtMs = nextDue, completed = false))
+            _ringingReminders.update { list -> list.filterNot { it.id == id } }
+            scheduleDebouncedAutoBackup()
+            showToast("Snoozed '${existing.title}' for ${minutes}m.")
+        }
+    }
+
+    fun dismissRingingReminder(id: String) {
+        _ringingReminders.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun clearMissedReminders() {
+        val now = System.currentTimeMillis()
+        val missedIds = vault.reminders.value
+            .filter { !it.completed && it.dueAtMs != null && it.dueAtMs in 1 until now }
+            .map { it.id }
+        if (missedIds.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            missedIds.forEach { vault.deleteReminder(it) }
+            _ringingReminders.update { list -> list.filterNot { it.id in missedIds.toSet() } }
+            scheduleDebouncedAutoBackup()
+            showToast("Cleared ${missedIds.size} missed reminder(s).")
         }
     }
 
     fun deleteReminder(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             vault.deleteReminder(id)
+            _ringingReminders.update { list -> list.filterNot { it.id == id } }
             scheduleDebouncedAutoBackup()
         }
     }
@@ -1100,7 +1301,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 -1
             }
-            refreshRotatingSnapshots()
             showToast(if (count >= 0) "Restored $count items from JARVIS backup." else "Invalid backup JSON file.")
         }
     }
@@ -1124,7 +1324,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 -1
             }
-            refreshRotatingSnapshots()
             showToast(if (count >= 0) "Imported $count items from clipboard JSON." else "Clipboard does not contain valid JARVIS JSON.")
         }
     }
@@ -1229,35 +1428,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun runHardwareSelfCheck() {
-        if (_diagnosticsState.value.isRunning) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val finalState = diagnosticsRunner.runFullSelfCheck(settingsStore.current) { progress ->
-                _diagnosticsState.value = progress
-            }
-            val passCount = finalState.probes.count { it.status == com.jarvis.assistant.data.DiagnosticStatus.PASS }
-            val failCount = finalState.probes.count { it.status == com.jarvis.assistant.data.DiagnosticStatus.FAIL }
-            showToast(
-                if (failCount == 0) {
-                    "Self-Diagnostic complete: $passCount/${finalState.probes.size} passed."
-                } else {
-                    "Self-Diagnostic finished: $failCount probe(s) failed."
-                }
-            )
-        }
-    }
-
-    fun buildDiagnosticsReportJson(): String {
-        val cur = _diagnosticsState.value
-        return cur.lastReportJson.ifBlank {
-            HardwareDiagnosticsRunner.buildReportJson(
-                cur.probes,
-                cur.lastRunAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
-            )
-        }
-    }
-
     override fun onCleared() {
+        stopBackgroundVoiceStandby(keepAlive = false)
         pcCompanionClient.stopAutoConnectHeartbeat()
         screenVisionController.detach()
         offlineSpeechFallback.release()

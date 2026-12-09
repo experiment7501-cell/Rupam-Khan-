@@ -403,17 +403,27 @@ fun JarvisClayOrb(
                     brush = Brush.verticalGradient(
                         colors = listOf(palette.insetShadow, Color.Transparent),
                         startY = center.y - wellRadius,
-                        endY = center.y
+                        endY = center.y + wellRadius * 0.25f
                     ),
-                    radius = wellRadius,
+                    radius = wellRadius - 2.dp.toPx(),
                     center = center,
-                    style = Stroke(width = 4.dp.toPx())
+                    style = Stroke(width = 6.dp.toPx())
+                )
+                // Bottom 1.2dp warm catchlight rim on the carved cradle
+                drawArc(
+                    color = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.88f),
+                    startAngle = 20f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - wellRadius, center.y - wellRadius),
+                    size = Size(wellRadius * 2f, wellRadius * 2f),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawCircle(
                     color = if (isListening || isThinking) cradleRingColor else palette.insetBorder,
                     radius = wellRadius,
                     center = center,
-                    style = Stroke(width = 1.2.dp.toPx())
+                    style = Stroke(width = 1.25.dp.toPx())
                 )
 
                 // 2B. Precision Hairline Teal Calibration Sweep Arc around the inner well rim (Stage 1)
@@ -430,33 +440,33 @@ fun JarvisClayOrb(
                     )
                 }
 
-                // 3. True diffused Gaussian ambient shadow beneath the 3D sphere
-                val lipOffset = if (isPressed && !isBootCalibrating) 1.5.dp.toPx() else 4.2.dp.toPx()
+                // 3. True diffused Gaussian ambient shadow beneath the 3D sphere (never blurring over the physical lip)
+                val lipOffset = if (isPressed && !isBootCalibrating) 1.2.dp.toPx() else 4.6.dp.toPx()
                 drawIntoCanvas { canvas ->
-                    orbShadowPaint.color = sphereLip.toArgb()
+                    orbShadowPaint.color = shadowTone.copy(alpha = 0.08f).toArgb()
                     orbShadowPaint.setShadowLayer(
-                        16.dp.toPx(),
+                        18.dp.toPx(),
                         0f,
-                        9.dp.toPx(),
+                        10.dp.toPx(),
                         shadowTone.toArgb()
                     )
                     canvas.nativeCanvas.drawCircle(
                         sphereCenter.x,
-                        sphereCenter.y + lipOffset * 0.6f,
-                        sphereRadius * 0.96f,
+                        sphereCenter.y + lipOffset * 0.7f,
+                        sphereRadius * 0.94f,
                         orbShadowPaint
                     )
                     orbShadowPaint.clearShadowLayer()
                 }
 
-                // 4. Sculpted 3D bottom bevel lip
+                // 4. Razor-sharp 100% opaque 3D physical bottom bevel lip (box-shadow: 0 4.5px 0 #9A2B19)
                 drawCircle(
                     color = sphereLip,
                     radius = sphereRadius,
                     center = Offset(sphereCenter.x, sphereCenter.y + lipOffset)
                 )
 
-                // 5. Plush 3-stop sculpted sphere face
+                // 5. Plush 3-stop 160deg sculpted sphere face
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(sphereTop, sphereMid, sphereBottom),
@@ -467,18 +477,29 @@ fun JarvisClayOrb(
                     center = sphereCenter
                 )
 
-                // 6. Soft upper-left porcelain specular bloom
+                // 5B. Inner bottom contour shadow arc (inset 0 -3px 5px rgba(0, 0, 0, 0.18))
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.19f)),
+                        startY = sphereCenter.y + sphereRadius * 0.25f,
+                        endY = sphereCenter.y + sphereRadius
+                    ),
+                    radius = sphereRadius,
+                    center = sphereCenter
+                )
+
+                // 6. Soft upper-left porcelain specular dome bloom
                 val highlightCenter = Offset(
                     x = sphereCenter.x - sphereRadius * 0.24f,
                     y = sphereCenter.y - sphereRadius * 0.34f
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0x60FFF6EE), Color.Transparent),
+                        colors = listOf(Color(0x6EFFF6EE), Color.Transparent),
                         center = highlightCenter,
-                        radius = sphereRadius * 0.68f
+                        radius = sphereRadius * 0.70f
                     ),
-                    radius = sphereRadius * 0.68f,
+                    radius = sphereRadius * 0.70f,
                     center = highlightCenter
                 )
 
@@ -515,16 +536,16 @@ fun JarvisClayOrb(
                     }
                 }
 
-                // 7. Crisp inner top specular rim
+                // 7. Crisp inner top specular dome rim (inset 0 2px 2px rgba(255, 255, 255, 0.36))
                 drawCircle(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color(0x70FFEBE0), Color.Transparent),
+                        colors = listOf(Color(0x88FFF2E8), Color.Transparent),
                         startY = sphereCenter.y - sphereRadius,
                         endY = sphereCenter.y
                     ),
-                    radius = sphereRadius - 1.dp.toPx(),
+                    radius = sphereRadius - 0.9.dp.toPx(),
                     center = sphereCenter,
-                    style = Stroke(width = 1.5.dp.toPx())
+                    style = Stroke(width = 1.7.dp.toPx())
                 )
             }
 

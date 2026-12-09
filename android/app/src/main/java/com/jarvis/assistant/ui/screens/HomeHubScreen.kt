@@ -29,17 +29,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.FlashlightOff
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.MicOff
-import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +71,13 @@ import com.jarvis.assistant.ui.components.JarvisClayOrb
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
+import com.jarvis.assistant.ui.theme.IconReminderBellVector
 import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.theme.LucideKeyRoundVector
+import com.jarvis.assistant.ui.theme.LucideShieldCheckVector
+import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.vision.ScreenVisionState
@@ -114,7 +115,6 @@ fun HomeHubScreen(
     permissions: DevicePermissionsHealth,
     liveState: LiveSessionUiState,
     audioLevelState: State<Float>,
-    isTorchOn: Boolean,
     companionStatus: CompanionStatus,
     screenVisionState: ScreenVisionState,
     pendingRemindersCount: Int,
@@ -126,7 +126,6 @@ fun HomeHubScreen(
     onToggleAllTimeVoice: () -> Unit,
     onSelectTab: (MainTab) -> Unit,
     onOpenSheet: (ActiveModalSheet) -> Unit,
-    onToggleTorch: () -> Unit,
     onQuickPrompt: (String) -> Unit,
     onQuickTimer: (Int, String) -> Unit = { _, _ -> },
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE
@@ -253,7 +252,7 @@ fun HomeHubScreen(
                     ClayButtonContainer(
                         modifier = Modifier
                             .height(40.dp)
-                            .testTag("home_all_time_voice_pill"),
+                            .testTag("home_all_time_voice_button"),
                         tone = if (isAllTimeActive) ClayTone.TEAL else ClayTone.SOFT,
                         cornerRadius = 20.dp,
                         enforceMinTouchTarget = false,
@@ -290,25 +289,6 @@ fun HomeHubScreen(
                             )
                         }
                     }
-
-                    // Compact circular sculpted clay quick flashlight pill
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("home_torch_button"),
-                        tone = if (isTorchOn) ClayTone.PRIMARY else ClayTone.SOFT,
-                        cornerRadius = 20.dp,
-                        enforceMinTouchTarget = false,
-                        enabled = showSecondaryUi,
-                        onClick = onToggleTorch
-                    ) {
-                        Icon(
-                            imageVector = if (isTorchOn) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
-                            contentDescription = "Toggle Flashlight",
-                            tint = if (isTorchOn) Color.White else palette.ink,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
                 }
 
                 // Compact Inline Status Pill (API Key missing OR Permissions nudge)
@@ -328,11 +308,9 @@ fun HomeHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = null,
-                                tint = palette.terracottaAccentText,
-                                modifier = Modifier.size(14.dp)
+                            LucideKeyRoundVector(
+                                size = 14.dp,
+                                tint = palette.terracottaAccentText
                             )
                             Text(
                                 text = "Add Gemini API key in Settings",
@@ -368,11 +346,9 @@ fun HomeHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                tint = palette.terracottaAccentText,
-                                modifier = Modifier.size(14.dp)
+                            LucideShieldCheckVector(
+                                size = 14.dp,
+                                tint = palette.terracottaAccentText
                             )
                             Text(
                                 text = "Enable ${missingPermissionsSummary.joinToString(", ")} in Settings",
@@ -598,7 +574,7 @@ fun HomeHubScreen(
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                                    .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -686,7 +662,7 @@ fun HomeHubScreen(
                     }
                 }
 
-                // Full-Width Reminders Card with Terracotta Inset Bell Badge
+                // Full-Width Reminders Card with Terracotta Inset Bell Badge (IconReminderBell)
                 ClayButtonContainer(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -721,11 +697,10 @@ fun HomeHubScreen(
                                     .clayInset(palette, cornerRadius = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.NotificationsNone,
-                                    contentDescription = "Reminders",
+                                IconReminderBellVector(
+                                    size = 18.dp,
                                     tint = palette.terracottaAccentText,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.semantics { contentDescription = "Reminders" }
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {

@@ -39,6 +39,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     private val stateLock = Any()
     private val persistMutex = Mutex()
     private val pendingWrites = AtomicInteger(0)
+    private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -65,7 +66,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     private val _settings = MutableStateFlow(
         JarvisSettings(
-            geminiApiKey = CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+            geminiApiKey = resolveInitialGeminiApiKey()
         )
     )
     val settings: StateFlow<JarvisSettings> = _settings.asStateFlow()
@@ -73,12 +74,28 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     val current: JarvisSettings
         get() = _settings.value
 
+    private fun resolveInitialGeminiApiKey(): String {
+        val explicit = syncPrefs.getBoolean(SYNC_KEY_EXPLICIT, false)
+        val syncKey = JarvisSettings.sanitizeGeminiApiKey(
+            syncPrefs.getString(SYNC_KEY_GEMINI_API_KEY, "") ?: ""
+        )
+        if (explicit) return syncKey
+        if (syncKey.isNotEmpty()) return syncKey
+        return JarvisSettings.sanitizeGeminiApiKey(
+            CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+        )
+    }
+
     init {
         scope.launch {
             appContext.jarvisCoreSettingsDataStore.data.collectLatest { prefs ->
-                val storedKey = prefs[Keys.GEMINI_API_KEY]?.trim().orEmpty()
-                val legacyKey = CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
-                val resolvedKey = storedKey.ifEmpty { legacyKey }
+                val storedRaw = prefs[Keys.GEMINI_API_KEY]
+                val storedKey = JarvisSettings.sanitizeGeminiApiKey(storedRaw.orEmpty())
+                val legacyKey = JarvisSettings.sanitizeGeminiApiKey(
+                    CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+                )
+                val explicit = storedRaw != null || syncPrefs.getBoolean(SYNC_KEY_EXPLICIT, false)
+                val resolvedKey = if (explicit) storedKey else legacyKey
 
                 val loaded = JarvisSettings(
                     language = AssistantLanguage.fromWire(prefs[Keys.LANGUAGE]),
@@ -119,11 +136,21 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     }
 
     private fun normalize(s: JarvisSettings): JarvisSettings = s.copy(
-        geminiApiKey = s.geminiApiKey.trim(),
+        geminiApiKey = JarvisSettings.sanitizeGeminiApiKey(s.geminiApiKey),
         hapticsIntensity = s.hapticsIntensity.coerceIn(0.1f, 1.0f),
         pcBridgeUrl = s.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
         pcBridgeToken = s.pcBridgeToken.trim()
     )
+
+    private fun writeSyncGeminiKey(cleanKey: String) {
+        try {
+            syncPrefs.edit()
+                .putString(SYNC_KEY_GEMINI_API_KEY, cleanKey)
+                .putBoolean(SYNC_KEY_EXPLICIT, true)
+                .commit()
+        } catch (_: Exception) {
+        }
+    }
 
     private fun applySideEffects(s: JarvisSettings) {
         JarvisHaptics.updateConfig(s.hapticsEnabled, s.hapticsIntensity)
@@ -142,6 +169,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             pendingWrites.incrementAndGet()
             updated
         }
+        writeSyncGeminiKey(next.geminiApiKey)
         applySideEffects(next)
         scope.launch {
             try {
@@ -162,6 +190,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             pendingWrites.incrementAndGet()
             updated
         }
+        writeSyncGeminiKey(next.geminiApiKey)
         applySideEffects(next)
         try {
             persistMutex.withLock {
@@ -200,6 +229,10 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     }
 
     companion object {
+        private const val SYNC_PREFS_NAME = "jarvis_native_sync_prefs"
+        private const val SYNC_KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val SYNC_KEY_EXPLICIT = "api_key_explicitly_set"
+
         @Volatile
         private var INSTANCE: JarvisSettingsStore? = null
 

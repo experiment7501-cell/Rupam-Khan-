@@ -144,7 +144,27 @@ data class JarvisSettings(
     val firstLaunchMigrationCompleted: Boolean = false
 ) {
     val hasGeminiApiKey: Boolean
-        get() = geminiApiKey.trim().length >= 20
+        get() = isValidGeminiApiKeyFormat(geminiApiKey)
+
+    companion object {
+        fun sanitizeGeminiApiKey(raw: String): String {
+            var clean = raw.trim()
+            while (clean.isNotEmpty() && (
+                    clean.startsWith('"') || clean.startsWith('\'') ||
+                        clean.endsWith('"') || clean.endsWith('\'') ||
+                        clean.first().isWhitespace() || clean.last().isWhitespace()
+                    )
+            ) {
+                clean = clean.trim().trim('"', '\'').trim()
+            }
+            return clean
+        }
+
+        fun isValidGeminiApiKeyFormat(raw: String): Boolean {
+            val clean = sanitizeGeminiApiKey(raw)
+            return clean.length >= 10 && !clean.any { it.isWhitespace() }
+        }
+    }
 }
 
 @Immutable
@@ -156,6 +176,12 @@ data class ToolLogEntry(
 )
 
 @Immutable
+data class GroundingSource(
+    val title: String,
+    val url: String
+)
+
+@Immutable
 data class ChatMessageItem(
     val id: String,
     val role: String, // "user" | "assistant" | "system"
@@ -163,7 +189,8 @@ data class ChatMessageItem(
     val timestampMs: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false,
     val attachmentBase64: String? = null,
-    val toolLogs: List<ToolLogEntry> = emptyList()
+    val toolLogs: List<ToolLogEntry> = emptyList(),
+    val groundingSources: List<GroundingSource> = emptyList()
 )
 
 @Immutable
@@ -307,41 +334,4 @@ data class DevicePermissionsHealth(
             writeSettingsAllowed,
             batteryOptimizationIgnored
         ).count { it }
-}
-
-enum class DiagnosticStatus {
-    IDLE,
-    RUNNING,
-    PASS,
-    WARN,
-    FAIL
-}
-
-@Immutable
-data class HardwareDiagnosticProbe(
-    val id: String,
-    val title: String,
-    val status: DiagnosticStatus = DiagnosticStatus.IDLE,
-    val detail: String = "Ready to test",
-    val metricLabel: String = "",
-    val latencyMs: Long = 0L
-)
-
-@Immutable
-data class HardwareDiagnosticsState(
-    val isRunning: Boolean = false,
-    val lastRunAtMs: Long = 0L,
-    val probes: List<HardwareDiagnosticProbe> = defaultProbes(),
-    val lastReportJson: String = ""
-) {
-    companion object {
-        fun defaultProbes(): List<HardwareDiagnosticProbe> = listOf(
-            HardwareDiagnosticProbe("mic_capture", "Microphone RMS Signal"),
-            HardwareDiagnosticProbe("hardware_torch", "Hardware Flashlight / Torch"),
-            HardwareDiagnosticProbe("accessibility_service", "Accessibility Automation"),
-            HardwareDiagnosticProbe("dialer_aidl_bridge", "Jarvis-Dialer AIDL Bridge"),
-            HardwareDiagnosticProbe("room_vault_storage", "Vault DB & Auto-Backup"),
-            HardwareDiagnosticProbe("pc_companion", "PC Companion Bridge")
-        )
-    }
 }

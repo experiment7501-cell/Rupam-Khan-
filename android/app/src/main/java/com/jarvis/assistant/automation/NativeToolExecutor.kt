@@ -2,13 +2,16 @@ package com.jarvis.assistant.automation
 
 import android.content.Context
 import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryCategory
+import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.vision.HardwareTorchController
+import com.jarvis.assistant.voice.GeminiChatClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -16,7 +19,7 @@ import java.util.UUID
 /**
  * Direct Zero-Hop Native Tool Executor shared by `GeminiLiveClient` and `GeminiChatClient`.
  * Dispatches Android hardware tools, Accessibility automation, Smart Contact resolution,
- * Memory Bank CRUD, Reminders, and Local PC Companion MCP tools with zero JS/WebView overhead.
+ * Memory Bank CRUD, App Navigation Guides, Reminders, Web Search, and Local PC Companion MCP tools.
  */
 class NativeToolExecutor(
     private val appContext: Context,
@@ -24,8 +27,10 @@ class NativeToolExecutor(
     private val vault: JarvisVaultDatabase,
     private val deviceController: NativeDeviceController,
     private val torchController: HardwareTorchController,
-    private val pcCompanionClient: PcCompanionClient
+    private val pcCompanionClient: PcCompanionClient,
+    private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> }
 ) {
+    private val webSearchClient = GeminiChatClient()
 
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
         val cleanName = toolName.trim()
@@ -41,9 +46,39 @@ class NativeToolExecutor(
             )
         }
 
-        return when (cleanName) {
+        val lowerName = cleanName.lowercase()
+        val normalizedName = when (lowerName) {
+            "open_android_app" -> "open_app"
+            "make_call" -> "make_phone_call"
+            "send_whatsapp", "send_telegram", "send_instagram", "send_facebook", "send_sms" -> "send_message"
+            "set_alarm", "set_timer_alarm" -> "set_alarm_or_timer"
+            "create_reminder", "list_reminders", "update_reminder", "complete_or_delete_reminder" -> "manage_reminder"
+            "search_contacts", "list_contacts" -> "resolve_contact"
+            "android_inspect_screen", "android_ui_automation" -> "screen_action"
+            "android_system_control" -> "control_device"
+            else -> lowerName
+        }
+
+        return when (normalizedName) {
+            "web_search" -> {
+                val query = args.optString("query", "").trim()
+                webSearchClient.executeWebSearch(settingsStore.current.geminiApiKey, query).json
+            }
+
             "open_app" -> {
-                val (ok, msg) = deviceController.launchApp(args.optString("app_name", ""))
+                val targetApp = args.optString("app_name", args.optString("app", args.optString("target", "")))
+                val (ok, msg) = deviceController.launchApp(targetApp)
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "close_android_app" -> {
+                val targetApp = args.optString("app_name", args.optString("app", ""))
+                val (ok, msg) = deviceController.closeAppFromRecents(targetApp)
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "clear_recent_apps" -> {
+                val (ok, msg) = deviceController.clearAllRecentApps()
                 JSONObject().put("ok", ok).put("message", msg)
             }
 
@@ -55,13 +90,13 @@ class NativeToolExecutor(
 
             "set_volume" -> {
                 val stream = args.optString("stream", "media")
-                val pct = args.optInt("level_percent", 60)
+                val pct = args.optInt("level_percent", args.optInt("level", 60))
                 val (ok, msg) = deviceController.setVolume(stream, pct)
                 JSONObject().put("ok", ok).put("message", msg)
             }
 
             "set_brightness" -> {
-                val pct = args.optInt("level_percent", 65)
+                val pct = args.optInt("level_percent", args.optInt("level", 65))
                 val (ok, msg) = deviceController.setBrightness(pct)
                 JSONObject().put("ok", ok).put("message", msg)
             }
@@ -73,51 +108,77 @@ class NativeToolExecutor(
             }
 
             "set_alarm_or_timer" -> {
+                val defaultMode = if (lowerName == "set_alarm") "alarm" else "timer"
+                val mode = args.optString("mode", defaultMode)
+                val hour = args.optInt("hour", 7)
+                val minute = args.optInt("minute", 0)
+                val durationSec = args.optInt("duration_seconds", args.optInt("seconds", 0))
+                val label = args.optString("label", "")
                 val (ok, msg) = deviceController.setAlarmOrTimer(
-                    mode = args.optString("mode", "timer"),
-                    hour = args.optInt("hour", 7),
-                    minute = args.optInt("minute", 0),
-                    durationSeconds = args.optInt("duration_seconds", 0),
-                    label = args.optString("label", "")
+                    mode = mode,
+                    hour = hour,
+                    minute = minute,
+                    durationSeconds = durationSec,
+                    label = label
                 )
+                if (ok && (mode.equals("timer", ignoreCase = true) || durationSec > 0)) {
+                    onTimerScheduled(durationSec.coerceAtLeast(1), label.ifBlank { "JARVIS Timer" })
+                }
                 JSONObject().put("ok", ok).put("message", msg)
             }
 
             "resolve_contact" -> {
-                val query = args.optString("query", "")
-                val matches = ContactResolver.resolve(
-                    query = query,
-                    contacts = vault.contacts.value,
-                    aliases = vault.contactAliases.value
-                )
-                val arr = JSONArray()
-                matches.take(5).forEach { m ->
-                    arr.put(
-                        JSONObject().apply {
-                            put("name", m.contact.name)
-                            put("phone", m.contact.phone)
-                            put("nickname", m.contact.nickname)
-                            put("score", m.score)
-                            put("reason", m.reason)
-                        }
+                val query = args.optString("query", "").trim()
+                if (lowerName == "list_contacts" && query.isEmpty()) {
+                    val arr = JSONArray()
+                    vault.contacts.value.take(25).forEach { c ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("name", c.name)
+                                put("phone", c.phone)
+                                put("nickname", c.nickname)
+                            }
+                        )
+                    }
+                    JSONObject()
+                        .put("ok", true)
+                        .put("matches", arr)
+                        .put("message", "Listed ${arr.length()} contacts from vault.")
+                } else {
+                    val matches = ContactResolver.resolve(
+                        query = query,
+                        contacts = vault.contacts.value,
+                        aliases = vault.contactAliases.value
                     )
-                }
-                JSONObject().apply {
-                    put("ok", matches.isNotEmpty())
-                    put("matches", arr)
-                    put(
-                        "message",
-                        if (matches.isNotEmpty()) {
-                            "Matched ${matches.first().contact.name} (${matches.first().contact.phone})."
-                        } else {
-                            "No contact matched '$query' in vault. Ask user to sync contacts or share number."
-                        }
-                    )
+                    val arr = JSONArray()
+                    matches.take(5).forEach { m ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("name", m.contact.name)
+                                put("phone", m.contact.phone)
+                                put("nickname", m.contact.nickname)
+                                put("score", m.score)
+                                put("reason", m.reason)
+                            }
+                        )
+                    }
+                    JSONObject().apply {
+                        put("ok", matches.isNotEmpty())
+                        put("matches", arr)
+                        put(
+                            "message",
+                            if (matches.isNotEmpty()) {
+                                "Matched ${matches.first().contact.name} (${matches.first().contact.phone})."
+                            } else {
+                                "No contact matched '$query' in vault. Ask user to sync contacts or share number."
+                            }
+                        )
+                    }
                 }
             }
 
             "make_phone_call" -> {
-                val recipient = args.optString("recipient", "").trim()
+                val recipient = args.optString("recipient", args.optString("target", "")).trim()
                 val simSlot = args.optInt("sim_slot", 1).coerceIn(1, 2)
                 val resolvedPhone = resolvePhoneOrRaw(recipient)
                 if (resolvedPhone.isEmpty()) {
@@ -128,31 +189,150 @@ class NativeToolExecutor(
                 }
             }
 
-            "send_message" -> {
-                val platform = args.optString("platform", "whatsapp")
-                val recipient = args.optString("recipient", "").trim()
-                val message = args.optString("message", "").trim()
+            "whatsapp_video_call" -> {
+                val recipient = args.optString("recipient", args.optString("target", "")).trim()
                 val matches = ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
                 val best = matches.firstOrNull()?.contact
                 val targetName = best?.name ?: recipient
-                val targetPhone = best?.phone ?: recipient.filter { it.isDigit() || it == '+' }
-                val (ok, msg) = deviceController.sendPlatformMessage(platform, targetName, targetPhone, message)
+                val targetPhone = best?.phone ?: resolvePhoneOrRaw(recipient)
+                val (ok, msg) = deviceController.placeWhatsAppVideoCall(targetName, targetPhone)
                 JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
             }
 
+            "send_message" -> {
+                val inferredPlatform = when (lowerName) {
+                    "send_whatsapp" -> "whatsapp"
+                    "send_telegram" -> "telegram"
+                    "send_instagram" -> "instagram"
+                    "send_facebook" -> "facebook"
+                    "send_sms" -> "sms"
+                    else -> "whatsapp"
+                }
+                val platform = args.optString("platform", inferredPlatform).ifBlank { inferredPlatform }
+                val recipient = args.optString("recipient", args.optString("target", "")).trim()
+                val message = args.optString("message", args.optString("text", "")).trim()
+                val mode = args.optString("mode", "auto")
+                val matches = if (recipient.isNotEmpty()) {
+                    ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
+                } else {
+                    emptyList()
+                }
+                val best = matches.firstOrNull()?.contact
+                val targetName = best?.name ?: recipient
+                val targetPhone = best?.phone ?: recipient.filter { it.isDigit() || it == '+' }
+                val (ok, msg) = deviceController.sendPlatformMessage(platform, targetName, targetPhone, message, mode)
+                JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+            }
+
+            "search_youtube" -> {
+                val query = args.optString("query", args.optString("text", "")).trim()
+                val (ok, msg) = deviceController.searchAndPlayYouTube(query)
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "view_whatsapp_status" -> {
+                val contactName = args.optString("contact_name", args.optString("recipient", "")).trim()
+                val (ok, msg) = deviceController.openWhatsAppStatus(contactName.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "view_instagram_stories" -> {
+                val username = args.optString("username", args.optString("contact_name", "")).trim()
+                val (ok, msg) = deviceController.openInstagramStories(username.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "view_facebook_stories" -> {
+                val name = args.optString("name", args.optString("contact_name", "")).trim()
+                val (ok, msg) = deviceController.openFacebookStories(name.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "control_story_status" -> {
+                val action = args.optString("action", "next")
+                val count = args.optInt("count", 1)
+                val platform = args.optString("platform", "").ifBlank { null }
+                val (ok, msg) = deviceController.controlStoryOrStatus(action, count, platform)
+                JSONObject().put("ok", ok).put("message", msg)
+            }
+
+            "save_note" -> {
+                val title = args.optString("title", "").trim()
+                val content = args.optString("content", args.optString("text", "")).trim()
+                val preferredApp = args.optString("app_name", "").trim()
+                if (content.isEmpty()) {
+                    JSONObject().put("ok", false).put("error", "Missing note content.")
+                } else {
+                    val (ok, msg) = deviceController.saveExternalNote(title, content, preferredApp)
+                    val fact = if (title.isNotBlank()) "$title: $content" else content
+                    vault.upsertMemory(fact = fact, category = MemoryCategory.SAVED, importance = 3)
+                    JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
+                    JSONObject().put("ok", ok).put("message", msg)
+                }
+            }
+
+            "control_device" -> {
+                val act = args.optString("action", "").trim()
+                val valStr = args.optString("value", args.optString("target", ""))
+                val numLevel = args.optInt("level_percent", args.optInt("level", -1))
+                when (act.lowercase()) {
+                    "volume", "set_volume" -> {
+                        val (ok, msg) = deviceController.setVolume(
+                            valStr.ifBlank { "media" },
+                            if (numLevel >= 0) numLevel else valStr.toIntOrNull() ?: 60
+                        )
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                    "brightness", "set_brightness" -> {
+                        val (ok, msg) = deviceController.setBrightness(
+                            if (numLevel >= 0) numLevel else valStr.toIntOrNull() ?: 65
+                        )
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                    "dnd", "set_dnd" -> {
+                        val enabled = if (args.has("enabled")) args.optBoolean("enabled", true)
+                        else valStr.equals("true", ignoreCase = true) || valStr.equals("on", ignoreCase = true)
+                        val (ok, msg) = deviceController.setDoNotDisturb(enabled)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                    else -> {
+                        val (ok, msg) = deviceController.executeSystemControl(act, valStr)
+                        JSONObject().put("ok", ok).put("message", msg)
+                    }
+                }
+            }
+
+            "set_assistant_language" -> {
+                val rawLang = args.optString("language", "").trim()
+                if (rawLang.isEmpty()) {
+                    JSONObject().put("ok", false).put("error", "Missing language.")
+                } else {
+                    val nextLang = AssistantLanguage.fromWire(rawLang)
+                    settingsStore.update { it.copy(language = nextLang) }
+                    JSONObject()
+                        .put("ok", true)
+                        .put("language", nextLang.wireValue)
+                        .put("message", "Language switched to ${nextLang.displayLabel}.")
+                }
+            }
+
             "screen_action" -> {
+                val defaultAction = if (lowerName == "android_inspect_screen") "inspect" else "inspect"
                 deviceController.executeScreenAction(
-                    action = args.optString("action", "inspect"),
+                    action = args.optString("action", defaultAction),
                     target = args.optString("target", ""),
                     text = args.optString("text", ""),
                     x = args.optDouble("x", -1.0),
-                    y = args.optDouble("y", -1.0)
+                    y = args.optDouble("y", -1.0),
+                    index = args.optInt("index", -1),
+                    endX = args.optDouble("end_x", args.optDouble("endX", -1.0)),
+                    endY = args.optDouble("end_y", args.optDouble("endY", -1.0))
                 )
             }
 
             "get_device_status" -> deviceController.getDeviceStatusJson()
 
-            "manage_reminder" -> handleReminderTool(args)
+            "manage_reminder" -> handleReminderTool(args, lowerName)
 
             "manage_memory" -> handleMemoryTool(args)
 
@@ -166,6 +346,24 @@ class NativeToolExecutor(
                 JSONObject().put("ok", true).put("message", "Remembered: $content")
             }
 
+            "recall_memory" -> {
+                val query = args.optString("query", "").trim()
+                val hits = MemoryRecallEngine.recallTopK(vault.memories.value, query, 12)
+                val arr = JSONArray()
+                hits.forEach { m ->
+                    arr.put(
+                        JSONObject()
+                            .put("category", m.category.wireValue)
+                            .put("content", m.fact)
+                            .put("importance", m.importance)
+                    )
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("memories", arr)
+                    .put("message", if (hits.isNotEmpty()) "Recalled ${hits.size} relevant memories." else "No matching memories found.")
+            }
+
             "delete_memory" -> {
                 val query = args.optString("query", args.optString("fact", "")).trim()
                 val deleted = vault.deleteMemoryByQuery(query)
@@ -173,6 +371,56 @@ class NativeToolExecutor(
                     JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                 }
                 JSONObject().put("ok", deleted > 0).put("message", "Removed $deleted matching memories.")
+            }
+
+            "save_navigation_guide" -> {
+                val appName = args.optString("app_name", args.optString("app", "")).trim()
+                val trigger = args.optString("trigger", args.optString("task_title", "")).trim()
+                val rawSteps = args.opt("steps")
+                val stepsStr = when (rawSteps) {
+                    is JSONArray -> (0 until rawSteps.length())
+                        .mapNotNull { idx -> rawSteps.optString(idx, "").trim().takeIf { it.isNotEmpty() } }
+                        .joinToString(" -> ")
+                    else -> args.optString("steps", "").trim()
+                }
+                if (appName.isEmpty() || stepsStr.isEmpty()) {
+                    JSONObject().put("ok", false).put("error", "Provide both app_name and steps.")
+                } else {
+                    val saved = vault.upsertNavigationGuide(
+                        appName = appName,
+                        trigger = trigger.ifBlank { "default flow" },
+                        steps = stepsStr
+                    )
+                    JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
+                    JSONObject()
+                        .put("ok", true)
+                        .put("id", saved.id)
+                        .put("message", "Saved navigation guide for ${saved.appName} (${saved.trigger}).")
+                }
+            }
+
+            "get_navigation_guides" -> {
+                val filterApp = args.optString("app_name", args.optString("app", "")).trim().lowercase()
+                val list = vault.navigationGuides.value.let { all ->
+                    if (filterApp.isEmpty()) all
+                    else all.filter {
+                        it.appName.lowercase().contains(filterApp) || it.trigger.lowercase().contains(filterApp)
+                    }
+                }
+                val arr = JSONArray()
+                list.take(20).forEach { g ->
+                    arr.put(
+                        JSONObject()
+                            .put("id", g.id)
+                            .put("app_name", g.appName)
+                            .put("trigger", g.trigger)
+                            .put("steps", g.steps)
+                    )
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("guides", arr)
+                    .put("message", "Found ${arr.length()} navigation guide(s).")
             }
 
             "pc_companion_execute" -> {
@@ -199,8 +447,15 @@ class NativeToolExecutor(
         return match?.contact?.phone.orEmpty()
     }
 
-    private fun handleReminderTool(args: JSONObject): JSONObject {
-        return when (args.optString("action", "list").lowercase()) {
+    private fun handleReminderTool(args: JSONObject, rawToolLower: String = "manage_reminder"): JSONObject {
+        val inferredAction = when (rawToolLower) {
+            "create_reminder" -> "create"
+            "list_reminders" -> "list"
+            "update_reminder" -> "update"
+            "complete_or_delete_reminder" -> if (args.optBoolean("delete", false)) "delete" else "complete"
+            else -> "list"
+        }
+        return when (args.optString("action", inferredAction).lowercase()) {
             "create", "add" -> {
                 val title = args.optString("title", "").trim()
                 if (title.isEmpty()) return JSONObject().put("ok", false).put("error", "Missing reminder title.")
@@ -216,6 +471,28 @@ class NativeToolExecutor(
                 )
                 JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                 JSONObject().put("ok", true).put("id", item.id).put("message", "Reminder saved: ${item.title}")
+            }
+
+            "update" -> {
+                val title = args.optString("title", "").trim()
+                val match = vault.reminders.value.firstOrNull {
+                    it.id == args.optString("id") || (title.isNotEmpty() && it.title.lowercase().contains(title.lowercase()))
+                }
+                if (match != null) {
+                    val mins = args.optInt("minutes_from_now", -1)
+                    val nextDue = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else match.dueAtMs
+                    val updated = vault.upsertReminder(
+                        match.copy(
+                            title = args.optString("new_title", "").ifBlank { title.ifBlank { match.title } },
+                            notes = args.optString("notes", match.notes),
+                            dueAtMs = nextDue
+                        )
+                    )
+                    JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
+                    JSONObject().put("ok", true).put("id", updated.id).put("message", "Updated reminder '${updated.title}'.")
+                } else {
+                    JSONObject().put("ok", false).put("error", "No matching reminder found to update.")
+                }
             }
 
             "complete" -> {
@@ -247,7 +524,12 @@ class NativeToolExecutor(
             else -> {
                 val arr = JSONArray()
                 vault.reminders.value.take(20).forEach { r ->
-                    arr.put(JSONObject().put("title", r.title).put("completed", r.completed))
+                    arr.put(
+                        JSONObject()
+                            .put("title", r.title)
+                            .put("completed", r.completed)
+                            .put("dueAtMs", r.dueAtMs ?: JSONObject.NULL)
+                    )
                 }
                 JSONObject()
                     .put("ok", true)
@@ -267,6 +549,24 @@ class NativeToolExecutor(
                 vault.upsertMemory(fact = fact, category = cat, importance = imp)
                 JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                 JSONObject().put("ok", true).put("message", "Remembered: $fact")
+            }
+
+            "recall", "search" -> {
+                val query = args.optString("fact", args.optString("query", "")).trim()
+                val hits = MemoryRecallEngine.recallTopK(vault.memories.value, query, 12)
+                val arr = JSONArray()
+                hits.forEach { m ->
+                    arr.put(
+                        JSONObject()
+                            .put("category", m.category.wireValue)
+                            .put("content", m.fact)
+                            .put("importance", m.importance)
+                    )
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("memories", arr)
+                    .put("message", "Recalled ${hits.size} memories.")
             }
 
             "update" -> {

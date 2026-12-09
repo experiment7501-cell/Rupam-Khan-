@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -31,7 +30,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
@@ -54,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.AssistantLanguage
-import com.jarvis.assistant.data.BackupSnapshotInfo
-import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.DevicePermissionsHealth
-import com.jarvis.assistant.data.DiagnosticStatus
-import com.jarvis.assistant.data.HardwareDiagnosticProbe
-import com.jarvis.assistant.data.HardwareDiagnosticsState
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
@@ -106,9 +101,6 @@ import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class InlineMemoryTab(val label: String) {
@@ -121,8 +113,6 @@ fun SettingsSheet(
     settings: JarvisSettings,
     companionStatus: CompanionStatus,
     permissions: DevicePermissionsHealth,
-    rotatingSnapshots: List<BackupSnapshotInfo>,
-    diagnosticsState: HardwareDiagnosticsState = HardwareDiagnosticsState(),
     apiKeyValidationStatus: String = "",
     isValidatingApiKey: Boolean = false,
     memories: List<MemoryItem> = emptyList(),
@@ -133,23 +123,24 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
     onOpenSubSheet: (ActiveModalSheet) -> Unit,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
-    onSetCallingMode: (CallingMode) -> Unit,
+    onToggleAllTimeBgVoice: (Boolean) -> Unit = { checked ->
+        onUpdateSettings { it.copy(allTimeBgVoice = checked) }
+    },
     onSaveApiKey: (String) -> Unit,
     onTestVoice: () -> Unit,
     onPreviewVoiceEngine: (VoiceEnginePreference) -> Unit = { onTestVoice() },
     onAddMemory: (String, MemoryCategory, Int) -> Unit = { _, _, _ -> },
+    onUpdateMemory: (String, String, MemoryCategory, Int) -> Unit = { _, _, _, _ -> },
     onDeleteMemory: (String) -> Unit = {},
+    onClearAllMemories: () -> Unit = {},
     onAddGuide: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteGuide: (String) -> Unit = {},
     onToggleScreenShare: (Boolean) -> Unit = {},
     onRequestFullScreenShare: () -> Unit = {},
-    onRunDiagnostics: () -> Unit = {},
-    onCopyDiagnosticsReport: () -> String = { "" },
     onExportBackupFile: () -> Unit,
     onImportBackupFile: () -> Unit,
     onCopyBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
-    onRestoreSnapshot: (String) -> Unit,
     onSavePcBridge: (String, String) -> Unit,
     onTogglePcAutoConnect: (Boolean) -> Unit,
     onTestPcBridge: () -> Unit,
@@ -160,7 +151,16 @@ fun SettingsSheet(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    var apiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var apiKeyDraft by remember { mutableStateOf(settings.geminiApiKey) }
+    var lastSyncedApiKey by remember { mutableStateOf(settings.geminiApiKey) }
+    LaunchedEffect(settings.geminiApiKey) {
+        if (settings.geminiApiKey != lastSyncedApiKey) {
+            if (apiKeyDraft == lastSyncedApiKey || apiKeyDraft.isBlank()) {
+                apiKeyDraft = settings.geminiApiKey
+            }
+            lastSyncedApiKey = settings.geminiApiKey
+        }
+    }
     var showApiKeyPlain by remember { mutableStateOf(false) }
     var bridgeUrlDraft by remember(settings.pcBridgeUrl) { mutableStateOf(settings.pcBridgeUrl) }
     var bridgeTokenDraft by remember(settings.pcBridgeToken) { mutableStateOf(settings.pcBridgeToken) }
@@ -191,11 +191,15 @@ fun SettingsSheet(
     var memoryFilterCategory by remember { mutableStateOf<MemoryCategory?>(null) }
     var memoryDraft by remember { mutableStateOf("") }
     var memoryCategory by remember { mutableStateOf(MemoryCategory.FACTS) }
+    var editingMemoryId by remember { mutableStateOf<String?>(null) }
+    var editingMemoryDraft by remember { mutableStateOf("") }
+    var editingMemoryCategory by remember { mutableStateOf(MemoryCategory.FACTS) }
+    var editingMemoryImportance by remember { mutableStateOf(3) }
+    var confirmClearAllMemories by remember { mutableStateOf(false) }
     var guideAppDraft by remember { mutableStateOf("") }
     var guideTriggerDraft by remember { mutableStateOf("") }
     var guideStepsDraft by remember { mutableStateOf("") }
 
-    val snapshotFormatter = remember { SimpleDateFormat("MMM d · hh:mm a", Locale.US) }
     val hapticPercent = (settings.hapticsIntensity * 100f).roundToInt().coerceIn(10, 100)
     val hapticLabel = JarvisHaptics.labelForIntensity(hapticPercent)
 
@@ -342,7 +346,7 @@ fun SettingsSheet(
                     subtitle = "Stay ready for live voice across screens",
                     checked = settings.allTimeBgVoice,
                     tag = "settings_toggle_bg_voice",
-                    onCheckedChange = { checked -> onUpdateSettings { it.copy(allTimeBgVoice = checked) } }
+                    onCheckedChange = onToggleAllTimeBgVoice
                 )
                 HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
 
@@ -951,47 +955,119 @@ fun SettingsSheet(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (memoryTab == InlineMemoryTab.MEMORIES) {
-                            filteredMemories.take(3).forEach { mem ->
-                                Row(
+                            filteredMemories.take(5).forEach { mem ->
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clayInset(palette, cornerRadius = 13.dp)
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = mem.category.label.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 9.5.sp
-                                        ),
-                                        color = palette.tealAccentText
-                                    )
-                                    Text(
-                                        text = mem.fact,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                                onDeleteMemory(mem.id)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Delete memory",
-                                            tint = palette.inkMuted,
-                                            modifier = Modifier.size(16.dp)
+                                    if (editingMemoryId == mem.id) {
+                                        ClayTextField(
+                                            value = editingMemoryDraft,
+                                            onValueChange = { editingMemoryDraft = it },
+                                            placeholder = "Edit saved memory...",
+                                            singleLine = false,
+                                            maxLines = 3
                                         )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ClayButtonContainer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                tone = ClayTone.SOFT,
+                                                cornerRadius = 10.dp,
+                                                enforceMinTouchTarget = false,
+                                                onClick = { editingMemoryId = null }
+                                            ) {
+                                                Text("Cancel", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                                            }
+                                            ClayButtonContainer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                tone = ClayTone.TEAL,
+                                                cornerRadius = 10.dp,
+                                                enforceMinTouchTarget = false,
+                                                onClick = {
+                                                    if (editingMemoryDraft.isNotBlank()) {
+                                                        onUpdateMemory(
+                                                            mem.id,
+                                                            editingMemoryDraft.trim(),
+                                                            editingMemoryCategory,
+                                                            editingMemoryImportance
+                                                        )
+                                                        editingMemoryId = null
+                                                    }
+                                                }
+                                            ) {
+                                                Text("Save", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = mem.category.label.uppercase(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 9.5.sp
+                                                ),
+                                                color = palette.tealAccentText
+                                            )
+                                            Text(
+                                                text = mem.fact,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.ink,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                        editingMemoryId = mem.id
+                                                        editingMemoryDraft = mem.fact
+                                                        editingMemoryCategory = mem.category
+                                                        editingMemoryImportance = mem.importance
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = "Edit memory",
+                                                    tint = palette.inkMuted,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                                        onDeleteMemory(mem.id)
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteOutline,
+                                                    contentDescription = "Delete memory",
+                                                    tint = palette.inkMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1041,20 +1117,48 @@ fun SettingsSheet(
                     }
                 }
 
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = { onOpenSubSheet(ActiveModalSheet.MEMORY_AND_GUIDES) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Manage Full Memory Bank",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                        color = palette.ink
-                    )
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 13.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { onOpenSubSheet(ActiveModalSheet.MEMORY_AND_GUIDES) }
+                    ) {
+                        Text(
+                            text = "Manage Full Memory Bank",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            color = palette.ink
+                        )
+                    }
+                    if (memories.isNotEmpty() && memoryTab == InlineMemoryTab.MEMORIES) {
+                        ClayButtonContainer(
+                            modifier = Modifier.height(40.dp),
+                            tone = if (confirmClearAllMemories) ClayTone.DANGER else ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                if (!confirmClearAllMemories) {
+                                    confirmClearAllMemories = true
+                                } else {
+                                    confirmClearAllMemories = false
+                                    onClearAllMemories()
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = if (confirmClearAllMemories) "Confirm Clear" else "Clear All",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = if (confirmClearAllMemories) Color.White else palette.terracottaAccentText,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1378,7 +1482,8 @@ fun SettingsSheet(
                         text = apiKeyValidationStatus,
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = if (apiKeyValidationStatus.contains("valid", ignoreCase = true) ||
-                            apiKeyValidationStatus.contains("saved", ignoreCase = true)
+                            apiKeyValidationStatus.contains("saved", ignoreCase = true) ||
+                            apiKeyValidationStatus.contains("active", ignoreCase = true)
                         ) {
                             palette.tealAccentText
                         } else {
@@ -1399,7 +1504,13 @@ fun SettingsSheet(
                         tone = ClayTone.PRIMARY,
                         cornerRadius = 15.dp,
                         enabled = !isValidatingApiKey,
-                        onClick = { onSaveApiKey(apiKeyDraft.trim()) }
+                        onClick = {
+                            val clean = JarvisSettings.sanitizeGeminiApiKey(apiKeyDraft)
+                            if (clean.isNotEmpty()) {
+                                apiKeyDraft = clean
+                            }
+                            onSaveApiKey(clean)
+                        }
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1639,223 +1750,7 @@ fun SettingsSheet(
                     }
                 }
 
-                if (rotatingSnapshots.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Rotating Local Snapshots",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.inkMuted
-                        )
-                        rotatingSnapshots.take(3).forEach { snap ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clayInset(palette, cornerRadius = 13.dp)
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = snap.fileName,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 11.5.sp
-                                        ),
-                                        color = palette.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${snapshotFormatter.format(Date(snap.timestampMs))} · ${(snap.sizeBytes / 1024).coerceAtLeast(1)} KB",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.inkMuted
-                                    )
-                                }
-                                ClayButtonContainer(
-                                    modifier = Modifier.height(34.dp),
-                                    tone = ClayTone.SOFT,
-                                    cornerRadius = 10.dp,
-                                    enforceMinTouchTarget = false,
-                                    onClick = { onRestoreSnapshot(snap.fileName) }
-                                ) {
-                                    Text(
-                                        text = "Restore",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.tealAccentText,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
-        }
-
-        // 5D. Native Calling Mode Card (Retained under System & API per confirmed Decision 1 & Gates 3/4)
-        item(key = "calling_mode_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Calling Mode",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                    color = palette.ink
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isFullAi = settings.callingMode == CallingMode.FULL_AI_ASSISTANT
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("calling_mode_full_ai"),
-                        tone = if (isFullAi) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        onClick = { onSetCallingMode(CallingMode.FULL_AI_ASSISTANT) }
-                    ) {
-                        Text(
-                            text = "Full AI Assistant",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = if (isFullAi) Color.White else palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("calling_mode_smart_dial"),
-                        tone = if (!isFullAi) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        onClick = { onSetCallingMode(CallingMode.SMART_DIAL_AND_ANNOUNCE) }
-                    ) {
-                        Text(
-                            text = "Smart Dial",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = if (!isFullAi) Color.White else palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = settings.callingMode.subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = palette.inkMuted
-                )
-            }
-        }
-
-        // 5E. Hardware Self-Check Diagnostics Card (Retained under System & API per confirmed Decisions 1 & 2)
-        item(key = "diagnostics_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 5.dp)
-                    .padding(16.dp)
-                    .testTag("settings_diagnostics_card"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.Build, null, tint = palette.tealAccentText, modifier = Modifier.size(19.dp))
-                        Text(
-                            text = "Hardware Self-Check Diagnostics",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                            color = palette.ink
-                        )
-                    }
-                    if (diagnosticsState.lastRunAtMs > 0L) {
-                        val passed = diagnosticsState.probes.count { it.status == DiagnosticStatus.PASS }
-                        Text(
-                            text = "$passed/${diagnosticsState.probes.size} OK",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 12.sp
-                            ),
-                            color = palette.tealAccentText
-                        )
-                    }
-                }
-                Text(
-                    text = "1-tap 1.5s probe across Microphone RMS, Torch, Accessibility, Jarvis-Dialer AIDL, Vault DB & PC Bridge.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = palette.inkMuted
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .testTag("settings_run_diagnostics_button"),
-                        tone = ClayTone.TEAL,
-                        cornerRadius = 14.dp,
-                        enabled = !diagnosticsState.isRunning,
-                        onClick = onRunDiagnostics
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (diagnosticsState.isRunning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Text("Testing...", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                            } else {
-                                Text("Run Self-Diagnostic", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                            }
-                        }
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .height(46.dp)
-                            .testTag("settings_copy_diagnostics_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = {
-                            val json = onCopyDiagnosticsReport()
-                            if (json.isNotBlank()) clipboard.setText(AnnotatedString(json))
-                        }
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, null, tint = palette.ink, modifier = Modifier.size(15.dp))
-                            Text("Copy Report", style = MaterialTheme.typography.labelLarge, color = palette.ink)
-                        }
-                    }
-                }
-            }
-        }
-
-        items(diagnosticsState.probes, key = { it.id }) { probe ->
-            DiagnosticProbeRow(probe = probe)
         }
 
         // =====================================================================
@@ -2220,82 +2115,6 @@ private fun PermissionHealthRow(
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                     color = if (primaryAction) Color.White else palette.terracottaAccentText,
                     modifier = Modifier.padding(horizontal = 12.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiagnosticProbeRow(probe: HardwareDiagnosticProbe) {
-    val palette = JarvisTheme.clay
-    val (pillBg, pillText, pillLabel) = when (probe.status) {
-        DiagnosticStatus.PASS -> Triple(palette.successSurface, palette.successInk, "PASS")
-        DiagnosticStatus.WARN -> Triple(palette.warningSurface, palette.warningInk, "WARN")
-        DiagnosticStatus.FAIL -> Triple(palette.dangerTop.copy(alpha = 0.2f), palette.dangerBottom, "FAIL")
-        DiagnosticStatus.RUNNING -> Triple(palette.insetTop, palette.inkSecondary, "RUN")
-        DiagnosticStatus.IDLE -> Triple(palette.insetTop, palette.inkMuted, "IDLE")
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clayInset(palette, cornerRadius = 14.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag("diagnostic_probe_${probe.id}"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            when (probe.status) {
-                DiagnosticStatus.PASS -> Icon(Icons.Filled.CheckCircle, null, tint = palette.tealAccentText, modifier = Modifier.size(18.dp))
-                DiagnosticStatus.WARN -> Icon(Icons.Filled.Warning, null, tint = palette.terracottaAccentText, modifier = Modifier.size(18.dp))
-                DiagnosticStatus.FAIL -> Icon(Icons.Filled.Error, null, tint = palette.dangerMid, modifier = Modifier.size(18.dp))
-                DiagnosticStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.tealAccentText)
-                DiagnosticStatus.IDLE -> Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(palette.inkMuted.copy(alpha = 0.45f))
-                )
-            }
-            Column {
-                Text(
-                    text = probe.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = palette.ink
-                )
-                Text(
-                    text = probe.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(pillBg)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = pillLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = pillText
-                )
-            }
-            if (probe.metricLabel.isNotBlank()) {
-                Text(
-                    text = probe.metricLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = palette.inkMuted
                 )
             }
         }

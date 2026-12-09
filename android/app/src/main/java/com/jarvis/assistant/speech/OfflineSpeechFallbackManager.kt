@@ -171,6 +171,92 @@ object OfflineCommandRouter {
             }
         }
 
+        // 10. Clear recent apps / close running app offline
+        if (lower.containsAny("clear recent apps", "close all apps", "sab app band", "shob app bondho")) {
+            return OfflineToolIntent(
+                toolName = "clear_recent_apps",
+                args = JSONObject()
+            )
+        }
+        val closeMatch = Regex("(?i)^(?:close|exit|stop)\\s+(.+)$").find(raw)
+        if (closeMatch != null) {
+            val targetApp = closeMatch.groupValues[1].trim()
+            if (targetApp.isNotEmpty() && !lower.containsAny("flashlight", "torch", "dnd")) {
+                return OfflineToolIntent(
+                    toolName = "close_android_app",
+                    args = JSONObject().put("app_name", targetApp)
+                )
+            }
+        }
+
+        // 11. YouTube search/play offline dispatch
+        val ytPrefix = Regex("(?i)^(?:play|search\\s+youtube|youtube)\\s+(.+?)(?:\\s+on\\s+youtube)?$").find(raw)
+        if (ytPrefix != null && lower.contains("youtube")) {
+            val q = ytPrefix.groupValues[1].trim()
+            if (q.isNotEmpty()) {
+                return OfflineToolIntent(
+                    toolName = "search_youtube",
+                    args = JSONObject().put("query", q)
+                )
+            }
+        }
+
+        // 12. Media playback & ringer controls offline
+        if (lower.containsAny("play music", "pause music", "resume music", "play pause")) {
+            return OfflineToolIntent(
+                toolName = "control_device",
+                args = JSONObject().put("action", "media_play_pause")
+            )
+        }
+        if (lower.containsAny("next song", "next track")) {
+            return OfflineToolIntent(
+                toolName = "control_device",
+                args = JSONObject().put("action", "media_next")
+            )
+        }
+        if (lower.containsAny("previous song", "previous track")) {
+            return OfflineToolIntent(
+                toolName = "control_device",
+                args = JSONObject().put("action", "media_previous")
+            )
+        }
+        if (lower.containsAny("silent mode", "ringer silent")) {
+            return OfflineToolIntent(
+                toolName = "control_device",
+                args = JSONObject().put("action", "ringer_silent")
+            )
+        }
+        if (lower.containsAny("vibrate mode", "ringer vibrate")) {
+            return OfflineToolIntent(
+                toolName = "control_device",
+                args = JSONObject().put("action", "ringer_vibrate")
+            )
+        }
+
+        // 13. Global screen navigation & screenshot offline
+        when {
+            lower == "go back" || lower == "back" || lower.contains("piche jao") -> return OfflineToolIntent(
+                toolName = "screen_action",
+                args = JSONObject().put("action", "back")
+            )
+            lower == "go home" || lower == "home screen" -> return OfflineToolIntent(
+                toolName = "screen_action",
+                args = JSONObject().put("action", "home")
+            )
+            lower.containsAny("take screenshot", "screenshot lo") -> return OfflineToolIntent(
+                toolName = "screen_action",
+                args = JSONObject().put("action", "take_screenshot")
+            )
+            lower.containsAny("scroll down", "niche scroll") -> return OfflineToolIntent(
+                toolName = "screen_action",
+                args = JSONObject().put("action", "swipe").put("target", "down")
+            )
+            lower.containsAny("scroll up", "upar scroll") -> return OfflineToolIntent(
+                toolName = "screen_action",
+                args = JSONObject().put("action", "swipe").put("target", "up")
+            )
+        }
+
         return null
     }
 

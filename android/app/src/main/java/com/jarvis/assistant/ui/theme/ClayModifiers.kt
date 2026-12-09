@@ -1,7 +1,6 @@
 package com.jarvis.assistant.ui.theme
 
 import android.graphics.Paint as AndroidPaint
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -49,16 +48,16 @@ private val reusableShadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).app
 
 /**
  * Draws a true diffused hardware-accelerated Gaussian drop shadow behind a rounded rectangle
- * without hard flat offset slabs or expensive full-tree Compose blur().
+ * while keeping the caster fill subtle so it never washes out the crisp 3D physical bevel lip above it.
  */
 internal fun DrawScope.drawDiffusedShadow(
     cornerRadiusPx: Float,
     blurRadiusPx: Float,
     offsetY: Float,
     shadowColor: Color,
-    fillColor: Color = shadowColor,
+    fillColor: Color = shadowColor.copy(alpha = 0.08f),
     offsetX: Float = 0f,
-    insetPx: Float = 0f
+    insetPx: Float = 1.5f
 ) {
     if (blurRadiusPx <= 0.5f) return
     drawIntoCanvas { canvas ->
@@ -83,6 +82,35 @@ internal fun DrawScope.drawDiffusedShadow(
 }
 
 /**
+ * Draws the crisp, 100% opaque, unblurred 3D physical bottom bevel lip (`0 3.5px 0 0 <bevelColor>`)
+ * that gives v87 buttons, icon tiles, switches, and cards their unmistakable sculpted clay depth.
+ */
+internal fun DrawScope.drawSharpBottomBevelLip(
+    cornerRadius: CornerRadius,
+    lipHeightPx: Float,
+    bevelColor: Color,
+    rimShadowColor: Color = Color.Transparent
+) {
+    if (lipHeightPx <= 0.25f) return
+    // 1. Subtle contact shadow directly under the physical bevel lip
+    if (rimShadowColor.alpha > 0.01f) {
+        drawRoundRect(
+            color = rimShadowColor,
+            topLeft = Offset(0f, lipHeightPx + 1.1.dp.toPx()),
+            size = Size(size.width, size.height),
+            cornerRadius = cornerRadius
+        )
+    }
+    // 2. Crisp 100% opaque physical 3D bottom ledge (zero blur)
+    drawRoundRect(
+        color = bevelColor,
+        topLeft = Offset(0f, lipHeightPx),
+        size = Size(size.width, size.height),
+        cornerRadius = cornerRadius
+    )
+}
+
+/**
  * Woven Warm Cotton (Light) & Warm Espresso (Dark) atmospheric background drawn on GPU.
  */
 fun Modifier.cottonCanvasBackground(palette: JarvisClayPalette): Modifier = this.drawBehind {
@@ -104,64 +132,77 @@ fun Modifier.cottonCanvasBackground(palette: JarvisClayPalette): Modifier = this
 }
 
 /**
- * True Sculpted 3D Clay Card surface (`clay-card` 1:1 from screenshots & `src/index.css`):
- * - Soft diffused Gaussian ambient drop shadow + subtle upper-left catchlight
- * - 155-degree satin warm gradient fill
- * - Crisp top specular highlight rim + soft bottom inner shading + porcelain hairline border
+ * True Sculpted 3D Clay Card surface (`clay-card` 1:1 from `v87` `src/index.css`):
+ * - Soft diffused Gaussian ambient drop shadow + upper-left porcelain catchlight
+ * - Crisp 2.2dp ceramic bottom bevel ledge so cards feel sculpted in 3D space
+ * - 160-degree 3-stop satin warm gradient fill
+ * - Inner bottom contour shade (`inset 0 -2.5px 4px`) + crisp top specular dome rim + hairline border
  */
 fun Modifier.claySurface(
     palette: JarvisClayPalette,
     cornerRadius: Dp = 24.dp,
-    elevationDp: Dp = 5.dp
+    elevationDp: Dp = 5.dp,
+    lipDp: Dp = 2.2.dp
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
     val elevPx = elevationDp.toPx()
+    val lipPx = lipDp.toPx()
 
     // 1. Creamy diffused warm ambient drop shadow
     drawDiffusedShadow(
         cornerRadiusPx = radiusPx,
-        blurRadiusPx = (elevPx * 3.2f).coerceAtLeast(8.dp.toPx()),
-        offsetY = elevPx * 1.15f,
+        blurRadiusPx = (elevPx * 3.0f).coerceAtLeast(9.dp.toPx()),
+        offsetY = lipPx + elevPx * 0.95f,
         shadowColor = palette.cardAmbientShadow,
-        fillColor = palette.cardBottom
+        insetPx = 2.dp.toPx()
     )
 
-    // 2. Main sculpted clay diagonal satin gradient
+    // 2. Crisp 3D ceramic bottom bevel lip (unblurred physical ledge)
+    val cardLipColor = if (palette.isDark) Color(0xFF120E0C) else Color(0xFFDDD2C2)
+    drawSharpBottomBevelLip(
+        cornerRadius = cr,
+        lipHeightPx = lipPx,
+        bevelColor = cardLipColor,
+        rimShadowColor = if (palette.isDark) Color(0x40000000) else Color(0x16523F2D)
+    )
+
+    // 3. Main sculpted 160deg 3-stop clay diagonal satin gradient
+    val cardMid = if (palette.isDark) Color(0xFF231D19) else Color(0xFFFCF8F1)
     drawRoundRect(
         brush = Brush.linearGradient(
-            colors = listOf(palette.cardTop, palette.cardBottom),
+            colors = listOf(palette.cardTop, cardMid, palette.cardBottom),
             start = Offset(0f, 0f),
-            end = Offset(size.width * 0.42f, size.height)
+            end = Offset(size.width * 0.36f, size.height)
         ),
         cornerRadius = cr
     )
 
-    // 3. Soft inner bottom ceramic shade
+    // 4. Inner bottom ceramic contour shade (`inset 0 -2.5px 4px`)
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                if (palette.isDark) Color(0x28000000) else Color(0x10B29C82)
+                if (palette.isDark) Color(0x36000000) else Color(0x1CB29C82)
             ),
-            startY = size.height * 0.72f,
+            startY = size.height * 0.68f,
             endY = size.height
         ),
         cornerRadius = cr
     )
 
-    // 4. Top-left inner warm porcelain specular rim
+    // 5. Top-left inner warm porcelain specular dome rim (`inset 0 1.5px 0`)
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(palette.cardHighlightTop, Color.Transparent),
             startY = 0f,
-            endY = (size.height * 0.28f).coerceAtLeast(10.dp.toPx())
+            endY = (size.height * 0.34f).coerceAtLeast(12.dp.toPx())
         ),
         cornerRadius = cr,
-        style = Stroke(width = 1.4.dp.toPx())
+        style = Stroke(width = 1.5.dp.toPx())
     )
 
-    // 5. Crisp outer hairline border
+    // 6. Crisp outer hairline border
     drawRoundRect(
         color = palette.cardBorder,
         cornerRadius = cr,
@@ -170,8 +211,11 @@ fun Modifier.claySurface(
 }
 
 /**
- * Carved / recessed Clay Well (`clay-inset` 1:1 from screenshots & `src/index.css`)
- * for inputs, segmented pill tracks, empty-state trays, and badges.
+ * Carved / recessed 3D Clay Well (`clay-inset` 1:1 from `v87` `src/index.css`)
+ * for inputs, composer bar, segmented pill tracks, empty-state trays, and badges:
+ * - 180deg recessed gradient (`#EDE6DA -> #F4EFE6` Light / `#16120F -> #1C1714` Dark)
+ * - Deep top & left inner cavity shadow (`inset 0 3px 6px`)
+ * - Crisp bottom inner white catchlight rim (`inset 0 -1.5px 0 rgba(255,255,255,0.88)`)
  */
 fun Modifier.clayInset(
     palette: JarvisClayPalette,
@@ -181,18 +225,17 @@ fun Modifier.clayInset(
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
 
-    // Subtle bottom-right outer white catchlight simulating carved lip
-    if (!palette.isDark) {
-        drawRoundRect(
-            color = Color(0xB8FFFFFF),
-            topLeft = Offset(0f, 1.dp.toPx()),
-            size = Size(size.width, size.height),
-            cornerRadius = cr,
-            style = Stroke(width = 1.dp.toPx())
-        )
-    }
+    // 1. Outer bottom-edge catchlight simulating a physical carved recess in the clay slab
+    val outerCatchlight = if (palette.isDark) Color(0x18FFFFFF) else Color(0xD8FFFFFF)
+    drawRoundRect(
+        color = outerCatchlight,
+        topLeft = Offset(0f, 1.3.dp.toPx()),
+        size = Size(size.width, size.height),
+        cornerRadius = cr,
+        style = Stroke(width = 1.2.dp.toPx())
+    )
 
-    // Recessed warm base fill
+    // 2. Recessed warm base fill (darker at top of cavity, slightly lighter at bottom floor)
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(palette.insetTop, palette.insetBottom)
@@ -200,116 +243,209 @@ fun Modifier.clayInset(
         cornerRadius = cr
     )
 
-    // Inner top recessed shadow gradient
+    // 3. Deep top inner cavity shadow (`inset 0 3px 7px`)
+    val topCavityShadow = if (palette.isDark) Color(0x96000000) else Color(0x28523F2D)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            colors = listOf(palette.insetShadow, Color.Transparent),
+            colors = listOf(topCavityShadow, Color.Transparent),
             startY = 0f,
-            endY = 9.dp.toPx()
+            endY = 11.dp.toPx().coerceAtMost(size.height * 0.48f)
         ),
         cornerRadius = cr
     )
 
-    // Border (with subtle teal focus ring matching Reminders/Settings screenshots)
+    // 4. Subtle left inner wall shadow (`inset 2px 0 5px`)
+    val sideCavityShadow = if (palette.isDark) Color(0x55000000) else Color(0x14523F2D)
     drawRoundRect(
-        color = if (focused) palette.tealMid.copy(alpha = 0.55f) else palette.insetBorder,
+        brush = Brush.horizontalGradient(
+            colors = listOf(sideCavityShadow, Color.Transparent),
+            startX = 0f,
+            endX = 8.dp.toPx().coerceAtMost(size.width * 0.25f)
+        ),
+        cornerRadius = cr
+    )
+
+    // 5. Inner bottom specular catchlight along the recessed floor lip
+    val bottomInnerRim = if (palette.isDark) Color(0x14FFFFFF) else Color(0xB8FFFFFF)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, bottomInnerRim),
+            startY = size.height * 0.65f,
+            endY = size.height
+        ),
         cornerRadius = cr,
-        style = Stroke(width = if (focused) 1.5.dp.toPx() else 1.dp.toPx())
+        style = Stroke(width = 1.15.dp.toPx())
+    )
+
+    // 6. Crisp carved border (with warm teal ring when focused)
+    drawRoundRect(
+        color = if (focused) palette.tealMid.copy(alpha = 0.62f) else palette.insetBorder,
+        cornerRadius = cr,
+        style = Stroke(width = if (focused) 1.6.dp.toPx() else 1.dp.toPx())
     )
 }
 
 /**
- * Non-interactive sculpted 3D Clay icon tile (`cotton-icon-3d-*` 1:1 from screenshots & `src/index.css`)
- * used inside GlassCottonDock tabs, Voice Engine cards, and top-left brand badge.
+ * Non-interactive sculpted 3D Clay icon tile (`cotton-icon-3d-*` 1:1 from `v87` `src/index.css`)
+ * used inside GlassCottonDock tabs, Voice Engine cards, top-left brand badge, and modal medallions:
+ * - Crisp unblurred `3.0dp–3.5dp` physical bottom bevel lip (`#9A2B19`, `#173F42`, `#D6CBBB`, `#120E0B`)
+ * - 160deg 3-stop sculpted dome gradient
+ * - Inner bottom contour shade + crisp top specular dome arc
  */
 fun Modifier.clayIconTile(
     palette: JarvisClayPalette,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 13.dp,
-    lipDp: Dp = 2.5.dp
+    lipDp: Dp = 3.2.dp
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
     val lipPx = lipDp.toPx()
 
-    val (topColor, midColor, bottomColor, bevelColor, highlightColor, shadowColor) = when (tone) {
-        ClayTone.PRIMARY -> ClayToneColors(
-            palette.terracottaTop, palette.terracottaMid, palette.terracottaBottom,
-            palette.terracottaBevel, Color(0x88FFEADF), Color(0x52C94B30)
-        )
-        ClayTone.TEAL -> ClayToneColors(
-            palette.tealTop, palette.tealMid, palette.tealBottom,
-            palette.tealBevel, Color(0x70E0FAF8), Color(0x4D1E5557)
-        )
-        ClayTone.ESPRESSO -> ClayToneColors(
-            palette.espressoTop, palette.espressoMid, palette.espressoBottom,
-            palette.espressoBevel, Color(0x42FFF6EA), Color(0x52120E0B)
-        )
-        ClayTone.DANGER -> ClayToneColors(
-            palette.dangerTop, palette.dangerMid, palette.dangerBottom,
-            palette.dangerBevel, Color(0x70FFE0E0), Color(0x52A52525)
-        )
-        ClayTone.SOFT -> ClayToneColors(
-            palette.softTop, palette.cardBottom, palette.softBottom,
-            palette.softBevel, palette.cardHighlightTop,
-            if (palette.isDark) Color(0x7A000000) else Color(0x28664F39)
-        )
-    }
+    val colors = resolveClayToneColors(palette, tone)
 
+    // 1. Diffused ambient halo below the physical bevel lip
     drawDiffusedShadow(
         cornerRadiusPx = radiusPx,
-        blurRadiusPx = 7.dp.toPx(),
-        offsetY = lipPx + 1.5.dp.toPx(),
-        shadowColor = shadowColor,
-        fillColor = bevelColor
+        blurRadiusPx = 8.dp.toPx(),
+        offsetY = lipPx + 2.dp.toPx(),
+        shadowColor = colors.shadow,
+        insetPx = 1.5.dp.toPx()
     )
 
-    if (lipPx > 0.3f) {
-        drawRoundRect(
-            color = bevelColor,
-            topLeft = Offset(0f, lipPx),
-            size = Size(size.width, size.height),
-            cornerRadius = cr
-        )
-    }
+    // 2. Crisp unblurred 3D physical bottom bevel lip (`0 3.2px 0 0`)
+    drawSharpBottomBevelLip(
+        cornerRadius = cr,
+        lipHeightPx = lipPx,
+        bevelColor = colors.bevel,
+        rimShadowColor = colors.contactShadow
+    )
 
+    // 3. 160deg 3-stop sculpted dome face gradient
     drawRoundRect(
         brush = Brush.linearGradient(
-            colors = listOf(topColor, midColor, bottomColor),
+            colors = listOf(colors.top, colors.mid, colors.bottom),
             start = Offset(0f, 0f),
-            end = Offset(size.width * 0.45f, size.height)
+            end = Offset(size.width * 0.36f, size.height)
         ),
         cornerRadius = cr
     )
 
+    // 4. Inner bottom dome contour shade (`inset 0 -2px 3px`)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            colors = listOf(highlightColor, Color.Transparent),
+            colors = listOf(Color.Transparent, colors.bottomInnerShade),
+            startY = size.height * 0.62f,
+            endY = size.height
+        ),
+        cornerRadius = cr
+    )
+
+    // 5. Crisp top inner specular dome highlight (`inset 0 1.5px 1px`)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(colors.highlight, Color.Transparent),
             startY = 0f,
-            endY = size.height * 0.42f
+            endY = (size.height * 0.45f).coerceAtLeast(8.dp.toPx())
         ),
         cornerRadius = cr,
-        style = Stroke(width = 1.2.dp.toPx())
+        style = Stroke(width = 1.4.dp.toPx())
+    )
+
+    // 6. Outer hairline border
+    drawRoundRect(
+        color = colors.border,
+        cornerRadius = cr,
+        style = Stroke(width = 0.9.dp.toPx())
     )
 }
 
-private data class ClayToneColors(
+internal data class ClayToneColors(
     val top: Color,
     val mid: Color,
     val bottom: Color,
     val bevel: Color,
     val highlight: Color,
-    val shadow: Color
+    val bottomInnerShade: Color,
+    val border: Color,
+    val shadow: Color,
+    val contactShadow: Color
 )
 
+internal fun resolveClayToneColors(
+    palette: JarvisClayPalette,
+    tone: ClayTone
+): ClayToneColors = when (tone) {
+    ClayTone.PRIMARY -> ClayToneColors(
+        top = palette.terracottaTop,
+        mid = palette.terracottaMid,
+        bottom = palette.terracottaBottom,
+        bevel = palette.terracottaBevel, // #9A2B19 / #8E2717
+        highlight = Color(0x9EFFEFE5),
+        bottomInnerShade = Color(0x33000000),
+        border = Color(0x389A2B19),
+        shadow = if (palette.isDark) Color(0x6B000000) else Color(0x4DC94B30),
+        contactShadow = Color(0x2E731D0F)
+    )
+    ClayTone.TEAL -> ClayToneColors(
+        top = palette.tealTop,
+        mid = palette.tealMid,
+        bottom = palette.tealBottom,
+        bevel = palette.tealBevel, // #173F42 / #1D4B4E
+        highlight = Color(0x8AE6FCF9),
+        bottomInnerShade = Color(0x33000000),
+        border = Color(0x38173F42),
+        shadow = if (palette.isDark) Color(0x6B000000) else Color(0x471F5A5C),
+        contactShadow = Color(0x2E0F2C2E)
+    )
+    ClayTone.ESPRESSO -> ClayToneColors(
+        top = palette.espressoTop,
+        mid = palette.espressoMid,
+        bottom = palette.espressoBottom,
+        bevel = palette.espressoBevel, // #120E0B
+        highlight = Color(0x54FFF8EC),
+        bottomInnerShade = Color(0x42000000),
+        border = Color(0x450B0806),
+        shadow = Color(0x59120E0B),
+        contactShadow = Color(0x38000000)
+    )
+    ClayTone.DANGER -> ClayToneColors(
+        top = palette.dangerTop,
+        mid = palette.dangerMid,
+        bottom = palette.dangerBottom,
+        bevel = palette.dangerBevel, // #821B1B
+        highlight = Color(0x85FFE2E2),
+        bottomInnerShade = Color(0x33000000),
+        border = Color(0x38821B1B),
+        shadow = Color(0x4FA52525),
+        contactShadow = Color(0x2E5C1111)
+    )
+    ClayTone.SOFT -> ClayToneColors(
+        top = palette.softTop,
+        mid = palette.cardBottom,
+        bottom = palette.softBottom,
+        bevel = palette.softBevel, // #D6CBBB Light / #14100D Dark
+        highlight = if (palette.isDark) Color(0x26FFFFFF) else Color(0xF5FFFFFF),
+        bottomInnerShade = if (palette.isDark) Color(0x40000000) else Color(0x24B09A80),
+        border = palette.cardBorder,
+        shadow = if (palette.isDark) Color(0x78000000) else Color(0x2A664F39),
+        contactShadow = if (palette.isDark) Color(0x48000000) else Color(0x1E523F2D)
+    )
+}
+
 /**
- * Hardware-accelerated Sculpted 3D Clay Button modifier with creamy diffused drop shadow,
- * physical 3D bottom lip bevel, inner specular top highlight, and 120Hz spring press compression.
+ * Hardware-accelerated Sculpted 3D Clay Button modifier (`clay-btn-*` 1:1 from `v87` `src/index.css`)
+ * with:
+ * - Diffused ambient drop shadow
+ * - Crisp unblurred `3.5dp` physical bottom bevel lip (`0 3.5px 0 0`)
+ * - 160deg 3-stop directional dome gradient + inner bottom contour shade + top specular dome rim
+ * - 120Hz `SPRING_SNAPPY` press physics that compresses the `3.5dp` lip to `0dp` while translating Y `+2.8dp`
  */
 fun Modifier.clayButton(
     palette: JarvisClayPalette,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 18.dp,
+    lipDp: Dp = 3.5.dp,
     enabled: Boolean = true,
     enforceMinTouchTarget: Boolean = true,
     hapticStyle: HapticStyle = HapticStyle.LIGHT,
@@ -319,43 +455,17 @@ fun Modifier.clayButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val context = LocalContext.current
 
+    // Exact v87 SPRING_SNAPPY 120Hz tactile response
     val pressFraction by animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.65f,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = 0.72f,
+            stiffness = 520f
         ),
-        label = "clayPress"
+        label = "clayPress120Hz"
     )
 
-    val colors = when (tone) {
-        ClayTone.PRIMARY -> ClayToneColors(
-            palette.terracottaTop, palette.terracottaMid, palette.terracottaBottom,
-            palette.terracottaBevel, Color(0x88FFE8DA),
-            if (palette.isDark) Color(0x66000000) else Color(0x4FC94B30)
-        )
-        ClayTone.TEAL -> ClayToneColors(
-            palette.tealTop, palette.tealMid, palette.tealBottom,
-            palette.tealBevel, Color(0x70D8F8F5),
-            if (palette.isDark) Color(0x66000000) else Color(0x471F5A5C)
-        )
-        ClayTone.ESPRESSO -> ClayToneColors(
-            palette.espressoTop, palette.espressoMid, palette.espressoBottom,
-            palette.espressoBevel, Color(0x42FFF8EC),
-            Color(0x52120E0B)
-        )
-        ClayTone.DANGER -> ClayToneColors(
-            palette.dangerTop, palette.dangerMid, palette.dangerBottom,
-            palette.dangerBevel, Color(0x70FFDCDC),
-            Color(0x4FA52525)
-        )
-        ClayTone.SOFT -> ClayToneColors(
-            palette.softTop, palette.cardBottom, palette.softBottom,
-            palette.softBevel, palette.cardHighlightTop,
-            if (palette.isDark) Color(0x80000000) else Color(0x2A664F39)
-        )
-    }
-
+    val colors = resolveClayToneColors(palette, tone)
     val shape = RoundedCornerShape(cornerRadius)
     val baseModifier = if (enforceMinTouchTarget) {
         this.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
@@ -365,65 +475,73 @@ fun Modifier.clayButton(
 
     baseModifier
         .graphicsLayer {
-            val scale = 1f - (0.026f * pressFraction)
+            val scale = 1f - (0.024f * pressFraction)
             scaleX = scale
             scaleY = scale
-            translationY = (2.6.dp.toPx()) * pressFraction
+            // Physical button depression into its own 3.5dp bevel footprint
+            translationY = (2.8.dp.toPx()) * pressFraction
             alpha = if (enabled) 1f else 0.56f
         }
         .drawBehind {
             val radiusPx = cornerRadius.toPx()
             val cr = CornerRadius(radiusPx, radiusPx)
-            val bevelHeight = (3.dp.toPx()) * (1f - pressFraction * 0.85f)
+            // Physical lip compresses from 3.5dp -> ~0dp on active press
+            val bevelHeight = (lipDp.toPx()) * (1f - pressFraction * 0.94f)
 
-            // 1. Creamy diffused drop shadow beneath the sculpted clay button
+            // 1. Diffused ambient drop shadow beneath the sculpted clay button
             drawDiffusedShadow(
                 cornerRadiusPx = radiusPx,
-                blurRadiusPx = (10.dp.toPx()) * (1f - pressFraction * 0.45f),
-                offsetY = bevelHeight + 2.dp.toPx() * (1f - pressFraction * 0.5f),
+                blurRadiusPx = (10.dp.toPx()) * (1f - pressFraction * 0.55f),
+                offsetY = bevelHeight + (2.5.dp.toPx()) * (1f - pressFraction * 0.6f),
                 shadowColor = colors.shadow,
-                fillColor = colors.bevel
+                insetPx = 1.5.dp.toPx()
             )
 
-            // 2. Physical 3D bottom lip bevel
-            if (bevelHeight > 0.3f) {
-                drawRoundRect(
-                    color = colors.bevel,
-                    topLeft = Offset(0f, bevelHeight),
-                    size = Size(size.width, size.height),
-                    cornerRadius = cr
-                )
-            }
+            // 2. Crisp unblurred 3D physical bottom lip bevel (`0 3.5px 0 0`)
+            drawSharpBottomBevelLip(
+                cornerRadius = cr,
+                lipHeightPx = bevelHeight,
+                bevelColor = colors.bevel,
+                rimShadowColor = colors.contactShadow
+            )
 
-            // 3. Sculpted 3-stop clay gradient face
+            // 3. Sculpted 160deg 3-stop clay dome face gradient
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(colors.top, colors.mid, colors.bottom),
                     start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.42f, size.height)
+                    end = Offset(size.width * 0.36f, size.height)
                 ),
                 cornerRadius = cr
             )
 
-            // 4. Inner top-left specular highlight rim
+            // 4. Inner bottom contour shade (`inset 0 -2px 3px`) curling into the bevel lip
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, colors.bottomInnerShade),
+                    startY = size.height * 0.64f,
+                    endY = size.height
+                ),
+                cornerRadius = cr
+            )
+
+            // 5. Inner top-left specular dome highlight rim (`inset 0 1.5px 1px`)
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(colors.highlight, Color.Transparent),
                     startY = 0f,
-                    endY = (size.height * 0.36f).coerceAtLeast(10.dp.toPx())
+                    endY = (size.height * 0.40f).coerceAtLeast(10.dp.toPx())
                 ),
                 cornerRadius = cr,
-                style = Stroke(width = 1.3.dp.toPx())
+                style = Stroke(width = 1.45.dp.toPx())
             )
 
-            // 5. Delicate porcelain rim on soft buttons
-            if (tone == ClayTone.SOFT) {
-                drawRoundRect(
-                    color = palette.cardBorder,
-                    cornerRadius = cr,
-                    style = Stroke(width = 0.9.dp.toPx())
-                )
-            }
+            // 6. Crisp outer rim border
+            drawRoundRect(
+                color = colors.border,
+                cornerRadius = cr,
+                style = Stroke(width = 0.95.dp.toPx())
+            )
         }
         .clip(shape)
         .clickable(
@@ -442,6 +560,7 @@ fun ClayButtonContainer(
     modifier: Modifier = Modifier,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 18.dp,
+    lipDp: Dp = 3.5.dp,
     enabled: Boolean = true,
     enforceMinTouchTarget: Boolean = true,
     hapticStyle: HapticStyle = HapticStyle.LIGHT,
@@ -455,6 +574,7 @@ fun ClayButtonContainer(
             palette = palette,
             tone = tone,
             cornerRadius = cornerRadius,
+            lipDp = lipDp,
             enabled = enabled,
             enforceMinTouchTarget = enforceMinTouchTarget,
             hapticStyle = hapticStyle,

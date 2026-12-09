@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 /**
  * Layer 2 Real Android Emulator Smoke Test:
  * Launches MainActivity cold on Android OS, verifies package ID, renders Warm Cotton Clay UI,
- * traverses all 4 tabs (including fullscreen Camera Vision exit) and Settings/Diagnostics,
+ * traverses all 4 tabs (including fullscreen Camera Vision exit) and Settings preferences,
  * toggles preferences, and verifies ActivityScenario.recreate() lifecycle survival.
  */
 @RunWith(AndroidJUnit4::class)
@@ -83,31 +83,23 @@ class AppLaunchAndNavigationSmokeTest {
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // Open Settings sheet, toggle Calling Mode, and run 1-tap Self-Diagnostic
+        // Open Settings sheet and toggle preference switches
         waitForTag("home_settings_button")
         composeRule.onNodeWithTag("home_settings_button").performClick()
         waitForTag("settings_lazy_list")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("calling_mode_smart_dial"))
-        composeRule.onNodeWithTag("calling_mode_smart_dial").performClick()
-        composeRule.waitForIdle()
-
         val vmBefore = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
+        val prevKeepAwake = vmBefore.settings.value.keepAwake
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_toggle_keep_awake"))
+        composeRule.onNodeWithTag("settings_toggle_keep_awake").performClick()
+        composeRule.waitForIdle()
+        assertEquals(!prevKeepAwake, vmBefore.settings.value.keepAwake)
+
+        composeRule.runOnUiThread { vmBefore.setCallingMode(CallingMode.SMART_DIAL_AND_ANNOUNCE) }
+        composeRule.waitForIdle()
         assertEquals(CallingMode.SMART_DIAL_AND_ANNOUNCE, vmBefore.settings.value.callingMode)
-
-        composeRule.onNodeWithTag("calling_mode_full_ai").performClick()
-        composeRule.waitForIdle()
-        assertEquals(CallingMode.FULL_AI_ASSISTANT, vmBefore.settings.value.callingMode)
-
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_run_diagnostics_button"))
-        composeRule.onNodeWithTag("settings_run_diagnostics_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            !vmBefore.diagnosticsState.value.isRunning && vmBefore.diagnosticsState.value.lastRunAtMs > 0L
-        }
-        composeRule.waitForIdle()
-        assertTrue(vmBefore.diagnosticsState.value.lastReportJson.contains("com.jarvis.assistant"))
 
         composeRule.runOnUiThread { vmBefore.dismissSheet() }
         composeRule.waitForIdle()

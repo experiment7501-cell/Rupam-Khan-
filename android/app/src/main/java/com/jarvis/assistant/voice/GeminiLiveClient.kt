@@ -86,8 +86,8 @@ class GeminiLiveClient(
         webSearchEnabled: Boolean = true,
         visionEnabled: Boolean = false
     ) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.length < 20) {
+        val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
             intentionallyClosed.set(true)
             setupComplete.set(false)
             reconnectJob?.cancel()
@@ -269,8 +269,9 @@ class GeminiLiveClient(
                     if (intentionallyClosed.get()) return
 
                     val httpCode = response?.code ?: 0
-                    val errMsg = (t.message ?: "").lowercase()
-                    if (httpCode in listOf(400, 401, 403) || isAuthFailureReason(httpCode, errMsg)) {
+                    val respErr = try { response?.body?.string()?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                    val errMsg = ((t.message ?: "") + " " + respErr).lowercase()
+                    if (isAuthFailureReason(httpCode, errMsg)) {
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.AUTH_ERROR,
@@ -491,9 +492,9 @@ class GeminiLiveClient(
             apiKey: String,
             baseUrl: String = "https://generativelanguage.googleapis.com"
         ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-            val clean = apiKey.trim()
-            if (clean.length < 20) {
-                return@withContext false to "API key is too short (must start with AIza...)"
+            val clean = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
+            if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(clean)) {
+                return@withContext false to "Enter a valid Gemini API key (at least 10 chars, no spaces)"
             }
             val client = OkHttpClient.Builder()
                 .connectTimeout(8, TimeUnit.SECONDS)
@@ -504,7 +505,18 @@ class GeminiLiveClient(
                 client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
                     when {
                         resp.isSuccessful -> true to "Valid & Ready"
-                        resp.code in listOf(400, 401, 403) -> false to "Invalid API key (HTTP ${resp.code})"
+                        resp.code in listOf(401, 403) -> false to "Invalid API key (HTTP ${resp.code})"
+                        resp.code == 400 -> {
+                            val bodyLower = resp.body?.string()?.lowercase().orEmpty()
+                            if (bodyLower.contains("api_key_invalid") ||
+                                bodyLower.contains("api key not valid") ||
+                                bodyLower.contains("invalid api key")
+                            ) {
+                                false to "Invalid API key (HTTP 400)"
+                            } else {
+                                false to "API rejected request (HTTP 400)"
+                            }
+                        }
                         resp.code == 429 -> true to "Valid key (rate-limited HTTP 429)"
                         else -> false to "Validation error (HTTP ${resp.code})"
                     }
@@ -524,8 +536,7 @@ class GeminiLiveClient(
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
                 toolsArr.put(JSONObject().put("functionDeclarations", functionDeclarations))
-            }
-            if (webSearchEnabled) {
+            } else if (webSearchEnabled) {
                 toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
             }
 

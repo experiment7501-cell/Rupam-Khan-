@@ -1143,8 +1143,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         @JvmStatic
         fun hasValidGeminiKeyOrAuth(context: Context): Boolean {
-            val key = resolveConfiguredGeminiApiKey(context).trim()
-            if (key.length >= 20) return true
+            val key = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
+                resolveConfiguredGeminiApiKey(context)
+            )
+            if (com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(key)) return true
             val baseUrl = resolveConfiguredServerBaseUrl(context).trim()
             return baseUrl.startsWith("https://") || baseUrl.startsWith("http://")
         }
@@ -1209,7 +1211,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     editor.putString(KEY_SERVER_BASE_URL, cleanUrl)
                 }
                 if (geminiApiKey != null) {
-                    val trimmedKey = geminiApiKey.trim()
+                    val trimmedKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(geminiApiKey)
                     if (trimmedKey.isEmpty()) {
                         editor.remove(KEY_GEMINI_API_KEY)
                     } else {
@@ -1219,7 +1221,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 if (!voiceName.isNullOrBlank()) {
                     editor.putString(KEY_JARVIS_VOICE_NAME, voiceName.trim())
                 }
-                editor.apply()
+                editor.commit()
             } catch (_: Exception) {
             }
         }
@@ -1255,7 +1257,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val ctx = context ?: INSTANCE?.appContext ?: return ""
             return try {
                 val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                prefs.getString(KEY_GEMINI_API_KEY, "")?.trim() ?: ""
+                com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
+                    prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
+                )
             } catch (_: Exception) {
                 ""
             }

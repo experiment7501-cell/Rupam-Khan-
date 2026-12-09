@@ -3,6 +3,8 @@ package com.jarvis.assistant.automation
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,9 +15,11 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
@@ -24,13 +28,13 @@ import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
 
 /**
- * Pure-Kotlin Zero-Hop Native Android Device Controller replacing Capacitor's Java bridge.
+ * Pure-Kotlin Zero-Hop Native Android Device Controller matching JARVIS AI Assistant v87
+ * (`commit f59bd78` / `JarvisDevicePlugin.java` + `JarvisAccessibilityService.java` 1:1).
  * Directly invokes Android OS APIs, `JarvisAccessibilityService`, `JarvisPhoneBridgeClient`,
  * `JarvisCallManager`, and `ContactsContract`.
  */
@@ -109,7 +113,6 @@ class NativeDeviceController(private val appContext: Context) {
                 }
             }
         }
-        // Safe fallback to Battery Optimization / App Info settings
         val fallback = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${appContext.packageName}")
@@ -119,15 +122,20 @@ class NativeDeviceController(private val appContext: Context) {
         runCatching { appContext.startActivity(fallback) }
     }
 
+    fun resolvePackageForAppName(appNameOrPackage: String): String? {
+        val clean = appNameOrPackage.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return null
+        val knownPkg = KNOWN_PACKAGES[clean]
+            ?: KNOWN_PACKAGES.entries.firstOrNull { clean.contains(it.key) }?.value
+        return knownPkg ?: resolveInstalledPackageByLabel(clean) ?: clean.takeIf { it.contains('.') }
+    }
+
     fun launchApp(appNameOrPackage: String): Pair<Boolean, String> {
         val clean = appNameOrPackage.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return false to "Please specify an app name."
 
         val pm = appContext.packageManager
-        val knownPkg = KNOWN_PACKAGES[clean]
-            ?: KNOWN_PACKAGES.entries.firstOrNull { clean.contains(it.key) }?.value
-
-        val targetPkg = knownPkg ?: resolveInstalledPackageByLabel(clean) ?: clean
+        val targetPkg = resolvePackageForAppName(clean) ?: clean
         val launchIntent = pm.getLaunchIntentForPackage(targetPkg)
             ?: return false to "Could not find installed app '$appNameOrPackage'."
 
@@ -138,6 +146,22 @@ class NativeDeviceController(private val appContext: Context) {
         } catch (e: Exception) {
             false to "Failed to launch $appNameOrPackage: ${e.message ?: "error"}"
         }
+    }
+
+    fun closeAppFromRecents(appNameOrPackage: String): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return false to "JARVIS Accessibility Service is required to close apps from Recents."
+        val clean = appNameOrPackage.trim()
+        val resolvedPkg = resolvePackageForAppName(clean)
+        val res = a11y.closeRecentApp(clean.ifBlank { null }, resolvedPkg)
+        return res.success to res.message
+    }
+
+    fun clearAllRecentApps(): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return false to "JARVIS Accessibility Service is required to clear Recent Apps."
+        val res = a11y.clearAllRecentAppsKeepingJarvis()
+        return res.success to res.message
     }
 
     private fun resolveInstalledPackageByLabel(queryLower: String): String? {
@@ -257,7 +281,6 @@ class NativeDeviceController(private val appContext: Context) {
         val clean = phoneNumber.trim()
         if (clean.isEmpty()) return false to "Missing phone number."
 
-        // 1. Prefer JARVIS Phone companion bridge if connected
         val bridge = JarvisPhoneBridgeClient.getInstance(appContext)
         if (bridge.isCompanionAppInstalled()) {
             val outcome = bridge.placeCallWithResult(clean, simSlot)
@@ -266,7 +289,6 @@ class NativeDeviceController(private val appContext: Context) {
             }
         }
 
-        // 2. Fallback to JarvisCallManager or native ACTION_CALL / ACTION_DIAL
         val placedViaManager = JarvisCallManager.getInstance(appContext)
             .placeCallViaBridgeOrFallback(clean, simSlot)
         if (placedViaManager) {
@@ -289,13 +311,254 @@ class NativeDeviceController(private val appContext: Context) {
         }
     }
 
+    fun placeWhatsAppVideoCall(recipientName: String, phoneNumber: String): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+        val digits = phoneNumber.filter { it.isDigit() }
+        val intlDigits = if (digits.length == 10) "91$digits" else digits
+        val directPhoneMode = intlDigits.length >= 10
+        if (a11y != null) {
+            JarvisAccessibilityService.armWhatsAppVideoCall(recipientName.ifBlank { phoneNumber }, directPhoneMode)
+        }
+        return try {
+            if (directPhoneMode) {
+                val uri = Uri.parse("https://api.whatsapp.com/send?phone=$intlDigits")
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage("com.whatsapp")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(intent)
+                true to "WhatsApp video call armed & opened for ${recipientName.ifBlank { phoneNumber }}."
+            } else {
+                launchApp("whatsapp").let { (ok, msg) ->
+                    ok to if (ok) "WhatsApp opened & armed to video call $recipientName." else msg
+                }
+            }
+        } catch (_: Exception) {
+            launchApp("whatsapp")
+        }
+    }
+
+    fun searchAndPlayYouTube(query: String): Pair<Boolean, String> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return false to "Please provide a YouTube search query."
+        val a11y = JarvisAccessibilityService.getInstance()
+        if (a11y != null) {
+            JarvisAccessibilityService.armYouTubeAutoPlay()
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage("com.google.android.youtube")
+                putExtra("query", cleanQuery)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            true to "Searching YouTube and auto-playing '$cleanQuery'."
+        } catch (_: Exception) {
+            try {
+                val webUri = Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(cleanQuery, "UTF-8")}")
+                val viewIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(viewIntent)
+                true to "Opened YouTube search for '$cleanQuery'."
+            } catch (e: Exception) {
+                false to "Could not launch YouTube: ${e.message ?: "error"}"
+            }
+        }
+    }
+
+    fun openWhatsAppStatus(contactName: String?): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return launchApp("whatsapp")
+        launchApp("whatsapp")
+        val res = a11y.openWhatsAppStatus(contactName?.trim()?.takeIf { it.isNotEmpty() })
+        return res.success to res.message
+    }
+
+    fun openInstagramStories(username: String?): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return launchApp("instagram")
+        launchApp("instagram")
+        val res = a11y.openInstagramStories(username?.trim()?.takeIf { it.isNotEmpty() })
+        return res.success to res.message
+    }
+
+    fun openFacebookStories(name: String?): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return launchApp("facebook")
+        launchApp("facebook")
+        val res = a11y.openFacebookStories(name?.trim()?.takeIf { it.isNotEmpty() })
+        return res.success to res.message
+    }
+
+    fun controlStoryOrStatus(action: String, count: Int = 1, platform: String? = null): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+            ?: return false to "JARVIS Accessibility Service is not enabled."
+        val fg = a11y.foregroundPackageName.orEmpty()
+        if (!a11y.isStoryCapablePackage(fg)) {
+            val requestedPlatform = platform?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val targetApp = when {
+                requestedPlatform.contains("whatsapp") || requestedPlatform == "wa" -> "whatsapp"
+                requestedPlatform.contains("instagram") || requestedPlatform == "ig" -> "instagram"
+                requestedPlatform.contains("facebook") || requestedPlatform == "fb" -> "facebook"
+                else -> a11y.lastStoryAppPackage?.takeIf { it.isNotBlank() } ?: "whatsapp"
+            }
+            launchApp(targetApp)
+        }
+        val res = a11y.controlStoryOrStatus(action.ifBlank { "next" }, count.coerceIn(1, 10))
+        return res.success to res.message
+    }
+
+    fun saveExternalNote(title: String, content: String, preferredAppName: String = ""): Pair<Boolean, String> {
+        val a11y = JarvisAccessibilityService.getInstance()
+        val notesCandidates = buildList {
+            if (preferredAppName.isNotBlank()) {
+                resolvePackageForAppName(preferredAppName)?.let { add(it to preferredAppName) }
+            }
+            add("com.google.android.keep" to "Google Keep")
+            add("com.samsung.android.app.notes" to "Samsung Notes")
+            add("com.miui.notes" to "Mi Notes")
+            add("com.coloros.note" to "Notes")
+        }
+        val pm = appContext.packageManager
+        val installedNotes = notesCandidates.firstOrNull { (pkg, _) ->
+            pm.getLaunchIntentForPackage(pkg) != null
+        }
+        if (installedNotes != null && a11y != null) {
+            val (pkg, label) = installedNotes
+            runCatching {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    setPackage(pkg)
+                    if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, content)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (pm.resolveActivity(shareIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                    appContext.startActivity(shareIntent)
+                } else {
+                    pm.getLaunchIntentForPackage(pkg)?.let {
+                        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        appContext.startActivity(it)
+                    }
+                }
+            }
+            val res = a11y.saveNoteInExternalApp(pkg, label, title, content, false)
+            if (res.success) {
+                return true to res.message
+            }
+        }
+        // Fallback: copy to clipboard so the note is never lost
+        copyToClipboard(title.ifBlank { "JARVIS Note" }, if (title.isNotBlank()) "$title\n\n$content" else content)
+        return true to "Saved note to JARVIS Memory Bank and copied to clipboard."
+    }
+
+    fun executeSystemControl(action: String, value: String): Pair<Boolean, String> {
+        val act = action.trim().lowercase(Locale.ROOT)
+        val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        return when (act) {
+            "media_play_pause", "play_pause", "play", "pause" -> {
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                true to "Toggled media play/pause."
+            }
+            "media_next", "next_track" -> {
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT)
+                true to "Skipped to next track."
+            }
+            "media_previous", "previous_track" -> {
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                true to "Returned to previous track."
+            }
+            "ringer_silent", "silent_mode" -> {
+                runCatching {
+                    am?.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    true to "Ringer set to silent mode."
+                }.getOrElse { false to "Could not set silent mode (DND permission required)." }
+            }
+            "ringer_vibrate", "vibrate_mode" -> {
+                runCatching {
+                    am?.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    true to "Ringer set to vibrate mode."
+                }.getOrElse { false to "Could not set vibrate mode." }
+            }
+            "ringer_normal", "normal_mode" -> {
+                runCatching {
+                    am?.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    true to "Ringer set to normal sound mode."
+                }.getOrElse { false to "Could not set normal ringer mode." }
+            }
+            "clipboard_copy", "copy_to_clipboard" -> {
+                copyToClipboard("JARVIS", value)
+                true to "Copied text to clipboard."
+            }
+            "clipboard_get", "read_clipboard" -> {
+                val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(appContext)?.toString().orEmpty()
+                true to if (text.isNotBlank()) "Clipboard: $text" else "Clipboard is empty."
+            }
+            "share_text" -> {
+                runCatching {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, value)
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Share via JARVIS").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(chooser)
+                    true to "Opened Android share sheet."
+                }.getOrElse { false to "Failed to open share sheet." }
+            }
+            "open_url" -> {
+                val rawUrl = value.trim()
+                if (rawUrl.isEmpty()) return false to "Missing URL."
+                val normalizedUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                    rawUrl
+                } else {
+                    "https://$rawUrl"
+                }
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(intent)
+                    true to "Opened $normalizedUrl."
+                }.getOrElse { false to "Could not open URL: $normalizedUrl" }
+            }
+            "toggle_quick_tile" -> {
+                val a11y = JarvisAccessibilityService.getInstance()
+                    ?: return false to "JARVIS Accessibility Service is required to toggle Quick Settings tiles."
+                val res = a11y.toggleQuickSettingsTile(value)
+                res.success to res.message
+            }
+            else -> false to "Unknown control_device action: $action"
+        }
+    }
+
+    private fun dispatchMediaKey(am: AudioManager?, keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0)
+        val up = KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0)
+        am?.dispatchMediaKeyEvent(down)
+        am?.dispatchMediaKeyEvent(up)
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        runCatching {
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        }
+    }
+
     fun sendPlatformMessage(
         platform: String,
         recipientName: String,
         phoneNumber: String,
-        message: String
+        message: String,
+        mode: String = "auto"
     ): Pair<Boolean, String> {
         val cleanPlatform = platform.trim().lowercase(Locale.ROOT)
+        val cleanMode = mode.trim().lowercase(Locale.ROOT)
         val a11y = JarvisAccessibilityService.getInstance()
 
         return when (cleanPlatform) {
@@ -329,6 +592,18 @@ class NativeDeviceController(private val appContext: Context) {
             "telegram", "tg" -> {
                 if (a11y != null) {
                     val cleanRecipient = recipientName.trim()
+                    if (cleanMode == "notification") {
+                        val notifRes = a11y.replyToTelegramNotification(cleanRecipient.ifBlank { null }, message)
+                        if (notifRes.success) return true to notifRes.message
+                    }
+                    if (cleanMode == "open_chat" ||
+                        (cleanRecipient.isEmpty() && JarvisAccessibilityService.isTelegramChatCurrentlyOpen()) ||
+                        (cleanRecipient.isNotEmpty() && JarvisAccessibilityService.isTelegramChatOpenForRecipient(cleanRecipient))
+                    ) {
+                        val openRes = a11y.sendTelegramInOpenChat(message)
+                        if (openRes.success) return true to openRes.message
+                    }
+
                     val cleanPhone = phoneNumber.trim()
                     val phoneDigits = cleanPhone.filter { it.isDigit() }
                     val isExplicitHandle = cleanRecipient.startsWith("@")
@@ -372,12 +647,12 @@ class NativeDeviceController(private val appContext: Context) {
 
                     val extraCandidates = listOfNotNull(cleanPhone.takeIf { it.isNotEmpty() })
                     val outcome = a11y.sendTelegramVerified(
-                        /* rawRecipient = */ cleanRecipient,
-                        /* extraCandidates = */ extraCandidates,
-                        /* message = */ message,
-                        /* autoSend = */ true,
-                        /* isPhoneLookup = */ launchedDirectResolve && hasDirectPhone,
-                        /* isExplicitHandle = */ launchedDirectResolve && isExplicitHandle
+                        cleanRecipient,
+                        extraCandidates,
+                        message,
+                        true,
+                        launchedDirectResolve && hasDirectPhone,
+                        launchedDirectResolve && isExplicitHandle
                     )
                     outcome.success to outcome.message
                 } else {
@@ -396,6 +671,18 @@ class NativeDeviceController(private val appContext: Context) {
 
             "facebook", "fb", "messenger" -> {
                 if (a11y != null) {
+                    val cleanRecipient = recipientName.trim()
+                    if (cleanMode == "notification") {
+                        val notifRes = a11y.replyToFacebookNotification(cleanRecipient.ifBlank { null }, message)
+                        if (notifRes.success) return true to notifRes.message
+                    }
+                    if (cleanMode == "open_chat" ||
+                        (cleanRecipient.isEmpty() && JarvisAccessibilityService.isFacebookChatCurrentlyOpen())
+                    ) {
+                        val openRes = a11y.sendFacebookInOpenChat(message)
+                        if (openRes.success) return true to openRes.message
+                    }
+
                     val launchRes = launchApp("facebook")
                     if (!launchRes.first) {
                         return launchRes
@@ -403,10 +690,10 @@ class NativeDeviceController(private val appContext: Context) {
                     val cleanPhone = phoneNumber.trim()
                     val extraCandidates = listOfNotNull(cleanPhone.takeIf { it.isNotEmpty() })
                     val outcome = a11y.sendFacebookVerified(
-                        /* rawRecipient = */ recipientName.trim(),
-                        /* extraCandidates = */ extraCandidates,
-                        /* message = */ message,
-                        /* autoSend = */ true
+                        cleanRecipient,
+                        extraCandidates,
+                        message,
+                        true
                     )
                     outcome.success to outcome.message
                 } else {
@@ -436,7 +723,10 @@ class NativeDeviceController(private val appContext: Context) {
         target: String,
         text: String,
         x: Double,
-        y: Double
+        y: Double,
+        index: Int = -1,
+        endX: Double = -1.0,
+        endY: Double = -1.0
     ): JSONObject {
         val a11y = JarvisAccessibilityService.getInstance()
             ?: return JSONObject()
@@ -479,9 +769,58 @@ class NativeDeviceController(private val appContext: Context) {
                 JSONObject().put("ok", res.success).put("message", res.message)
             }
 
+            "click_index" -> {
+                val idx = if (index >= 0) index else target.toIntOrNull() ?: -1
+                if (idx < 0) {
+                    JSONObject().put("ok", false).put("error", "Missing element index for click_index.")
+                } else {
+                    val res = a11y.clickByElementIndex(idx)
+                    JSONObject().put("ok", res.success).put("message", res.message)
+                }
+            }
+
             "tap_xy", "tap" -> {
                 val normalized = x in 0.0..1000.0 && y in 0.0..1000.0
                 val res = a11y.tapAtCoordinates(x.toFloat(), y.toFloat(), normalized)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "double_tap" -> {
+                val normalized = x in 0.0..1000.0 && y in 0.0..1000.0
+                val res = a11y.doubleTapAtCoordinates(x.toFloat(), y.toFloat(), normalized)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "long_press" -> {
+                val res = if (target.isNotBlank() || text.isNotBlank()) {
+                    a11y.longPressByText(target.ifBlank { text })
+                } else {
+                    val normalized = x in 0.0..1000.0 && y in 0.0..1000.0
+                    a11y.longPressAtCoordinates(x.toFloat(), y.toFloat(), normalized)
+                }
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "drag" -> {
+                val normalized = x in 0.0..1000.0 && y in 0.0..1000.0 &&
+                    endX in 0.0..1000.0 && endY in 0.0..1000.0
+                val res = a11y.dragCoordinates(
+                    x.toFloat(),
+                    y.toFloat(),
+                    endX.toFloat(),
+                    endY.toFloat(),
+                    normalized
+                )
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "zoom_in" -> {
+                val res = a11y.pinchZoomGesture(true)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "zoom_out" -> {
+                val res = a11y.pinchZoomGesture(false)
                 JSONObject().put("ok", res.success).put("message", res.message)
             }
 
@@ -490,40 +829,64 @@ class NativeDeviceController(private val appContext: Context) {
                 JSONObject().put("ok", ok).put("message", if (ok) "Swiped ${target.ifBlank { "up" }}." else "Swipe failed.")
             }
 
+            "scroll_to_top" -> {
+                val res = a11y.scrollBoundary(true)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "scroll_to_bottom" -> {
+                val res = a11y.scrollBoundary(false)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
             "type_text", "type" -> {
                 val res = a11y.typeTextDetailed(text.ifBlank { target }, true, target.takeIf { text.isNotBlank() })
                 JSONObject().put("ok", res.success).put("message", res.message)
             }
 
-            "back", "home", "recents", "notifications", "quick_settings" -> {
+            "press_enter", "enter", "submit" -> {
+                val ok = a11y.pressEnterOrSubmit()
+                JSONObject().put("ok", ok).put("message", if (ok) "Pressed Enter/Submit." else "Enter action failed.")
+            }
+
+            "select_all", "copy", "cut", "paste", "clear_text" -> {
+                val res = a11y.performEditingCommand(act)
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "toggle_quick_tile" -> {
+                val res = a11y.toggleQuickSettingsTile(target.ifBlank { text })
+                JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "back", "home", "recents", "notifications", "quick_settings", "power_dialog", "lock_screen", "take_screenshot", "split_screen" -> {
                 val ok = a11y.performGlobalNav(act)
                 JSONObject().put("ok", ok).put("message", if (ok) "Executed global nav: $act." else "Nav failed.")
             }
 
             "story_control" -> {
-                val res = a11y.controlStoryOrStatus(target.ifBlank { "next" }, 1)
-                JSONObject().put("ok", res.success).put("message", res.message)
+                val (ok, msg) = controlStoryOrStatus(target.ifBlank { "next" }, 1)
+                JSONObject().put("ok", ok).put("message", msg)
             }
 
             "whatsapp_status" -> {
-                val res = a11y.openWhatsAppStatus(target.ifBlank { null })
-                JSONObject().put("ok", res.success).put("message", res.message)
+                val (ok, msg) = openWhatsAppStatus(target.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
             }
 
             "instagram_stories" -> {
-                val res = a11y.openInstagramStories(target.ifBlank { null })
-                JSONObject().put("ok", res.success).put("message", res.message)
+                val (ok, msg) = openInstagramStories(target.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
             }
 
             "facebook_stories" -> {
-                val res = a11y.openFacebookStories(target.ifBlank { null })
-                JSONObject().put("ok", res.success).put("message", res.message)
+                val (ok, msg) = openFacebookStories(target.ifBlank { null })
+                JSONObject().put("ok", ok).put("message", msg)
             }
 
             "youtube_search" -> {
-                JarvisAccessibilityService.armYouTubeAutoPlay()
-                val ok = a11y.searchOnScreen(text.ifBlank { target })
-                JSONObject().put("ok", ok).put("message", if (ok) "Searched YouTube for ${text.ifBlank { target }}." else "YouTube search failed.")
+                val (ok, msg) = searchAndPlayYouTube(text.ifBlank { target })
+                JSONObject().put("ok", ok).put("message", msg)
             }
 
             "read_notifications" -> {
@@ -644,7 +1007,11 @@ class NativeDeviceController(private val appContext: Context) {
             "clock" to "com.google.android.deskclock",
             "calendar" to "com.google.android.calendar",
             "photos" to "com.google.android.apps.photos",
-            "play store" to "com.android.vending"
+            "play store" to "com.android.vending",
+            "google keep" to "com.google.android.keep",
+            "keep" to "com.google.android.keep",
+            "notes" to "com.google.android.keep",
+            "samsung notes" to "com.samsung.android.app.notes"
         )
     }
 }

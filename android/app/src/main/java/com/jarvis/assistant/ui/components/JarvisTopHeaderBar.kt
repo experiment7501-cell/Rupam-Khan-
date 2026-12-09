@@ -24,10 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,8 +56,10 @@ import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.theme.BricolageFontFamily
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
+import com.jarvis.assistant.ui.theme.IconReminderBellVector
 import com.jarvis.assistant.ui.theme.JarvisBrandBadge
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 
@@ -153,15 +155,10 @@ fun JarvisTopHeaderBar(
                         enforceMinTouchTarget = false,
                         onClick = { showNotificationsPopover = !showNotificationsPopover }
                     ) {
-                        Icon(
-                            imageVector = if (pendingRemindersCount > 0) {
-                                Icons.Filled.Notifications
-                            } else {
-                                Icons.Outlined.NotificationsNone
-                            },
-                            contentDescription = "Notifications",
+                        IconReminderBellVector(
+                            size = 18.dp,
                             tint = if (showNotificationsPopover) Color.White else palette.ink,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.semantics { contentDescription = "Notifications" }
                         )
                     }
                     if (pendingRemindersCount > 0) {
@@ -332,14 +329,12 @@ fun JarvisTopHeaderBar(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
-                                .claySurface(palette, cornerRadius = 12.dp, elevationDp = 2.dp),
+                                .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.NotificationsNone,
-                                contentDescription = null,
-                                tint = palette.tealAccentText,
-                                modifier = Modifier.size(18.dp)
+                            IconReminderBellVector(
+                                size = 18.dp,
+                                tint = palette.tealAccentText
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

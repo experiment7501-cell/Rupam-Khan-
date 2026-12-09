@@ -9,8 +9,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Pure-Kotlin System Prompt & Function Declaration Registry matching JARVIS AI Assistant's
- * strict multilingual rules, warm personal tone, and full Android + PC Companion tool schemas.
+ * Pure-Kotlin System Prompt & Function Declaration Registry matching JARVIS AI Assistant v87
+ * (`commit f59bd78`) strict multilingual rules, warm personal tone, and complete Android +
+ * Accessibility + Web Search + PC Companion tool schemas.
  */
 object AssistantPersonality {
 
@@ -49,20 +50,21 @@ object AssistantPersonality {
                 ACTIVE LANGUAGE LOCK: Hindi / Hinglish (hi-IN).
                 - Always respond naturally in conversational Hindi/Hinglish (Devanagari or clean Hinglish matching the user).
                 - When referring to this language in conversation, ALWAYS call it "Hindi" (never say "Hinglish mode").
-                - Do NOT drift into pure English or Bengali unless the user explicitly asks to switch languages.
+                - Do NOT drift into pure English or Bengali unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
                 ACTIVE LANGUAGE LOCK: Bengali / Benglish (bn-IN).
                 - Always respond naturally in conversational Bengali/Benglish.
                 - When referring to this language in conversation, ALWAYS call it "Bengali" (never say "Benglish mode").
-                - Do NOT drift into Hindi or pure English unless the user explicitly asks to switch languages.
+                - Do NOT drift into Hindi or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
             """.trimIndent()
 
             AssistantLanguage.ENGLISH -> """
                 ACTIVE LANGUAGE LOCK: Natural Indian English (en-IN).
                 - Always respond clearly and naturally in warm, crisp English.
                 - When referring to this language in conversation, call it "English".
+                - If the user asks to switch to Hindi or Bengali, invoke `set_assistant_language`.
             """.trimIndent()
         }
 
@@ -78,13 +80,13 @@ object AssistantPersonality {
                 REAL-TIME VOICE CALL MODE:
                 - Speak naturally like a warm, intelligent, razor-sharp companion (JARVIS).
                 - Keep replies crisp, spoken-friendly (no markdown tables, no raw URLs, no bullet clutter).
-                - When the user asks to perform an Android device action (open app, send WhatsApp/Telegram/Instagram/Facebook message, call someone, toggle flashlight, set alarm/timer, set brightness/volume, inspect/tap screen, save memory, create reminder, or control PC), IMMEDIATELY invoke the exact function tool and report the verified outcome succinctly.
+                - When the user asks to perform an Android device action (open/close app, send WhatsApp/Telegram/Instagram/Facebook message, WhatsApp video call, search/play YouTube, view/control WhatsApp status or Instagram/Facebook stories, call someone, toggle flashlight, set alarm/timer, set brightness/volume, inspect/tap screen, save note, save memory, create reminder, search the live web, or control PC), IMMEDIATELY invoke the exact function tool and report the verified outcome succinctly.
             """.trimIndent()
 
             else -> """
                 CHAT WORKSPACE MODE:
                 - Provide clear, structured, deeply helpful answers. Use clean formatting and code blocks when helpful.
-                - Proactively invoke Android device tools, contact lookup, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
+                - Proactively invoke Android device tools, contact lookup, web_search for live information, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
             """.trimIndent()
         }
 
@@ -196,19 +198,51 @@ object AssistantPersonality {
     fun buildFunctionDeclarations(
         hardwareToolsEnabled: Boolean,
         memoryEnabled: Boolean,
-        pcTools: List<CompanionToolSchema> = emptyList()
+        pcTools: List<CompanionToolSchema> = emptyList(),
+        webSearchEnabled: Boolean = true
     ): JSONArray {
         val arr = JSONArray()
+
+        if (webSearchEnabled) {
+            arr.put(
+                fn(
+                    name = "web_search",
+                    description = "Search Google for up-to-date news, weather, live scores, prices, facts, or current events.",
+                    properties = mapOf(
+                        "query" to prop("string", "Specific search query for live Google Search grounding")
+                    ),
+                    required = listOf("query")
+                )
+            )
+        }
 
         if (hardwareToolsEnabled) {
             arr.put(
                 fn(
                     name = "open_app",
-                    description = "Launch an installed Android app by name or package (e.g. WhatsApp, YouTube, Instagram, Telegram, Camera, Settings, Spotify, Maps).",
+                    description = "Launch an installed Android app by name or package (e.g. WhatsApp, YouTube, Instagram, Telegram, Facebook, Camera, Settings, Spotify, Maps).",
                     properties = mapOf(
                         "app_name" to prop("string", "Common app name or package ID")
                     ),
                     required = listOf("app_name")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "close_android_app",
+                    description = "Close a specific running Android app from Recent Apps (or close the current foreground app).",
+                    properties = mapOf(
+                        "app_name" to prop("string", "App name or package to close from Recents")
+                    ),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "clear_recent_apps",
+                    description = "Clear all background apps from Android Recent Apps while keeping JARVIS alive.",
+                    properties = emptyMap(),
+                    required = emptyList()
                 )
             )
             arr.put(
@@ -224,7 +258,7 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "set_volume",
-                    description = "Set or adjust Android media, ring, or alarm volume (0 to 100 percent).",
+                    description = "Set or adjust Android media, ring, alarm, or call volume (0 to 100 percent).",
                     properties = mapOf(
                         "stream" to prop("string", "media | ring | alarm | call"),
                         "level_percent" to prop("integer", "Target volume percentage 0..100")
@@ -289,26 +323,115 @@ object AssistantPersonality {
             )
             arr.put(
                 fn(
+                    name = "whatsapp_video_call",
+                    description = "Place a verified WhatsApp video call to a contact or phone number using native Android automation.",
+                    properties = mapOf(
+                        "recipient" to prop("string", "Contact name, nickname, or phone number")
+                    ),
+                    required = listOf("recipient")
+                )
+            )
+            arr.put(
+                fn(
                     name = "send_message",
-                    description = "Send a message via WhatsApp, Telegram, Instagram, Facebook, or SMS using native verified Android automation.",
+                    description = "Send a message via WhatsApp, Telegram, Instagram, Facebook, or SMS using native verified Android automation. Supports mode='auto', 'open_chat' (send directly in currently open chat), or 'notification' (reply directly to active notification).",
                     properties = mapOf(
                         "platform" to prop("string", "whatsapp | telegram | instagram | facebook | sms"),
-                        "recipient" to prop("string", "Contact name, nickname, or phone number"),
-                        "message" to prop("string", "Exact message text to send")
+                        "recipient" to prop("string", "Contact name, nickname, @username, or phone number"),
+                        "message" to prop("string", "Exact message text to send"),
+                        "mode" to prop("string", "Optional: auto | open_chat | notification")
                     ),
-                    required = listOf("platform", "recipient", "message")
+                    required = listOf("platform", "message")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "search_youtube",
+                    description = "Open YouTube, search for a video or song query, and automatically play the top result.",
+                    properties = mapOf(
+                        "query" to prop("string", "YouTube video or music query to search and play")
+                    ),
+                    required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "view_whatsapp_status",
+                    description = "Open WhatsApp Status updates tab and optionally view a specific contact's status.",
+                    properties = mapOf(
+                        "contact_name" to prop("string", "Optional contact name whose WhatsApp status to open")
+                    ),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "view_instagram_stories",
+                    description = "Open Instagram Stories and optionally view a specific user's story.",
+                    properties = mapOf(
+                        "username" to prop("string", "Optional Instagram name or username whose story to open")
+                    ),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "view_facebook_stories",
+                    description = "Open Facebook Stories and optionally view a specific friend's story.",
+                    properties = mapOf(
+                        "name" to prop("string", "Optional Facebook friend name whose story to open")
+                    ),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "control_story_status",
+                    description = "Control an active WhatsApp Status, Instagram Story, or Facebook Story (next, previous, pause, like, mute, unmute, close).",
+                    properties = mapOf(
+                        "action" to prop("string", "next | previous | pause | resume | like | mute | unmute | close"),
+                        "count" to prop("integer", "Optional number of steps to advance/rewind (default 1)"),
+                        "platform" to prop("string", "Optional: whatsapp | instagram | facebook")
+                    ),
+                    required = listOf("action")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "save_note",
+                    description = "Save a note with title and content in Google Keep / Samsung Notes / native notes app (and backup to JARVIS vault).",
+                    properties = mapOf(
+                        "title" to prop("string", "Optional note title"),
+                        "content" to prop("string", "Full note text content"),
+                        "app_name" to prop("string", "Optional preferred notes app name")
+                    ),
+                    required = listOf("content")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "control_device",
+                    description = "Execute system-level Android controls: media playback (media_play_pause, media_next, media_previous), ringer mode (ringer_silent, ringer_vibrate, ringer_normal), clipboard (clipboard_copy, clipboard_get), share_text, or open_url.",
+                    properties = mapOf(
+                        "action" to prop("string", "media_play_pause | media_next | media_previous | ringer_silent | ringer_vibrate | ringer_normal | clipboard_copy | clipboard_get | share_text | open_url | toggle_quick_tile"),
+                        "value" to prop("string", "URL, text to copy/share, or quick tile name (e.g. Wi-Fi, Bluetooth, Hotspot, Auto-rotate)")
+                    ),
+                    required = listOf("action")
                 )
             )
             arr.put(
                 fn(
                     name = "screen_action",
-                    description = "Inspect or control the active Android screen via JARVIS Accessibility Service (inspect, click_text, tap_xy, swipe, type_text, back, home, recents, notifications, story_control, whatsapp_status, instagram_stories, facebook_stories, youtube_search).",
+                    description = "Inspect or control the active Android screen via JARVIS Accessibility Service (inspect, click_text, click_index, tap_xy, double_tap, long_press, drag, zoom_in, zoom_out, swipe, scroll_to_top, scroll_to_bottom, type_text, press_enter, select_all, copy, cut, paste, clear_text, toggle_quick_tile, back, home, recents, notifications, quick_settings, lock_screen, take_screenshot, split_screen, story_control, whatsapp_status, instagram_stories, facebook_stories, youtube_search, read_notifications, clear_notifications).",
                     properties = mapOf(
-                        "action" to prop("string", "Action name"),
-                        "target" to prop("string", "Text target, direction (up/down/left/right), or story command"),
+                        "action" to prop("string", "Screen action name"),
+                        "target" to prop("string", "Text target, direction (up/down/left/right), quick tile name, or story command"),
                         "text" to prop("string", "Text to type or search"),
+                        "index" to prop("integer", "Element index from inspect screen snapshot"),
                         "x" to prop("number", "Optional normalized 0..1000 or pixel X"),
-                        "y" to prop("number", "Optional normalized 0..1000 or pixel Y")
+                        "y" to prop("number", "Optional normalized 0..1000 or pixel Y"),
+                        "end_x" to prop("number", "Optional end X for drag gesture"),
+                        "end_y" to prop("number", "Optional end Y for drag gesture")
                     ),
                     required = listOf("action")
                 )
@@ -336,6 +459,16 @@ object AssistantPersonality {
             )
             arr.put(
                 fn(
+                    name = "set_assistant_language",
+                    description = "Switch JARVIS active spoken & chat language lock between Hindi/Hinglish, Bengali/Benglish, and English.",
+                    properties = mapOf(
+                        "language" to prop("string", "hindi | hinglish | bengali | benglish | english")
+                    ),
+                    required = listOf("language")
+                )
+            )
+            arr.put(
+                fn(
                     name = "pc_companion_execute",
                     description = "Execute a tool or command on the user's connected Local PC Companion (`jarvis_os_bridge.py`) over MCP / HTTP.",
                     properties = mapOf(
@@ -351,11 +484,11 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "manage_memory",
-                    description = "Save, update, list, or delete a persistent fact in JARVIS Memory Bank or save a spoken contact nickname.",
+                    description = "Save, update, list, recall, or delete a persistent fact in JARVIS Memory Bank or save a spoken contact nickname.",
                     properties = mapOf(
-                        "action" to prop("string", "save | update | delete | list | save_nickname"),
-                        "category" to prop("string", "user_profile | preferences | habits_routines | facts | corrections"),
-                        "fact" to prop("string", "Fact to remember, updated text, or query to forget"),
+                        "action" to prop("string", "save | update | delete | list | recall | save_nickname"),
+                        "category" to prop("string", "user_profile | preferences | habits_routines | facts | saved | corrections"),
+                        "fact" to prop("string", "Fact to remember, updated text, or query to recall/forget"),
                         "match_query" to prop("string", "Existing memory phrase to replace when action=update"),
                         "importance" to prop("integer", "Importance priority 1..5 (default 3, 5 = critical personal info)"),
                         "alias" to prop("string", "Spoken nickname when action=save_nickname"),
@@ -371,10 +504,20 @@ object AssistantPersonality {
                     description = "Quickly store a persistent personal fact or preference into JARVIS Memory Bank.",
                     properties = mapOf(
                         "content" to prop("string", "The memory fact to save"),
-                        "category" to prop("string", "user_profile | preferences | habits_routines | facts | corrections"),
+                        "category" to prop("string", "user_profile | preferences | habits_routines | facts | saved | corrections"),
                         "importance" to prop("integer", "Importance 1..5")
                     ),
                     required = listOf("content")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "recall_memory",
+                    description = "Search JARVIS Memory Bank for facts, preferences, or contacts matching a query.",
+                    properties = mapOf(
+                        "query" to prop("string", "Keyword or topic to recall from memory bank")
+                    ),
+                    required = listOf("query")
                 )
             )
             arr.put(
@@ -385,6 +528,28 @@ object AssistantPersonality {
                         "query" to prop("string", "Keyword or phrase of the memory to delete")
                     ),
                     required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "save_navigation_guide",
+                    description = "Save a learned multi-step UI navigation guide for a specific Android app so JARVIS remembers how to automate it next time.",
+                    properties = mapOf(
+                        "app_name" to prop("string", "Target app name (e.g. WhatsApp, Spotify, Swiggy)"),
+                        "trigger" to prop("string", "Goal or task trigger (e.g. 'send voice note', 'check order status')"),
+                        "steps" to prop("string", "Ordered step-by-step UI actions that succeeded")
+                    ),
+                    required = listOf("app_name", "trigger", "steps")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "get_navigation_guides",
+                    description = "Retrieve saved app navigation guides for a given app or task.",
+                    properties = mapOf(
+                        "app_name" to prop("string", "Optional app name filter")
+                    ),
+                    required = emptyList()
                 )
             )
         }

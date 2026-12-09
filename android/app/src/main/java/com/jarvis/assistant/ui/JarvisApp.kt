@@ -62,6 +62,7 @@ import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
 import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
 import com.jarvis.assistant.ui.components.LiveCallBanner
+import com.jarvis.assistant.ui.components.ReminderAlertOverlay
 import com.jarvis.assistant.ui.components.rememberBootIntroPhase
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
@@ -119,9 +120,9 @@ fun JarvisApp(
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val aliases by viewModel.contactAliases.collectAsStateWithLifecycle()
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val ringingReminders by viewModel.ringingReminders.collectAsStateWithLifecycle()
     val companionStatus by viewModel.companionStatus.collectAsStateWithLifecycle()
     val screenVisionState by viewModel.screenVisionState.collectAsStateWithLifecycle()
-    val rotatingSnapshots by viewModel.rotatingSnapshots.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
     val autoPilotConfig by viewModel.autoPilotConfig.collectAsStateWithLifecycle()
     val recordings by viewModel.recentRecordings.collectAsStateWithLifecycle()
@@ -129,7 +130,6 @@ fun JarvisApp(
     val bridgeStatusText by viewModel.bridgeStatusText.collectAsStateWithLifecycle()
     val callHudState by viewModel.callHudState.collectAsStateWithLifecycle()
     val callPlaybackState by viewModel.callPlaybackState.collectAsStateWithLifecycle()
-    val diagnosticsState by viewModel.diagnosticsState.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
@@ -235,6 +235,11 @@ fun JarvisApp(
                                 .weight(1f)
                         ) { page ->
                             if (page == 0) {
+                                val nowMs = System.currentTimeMillis()
+                                val missedCount = reminders.count {
+                                    val due = it.dueAtMs ?: 0L
+                                    !it.completed && due in 1L until nowMs
+                                }
                                 HomeHubScreen(
                                     settings = settings,
                                     userName = autoPilotConfig.userHonorific.ifBlank {
@@ -243,14 +248,10 @@ fun JarvisApp(
                                     permissions = permissions,
                                     liveState = liveState,
                                     audioLevelState = audioLevelState,
-                                    isTorchOn = isTorchOn,
                                     companionStatus = companionStatus,
                                     screenVisionState = screenVisionState,
                                     pendingRemindersCount = reminders.count { !it.completed },
-                                    missedRemindersCount = reminders.count {
-                                        val due = it.dueAtMs ?: 0L
-                                        !it.completed && due in 1L until System.currentTimeMillis()
-                                    },
+                                    missedRemindersCount = missedCount,
                                     nextReminderLabel = reminders
                                         .filter { !it.completed }
                                         .sortedBy { rem ->
@@ -271,15 +272,10 @@ fun JarvisApp(
                                         }
                                     },
                                     onToggleAllTimeVoice = {
-                                        val next = !settings.allTimeBgVoice
-                                        viewModel.settingsStore.update { it.copy(allTimeBgVoice = next) }
+                                        viewModel.setAllTimeBgVoice(!settings.allTimeBgVoice)
                                     },
                                     onSelectTab = viewModel::selectTab,
                                     onOpenSheet = viewModel::openSheet,
-                                    onToggleTorch = {
-                                        val (_, msg) = viewModel.torchController.toggle()
-                                        viewModel.showToast(msg)
-                                    },
                                     onQuickPrompt = { prompt ->
                                         viewModel.selectTab(MainTab.CHAT)
                                         viewModel.sendChatMessage(prompt)
@@ -296,6 +292,8 @@ fun JarvisApp(
                                     isOnline = isNetworkOnline,
                                     hasGeminiApiKey = settings.hasGeminiApiKey,
                                     onSendMessage = viewModel::sendChatMessage,
+                                    onStopGenerating = viewModel::stopChatGeneration,
+                                    onAttachImageBase64 = viewModel::attachImageBase64,
                                     onEditUserMessage = viewModel::editUserMessage,
                                     onRetryAiMessage = viewModel::retryAiMessage,
                                     onSpeakMessage = viewModel::speakReply,
@@ -380,6 +378,26 @@ fun JarvisApp(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
+            // Non-blocking Floating Reminder Alert + Missed Notice Overlay
+            if (activeSheet != ActiveModalSheet.REMINDERS) {
+                val nowAlertMs = System.currentTimeMillis()
+                val missedList = reminders.filter {
+                    val due = it.dueAtMs ?: 0L
+                    !it.completed && due in 1L until nowAlertMs
+                }
+                ReminderAlertOverlay(
+                    ringingReminders = ringingReminders,
+                    missedCount = missedList.size,
+                    firstMissedTitle = missedList.firstOrNull()?.title,
+                    onCompleteReminder = viewModel::toggleReminder,
+                    onSnoozeReminder = viewModel::snoozeReminder,
+                    onDismissRinging = viewModel::dismissRingingReminder,
+                    onClearMissed = viewModel::clearMissedReminders,
+                    onOpenReminders = { viewModel.openSheet(ActiveModalSheet.REMINDERS) },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
+
             // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen & during Stage 1/2 intro)
             AnimatedVisibility(
                 visible = selectedTab != MainTab.CAMERA && bootIntroPhase.isSecondaryUiVisible,
@@ -411,8 +429,11 @@ fun JarvisApp(
                         viewModel.deviceController.openAndroidSettingsScreen("battery")
                     },
                     onDismiss = viewModel::dismissSheet,
-                    onAddReminder = { title, notes -> viewModel.addReminder(title, notes) },
+                    onAddReminder = { title, notes, dueAtMs -> viewModel.addReminder(title, notes, dueAtMs) },
+                    onUpdateReminder = viewModel::updateReminder,
                     onToggleReminder = viewModel::toggleReminder,
+                    onSnoozeReminder = viewModel::snoozeReminder,
+                    onClearMissed = viewModel::clearMissedReminders,
                     onDeleteReminder = viewModel::deleteReminder
                 )
             }
@@ -440,8 +461,6 @@ fun JarvisApp(
                             settings = settings,
                             companionStatus = companionStatus,
                             permissions = permissions,
-                            rotatingSnapshots = rotatingSnapshots,
-                            diagnosticsState = diagnosticsState,
                             apiKeyValidationStatus = apiKeyValidationStatus,
                             isValidatingApiKey = isValidatingApiKey,
                             memories = memories,
@@ -452,23 +471,20 @@ fun JarvisApp(
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
-                            onSetCallingMode = viewModel::setCallingMode,
+                            onToggleAllTimeBgVoice = viewModel::setAllTimeBgVoice,
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = viewModel::testGeminiCallVoice,
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
                             onAddMemory = viewModel::addMemory,
+                            onUpdateMemory = viewModel::updateMemory,
                             onDeleteMemory = viewModel::deleteMemory,
+                            onClearAllMemories = viewModel::clearAllMemories,
                             onAddGuide = viewModel::addNavigationGuide,
                             onDeleteGuide = viewModel::deleteNavigationGuide,
                             onToggleScreenShare = { start ->
                                 if (start) onRequestScreenShare() else viewModel.stopScreenVision()
                             },
                             onRequestFullScreenShare = onRequestScreenShare,
-                            onRunDiagnostics = viewModel::runHardwareSelfCheck,
-                            onCopyDiagnosticsReport = {
-                                viewModel.showToast("Diagnostic JSON copied to clipboard.")
-                                viewModel.buildDiagnosticsReportJson()
-                            },
                             onExportBackupFile = onLaunchBackupExport,
                             onImportBackupFile = onLaunchBackupImport,
                             onCopyBackupJson = {
@@ -476,7 +492,6 @@ fun JarvisApp(
                                 viewModel.buildBackupJsonForClipboard()
                             },
                             onImportBackupJson = viewModel::importBackupFromClipboard,
-                            onRestoreSnapshot = viewModel::restoreRotatingSnapshot,
                             onSavePcBridge = viewModel::updatePcBridgeConfig,
                             onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
                             onTestPcBridge = viewModel::checkPcCompanion,

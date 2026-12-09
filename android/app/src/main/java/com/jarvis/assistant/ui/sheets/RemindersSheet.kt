@@ -29,6 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -71,6 +75,7 @@ import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -128,16 +133,21 @@ fun RemindersSheet(
     batteryOptimizationIgnored: Boolean = true,
     onRequestBatteryUnrestricted: () -> Unit = {},
     onDismiss: () -> Unit,
-    onAddReminder: (String, String) -> Unit,
+    onAddReminder: (String, String, Long?) -> Unit,
+    onUpdateReminder: (String, String, String, Long?) -> Unit = { _, _, _, _ -> },
     onToggleReminder: (String) -> Unit,
+    onSnoozeReminder: (String, Int) -> Unit = { _, _ -> },
+    onClearMissed: () -> Unit = {},
     onDeleteReminder: (String) -> Unit
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
 
     var showCreateForm by remember { mutableStateOf(false) }
+    var editingReminderId by remember { mutableStateOf<String?>(null) }
     var titleDraft by remember { mutableStateOf("") }
     var notesDraft by remember { mutableStateOf("") }
+    var dueAtMsDraft by remember { mutableStateOf<Long?>(null) }
     var kindOption by remember { mutableStateOf(ReminderKindOption.REMINDER) }
     var priorityOption by remember { mutableStateOf(ReminderPriorityOption.NORMAL) }
     var repeatOption by remember { mutableStateOf("One-time") }
@@ -145,6 +155,18 @@ fun RemindersSheet(
     var repeatDropdownOpen by remember { mutableStateOf(false) }
     var speakAloudWhenIdle by remember { mutableStateOf(true) }
     var activeFilter by remember { mutableStateOf(ReminderTabFilter.UPCOMING) }
+
+    val resetForm = {
+        editingReminderId = null
+        titleDraft = ""
+        notesDraft = ""
+        dueAtMsDraft = null
+        kindOption = ReminderKindOption.REMINDER
+        priorityOption = ReminderPriorityOption.NORMAL
+        repeatOption = "One-time"
+        repeatDropdownOpen = false
+        showCreateForm = false
+    }
 
     val tzId = remember { TimeZone.getDefault().id }
     val dueTimeFormatter = remember { SimpleDateFormat("MMM d · hh:mm a", Locale.US) }
@@ -242,7 +264,14 @@ fun RemindersSheet(
                 tone = if (showCreateForm) ClayTone.SOFT else ClayTone.PRIMARY,
                 cornerRadius = 15.dp,
                 enforceMinTouchTarget = false,
-                onClick = { showCreateForm = !showCreateForm }
+                onClick = {
+                    if (showCreateForm) {
+                        resetForm()
+                    } else {
+                        editingReminderId = null
+                        showCreateForm = true
+                    }
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 13.dp),
@@ -347,7 +376,7 @@ fun RemindersSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Schedule New Reminder",
+                            text = if (editingReminderId != null) "Edit Reminder" else "Schedule New Reminder",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = BricolageFontFamily,
                                 fontSize = 16.sp,
@@ -374,6 +403,121 @@ fun RemindersSheet(
                                 singleLine = false,
                                 maxLines = 2
                             )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ClaySectionLabel("Date & Time")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clayInset(palette, cornerRadius = 14.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                        val cal = Calendar.getInstance().apply {
+                                            timeInMillis = dueAtMsDraft ?: (System.currentTimeMillis() + 60 * 60_000L)
+                                        }
+                                        DatePickerDialog(
+                                            context,
+                                            { _, y, m, d ->
+                                                val afterDate = Calendar.getInstance().apply {
+                                                    timeInMillis = cal.timeInMillis
+                                                    set(Calendar.YEAR, y)
+                                                    set(Calendar.MONTH, m)
+                                                    set(Calendar.DAY_OF_MONTH, d)
+                                                    set(Calendar.SECOND, 0)
+                                                    set(Calendar.MILLISECOND, 0)
+                                                }
+                                                TimePickerDialog(
+                                                    context,
+                                                    { _, hh, mm ->
+                                                        afterDate.set(Calendar.HOUR_OF_DAY, hh)
+                                                        afterDate.set(Calendar.MINUTE, mm)
+                                                        dueAtMsDraft = afterDate.timeInMillis
+                                                    },
+                                                    afterDate.get(Calendar.HOUR_OF_DAY),
+                                                    afterDate.get(Calendar.MINUTE),
+                                                    false
+                                                ).show()
+                                            },
+                                            cal.get(Calendar.YEAR),
+                                            cal.get(Calendar.MONTH),
+                                            cal.get(Calendar.DAY_OF_MONTH)
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        tint = palette.tealAccentText,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = dueAtMsDraft?.let { dueTimeFormatter.format(Date(it)) }
+                                            ?: "No scheduled time (tap to pick)",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = if (dueAtMsDraft != null) JetBrainsMonoFontFamily else null,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = if (dueAtMsDraft != null) palette.ink else palette.inkMuted
+                                    )
+                                }
+                                if (dueAtMsDraft != null) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear due time",
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clickable { dueAtMsDraft = null }
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "15m" to { System.currentTimeMillis() + 15 * 60_000L },
+                                    "1h" to { System.currentTimeMillis() + 60 * 60_000L },
+                                    "Tmrw 9a" to {
+                                        Calendar.getInstance().apply {
+                                            add(Calendar.DAY_OF_YEAR, 1)
+                                            set(Calendar.HOUR_OF_DAY, 9)
+                                            set(Calendar.MINUTE, 0)
+                                            set(Calendar.SECOND, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }.timeInMillis
+                                    }
+                                ).forEach { (presetLabel, computeMs) ->
+                                    ClayButtonContainer(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp),
+                                        tone = ClayTone.SOFT,
+                                        cornerRadius = 10.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = { dueAtMsDraft = computeMs() }
+                                    ) {
+                                        Text(
+                                            text = presetLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = palette.tealAccentText
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -552,7 +696,7 @@ fun RemindersSheet(
                                 tone = ClayTone.SOFT,
                                 cornerRadius = 14.dp,
                                 enforceMinTouchTarget = false,
-                                onClick = { showCreateForm = false }
+                                onClick = { resetForm() }
                             ) {
                                 Text("Cancel", style = MaterialTheme.typography.labelLarge, color = palette.ink)
                             }
@@ -576,17 +720,28 @@ fun RemindersSheet(
                                                 add(repeatOption)
                                             }
                                         }.joinToString(" · ")
-                                        val combinedNotes = listOf(metaPrefix, notesDraft.trim())
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" — ")
-                                        onAddReminder(titleDraft.trim(), combinedNotes)
-                                        titleDraft = ""
-                                        notesDraft = ""
-                                        showCreateForm = false
+                                        val combinedNotes = if (editingReminderId != null && metaPrefix.isEmpty()) {
+                                            notesDraft.trim()
+                                        } else {
+                                            listOf(metaPrefix, notesDraft.trim())
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" — ")
+                                        }
+                                        val editId = editingReminderId
+                                        if (editId != null) {
+                                            onUpdateReminder(editId, titleDraft.trim(), combinedNotes, dueAtMsDraft)
+                                        } else {
+                                            onAddReminder(titleDraft.trim(), combinedNotes, dueAtMsDraft)
+                                        }
+                                        resetForm()
                                     }
                                 }
                             ) {
-                                Text("Schedule", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                Text(
+                                    text = if (editingReminderId != null) "Save Changes" else "Schedule",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White
+                                )
                             }
                         }
                     }
@@ -608,6 +763,39 @@ fun RemindersSheet(
                         }
                     }
                 )
+            }
+
+            if (activeFilter == ReminderTabFilter.MISSED && missedCount > 0) {
+                item(key = "clear_missed_row") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 15.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$missedCount missed alert${if (missedCount == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.terracottaAccentText
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier.height(34.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onClearMissed
+                        ) {
+                            Text(
+                                text = "Clear Missed",
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Empty State or Reminder Cards
@@ -692,88 +880,150 @@ fun RemindersSheet(
                 }
             } else {
                 items(visible, key = { it.id }) { rem ->
-                    Row(
+                    val dueMs = rem.dueAtMs
+                    val hasScheduledDue = dueMs != null && dueMs > 0L
+                    val isMissed = !rem.completed && hasScheduledDue && dueMs!! < nowMs
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .claySurface(palette, cornerRadius = 20.dp, elevationDp = 4.dp)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Sculpted circular check toggle
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .then(
-                                    if (rem.completed) {
-                                        Modifier.clayIconTile(palette, ClayTone.TEAL, cornerRadius = 14.dp, lipDp = 1.5.dp)
-                                    } else {
-                                        Modifier.clayInset(palette, cornerRadius = 14.dp)
-                                    }
-                                )
-                                .clip(CircleShape)
-                                .clickable {
-                                    JarvisHaptics.perform(context, HapticStyle.LIGHT)
-                                    onToggleReminder(rem.id)
-                                },
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (rem.completed) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Completed",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
+                            // Sculpted circular check toggle
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .then(
+                                        if (rem.completed) {
+                                            Modifier.clayIconTile(palette, ClayTone.TEAL, cornerRadius = 14.dp, lipDp = 1.5.dp)
+                                        } else {
+                                            Modifier.clayInset(palette, cornerRadius = 14.dp)
+                                        }
+                                    )
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        JarvisHaptics.perform(context, HapticStyle.LIGHT)
+                                        onToggleReminder(rem.id)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (rem.completed) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Completed",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = rem.title,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                    color = if (rem.completed) palette.inkMuted else palette.ink,
+                                    textDecoration = if (rem.completed) TextDecoration.LineThrough else TextDecoration.None
                                 )
+                                if (hasScheduledDue) {
+                                    Text(
+                                        text = if (isMissed) {
+                                            "Missed · ${dueTimeFormatter.format(Date(dueMs!!))}"
+                                        } else {
+                                            dueTimeFormatter.format(Date(dueMs!!))
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (isMissed) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (isMissed) palette.terracottaAccentText else palette.tealAccentText
+                                    )
+                                }
+                                if (rem.notes.isNotBlank()) {
+                                    Text(
+                                        text = rem.notes,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = palette.inkMuted
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ClayButtonContainer(
+                                    modifier = Modifier.size(36.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 12.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        editingReminderId = rem.id
+                                        titleDraft = rem.title
+                                        notesDraft = rem.notes
+                                        dueAtMsDraft = rem.dueAtMs
+                                        showCreateForm = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit Reminder",
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                ClayButtonContainer(
+                                    modifier = Modifier.size(36.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 12.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onDeleteReminder(rem.id) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "Delete Reminder",
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
 
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = rem.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                                color = if (rem.completed) palette.inkMuted else palette.ink,
-                                textDecoration = if (rem.completed) TextDecoration.LineThrough else TextDecoration.None
-                            )
-                            val dueMs = rem.dueAtMs
-                            if (dueMs != null && dueMs > 0L) {
-                                val isMissed = !rem.completed && dueMs < nowMs
+                        if (!rem.completed && hasScheduledDue) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = if (isMissed) {
-                                        "Missed · ${dueTimeFormatter.format(Date(dueMs))}"
-                                    } else {
-                                        dueTimeFormatter.format(Date(dueMs))
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = if (isMissed) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (isMissed) palette.terracottaAccentText else palette.tealAccentText
-                                )
-                            }
-                            if (rem.notes.isNotBlank()) {
-                                Text(
-                                    text = rem.notes,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    text = "Snooze:",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                     color = palette.inkMuted
                                 )
+                                listOf(5, 10, 30).forEach { mins ->
+                                    ClayButtonContainer(
+                                        modifier = Modifier.height(28.dp),
+                                        tone = ClayTone.SOFT,
+                                        cornerRadius = 9.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = { onSnoozeReminder(rem.id, mins) }
+                                    ) {
+                                        Text(
+                                            text = "+${mins}m",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = palette.inkSecondary,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                    }
+                                }
                             }
-                        }
-
-                        ClayButtonContainer(
-                            modifier = Modifier.size(36.dp),
-                            tone = ClayTone.SOFT,
-                            cornerRadius = 12.dp,
-                            enforceMinTouchTarget = false,
-                            onClick = { onDeleteReminder(rem.id) }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "Delete Reminder",
-                                tint = palette.inkMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
                 }
