@@ -239,14 +239,18 @@ object ContactResolver {
                         .map { it.trim() }
                         .filter { it.length >= 3 }
                         .distinct()
-                    val bestPair = candidateStrings.minOfOrNull { candidate ->
+                    var bestDist = Int.MAX_VALUE
+                    var sim = 0.0
+                    for (candidate in candidateStrings) {
                         val cSoft = phoneticSoftKey(candidate)
                         val dist = damerauLevenshtein(cSoft, softQuery)
                         val maxLen = maxOf(softQuery.length, cSoft.length, 3)
-                        dist to (1.0 - dist.toDouble() / maxLen.toDouble())
+                        val candidateSim = 1.0 - (dist.toDouble() / maxLen.toDouble())
+                        if (dist < bestDist || (dist == bestDist && candidateSim > sim)) {
+                            bestDist = dist
+                            sim = candidateSim
+                        }
                     }
-                    val bestDist = bestPair?.first ?: Int.MAX_VALUE
-                    val sim = bestPair?.second ?: 0.0
 
                     val queryTokens = strippedQuery.split(" ").filter { it.length >= 3 }
                     val allCandidateTokens = (nameTokens + nickTokens).map { phoneticSoftKey(it) }.filter { it.length >= 3 }
