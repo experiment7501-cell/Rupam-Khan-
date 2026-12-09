@@ -1,0 +1,718 @@
+name: Restore Historical Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Recovery mode: fast zero-rebuild from artifacts, or selective commit rebuild"
+        required: true
+        default: "from_artifacts"
+        type: choice
+        options:
+          - from_artifacts
+          - rebuild_commits
+      dry_run:
+        description: "Preview recoverable runs/tags in Step Summary without creating or deleting anything"
+        required: false
+        default: false
+        type: boolean
+      since_date:
+        description: "Earliest workflow run date (YYYY-MM-DD, UTC) to inspect"
+        required: false
+        default: "2026-12-02"
+        type: string
+      before_run_number:
+        description: "Exclusive upper bound run number (never touches this release or newer, e.g. 109)"
+        required: false
+        default: "109"
+        type: string
+      cleanup_stale_latest_tag:
+        description: "Optional: delete ONLY the stale 'latest' tag/release (keeps V1.0.1 and all v* releases intact)"
+        required: false
+        default: false
+        type: boolean
+      commit_shas:
+        description: "Optional comma-separated commit SHAs for rebuild_commits mode (blank = auto-pick unrecovered green commits)"
+        required: false
+        default: ""
+        type: string
+      max_green_commits:
+        description: "Max green commits to rebuild when commit_shas is blank in rebuild_commits mode (1-25)"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: restore-historical-releases
+  cancel-in-progress: false
+
+jobs:
+  restore-releases:
+    name: Recover Historical GitHub Releases (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository (full history for rebuild_commits)
+        if: inputs.mode == 'rebuild_commits'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Optional cleanup of stale 'latest' tag/release
+        if: inputs.cleanup_stale_latest_tag == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Stale \`latest\` Tag / Release Cleanup"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          HAS_RELEASE="false"
+          if gh release view latest --repo "${REPO}" >/dev/null 2>&1; then
+            HAS_RELEASE="true"
+          fi
+
+          HAS_TAG="false"
+          if gh api "repos/${REPO}/git/ref/tags/latest" >/dev/null 2>&1; then
+            HAS_TAG="true"
+          fi
+
+          if [ "${HAS_RELEASE}" = "false" ] && [ "${HAS_TAG}" = "false" ]; then
+            echo "- No stale \`latest\` release or git tag exists. Nothing to remove." >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "- **[DRY RUN]** Would remove stale \`latest\` release=${HAS_RELEASE}, git tag=${HAS_TAG} (leaving \`V1.0.1\` and all \`v*\` releases untouched)." >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "${HAS_RELEASE}" = "true" ]; then
+            gh release delete latest --repo "${REPO}" --yes
+            echo "- Deleted stale \`latest\` GitHub Release (preserved \`V1.0.1\` and all \`v*\` releases)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if gh api "repos/${REPO}/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/${REPO}/git/refs/tags/latest"
+            echo "- Deleted stale \`refs/tags/latest\` git tag." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mode 1 — Restore Historical Releases from Surviving APK Artifacts
+        if: inputs.mode == 'from_artifacts'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SINCE_DATE: ${{ inputs.since_date }}
+          BEFORE_RUN_NUMBER: ${{ inputs.before_run_number }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          import zipfile
+
+          repo = os.environ["REPO"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          since_date = os.environ.get("SINCE_DATE", "2026-12-02").strip()
+          before_run = int(os.environ.get("BEFORE_RUN_NUMBER", "109").strip() or "109")
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+
+          if not re.match(r"^\d{4}-\d{2}-\d{2}$", since_date):
+              raise SystemExit(f"Invalid since_date '{since_date}'. Expected YYYY-MM-DD.")
+          since_iso = f"{since_date}T00:00:00Z"
+
+          def run_cmd(cmd, check=True, capture_output=True, text=True):
+              return subprocess.run(cmd, check=check, capture_output=capture_output, text=text)
+
+          def gh_api_paginated(endpoint, list_key=None):
+              proc = run_cmd(["gh", "api", "--paginate", "--slurp", endpoint])
+              pages = json.loads(proc.stdout or "[]")
+              items = []
+              for page in pages:
+                  if list_key is None:
+                      if isinstance(page, list):
+                          items.extend(page)
+                      elif isinstance(page, dict):
+                          items.append(page)
+                  else:
+                      if isinstance(page, dict):
+                          items.extend(page.get(list_key, []))
+              return items
+
+          def is_apk_artifact(artifact):
+              if artifact.get("expired", False):
+                  return False
+              name = (artifact.get("name") or "").lower()
+              bad_tokens = ("lint", "junit", "diagnostic", "logcat", "emulator", "report")
+              if any(tok in name for tok in bad_tokens):
+                  return False
+              return ("apk" in name) or ("jarvis" in name) or ("release" in name)
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          print(f"Fetching existing GitHub Releases for {repo}...")
+          existing_releases = gh_api_paginated(f"repos/{repo}/releases?per_page=100")
+          existing_tags = {r.get("tag_name") for r in existing_releases if r.get("tag_name")}
+          print(f"Found {len(existing_tags)} existing releases.")
+
+          print(f"Fetching completed runs of android-apk.yml since {since_iso} and before v{before_run}...")
+          all_runs = gh_api_paginated(
+              f"repos/{repo}/actions/workflows/android-apk.yml/runs?status=completed&per_page=100",
+              list_key="workflow_runs",
+          )
+
+          # Keep the newest green run per unique run_number inside [since_iso, before_run)
+          green_by_run_num = {}
+          for run in all_runs:
+              if run.get("conclusion") != "success":
+                  continue
+              run_num = int(run.get("run_number", 0))
+              created_at = run.get("created_at", "")
+              if run_num <= 0 or run_num >= before_run:
+                  continue
+              if created_at < since_iso:
+                  continue
+              prev = green_by_run_num.get(run_num)
+              if prev is None or int(run.get("id", 0)) > int(prev.get("id", 0)):
+                  green_by_run_num[run_num] = run
+
+          ordered_runs = [green_by_run_num[k] for k in sorted(green_by_run_num.keys())]
+          print(f"Found {len(ordered_runs)} green candidate runs between {since_date} and v{before_run - 1}.")
+
+          restored_rows = []
+          skipped_existing_rows = []
+          missing_artifact_rows = []
+          failed_rows = []
+
+          for run in ordered_runs:
+              run_num = int(run["run_number"])
+              run_id = int(run["id"])
+              head_sha = run.get("head_sha", "")
+              short_sha = head_sha[:7]
+              created_at = run.get("created_at", "")
+              tag = f"v{run_num}"
+
+              if tag in existing_tags:
+                  skipped_existing_rows.append((tag, run_num, short_sha, created_at, "Already exists"))
+                  continue
+
+              artifacts = gh_api_paginated(
+                  f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100",
+                  list_key="artifacts",
+              )
+              expired_count = sum(1 for a in artifacts if a.get("expired", False))
+              candidates = [a for a in artifacts if is_apk_artifact(a)]
+              # Prefer artifacts whose name explicitly contains "apk"
+              candidates.sort(key=lambda a: (0 if "apk" in (a.get("name") or "").lower() else 1, -int(a.get("size_in_bytes", 0))))
+
+              if not candidates:
+                  reason = f"{expired_count} expired artifact(s)" if expired_count > 0 else "No APK artifact uploaded"
+                  missing_artifact_rows.append((tag, run_num, head_sha, short_sha, created_at, reason))
+                  continue
+
+              chosen = candidates[0]
+              art_id = chosen["id"]
+              art_name = chosen.get("name", f"artifact-{art_id}")
+              art_mb = float(chosen.get("size_in_bytes", 0)) / (1024 * 1024)
+
+              if dry_run:
+                  restored_rows.append((tag, run_num, short_sha, created_at, f"DRY RUN — would restore from `{art_name}` ({art_mb:.2f} MB)"))
+                  continue
+
+              with tempfile.TemporaryDirectory(prefix=f"jarvis_restore_{run_num}_") as tmpdir:
+                  zip_path = os.path.join(tmpdir, "artifact.zip")
+                  dl = subprocess.run(
+                      ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts/{art_id}/zip"],
+                      capture_output=True,
+                  )
+                  if dl.returncode != 0 or not dl.stdout:
+                      err = (dl.stderr or b"").decode("utf-8", errors="replace").strip()
+                      failed_rows.append((tag, run_num, short_sha, f"Artifact download failed: {err[:160]}"))
+                      continue
+
+                  with open(zip_path, "wb") as zf_out:
+                      zf_out.write(dl.stdout)
+
+                  apk_paths = []
+                  try:
+                      with zipfile.ZipFile(zip_path, "r") as zf:
+                          for member in zf.infolist():
+                              if member.is_dir():
+                                  continue
+                              base_name = os.path.basename(member.filename)
+                              if not base_name.lower().endswith(".apk"):
+                                  continue
+                              out_name = base_name
+                              if base_name.lower() in ("app-release.apk", "jarvis-ai-assistant-latest.apk"):
+                                  out_name = f"JARVIS-AI-Assistant-{tag}.apk"
+                              dest_path = os.path.join(tmpdir, out_name)
+                              with zf.open(member, "r") as src, open(dest_path, "wb") as dst:
+                                  shutil.copyfileobj(src, dst)
+                              if dest_path not in apk_paths:
+                                  apk_paths.append(dest_path)
+                  except zipfile.BadZipFile as exc:
+                      failed_rows.append((tag, run_num, short_sha, f"Corrupt artifact zip: {exc}"))
+                      continue
+
+                  if not apk_paths:
+                      missing_artifact_rows.append((tag, run_num, head_sha, short_sha, created_at, f"Artifact `{art_name}` had no .apk inside"))
+                      continue
+
+                  checksum_lines = [f"- `{os.path.basename(p)}` — SHA-256: `{sha256_file(p)}`" for p in apk_paths]
+                  notes = (
+                      f"Restored from original green GitHub Actions run #{run_num} "
+                      f"(commit `{short_sha}`, built `{created_at}`).\n\n"
+                      f"### Restored Signed APK Asset(s)\n" + "\n".join(checksum_lines) + "\n"
+                  )
+
+                  create_cmd = [
+                      "gh", "release", "create", tag,
+                      *apk_paths,
+                      "--repo", repo,
+                      "--target", head_sha,
+                      "--title", f"JARVIS AI Assistant {tag}",
+                      "--notes", notes,
+                      "--latest=false",
+                  ]
+                  res = subprocess.run(create_cmd, capture_output=True, text=True)
+                  if res.returncode != 0:
+                      err = (res.stderr or res.stdout or "unknown error").strip().splitlines()[-1]
+                      failed_rows.append((tag, run_num, short_sha, f"gh release create failed: {err[:180]}"))
+                      continue
+
+                  existing_tags.add(tag)
+                  asset_names = ", ".join(os.path.basename(p) for p in apk_paths)
+                  restored_rows.append((tag, run_num, short_sha, created_at, f"Restored (`{asset_names}`)"))
+                  print(f"Restored {tag} ({short_sha}) -> {asset_names}")
+                  # Rate-limit safety pause between GitHub Release creations
+                  time.sleep(1.0)
+
+          # Write comprehensive Step Summary
+          lines = [
+              f"## Historical Release Recovery Summary (`from_artifacts` | dry_run=`{dry_run}`)",
+              "",
+              f"- **Window:** `{since_date}` → before `v{before_run}` (never touches `v{before_run}` or newer; all restored releases use `--latest=false`)",
+              f"- **Green runs inspected:** `{len(ordered_runs)}`",
+              f"- **{'Would restore' if dry_run else 'Restored from artifacts'}:** `{len(restored_rows)}`",
+              f"- **Already existed (skipped):** `{len(skipped_existing_rows)}`",
+              f"- **No surviving APK artifact (candidates for `rebuild_commits`):** `{len(missing_artifact_rows)}`",
+              f"- **Failed:** `{len(failed_rows)}`",
+              "",
+          ]
+
+          if restored_rows:
+              lines += [
+                  f"### {'Preview: Recoverable from Artifacts' if dry_run else 'Restored Releases'}",
+                  "| Tag | Run # | Commit | Built (UTC) | Status |",
+                  "| :--- | :--- | :--- | :--- | :--- |",
+              ]
+              for tag, rn, ssha, ts, status in restored_rows:
+                  lines.append(f"| `{tag}` | `#{rn}` | `{ssha}` | `{ts}` | {status} |")
+              lines.append("")
+
+          if skipped_existing_rows:
+              lines += [
+                  "### Skipped (Release Already Exists)",
+                  "| Tag | Run # | Commit | Built (UTC) | Note |",
+                  "| :--- | :--- | :--- | :--- | :--- |",
+              ]
+              for tag, rn, ssha, ts, note in skipped_existing_rows:
+                  lines.append(f"| `{tag}` | `#{rn}` | `{ssha}` | `{ts}` | {note} |")
+              lines.append("")
+
+          if missing_artifact_rows:
+              lines += [
+                  "### Green Runs Without Surviving APK Artifacts (Copy SHAs for `rebuild_commits` Mode)",
+                  "| Tag | Run # | Commit SHA | Built (UTC) | Reason |",
+                  "| :--- | :--- | :--- | :--- | :--- |",
+              ]
+              for tag, rn, full_sha, ssha, ts, reason in missing_artifact_rows:
+                  lines.append(f"| `{tag}` | `#{rn}` | `{full_sha}` | `{ts}` | {reason} |")
+              sample_shas = ",".join(row[2][:12] for row in missing_artifact_rows[-5:])
+              lines += [
+                  "",
+                  f"**Latest 5 missing-artifact SHAs (ready to paste into `commit_shas`):** `{sample_shas}`",
+                  "",
+              ]
+
+          if failed_rows:
+              lines += [
+                  "### Failed Restorations",
+                  "| Tag | Run # | Commit | Error |",
+                  "| :--- | :--- | :--- | :--- |",
+              ]
+              for tag, rn, ssha, err in failed_rows:
+                  lines.append(f"| `{tag}` | `#{rn}` | `{ssha}` | {err} |")
+              lines.append("")
+
+          summary_text = "\n".join(lines) + "\n"
+          with open(summary_path, "a", encoding="utf-8") as sf:
+              sf.write(summary_text)
+          print(summary_text)
+
+          if failed_rows:
+              sys.exit(1)
+          PY
+
+      - name: Cache permanent signing keystore from current HEAD before historical checkouts
+        if: inputs.mode == 'rebuild_commits' && !inputs.dry_run
+        run: |
+          set -euo pipefail
+          if [ -f android/app/jarvis-signing.keystore.base64 ]; then
+            cp android/app/jarvis-signing.keystore.base64 /tmp/jarvis-permanent.keystore.base64
+            echo "Cached permanent keystore from HEAD for historical release signing."
+          else
+            echo "WARNING: android/app/jarvis-signing.keystore.base64 not found on HEAD."
+          fi
+
+      - name: Setup JDK 21 (Temurin) for rebuild_commits
+        if: inputs.mode == 'rebuild_commits' && !inputs.dry_run
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK & Accept Licenses for rebuild_commits
+        if: inputs.mode == 'rebuild_commits' && !inputs.dry_run
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "${SDK_DIR}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "${SDK_DIR}/platform-tools" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+
+      - name: Setup Gradle caching for rebuild_commits
+        if: inputs.mode == 'rebuild_commits' && !inputs.dry_run
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Mode 2 — Selective Historical Commit Rebuild & Publish
+        if: inputs.mode == 'rebuild_commits'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SINCE_DATE: ${{ inputs.since_date }}
+          BEFORE_RUN_NUMBER: ${{ inputs.before_run_number }}
+          COMMIT_SHAS: ${{ inputs.commit_shas }}
+          MAX_GREEN_COMMITS: ${{ inputs.max_green_commits }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import glob
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import time
+
+          repo = os.environ["REPO"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          since_date = os.environ.get("SINCE_DATE", "2026-12-02").strip()
+          before_run = int(os.environ.get("BEFORE_RUN_NUMBER", "109").strip() or "109")
+          raw_shas = os.environ.get("COMMIT_SHAS", "").strip()
+          max_commits = max(1, min(25, int(os.environ.get("MAX_GREEN_COMMITS", "5").strip() or "5")))
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          backup_ks_b64 = "/tmp/jarvis-permanent.keystore.base64"
+          out_dir = "/tmp/jarvis_rebuild_apks"
+          os.makedirs(out_dir, exist_ok=True)
+
+          if not re.match(r"^\d{4}-\d{2}-\d{2}$", since_date):
+              raise SystemExit(f"Invalid since_date '{since_date}'. Expected YYYY-MM-DD.")
+          since_iso = f"{since_date}T00:00:00Z"
+
+          def run_cmd(cmd, cwd=None, env=None, check=True):
+              return subprocess.run(cmd, cwd=cwd, env=env, check=check, capture_output=True, text=True)
+
+          def gh_api_paginated(endpoint, list_key=None):
+              proc = run_cmd(["gh", "api", "--paginate", "--slurp", endpoint])
+              pages = json.loads(proc.stdout or "[]")
+              items = []
+              for page in pages:
+                  if list_key is None:
+                      if isinstance(page, list):
+                          items.extend(page)
+                      elif isinstance(page, dict):
+                          items.append(page)
+                  else:
+                      if isinstance(page, dict):
+                          items.extend(page.get(list_key, []))
+              return items
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          existing_releases = gh_api_paginated(f"repos/{repo}/releases?per_page=100")
+          existing_tags = {r.get("tag_name") for r in existing_releases if r.get("tag_name")}
+
+          all_runs = gh_api_paginated(
+              f"repos/{repo}/actions/workflows/android-apk.yml/runs?status=completed&per_page=100",
+              list_key="workflow_runs",
+          )
+
+          green_by_run_num = {}
+          green_by_sha = {}
+          for run in all_runs:
+              if run.get("conclusion") != "success":
+                  continue
+              rn = int(run.get("run_number", 0))
+              ca = run.get("created_at", "")
+              sha = run.get("head_sha", "")
+              if rn <= 0 or rn >= before_run or ca < since_iso:
+                  continue
+              prev = green_by_run_num.get(rn)
+              if prev is None or int(run.get("id", 0)) > int(prev.get("id", 0)):
+                  green_by_run_num[rn] = run
+              if sha and (sha not in green_by_sha or rn > int(green_by_sha[sha]["run_number"])):
+                  green_by_sha[sha] = run
+
+          # Build target list: list of dicts {sha, short_sha, tag, run_number, created_at}
+          targets = []
+          skipped_rows = []
+
+          if raw_shas:
+              tokens = [t.strip() for t in re.split(r"[\s,;]+", raw_shas) if t.strip()]
+              seen_shas = set()
+              for tok in tokens:
+                  rev = run_cmd(["git", "rev-parse", "--verify", f"{tok}^{{commit}}"], check=False)
+                  if rev.returncode != 0:
+                      skipped_rows.append((tok, "-", "Invalid or unknown commit SHA"))
+                      continue
+                  full_sha = rev.stdout.strip()
+                  if full_sha in seen_shas:
+                      continue
+                  seen_shas.add(full_sha)
+                  matched_run = green_by_sha.get(full_sha)
+                  if matched_run:
+                      rn = int(matched_run["run_number"])
+                      tag = f"v{rn}"
+                      created_at = matched_run.get("created_at", "")
+                  else:
+                      rn = 0
+                      tag = f"v-hist-{full_sha[:7]}"
+                      dt_proc = run_cmd(["git", "show", "-s", "--format=%cI", full_sha], check=False)
+                      created_at = dt_proc.stdout.strip() if dt_proc.returncode == 0 else ""
+
+                  if tag in existing_tags:
+                      skipped_rows.append((tag, full_sha[:7], "Release already exists"))
+                      continue
+                  if rn >= before_run:
+                      skipped_rows.append((tag, full_sha[:7], f"Refused: run >= {before_run}"))
+                      continue
+                  targets.append({
+                      "sha": full_sha,
+                      "short_sha": full_sha[:7],
+                      "tag": tag,
+                      "run_number": rn,
+                      "created_at": created_at,
+                  })
+          else:
+              # Auto-pick up to max_commits oldest unrecovered green runs
+              for rn in sorted(green_by_run_num.keys()):
+                  tag = f"v{rn}"
+                  if tag in existing_tags:
+                      continue
+                  run = green_by_run_num[rn]
+                  full_sha = run.get("head_sha", "")
+                  if not full_sha:
+                      continue
+                  targets.append({
+                      "sha": full_sha,
+                      "short_sha": full_sha[:7],
+                      "tag": tag,
+                      "run_number": rn,
+                      "created_at": run.get("created_at", ""),
+                  })
+                  if len(targets) >= max_commits:
+                      break
+
+          rebuilt_rows = []
+          failed_rows = []
+
+          if dry_run:
+              for t in targets:
+                  rebuilt_rows.append((t["tag"], t["short_sha"], t["created_at"], "DRY RUN — would assembleRelease & publish with --latest=false"))
+          else:
+              apksigner_candidates = sorted(glob.glob(os.path.join(os.environ.get("ANDROID_HOME", "/usr/local/lib/android/sdk"), "build-tools", "*", "apksigner")))
+              apksigner = apksigner_candidates[-1] if apksigner_candidates else ""
+
+              for t in targets:
+                  tag = t["tag"]
+                  sha = t["sha"]
+                  short_sha = t["short_sha"]
+                  rn = t["run_number"]
+                  created_at = t["created_at"]
+                  print(f"=== Rebuilding {tag} ({short_sha}) ===")
+
+                  run_cmd(["git", "reset", "--hard"], check=False)
+                  run_cmd(["git", "clean", "-fdx"], check=False)
+                  co = run_cmd(["git", "checkout", "--detach", sha], check=False)
+                  if co.returncode != 0:
+                      failed_rows.append((tag, short_sha, f"git checkout failed: {co.stderr.strip()[:160]}"))
+                      continue
+
+                  if not os.path.isfile("android/gradlew"):
+                      failed_rows.append((tag, short_sha, "android/gradlew missing at this commit"))
+                      continue
+
+                  os.chmod("android/gradlew", 0o755)
+
+                  # Ensure permanent signing keystore is restored
+                  ks_b64_path = "android/app/jarvis-signing.keystore.base64"
+                  ks_bin_path = "android/app/jarvis-signing.keystore"
+                  source_b64 = ks_b64_path if os.path.isfile(ks_b64_path) else (backup_ks_b64 if os.path.isfile(backup_ks_b64) else "")
+                  if source_b64:
+                      if source_b64 != ks_b64_path and os.path.isdir("android/app"):
+                          shutil.copyfile(source_b64, ks_b64_path)
+                      with open(source_b64, "r", encoding="utf-8") as kf:
+                          clean_b64 = re.sub(r"\s+", "", kf.read())
+                      with open(ks_bin_path, "wb") as kout:
+                          kout.write(base64.b64decode(clean_b64))
+
+                  build_env = os.environ.copy()
+                  if rn > 0:
+                      build_env["GITHUB_RUN_NUMBER"] = str(rn)
+                      build_env["GITHUB_RUN_ATTEMPT"] = "1"
+
+                  gradle_res = run_cmd(
+                      ["./gradlew", ":app:assembleRelease", "--no-daemon"],
+                      cwd="android",
+                      env=build_env,
+                      check=False,
+                  )
+                  apk_src = "android/app/build/outputs/apk/release/app-release.apk"
+                  if gradle_res.returncode != 0 or not os.path.isfile(apk_src):
+                      tail_err = (gradle_res.stderr or gradle_res.stdout or "assembleRelease failed").strip().splitlines()
+                      short_err = " | ".join(tail_err[-3:])[:220]
+                      failed_rows.append((tag, short_sha, f"Build failed: {short_err}"))
+                      continue
+
+                  if apksigner:
+                      sig_res = run_cmd([apksigner, "verify", "--print-certs", apk_src], check=False)
+                      if sig_res.returncode != 0:
+                          failed_rows.append((tag, short_sha, f"apksigner verify failed: {sig_res.stderr.strip()[:160]}"))
+                          continue
+
+                  apk_dest = os.path.join(out_dir, f"JARVIS-AI-Assistant-{tag}.apk")
+                  shutil.copyfile(apk_src, apk_dest)
+                  apk_sha256 = sha256_file(apk_dest)
+                  apk_mb = os.path.getsize(apk_dest) / (1024 * 1024)
+
+                  origin_line = (
+                      f"Rebuilt signed release APK from original green GitHub Actions run #{rn} "
+                      f"(commit `{short_sha}`, original date `{created_at}`)."
+                      if rn > 0
+                      else f"Rebuilt signed release APK from historical commit `{short_sha}` (`{created_at}`)."
+                  )
+                  notes = (
+                      f"{origin_line}\n\n"
+                      f"- **APK:** `JARVIS-AI-Assistant-{tag}.apk` ({apk_mb:.2f} MB)\n"
+                      f"- **SHA-256:** `{apk_sha256}`\n"
+                      f"- **Signing:** Verified with permanent repository keystore (in-place upgrade compatible)\n"
+                  )
+
+                  pub = run_cmd(
+                      [
+                          "gh", "release", "create", tag, apk_dest,
+                          "--repo", repo,
+                          "--target", sha,
+                          "--title", f"JARVIS AI Assistant {tag}",
+                          "--notes", notes,
+                          "--latest=false",
+                      ],
+                      check=False,
+                  )
+                  try:
+                      os.remove(apk_dest)
+                  except OSError:
+                      pass
+
+                  if pub.returncode != 0:
+                      err = (pub.stderr or pub.stdout or "unknown error").strip().splitlines()[-1]
+                      failed_rows.append((tag, short_sha, f"gh release create failed: {err[:180]}"))
+                      continue
+
+                  existing_tags.add(tag)
+                  rebuilt_rows.append((tag, short_sha, created_at, f"Rebuilt & Published ({apk_mb:.2f} MB, SHA-256 `{apk_sha256[:12]}…`)"))
+                  time.sleep(1.0)
+
+          lines = [
+              f"## Historical Release Recovery Summary (`rebuild_commits` | dry_run=`{dry_run}`)",
+              "",
+              f"- **Targets selected:** `{len(targets)}` (cap `max_green_commits={max_commits}`, strictly before `v{before_run}`, `--latest=false`)",
+              f"- **{'Would rebuild' if dry_run else 'Rebuilt & Published'}:** `{len(rebuilt_rows)}`",
+              f"- **Skipped:** `{len(skipped_rows)}`",
+              f"- **Failed:** `{len(failed_rows)}`",
+              "",
+          ]
+
+          if rebuilt_rows:
+              lines += [
+                  f"### {'Preview: Commits Queued for Rebuild' if dry_run else 'Rebuilt & Published Releases'}",
+                  "| Tag | Commit | Date (UTC) | Status |",
+                  "| :--- | :--- | :--- | :--- |",
+              ]
+              for tag, ssha, ts, status in rebuilt_rows:
+                  lines.append(f"| `{tag}` | `{ssha}` | `{ts}` | {status} |")
+              lines.append("")
+
+          if skipped_rows:
+              lines += [
+                  "### Skipped Targets",
+                  "| Tag / Input | Commit | Reason |",
+                  "| :--- | :--- | :--- |",
+              ]
+              for tag, ssha, reason in skipped_rows:
+                  lines.append(f"| `{tag}` | `{ssha}` | {reason} |")
+              lines.append("")
+
+          if failed_rows:
+              lines += [
+                  "### Failed Rebuilds",
+                  "| Tag | Commit | Error |",
+                  "| :--- | :--- | :--- |",
+              ]
+              for tag, ssha, err in failed_rows:
+                  lines.append(f"| `{tag}` | `{ssha}` | {err} |")
+              lines.append("")
+
+          summary_text = "\n".join(lines) + "\n"
+          with open(summary_path, "a", encoding="utf-8") as sf:
+              sf.write(summary_text)
+          print(summary_text)
+
+          if failed_rows and not rebuilt_rows:
+              sys.exit(1)
+          PY

@@ -15,15 +15,43 @@ import org.json.JSONObject
  */
 object AssistantPersonality {
 
-    const val LIVE_MODEL_ID = "models/gemini-4-live"
+    const val LIVE_MODEL_ID = "models/gemini-2.5-flash-native-audio-preview-12-2025"
     val LIVE_MODEL_CANDIDATES = listOf(
-        "models/gemini-4-live",
-        "models/gemini-2.0-flash-live-001",
-        "models/gemini-live-2.5-flash-preview"
+        "models/gemini-2.5-flash-native-audio-preview-12-2025",
+        "models/gemini-2.5-flash-native-audio-preview-09-2025",
+        "models/gemini-live-2.5-flash-preview",
+        "models/gemini-2.0-flash-live-001"
     )
     const val LIVE_VOICE_NAME = "Puck"
-    const val PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
-    const val FALLBACK_CHAT_MODEL = "gemini-3.1-flash-lite"
+    val VALID_PREBUILT_VOICES = setOf(
+        "Puck", "Charon", "Kore", "Fenrir", "Aoede",
+        "Zephyr", "Leda", "Orus", "Autonoe", "Callirrhoe"
+    )
+    const val PRIMARY_CHAT_MODEL = "gemini-2.5-flash"
+    const val FALLBACK_CHAT_MODEL = "gemini-2.5-flash-lite"
+    val CHAT_MODEL_CANDIDATES = listOf(
+        PRIMARY_CHAT_MODEL,
+        FALLBACK_CHAT_MODEL,
+        "gemini-2.5-pro"
+    )
+    val WEB_SEARCH_MODEL_CANDIDATES = listOf(
+        PRIMARY_CHAT_MODEL,
+        FALLBACK_CHAT_MODEL,
+        "gemini-2.5-pro"
+    )
+    val TTS_MODEL_CANDIDATES = listOf(
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts"
+    )
+    val TRANSCRIBE_MODEL_CANDIDATES = listOf(
+        PRIMARY_CHAT_MODEL,
+        FALLBACK_CHAT_MODEL
+    )
+
+    fun sanitizePrebuiltVoiceName(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        return VALID_PREBUILT_VOICES.firstOrNull { it.equals(clean, ignoreCase = true) } ?: LIVE_VOICE_NAME
+    }
 
     fun buildSystemInstruction(
         language: AssistantLanguage,
@@ -643,7 +671,9 @@ object AssistantPersonality {
                 JSONObject().apply {
                     put("name", safeName)
                     put("description", "[Local PC] ${tool.description.ifBlank { tool.name }}")
-                    put("parameters", parsedParams)
+                    if (parsedParams != null) {
+                        put("parameters", parsedParams)
+                    }
                 }
             )
         }
@@ -651,46 +681,75 @@ object AssistantPersonality {
         return arr
     }
 
-    private fun sanitizeMcpSchemaForGemini(rawJson: String): JSONObject {
+    private fun sanitizeMcpSchemaForGemini(rawJson: String): JSONObject? {
         return try {
             val obj = JSONObject(rawJson)
-            sanitizeSchemaNode(obj)
+            val sanitized = sanitizeSchemaNode(obj)
+            val props = sanitized.optJSONObject("properties")
+            if (sanitized.optString("type") == "OBJECT" && (props == null || props.length() == 0)) {
+                null
+            } else {
+                sanitized
+            }
         } catch (_: Exception) {
-            JSONObject().put("type", "OBJECT").put("properties", JSONObject())
+            null
         }
     }
 
     private fun sanitizeSchemaNode(node: JSONObject): JSONObject {
         val clean = JSONObject()
         val rawType = node.optString("type", "object").uppercase()
-        clean.put("type", if (rawType in setOf("OBJECT", "STRING", "INTEGER", "NUMBER", "BOOLEAN", "ARRAY")) rawType else "STRING")
+        val resolvedType = if (rawType in setOf("OBJECT", "STRING", "INTEGER", "NUMBER", "BOOLEAN", "ARRAY")) rawType else "STRING"
         val desc = node.optString("description", "").trim()
-        if (desc.isNotEmpty()) clean.put("description", desc)
 
-        val props = node.optJSONObject("properties")
-        if (props != null) {
+        if (resolvedType == "OBJECT") {
+            val props = node.optJSONObject("properties")
             val cleanProps = JSONObject()
-            val keys = props.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val child = props.optJSONObject(k)
-                if (child != null) {
-                    cleanProps.put(k, sanitizeSchemaNode(child))
+            if (props != null) {
+                val keys = props.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val child = props.optJSONObject(k)
+                    if (child != null) {
+                        cleanProps.put(k, sanitizeSchemaNode(child))
+                    }
                 }
             }
+            if (cleanProps.length() == 0) {
+                // Gemini v1beta rejects OBJECT schemas with empty properties ({}) with HTTP 400 / WS 1007.
+                clean.put("type", "STRING")
+                clean.put("description", desc.ifEmpty { "JSON object string" })
+                return clean
+            }
+            clean.put("type", "OBJECT")
+            if (desc.isNotEmpty()) clean.put("description", desc)
             clean.put("properties", cleanProps)
-        } else if (clean.optString("type") == "OBJECT") {
-            clean.put("properties", JSONObject())
+
+            val req = node.optJSONArray("required")
+            if (req != null && req.length() > 0) {
+                val validReq = JSONArray()
+                for (i in 0 until req.length()) {
+                    val reqKey = req.optString(i, "").trim()
+                    if (reqKey.isNotEmpty() && cleanProps.has(reqKey)) {
+                        validReq.put(reqKey)
+                    }
+                }
+                if (validReq.length() > 0) {
+                    clean.put("required", validReq)
+                }
+            }
+            return clean
         }
 
-        val items = node.optJSONObject("items")
-        if (items != null) {
-            clean.put("items", sanitizeSchemaNode(items))
-        }
+        clean.put("type", resolvedType)
+        if (desc.isNotEmpty()) clean.put("description", desc)
 
-        val req = node.optJSONArray("required")
-        if (req != null && req.length() > 0) {
-            clean.put("required", req)
+        if (resolvedType == "ARRAY") {
+            val items = node.optJSONObject("items")
+            clean.put(
+                "items",
+                if (items != null) sanitizeSchemaNode(items) else JSONObject().put("type", "STRING")
+            )
         }
         return clean
     }
@@ -701,19 +760,24 @@ object AssistantPersonality {
         properties: Map<String, JSONObject>,
         required: List<String>
     ): JSONObject {
-        val propsObj = JSONObject()
-        properties.forEach { (k, v) -> propsObj.put(k, v) }
-        val params = JSONObject().apply {
-            put("type", "OBJECT")
-            put("properties", propsObj)
-            if (required.isNotEmpty()) {
-                put("required", JSONArray(required))
-            }
-        }
         return JSONObject().apply {
             put("name", name)
             put("description", description)
-            put("parameters", params)
+            // Gemini v1beta rejects OBJECT parameters with empty properties ({}) with HTTP 400 / WS 1007.
+            // Zero-argument functions MUST omit the `parameters` block completely.
+            if (properties.isNotEmpty()) {
+                val propsObj = JSONObject()
+                properties.forEach { (k, v) -> propsObj.put(k, v) }
+                val params = JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", propsObj)
+                    val validRequired = required.filter { properties.containsKey(it) }
+                    if (validRequired.isNotEmpty()) {
+                        put("required", JSONArray(validRequired))
+                    }
+                }
+                put("parameters", params)
+            }
         }
     }
 

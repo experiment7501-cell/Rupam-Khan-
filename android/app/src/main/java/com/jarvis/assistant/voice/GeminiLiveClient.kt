@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 interface GeminiLiveCallbacks {
@@ -43,7 +44,7 @@ interface GeminiLiveCallbacks {
  * Implements a finite connection state machine:
  * - Immediate `AUTH_ERROR` on empty/short/401/403 API keys (zero infinite reconnect loops).
  * - Immediate `QUOTA_ERROR` on 429 / RESOURCE_EXHAUSTED responses.
- * - Automatic Live model ID fallback (`models/gemini-4-live` -> `models/gemini-2.0-flash-live-001` -> `models/gemini-live-2.5-flash-preview`) if a model is rejected on setup.
+ * - Automatic Live model ID fallback across `AssistantPersonality.LIVE_MODEL_CANDIDATES` (`models/gemini-2.5-flash-native-audio-preview-12-2025` -> fallback snapshots) if a model is rejected on setup.
  * - Bounded exponential backoff (`1s -> 2s -> 4s -> 8s`, max 4 attempts) for transient network drops, transitioning to `NETWORK_ERROR`.
  */
 class GeminiLiveClient(
@@ -83,6 +84,7 @@ class GeminiLiveClient(
     private val setupComplete = AtomicBoolean(false)
     private val reconnectAttempts = AtomicInteger(0)
     private val modelCandidateIndex = AtomicInteger(0)
+    private val socketGeneration = AtomicLong(0L)
     private var reconnectJob: Job? = null
 
     @Volatile
@@ -210,6 +212,7 @@ class GeminiLiveClient(
 
     fun disconnect() {
         intentionallyClosed.set(true)
+        socketGeneration.incrementAndGet()
         setupComplete.set(false)
         reconnectJob?.cancel()
         reconnectJob = null
@@ -307,12 +310,13 @@ class GeminiLiveClient(
 
         val selectedModel = AssistantPersonality.LIVE_MODEL_CANDIDATES
             .getOrElse(modelCandidateIndex.get()) { AssistantPersonality.LIVE_MODEL_ID }
+        val gen = socketGeneration.incrementAndGet()
 
         webSocket = okHttp.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onOpen(ws: WebSocket, response: Response) {
-                    if (intentionallyClosed.get()) {
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) {
                         ws.cancel()
                         return
                     }
@@ -326,12 +330,12 @@ class GeminiLiveClient(
                 }
 
                 override fun onMessage(ws: WebSocket, text: String) {
-                    if (intentionallyClosed.get()) return
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     handleServerMessage(ws, text)
                 }
 
                 override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                    if (intentionallyClosed.get()) return
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     handleServerMessage(ws, bytes.utf8())
                 }
 
@@ -340,8 +344,8 @@ class GeminiLiveClient(
                 }
 
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     val wasSetup = setupComplete.getAndSet(false)
-                    if (intentionallyClosed.get()) return
 
                     val lowerReason = reason.lowercase()
                     if (isAuthFailureReason(code, lowerReason)) {
@@ -379,8 +383,8 @@ class GeminiLiveClient(
                 }
 
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     val wasSetup = setupComplete.getAndSet(false)
-                    if (intentionallyClosed.get()) return
 
                     val httpCode = response?.code ?: 0
                     val respErr = try { response?.body?.string()?.lowercase().orEmpty() } catch (_: Exception) { "" }
@@ -401,7 +405,7 @@ class GeminiLiveClient(
                         )
                         return
                     }
-                    if (!wasSetup && (httpCode == 404 || errMsg.contains("not found"))) {
+                    if (!wasSetup && isModelRejectedReason(httpCode, errMsg)) {
                         val nextIdx = modelCandidateIndex.incrementAndGet()
                         if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
                             openSocketInternal()
@@ -410,7 +414,7 @@ class GeminiLiveClient(
                             intentionallyClosed.set(true)
                             callbacks.onStateChanged(
                                 LiveConnectionState.ERROR,
-                                "Gemini Live endpoint not found (HTTP 404)."
+                                "Gemini Live model unavailable (${if (httpCode > 0) "HTTP $httpCode" else t.message ?: "rejected"})."
                             )
                             return
                         }
@@ -442,12 +446,18 @@ class GeminiLiveClient(
     }
 
     private fun isModelRejectedReason(code: Int, lowerText: String): Boolean {
-        return code in listOf(1007, 1008, 404) &&
-            (lowerText.isBlank() ||
-                lowerText.contains("model") ||
-                lowerText.contains("not found") ||
-                lowerText.contains("not supported") ||
-                lowerText.contains("invalid argument"))
+        val modelRejectionCode = code in listOf(1003, 1007, 1008, 1011, 400, 404)
+        val modelRejectionKeyword = lowerText.contains("model") ||
+            lowerText.contains("not found") ||
+            lowerText.contains("not supported") ||
+            lowerText.contains("bidi") ||
+            lowerText.contains("invalid argument") ||
+            lowerText.contains("unknown name") ||
+            lowerText.contains("deprecated") ||
+            lowerText.contains("unsupported") ||
+            lowerText.contains("unavailable") ||
+            lowerText.contains("failed_precondition")
+        return (modelRejectionCode && (lowerText.isBlank() || modelRejectionKeyword)) || modelRejectionKeyword
     }
 
     private fun scheduleReconnect(reason: String) {
@@ -500,6 +510,18 @@ class GeminiLiveClient(
                 callbacks.onStateChanged(LiveConnectionState.QUOTA_ERROR, errMessage)
                 return
             }
+            if (!setupComplete.get() && isModelRejectedReason(code, lower)) {
+                val nextIdx = modelCandidateIndex.incrementAndGet()
+                if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
+                    runCatching { ws.close(1000, "Trying fallback model") }
+                    openSocketInternal()
+                    return
+                }
+            }
+            intentionallyClosed.set(true)
+            ws.close(1000, "Server error")
+            callbacks.onStateChanged(LiveConnectionState.ERROR, errMessage)
+            return
         }
 
         if (msg.has("setupComplete")) {
@@ -547,9 +569,13 @@ class GeminiLiveClient(
                             }
                         }
                     }
-                    val textPart = part.optString("text", "").trim()
-                    if (textPart.isNotEmpty()) {
-                        callbacks.onAssistantTranscript(textPart, false)
+                    // Skip internal Gemini 2.5 thinking/thought parts so reasoning never pollutes live captions.
+                    // Also avoid duplicating text if outputTranscription already emitted text in this frame.
+                    if (!part.optBoolean("thought", false) && outputTx.isEmpty()) {
+                        val textPart = part.optString("text", "").trim()
+                        if (textPart.isNotEmpty()) {
+                            callbacks.onAssistantTranscript(textPart, false)
+                        }
                     }
                 }
             }
@@ -576,11 +602,16 @@ class GeminiLiveClient(
                     } catch (e: Exception) {
                         JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
                     }
+                    val safeResultObj = if (resultObj.length() > 0) {
+                        resultObj
+                    } else {
+                        JSONObject().put("ok", true)
+                    }
                     responses.put(
                         JSONObject().apply {
                             put("id", callId)
                             put("name", fnName)
-                            put("response", resultObj)
+                            put("response", safeResultObj)
                         }
                     )
                 }
@@ -648,7 +679,8 @@ class GeminiLiveClient(
             functionDeclarations: JSONArray = JSONArray(),
             webSearchEnabled: Boolean = true,
             visionEnabled: Boolean = false,
-            modelId: String = AssistantPersonality.LIVE_MODEL_ID
+            modelId: String = AssistantPersonality.LIVE_MODEL_ID,
+            voiceName: String = AssistantPersonality.LIVE_VOICE_NAME
         ): JSONObject {
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
@@ -656,6 +688,9 @@ class GeminiLiveClient(
             } else if (webSearchEnabled) {
                 toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
             }
+
+            val safeVoice = AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
+            val isLegacy20Live = modelId.contains("gemini-2.0-flash-live", ignoreCase = true)
 
             return JSONObject().apply {
                 put(
@@ -672,7 +707,7 @@ class GeminiLiveClient(
                                         "voiceConfig",
                                         JSONObject().put(
                                             "prebuiltVoiceConfig",
-                                            JSONObject().put("voiceName", AssistantPersonality.LIVE_VOICE_NAME)
+                                            JSONObject().put("voiceName", safeVoice)
                                         )
                                     )
                                 )
@@ -680,13 +715,15 @@ class GeminiLiveClient(
                         )
                         put("inputAudioTranscription", JSONObject())
                         put("outputAudioTranscription", JSONObject())
-                        put(
-                            "realtimeInputConfig",
-                            JSONObject().put(
-                                "automaticActivityDetection",
-                                JSONObject().put("disabled", false)
+                        if (!isLegacy20Live) {
+                            put(
+                                "realtimeInputConfig",
+                                JSONObject().put(
+                                    "automaticActivityDetection",
+                                    JSONObject().put("disabled", false)
+                                )
                             )
-                        )
+                        }
                         put(
                             "systemInstruction",
                             JSONObject().put(

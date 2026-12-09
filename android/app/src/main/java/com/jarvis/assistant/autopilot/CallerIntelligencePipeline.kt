@@ -122,12 +122,12 @@ interface TtsEngine {
  * Bidirectional Multilingual, Emotion-Adaptive & Barge-In Caller Intelligence Pipeline.
  *
  * Key Guarantees:
- * 1. Speaks in JARVIS's real Gemini AI voice (/api/tts -> gemini-3.8-flash-lite-tts WAV AudioTrack)
+ * 1. Speaks in JARVIS's real Gemini AI voice (direct gemini-2.5-flash-preview-tts / /api/tts WAV AudioTrack)
  *    using the synced cloud backend origin, selected voice profile, and optional Gemini API key.
  *    Android built-in TextToSpeech is strictly an offline emergency fallback.
  * 2. Instant Barge-In Cancellation (< 60ms): Immediately halts AudioTrack playback when caller speaks.
  * 3. Live Real Caller Speech Capture: Uses SilentCallRecorder's unified single-owner PCM VAD stream
- *    and transcribes caller utterances via /api/autopilot/transcribe (gemini-3.5-transcribe) with
+ *    and transcribes caller utterances via direct Gemini multimodal audio (gemini-2.5-flash) with
  *    zero Android microphone contention.
  */
 class CallerIntelligencePipeline private constructor(private val appContext: Context) :
@@ -1384,9 +1384,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             apiKey: String,
             respectCallAbort: Boolean = true
         ): ByteArray? {
-            val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+            val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
             val cleanSpokenText = text.trim()
             if (cleanSpokenText.isEmpty()) return null
+            val safeVoice = com.jarvis.assistant.voice.AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
 
             for (model in models) {
                 if (respectCallAbort && callAborted.get()) return null
@@ -1402,7 +1403,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         put("speechConfig", JSONObject().apply {
                             put("voiceConfig", JSONObject().apply {
                                 put("prebuiltVoiceConfig", JSONObject().apply {
-                                    put("voiceName", voiceName)
+                                    put("voiceName", safeVoice)
                                 })
                             })
                         })
@@ -1413,7 +1414,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    readTimeoutMs = 11_000,
+                    readTimeoutMs = 15_000,
                     respectCallAbort = respectCallAbort
                 )
                 val candidates = res?.optJSONArray("candidates") ?: continue
@@ -1488,6 +1489,21 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             )
         }
 
+        private fun extractNonThoughtText(res: JSONObject?): String {
+            val parts = res?.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                if (part.optBoolean("thought", false)) continue
+                val t = part.optString("text", "")
+                if (t.isNotEmpty()) sb.append(t)
+            }
+            return sb.toString().trim()
+        }
+
         private fun transcribeCallerAudioDirectGemini(
             base64Wav: String,
             languageHint: String,
@@ -1497,6 +1513,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val body = JSONObject().apply {
                 put("contents", JSONArray().put(
                     JSONObject().apply {
+                        put("role", "user")
                         put("parts", JSONArray().apply {
                             put(JSONObject().apply {
                                 put("inlineData", JSONObject().apply {
@@ -1513,16 +1530,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     }
                 ))
             }
-            val res = executeDirectGeminiPost("gemini-3.5-transcribe", body, apiKey, readTimeoutMs = 9_500)
-                ?: return ""
-            val text = res.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                ?.trim() ?: ""
-            return if (text.equals("EMPTY", ignoreCase = true) || text == "\"\"") "" else text
+            for (model in com.jarvis.assistant.voice.AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES) {
+                if (callAborted.get()) return ""
+                val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 9_500) ?: continue
+                val text = extractNonThoughtText(res)
+                if (text.equals("EMPTY", ignoreCase = true) || text == "\"\"") return ""
+                if (text.isNotEmpty()) return text
+            }
+            return ""
         }
 
         private fun generateCallTurnDirectGemini(
@@ -1556,7 +1571,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 append("Return STRICT JSON: {\"detectedLanguageCode\":\"hi-IN|bn-IN|en-IN\",\"detectedEmotion\":\"URGENT_PANICKED|ANGRY_FRUSTRATED|CASUAL_FRIENDLY|FORMAL_BUSINESS|SPAM_TELEMARKETING\",\"replyText\":\"...\",\"shouldWrapUp\":false}")
             }
 
-            for (model in listOf("gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
+            for (model in com.jarvis.assistant.voice.AssistantPersonality.CHAT_MODEL_CANDIDATES) {
                 if (callAborted.get()) return null
                 val body = JSONObject().apply {
                     put("systemInstruction", JSONObject().apply {
@@ -1574,13 +1589,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     })
                 }
                 val res = executeDirectGeminiPost(model, body, apiKey, readTimeoutMs = 9_000) ?: continue
-                val rawText = res.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text", "")
-                    ?.trim() ?: ""
+                val rawText = extractNonThoughtText(res)
                 if (rawText.isEmpty()) continue
                 val parsed = try {
                     val cleaned = rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -1650,7 +1659,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     }
                     JSONObject(responseText)
                 } else {
-                    Log.w(TAG, "Direct Gemini POST ($model) failed with HTTP $statusCode")
+                    val errSnippet = try {
+                        conn.errorStream?.let { errStream ->
+                            BufferedReader(InputStreamReader(errStream, Charsets.UTF_8)).use { it.readText() }
+                        }?.replace(Regex("\\s+"), " ")?.take(300).orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    Log.w(TAG, "Direct Gemini POST ($model) failed with HTTP $statusCode: $errSnippet")
                     null
                 }
             } catch (e: Exception) {
@@ -1743,7 +1759,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 append("\n\nLatest incoming message to analyze and reply to:\n$incomingMessage")
             }
 
-            for (model in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
+            for (model in com.jarvis.assistant.voice.AssistantPersonality.CHAT_MODEL_CANDIDATES) {
                 val body = JSONObject().apply {
                     put("systemInstruction", JSONObject().apply {
                         put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
@@ -1766,13 +1782,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     readTimeoutMs = 9_500,
                     respectCallAbort = false
                 ) ?: continue
-                val rawText = res.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text", "")
-                    ?.trim() ?: ""
+                val rawText = extractNonThoughtText(res)
                 if (rawText.isEmpty()) continue
                 val parsed = try {
                     val cleaned = rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()

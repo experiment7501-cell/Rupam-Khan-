@@ -28,10 +28,11 @@ data class ChatStreamResult(
 )
 
 /**
- * Direct OkHttp SSE Streaming Chat Client (`gemini-4-hydrogen` with automatic fallback to
- * `gemini-3.1-flash-lite`), supporting multi-turn conversation, multimodal JPEG input,
- * iterative native Android / PC Companion function-calling rounds, isolated Google Search
- * Grounding (`executeWebSearch` matching v87 `src/lib/webSearch.ts`), and stream cancellation.
+ * Direct OkHttp SSE Streaming Chat Client (`gemini-2.5-flash` with automatic fallback to
+ * `gemini-2.5-flash-lite` and `gemini-2.5-pro`), supporting multi-turn conversation, multimodal
+ * JPEG input, Gemini 2.5 thought-part filtering + `thoughtSignature` preservation for iterative
+ * native Android / PC Companion function-calling rounds, isolated Google Search Grounding
+ * (`executeWebSearch`), and stream cancellation.
  */
 class GeminiChatClient {
 
@@ -71,15 +72,35 @@ class GeminiChatClient {
         }
 
         val contents = JSONArray()
+        val normalizedHistory = mutableListOf<Pair<String, String>>()
         history.takeLast(16).forEach { msg ->
-            if (msg.text.isNotBlank() && (msg.role == "user" || msg.role == "assistant")) {
-                contents.put(
-                    JSONObject().apply {
-                        put("role", if (msg.role == "user") "user" else "model")
-                        put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
-                    }
-                )
+            val trimmed = msg.text.trim()
+            if (trimmed.isNotEmpty() && (msg.role == "user" || msg.role == "assistant")) {
+                val role = if (msg.role == "user") "user" else "model"
+                // Gemini requires conversation history to start with a user turn and alternate cleanly.
+                if (normalizedHistory.isEmpty() && role != "user") return@forEach
+                val last = normalizedHistory.lastOrNull()
+                if (last != null && last.first == role) {
+                    normalizedHistory[normalizedHistory.lastIndex] = role to "${last.second}\n\n$trimmed"
+                } else {
+                    normalizedHistory.add(role to trimmed)
+                }
             }
+        }
+        // If history ends with an unanswered user turn (e.g. cancelled/failed turn), merge it into the current turn
+        // rather than sending two consecutive user turns.
+        val trailingUnansweredUser = if (normalizedHistory.lastOrNull()?.first == "user") {
+            normalizedHistory.removeAt(normalizedHistory.lastIndex).second
+        } else {
+            ""
+        }
+        normalizedHistory.forEach { (role, text) ->
+            contents.put(
+                JSONObject().apply {
+                    put("role", role)
+                    put("parts", JSONArray().put(JSONObject().put("text", text)))
+                }
+            )
         }
 
         val currentUserParts = JSONArray()
@@ -93,8 +114,13 @@ class GeminiChatClient {
                 )
             )
         }
-        val effectivePrompt = userPrompt.ifBlank {
+        val basePrompt = userPrompt.ifBlank {
             if (!attachmentBase64Jpeg.isNullOrBlank()) "Analyze this attached image." else ""
+        }
+        val effectivePrompt = if (trailingUnansweredUser.isNotBlank() && basePrompt.isNotBlank()) {
+            "$trailingUnansweredUser\n\n$basePrompt"
+        } else {
+            basePrompt.ifBlank { trailingUnansweredUser }
         }
         currentUserParts.put(JSONObject().put("text", effectivePrompt))
         contents.put(
@@ -111,16 +137,13 @@ class GeminiChatClient {
 
         for (round in 0 until 4) {
             coroutineContext.ensureActive()
-            val modelsToTry = listOf(
-                AssistantPersonality.PRIMARY_CHAT_MODEL,
-                AssistantPersonality.FALLBACK_CHAT_MODEL,
-                "gemini-2.5-flash"
-            ).distinct()
+            val modelsToTry = AssistantPersonality.CHAT_MODEL_CANDIDATES.distinct()
             var roundOutcome: SingleRoundOutcome? = null
             var lastError = ""
 
             for (candidateModel in modelsToTry) {
                 coroutineContext.ensureActive()
+                val textLengthBeforeAttempt = accumulatedText.length
                 val res = executeSingleSseRound(
                     apiKey = cleanKey,
                     model = candidateModel,
@@ -151,6 +174,17 @@ class GeminiChatClient {
                             error = lastError
                         )
                     }
+                    // If this candidate already streamed partial visible text before dropping,
+                    // do not duplicate the response by restarting on another model.
+                    if (accumulatedText.length > textLengthBeforeAttempt) {
+                        return@withContext ChatStreamResult(
+                            finalText = accumulatedText.toString().trim(),
+                            toolLogs = accumulatedLogs,
+                            groundingSources = accumulatedSources.values.toList(),
+                            modelUsed = candidateModel,
+                            error = lastError
+                        )
+                    }
                 }
             }
 
@@ -174,15 +208,21 @@ class GeminiChatClient {
             }
 
             val modelParts = JSONArray()
+            if (roundOutcome.emittedText.isNotBlank()) {
+                modelParts.put(JSONObject().put("text", roundOutcome.emittedText))
+            }
             roundOutcome.functionCalls.forEach { fc ->
-                modelParts.put(
-                    JSONObject().put(
-                        "functionCall",
-                        JSONObject()
-                            .put("name", fc.name)
-                            .put("args", fc.args)
-                    )
-                )
+                val fnCallObj = JSONObject()
+                    .put("name", fc.name)
+                    .put("args", fc.args)
+                if (!fc.id.isNullOrBlank()) {
+                    fnCallObj.put("id", fc.id)
+                }
+                val partObj = JSONObject().put("functionCall", fnCallObj)
+                if (!fc.thoughtSignature.isNullOrBlank()) {
+                    partObj.put("thoughtSignature", fc.thoughtSignature)
+                }
+                modelParts.put(partObj)
             }
             contents.put(JSONObject().put("role", "model").put("parts", modelParts))
 
@@ -225,14 +265,18 @@ class GeminiChatClient {
                 accumulatedLogs.add(logEntry)
                 onToolExecuted(logEntry)
 
-                responseParts.put(
-                    JSONObject().put(
-                        "functionResponse",
-                        JSONObject()
-                            .put("name", fc.name)
-                            .put("response", resultObj)
-                    )
-                )
+                val safeResponseObj = if (resultObj.length() > 0) {
+                    resultObj
+                } else {
+                    JSONObject().put("ok", true)
+                }
+                val fnRespObj = JSONObject()
+                    .put("name", fc.name)
+                    .put("response", safeResponseObj)
+                if (!fc.id.isNullOrBlank()) {
+                    fnRespObj.put("id", fc.id)
+                }
+                responseParts.put(JSONObject().put("functionResponse", fnRespObj))
 
                 val pcScreenshot = consumeToolScreenshotBase64()
                 if (!pcScreenshot.isNullOrBlank()) {
@@ -270,11 +314,7 @@ class GeminiChatClient {
                 sources = emptyList()
             )
         }
-        val modelsToTry = listOf(
-            AssistantPersonality.FALLBACK_CHAT_MODEL,
-            AssistantPersonality.PRIMARY_CHAT_MODEL,
-            "gemini-2.5-flash"
-        ).distinct()
+        val modelsToTry = AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES.distinct()
         for (model in modelsToTry) {
             try {
                 val bodyJson = JSONObject().apply {
@@ -311,7 +351,9 @@ class GeminiChatClient {
                     val answerSb = StringBuilder()
                     if (parts != null) {
                         for (i in 0 until parts.length()) {
-                            val t = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                            val part = parts.optJSONObject(i) ?: continue
+                            if (part.optBoolean("thought", false)) continue
+                            val t = part.optString("text", "")
                             if (t.isNotEmpty()) answerSb.append(t)
                         }
                     }
@@ -349,15 +391,31 @@ class GeminiChatClient {
         val sources: List<GroundingSource>
     )
 
-    private data class ParsedFnCall(val name: String, val args: JSONObject)
+    private data class ParsedFnCall(
+        val name: String,
+        val args: JSONObject,
+        val id: String? = null,
+        val thoughtSignature: String? = null
+    )
 
     private data class SingleRoundOutcome(
+        val emittedText: String = "",
         val functionCalls: List<ParsedFnCall> = emptyList(),
         val groundingSources: List<GroundingSource> = emptyList(),
         val httpStatus: Int = 200,
         val error: String? = null,
         val isAuthError: Boolean = false
     )
+
+    private fun extractFriendlyGeminiError(rawBody: String, httpCode: Int): String {
+        val parsedMsg = try {
+            JSONObject(rawBody).optJSONObject("error")?.optString("message", "").orEmpty().trim()
+        } catch (_: Exception) {
+            ""
+        }
+        val cleanMsg = parsedMsg.ifEmpty { rawBody.replace(Regex("\\s+"), " ").trim() }.take(220)
+        return if (cleanMsg.isNotEmpty()) "Gemini error (HTTP $httpCode): $cleanMsg" else "Gemini error (HTTP $httpCode)"
+    }
 
     private fun executeSingleSseRound(
         apiKey: String,
@@ -398,7 +456,7 @@ class GeminiChatClient {
             call.execute().use { response ->
                 val code = response.code
                 if (!response.isSuccessful) {
-                    val errText = response.body?.string()?.take(400).orEmpty()
+                    val errText = response.body?.string()?.take(800).orEmpty()
                     val lowerErr = errText.lowercase()
                     val isAuthErr = code in listOf(401, 403) ||
                         (code == 400 && (
@@ -409,7 +467,7 @@ class GeminiChatClient {
                     val friendly = when {
                         isAuthErr -> "Gemini API key rejected (HTTP $code). Verify your key in Settings."
                         code == 429 -> "Gemini API rate limit hit (HTTP 429). Please retry in a few seconds."
-                        else -> "Gemini error HTTP $code: ${errText.take(220)}"
+                        else -> extractFriendlyGeminiError(errText, code)
                     }
                     return SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
                 }
@@ -418,6 +476,7 @@ class GeminiChatClient {
                     ?: return SingleRoundOutcome(httpStatus = code, error = "Empty response stream")
                 val calls = mutableListOf<ParsedFnCall>()
                 val sources = linkedMapOf<String, GroundingSource>()
+                val roundText = StringBuilder()
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
@@ -430,6 +489,21 @@ class GeminiChatClient {
                         } catch (_: Exception) {
                             continue
                         }
+                        val errObj = chunk.optJSONObject("error")
+                        if (errObj != null) {
+                            val errCode = errObj.optInt("code", code)
+                            val errMsg = errObj.optString("message", "Stream error")
+                            val lowerErr = errMsg.lowercase()
+                            val isAuthErr = errCode in listOf(401, 403) ||
+                                lowerErr.contains("api_key_invalid") ||
+                                lowerErr.contains("api key not valid")
+                            return SingleRoundOutcome(
+                                emittedText = roundText.toString(),
+                                httpStatus = errCode,
+                                error = "Gemini stream error ($errCode): ${errMsg.take(200)}",
+                                isAuthError = isAuthErr
+                            )
+                        }
                         val candidates = chunk.optJSONArray("candidates") ?: continue
                         val first = candidates.optJSONObject(0) ?: continue
                         extractGroundingSources(first).forEach { src ->
@@ -438,21 +512,35 @@ class GeminiChatClient {
                         val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: continue
                         for (i in 0 until parts.length()) {
                             val part = parts.optJSONObject(i) ?: continue
-                            val delta = part.optString("text", "")
-                            if (delta.isNotEmpty()) {
-                                onTokenDelta(delta)
+                            val isThought = part.optBoolean("thought", false)
+                            if (!isThought) {
+                                val delta = part.optString("text", "")
+                                if (delta.isNotEmpty()) {
+                                    roundText.append(delta)
+                                    onTokenDelta(delta)
+                                }
                             }
                             val fc = part.optJSONObject("functionCall")
                             if (fc != null) {
                                 val fnName = fc.optString("name", "").trim()
                                 if (fnName.isNotEmpty()) {
-                                    calls.add(ParsedFnCall(fnName, fc.optJSONObject("args") ?: JSONObject()))
+                                    val fcId = fc.optString("id", "").trim().ifEmpty { null }
+                                    val thoughtSig = part.optString("thoughtSignature", "").trim().ifEmpty { null }
+                                    calls.add(
+                                        ParsedFnCall(
+                                            name = fnName,
+                                            args = fc.optJSONObject("args") ?: JSONObject(),
+                                            id = fcId,
+                                            thoughtSignature = thoughtSig
+                                        )
+                                    )
                                 }
                             }
                         }
                     }
                 }
                 SingleRoundOutcome(
+                    emittedText = roundText.toString(),
                     functionCalls = calls,
                     groundingSources = sources.values.toList(),
                     httpStatus = code

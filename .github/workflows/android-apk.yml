@@ -323,22 +323,22 @@ jobs:
           </html>
           EOF
 
-      - name: Upload APK build artifact
+      - name: Upload APK build artifact (90-day recovery retention)
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-AI-Assistant-APK-v${{ github.run_number }}
           path: release/JARVIS-AI-Assistant-v${{ github.run_number }}.apk
-          retention-days: 30
+          retention-days: 90
 
-      - name: Publish Versioned GitHub Release (Never Overwrites Previous Releases)
+      - name: Publish Immutable Versioned GitHub Release (Never Deletes or Overwrites Older Releases)
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: JARVIS AI Assistant v${{ github.run_number }} (Build 2.${{ github.run_number }}.${{ github.run_attempt }})
-          make_latest: true
+          make_latest: 'true'
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |

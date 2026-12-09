@@ -732,7 +732,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val declarations = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
             memoryEnabled = currentSettings.memoryEnabled,
-            pcTools = if (pc.connected) pc.tools else emptyList()
+            pcTools = if (pc.connected) pc.tools else emptyList(),
+            webSearchEnabled = currentSettings.webSearchEnabled
         )
         liveClient.connect(
             apiKey = currentSettings.geminiApiKey,
@@ -1019,7 +1020,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
                 memoryEnabled = currentSettings.memoryEnabled,
-                pcTools = if (pc.connected) pc.tools else emptyList()
+                pcTools = if (pc.connected) pc.tools else emptyList(),
+                webSearchEnabled = currentSettings.webSearchEnabled
             )
             val toolLogs = mutableListOf<ToolLogEntry>()
             pendingPcScreenshotForChat.set(null)
