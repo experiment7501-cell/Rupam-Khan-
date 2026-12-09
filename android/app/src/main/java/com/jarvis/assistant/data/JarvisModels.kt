@@ -139,6 +139,7 @@ data class JarvisSettings(
     val pcBridgeUrl: String = "http://127.0.0.1:8765",
     val pcBridgeToken: String = "",
     val pcBridgeAutoConnect: Boolean = false,
+    val pcBridgeInstallerOrigin: String = DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN,
     val contactsSyncedAtMs: Long = 0L,
     val lastAutoBackupAtMs: Long = 0L,
     val firstLaunchMigrationCompleted: Boolean = false
@@ -147,6 +148,8 @@ data class JarvisSettings(
         get() = isValidGeminiApiKeyFormat(geminiApiKey)
 
     companion object {
+        const val DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN: String = "https://jarvis-chat-bot-seven.vercel.app"
+
         fun sanitizeGeminiApiKey(raw: String): String {
             var clean = raw.trim()
             while (clean.isNotEmpty() && (
@@ -222,9 +225,19 @@ data class ContactRecord(
     val nickname: String = "",
     val notes: String = "",
     val photoUri: String = "",
-    val source: String = "local", // "device_sync" | "local" | "backup"
-    val updatedAtMs: Long = System.currentTimeMillis()
-)
+    val source: String = "local", // "device_sync" | "local" | "vcf_import" | "csv_import" | "backup"
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val givenName: String = "",
+    val familyName: String = "",
+    val email: String = "",
+    val organization: String = "",
+    val jobTitle: String = ""
+) {
+    fun nicknameList(): List<String> = nickname
+        .split(',', ';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+}
 
 @Immutable
 data class ContactAliasRecord(
@@ -282,7 +295,12 @@ data class CompanionStatus(
     val autoConnectActive: Boolean = false,
     val activeToolName: String = "",
     val lastHeartbeatMs: Long = 0L,
-    val lastError: String = ""
+    val lastError: String = "",
+    val lanMode: Boolean = false,
+    val universalUrl: String = "",
+    val routeMode: String = "direct", // "same_pc_loopback" | "native_android_lan" | "direct"
+    val capabilities: Map<String, Boolean> = emptyMap(),
+    val mcpEnabled: Boolean = false
 )
 
 @Immutable

@@ -11859,6 +11859,109 @@ private long screenshotStartedAtMs = 0L;
         }
     }
 
+    /**
+     * Tier-3 stock-dialer fallback: finds and clicks visible Answer / Accept / Pick Up / Receive
+     * button on an incoming call screen or heads-up call notification.
+     */
+    public boolean tryClickIncomingCallAnswerButton() {
+        String[] answerLabels = new String[]{
+            "answer", "accept", "pick up", "receive", "answer call", "accept call"
+        };
+        for (String label : answerLabels) {
+            try {
+                if (clickByTextDetailed(label).success) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tier-2 stock-dialer fallback: finds and clicks visible End call / Hang up / Disconnect button.
+     */
+    public boolean tryClickEndCallButton() {
+        String[] endLabels = new String[]{
+            "end call", "hang up", "disconnect", "end", "decline"
+        };
+        for (String label : endLabels) {
+            try {
+                if (clickByTextDetailed(label).success) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Scans the active dialer window for an active in-call duration timer such as "00:01" or "0:02"
+     * to detect remote pickup on outgoing calls on stock OEM dialers.
+     */
+    @Nullable
+    public String detectActiveDialerCallTimerText() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        try {
+            CharSequence pkgSeq = root.getPackageName();
+            String pkg = pkgSeq != null ? pkgSeq.toString().toLowerCase(Locale.ROOT) : "";
+            boolean isDialerWindow = pkg.contains("dialer") ||
+                pkg.contains("telecom") ||
+                pkg.contains("incallui") ||
+                pkg.contains("phone") ||
+                pkg.contains("call");
+            if (!isDialerWindow) {
+                return null;
+            }
+            return findDialerTimerNodeTextRecursive(root, 0);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    @Nullable
+    private String findDialerTimerNodeTextRecursive(@Nullable AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 22) return null;
+        try {
+            if (node.isVisibleToUser()) {
+                CharSequence txt = node.getText();
+                if (txt != null) {
+                    String s = txt.toString().trim();
+                    if (s.matches("^\\d{1,2}:\\d{2}$") && !"00:00".equals(s) && !"0:00".equals(s)) {
+                        return s;
+                    }
+                }
+                CharSequence desc = node.getContentDescription();
+                if (desc != null) {
+                    String s = desc.toString().trim();
+                    if (s.matches("^\\d{1,2}:\\d{2}$") && !"00:00".equals(s) && !"0:00".equals(s)) {
+                        return s;
+                    }
+                }
+            }
+            int count = node.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) {
+                    try {
+                        String found = findDialerTimerNodeTextRecursive(child, depth + 1);
+                        if (found != null) {
+                            return found;
+                        }
+                    } finally {
+                        safeRecycle(child);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private void safeRecycle(AccessibilityNodeInfo node) {
         try {
             if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

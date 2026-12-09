@@ -39,12 +39,26 @@ object AssistantPersonality {
         recallQuery: String = "",
         selfAwarenessSnapshot: String = ""
     ): String {
-        val addressedUser = buildString {
-            append(userName.trim().ifEmpty { "User" })
-            val hon = userHonorific.trim()
-            if (hon.isNotEmpty() && !hon.equals("None", ignoreCase = true)) {
-                append(' ').append(hon)
-            }
+        val cleanUserName = userName.trim()
+        val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
+        val addressedUser = when {
+            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Sir" }
+            cleanHon.isEmpty() -> cleanUserName
+            else -> "$cleanUserName $cleanHon"
+        }
+        val userIdentityRule = if (cleanUserName.isEmpty()) {
+            """
+            USER IDENTITY (CLEAN SLATE):
+            - The user has NOT told you their name yet.
+            - Strictly address them ONLY as "$addressedUser" (never say "User", never say "User Sir", and never invent or assume any personal name, job, city, or background facts).
+            - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `save_memory` for any personal details they share) so you remember them automatically.
+            """.trimIndent()
+        } else {
+            """
+            USER IDENTITY:
+            - Address the user naturally as "$addressedUser".
+            - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `save_memory`.
+            """.trimIndent()
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
@@ -130,6 +144,8 @@ object AssistantPersonality {
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
             When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
 
+            $userIdentityRule
+
             $langRule
 
             $modeDirective
@@ -149,12 +165,12 @@ object AssistantPersonality {
         assistantName: String,
         conversationGoal: String = ""
     ): String {
-        val addressedUser = buildString {
-            append(userName.trim().ifEmpty { "User" })
-            val hon = userHonorific.trim()
-            if (hon.isNotEmpty() && !hon.equals("None", ignoreCase = true)) {
-                append(' ').append(hon)
-            }
+        val cleanUserName = userName.trim()
+        val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
+        val addressedUser = when {
+            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Sir" }
+            cleanHon.isEmpty() -> cleanUserName
+            else -> "$cleanUserName $cleanHon"
         }
         val cleanCaller = callerName.trim().ifEmpty { phoneNumber.ifEmpty { "Caller" } }
         val goalSection = if (conversationGoal.isNotBlank()) {
@@ -332,10 +348,12 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "make_phone_call",
-                    description = "Place a phone call via JARVIS Phone companion bridge or Android dialer.",
+                    description = "Place a phone call via stock Android dialer (or JARVIS Phone companion). When the user asks JARVIS to call someone AND speak/convey a message or ask something on their behalf, set auto_engage_ai=true and provide a concise call_objective so JARVIS automatically speaks to the remote person as soon as the call connects without requiring manual taps.",
                     properties = mapOf(
                         "recipient" to prop("string", "Contact name, nickname, or phone number"),
-                        "sim_slot" to prop("integer", "SIM slot 1 or 2")
+                        "sim_slot" to prop("integer", "SIM slot 1 or 2"),
+                        "call_objective" to prop("string", "Optional instructions/message JARVIS should convey or ask when the remote person answers"),
+                        "auto_engage_ai" to prop("boolean", "Set true when JARVIS should automatically converse with the remote caller after pickup")
                     ),
                     required = listOf("recipient")
                 )
@@ -530,6 +548,18 @@ object AssistantPersonality {
                 )
             )
         }
+
+        arr.put(
+            fn(
+                name = "set_user_name",
+                description = "Save or update the user's preferred name (and optional honorific like Sir, Ma'am, Bhai, Boss, or None) whenever the user introduces themselves or tells JARVIS what to call them.",
+                properties = mapOf(
+                    "name" to prop("string", "The user's name as they shared it"),
+                    "honorific" to prop("string", "Optional honorific: Sir | Ma'am | Bhai | Boss | None")
+                ),
+                required = listOf("name")
+            )
+        )
 
         if (memoryEnabled) {
             arr.put(

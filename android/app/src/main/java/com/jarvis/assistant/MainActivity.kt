@@ -68,6 +68,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val importContactsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importContactsFromUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -76,6 +84,7 @@ class MainActivity : ComponentActivity() {
         // Keep existing JARVIS Phone companion bridge & autonomous call service alive
         JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound(forceReconnect = false)
         runCatching { JarvisAutonomousCallService.ensureRunning(applicationContext) }
+        viewModel.reconcileCallStateOnResume()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -100,6 +109,18 @@ class MainActivity : ComponentActivity() {
                 onLaunchBackupImport = {
                     importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
+                onLaunchContactsImport = {
+                    importContactsLauncher.launch(
+                        arrayOf(
+                            "text/vcard",
+                            "text/x-vcard",
+                            "text/csv",
+                            "text/comma-separated-values",
+                            "text/plain",
+                            "*/*"
+                        )
+                    )
+                },
                 onMoveToBackground = {
                     moveTaskToBack(true)
                 }
@@ -110,6 +131,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissionsHealth()
+        viewModel.reconcileCallStateOnResume()
+        viewModel.refreshOemCompatibilityReport()
         JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound(forceReconnect = false)
     }
 
@@ -119,6 +142,10 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.READ_CONTACTS)
             add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }

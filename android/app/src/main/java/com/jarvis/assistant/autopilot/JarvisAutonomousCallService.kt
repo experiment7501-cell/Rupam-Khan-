@@ -38,6 +38,9 @@ class JarvisAutonomousCallService : Service() {
         createNotificationChannel()
         promoteToForeground(buildStatusNotification())
         JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
+        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).register()
+        com.jarvis.assistant.calling.bridge.CallSessionCoordinator.getInstance(applicationContext)
+            .reconcileWithOsCallState("service_create")
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         scope.launch {
@@ -51,6 +54,9 @@ class JarvisAutonomousCallService : Service() {
         isRunning = true
         promoteToForeground(buildStatusNotification())
         JarvisPhoneBridgeClient.getInstance(applicationContext).ensureBound()
+        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).register()
+        com.jarvis.assistant.calling.bridge.CallSessionCoordinator.getInstance(applicationContext)
+            .reconcileWithOsCallState("service_start")
         return START_STICKY
     }
 
@@ -58,6 +64,7 @@ class JarvisAutonomousCallService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor.getInstance(applicationContext).unregister()
         scope.cancel()
         super.onDestroy()
     }

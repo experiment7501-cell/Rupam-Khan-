@@ -1,9 +1,12 @@
 package com.jarvis.assistant.ui.sheets
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,12 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.ContactMatchKind
 import com.jarvis.assistant.data.ContactRecord
+import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
 import com.jarvis.assistant.ui.theme.ClaySheetHeader
@@ -51,8 +59,22 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
+import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import com.jarvis.assistant.ui.theme.clayTactileClickable
 
+private sealed interface ContactsInlineConfirm {
+    data object UnsyncPhonebook : ContactsInlineConfirm
+    data class DeleteContact(val contact: ContactRecord) : ContactsInlineConfirm
+    data class DeleteAlias(val alias: ContactAliasRecord) : ContactsInlineConfirm
+}
+
+private data class ContactDisplayRow(
+    val contact: ContactRecord,
+    val matchKind: ContactMatchKind? = null
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContactsSheet(
     contacts: List<ContactRecord>,
@@ -61,167 +83,199 @@ fun ContactsSheet(
     onDismiss: () -> Unit,
     onSyncPhonebook: () -> Unit,
     onUnsyncPhonebook: () -> Unit,
+    onImportContactsFile: () -> Unit = {},
     onAddAlias: (String, String, String) -> Unit,
     onDeleteAlias: (String) -> Unit,
     onEditContactNickname: (ContactRecord, String) -> Unit,
-    onCallContact: (String) -> Unit
+    onSaveLocalContact: (
+        existingId: String?,
+        givenName: String,
+        familyName: String,
+        phone: String,
+        email: String,
+        organization: String,
+        jobTitle: String,
+        nickname: String,
+        notes: String
+    ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
+    onDeleteLocalContact: (String) -> Unit = {},
+    onCallContact: (String) -> Unit,
+    onWhatsAppContact: (String) -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
+
     var search by remember { mutableStateOf("") }
-    var showAddForm by remember { mutableStateOf(true) }
+    var showContactForm by remember { mutableStateOf(false) }
+    var editingContactId by remember { mutableStateOf<String?>(null) }
+    var givenNameDraft by remember { mutableStateOf("") }
+    var familyNameDraft by remember { mutableStateOf("") }
+    var phoneDraft by remember { mutableStateOf("") }
+    var emailDraft by remember { mutableStateOf("") }
+    var organizationDraft by remember { mutableStateOf("") }
+    var jobTitleDraft by remember { mutableStateOf("") }
+    var nicknamesDraft by remember { mutableStateOf("") }
+    var notesDraft by remember { mutableStateOf("") }
+
+    var showQuickAliasForm by remember { mutableStateOf(false) }
     var aliasInput by remember { mutableStateOf("") }
     var targetInput by remember { mutableStateOf("") }
-    var phoneInput by remember { mutableStateOf("") }
+    var aliasPhoneInput by remember { mutableStateOf("") }
 
-    var editingContact by remember { mutableStateOf<ContactRecord?>(null) }
-    var nicknameDraft by remember { mutableStateOf("") }
-    var showUnsyncConfirm by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<ContactsInlineConfirm?>(null) }
 
-    val filtered = remember(contacts, search) {
-        val q = search.trim().lowercase()
-        if (q.isEmpty()) contacts.take(80)
-        else contacts.filter {
-            it.name.lowercase().contains(q) ||
-                it.nickname.lowercase().contains(q) ||
-                it.phone.contains(q)
-        }.take(80)
+    fun resetContactForm() {
+        editingContactId = null
+        givenNameDraft = ""
+        familyNameDraft = ""
+        phoneDraft = ""
+        emailDraft = ""
+        organizationDraft = ""
+        jobTitleDraft = ""
+        nicknamesDraft = ""
+        notesDraft = ""
     }
 
-    // Inline Nickname Edit Dialog (Sculpted Warm Cotton / Espresso Clay)
-    editingContact?.let { target ->
-        AlertDialog(
-            onDismissRequest = { editingContact = null },
-            containerColor = palette.canvas,
-            shape = RoundedCornerShape(26.dp),
-            title = {
-                Text("Spoken Nickname", style = MaterialTheme.typography.titleLarge, color = palette.ink)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Set how you refer to ${target.name} in Hinglish, Benglish, or English (e.g. Mom, Ma, Baba, Bhai, Boss).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkSecondary
-                    )
-                    ClayTextField(
-                        value = nicknameDraft,
-                        onValueChange = { nicknameDraft = it },
-                        placeholder = "Nickname",
-                        inputTestTag = "contact_nickname_input"
-                    )
-                }
-            },
-            confirmButton = {
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .testTag("contact_nickname_save"),
-                    tone = ClayTone.PRIMARY,
-                    cornerRadius = 14.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        onEditContactNickname(target, nicknameDraft)
-                        editingContact = null
-                    }
-                ) {
-                    Text(
-                        text = "Save",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 18.dp)
-                    )
-                }
-            },
-            dismissButton = {
-                ClayButtonContainer(
-                    modifier = Modifier.height(44.dp),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 14.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = { editingContact = null }
-                ) {
-                    Text(
-                        text = "Cancel",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.ink,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                }
-            }
-        )
+    fun openNewContactForm() {
+        resetContactForm()
+        showContactForm = true
     }
 
-    // Unsync & Wipe Confirmation Dialog
-    if (showUnsyncConfirm) {
-        AlertDialog(
-            onDismissRequest = { showUnsyncConfirm = false },
-            containerColor = palette.canvas,
-            shape = RoundedCornerShape(26.dp),
-            title = {
-                Text("Unsync Phonebook?", style = MaterialTheme.typography.titleLarge, color = palette.ink)
-            },
-            text = {
-                Text(
-                    text = "This removes device-synced phonebook contacts from JARVIS's private local vault. Your custom spoken nicknames will stay intact.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.inkSecondary
-                )
-            },
-            confirmButton = {
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .testTag("contacts_confirm_unsync"),
-                    tone = ClayTone.DANGER,
-                    cornerRadius = 14.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        showUnsyncConfirm = false
-                        onUnsyncPhonebook()
-                    }
-                ) {
-                    Text(
-                        text = "Unsync & Wipe",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            },
-            dismissButton = {
-                ClayButtonContainer(
-                    modifier = Modifier.height(44.dp),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 14.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = { showUnsyncConfirm = false }
-                ) {
-                    Text(
-                        text = "Keep Contacts",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.ink,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                }
+    fun openEditContactForm(contact: ContactRecord) {
+        val parts = contact.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        editingContactId = contact.id
+        givenNameDraft = contact.givenName.ifBlank { parts.firstOrNull().orEmpty() }
+        familyNameDraft = contact.familyName.ifBlank {
+            if (parts.size > 1) parts.drop(1).joinToString(" ") else ""
+        }
+        phoneDraft = contact.phone
+        emailDraft = contact.email
+        organizationDraft = contact.organization
+        jobTitleDraft = contact.jobTitle
+        nicknamesDraft = contact.nickname
+        notesDraft = contact.notes
+        showContactForm = true
+    }
+
+    val displayedRows = remember(contacts, aliases, search) {
+        val q = search.trim()
+        if (q.isEmpty()) {
+            contacts.take(120).map { ContactDisplayRow(contact = it, matchKind = null) }
+        } else {
+            val resolved = ContactResolver.resolve(
+                query = q,
+                contacts = contacts,
+                aliases = aliases,
+                maxResults = 80
+            )
+            resolved.map { hit ->
+                ContactDisplayRow(contact = hit.contact, matchKind = hit.matchKind)
             }
-        )
+        }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("contacts_lazy_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "contacts_header") {
+            val subtitle = if (contactsSyncedAtMs > 0L || contacts.isNotEmpty()) {
+                "${contacts.size} contacts in private vault · Search by name, nickname, or phone"
+            } else {
+                "Private on-device vault · Sync phonebook or import .vcf / .csv"
+            }
             ClaySheetHeader(
                 title = "Contacts",
-                subtitle = "${contacts.size} contacts · ${aliases.size} spoken nicknames (on-device)",
+                subtitle = subtitle,
                 onDismiss = onDismiss,
                 closeContentDescription = "Close Contacts"
             )
         }
 
-        // Synced vs Unsynced Hero Card matching Images 10, 14, 33
+        // Inline Confirmation Banner (v87 parity — zero intrusive modal dialog)
+        item(key = "contacts_inline_confirm") {
+            val confirmState = pendingConfirm
+            AnimatedVisibility(visible = confirmState != null) {
+                confirmState?.let { confirm ->
+                    val (title, body, confirmLabel) = when (confirm) {
+                        ContactsInlineConfirm.UnsyncPhonebook -> Triple(
+                            "Unsync Device Phonebook?",
+                            "Removes device-synced contacts from JARVIS's private local vault. Your phone's Contacts app is never modified, and manual/custom entries stay safe.",
+                            "Unsync & Clear"
+                        )
+                        is ContactsInlineConfirm.DeleteContact -> Triple(
+                            "Delete ${confirm.contact.name}?",
+                            "Removes this contact from JARVIS's private local vault only (your phone's Contacts app stays untouched).",
+                            "Delete"
+                        )
+                        is ContactsInlineConfirm.DeleteAlias -> Triple(
+                            "Remove \"${confirm.alias.alias}\"?",
+                            "Deletes this learned spoken nickname mapping from JARVIS.",
+                            "Remove"
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 5.dp)
+                            .padding(14.dp)
+                            .testTag("contacts_inline_confirm_banner"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.terracottaAccentText
+                        )
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { pendingConfirm = null }
+                            ) {
+                                Text("Cancel", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("contacts_inline_confirm_action"),
+                                tone = ClayTone.DANGER,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    when (confirm) {
+                                        ContactsInlineConfirm.UnsyncPhonebook -> onUnsyncPhonebook()
+                                        is ContactsInlineConfirm.DeleteContact -> onDeleteLocalContact(confirm.contact.id)
+                                        is ContactsInlineConfirm.DeleteAlias -> onDeleteAlias(confirm.alias.id)
+                                    }
+                                    pendingConfirm = null
+                                }
+                            ) {
+                                Text(confirmLabel, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Synced vs Unsynced Hero Card (v87 parity + VCF/CSV import + + Add Contact)
         item(key = "contacts_sync_card") {
             if (contactsSyncedAtMs <= 0L) {
                 Column(
@@ -252,7 +306,7 @@ fun ContactsSheet(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Contacts stay private on your device so JARVIS can dial, message, and recognize callers.",
+                        text = "Contacts stay private inside JARVIS's local vault so JARVIS can dial, WhatsApp, and recognize spoken names or nicknames.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                         textAlign = TextAlign.Center
@@ -271,28 +325,54 @@ fun ContactsSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Filled.Sync, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                            Text("Sync Contacts", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            Text("Sync Phonebook", style = MaterialTheme.typography.labelLarge, color = Color.White)
                         }
                     }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        enforceMinTouchTarget = false,
-                        onClick = { showAddForm = !showAddForm }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("contacts_import_file_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onImportContactsFile
                         ) {
-                            Icon(Icons.Filled.Add, null, tint = palette.ink, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = if (showAddForm) "Hide Nickname Form" else "Add Spoken Nickname",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.ink
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.UploadFile, null, tint = palette.tealAccentText, modifier = Modifier.size(16.dp))
+                                Text("Import .vcf/.csv", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
+                            }
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("contacts_add_new_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                if (showContactForm && editingContactId == null) {
+                                    showContactForm = false
+                                } else {
+                                    openNewContactForm()
+                                }
+                            }
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Add, null, tint = palette.ink, modifier = Modifier.size(16.dp))
+                                Text("Add Contact", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
+                            }
                         }
                     }
                 }
@@ -316,25 +396,33 @@ fun ContactsSheet(
                                 color = palette.ink
                             )
                             Text(
-                                text = "${contacts.size} entries ready for voice calling",
+                                text = "${contacts.size} entries · private local vault (voice & WhatsApp ready)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.tealAccentText
                             )
                         }
                         ClayButtonContainer(
-                            modifier = Modifier.height(36.dp),
-                            tone = ClayTone.SOFT,
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("contacts_add_new_button"),
+                            tone = ClayTone.PRIMARY,
                             cornerRadius = 12.dp,
                             enforceMinTouchTarget = false,
-                            onClick = { showAddForm = !showAddForm }
+                            onClick = {
+                                if (showContactForm && editingContactId == null) {
+                                    showContactForm = false
+                                } else {
+                                    openNewContactForm()
+                                }
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Filled.Add, null, tint = palette.ink, modifier = Modifier.size(14.dp))
-                                Text("Add", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                                Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("Add", style = MaterialTheme.typography.labelMedium, color = Color.White)
                             }
                         }
                     }
@@ -346,7 +434,7 @@ fun ContactsSheet(
                         ClayButtonContainer(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(42.dp)
                                 .testTag("contacts_sync_button"),
                             tone = ClayTone.TEAL,
                             cornerRadius = 14.dp,
@@ -354,137 +442,349 @@ fun ContactsSheet(
                             onClick = onSyncPhonebook
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.Sync, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text("Resync Contacts", style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp), color = Color.White)
+                                Icon(Icons.Filled.Sync, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text("Resync", style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp), color = Color.White)
                             }
                         }
                         ClayButtonContainer(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(42.dp)
+                                .testTag("contacts_import_file_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onImportContactsFile
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.UploadFile, null, tint = palette.tealAccentText, modifier = Modifier.size(15.dp))
+                                Text("Import .vcf/.csv", style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = palette.ink)
+                            }
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(42.dp)
                                 .testTag("contacts_unsync_button"),
                             tone = ClayTone.SOFT,
                             cornerRadius = 14.dp,
                             enforceMinTouchTarget = false,
-                            onClick = { showUnsyncConfirm = true }
+                            onClick = { pendingConfirm = ContactsInlineConfirm.UnsyncPhonebook }
                         ) {
-                            Text("Unsync Contacts", style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp), color = palette.ink)
+                            Text(
+                                text = "Unsync",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = palette.terracottaAccentText,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Sculpted Spoken Nickname / New Contact Card
-        item(key = "contacts_add_alias_card") {
-            AnimatedVisibility(visible = showAddForm) {
+        // Inline Create / Edit Contact & Nickname Form (v87 full structured fields)
+        item(key = "contacts_create_edit_form") {
+            AnimatedVisibility(visible = showContactForm) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
-                        .padding(16.dp),
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 5.dp)
+                        .padding(16.dp)
+                        .testTag("contacts_editor_form"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "New Spoken Nickname",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                        color = palette.ink
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (editingContactId != null) "Edit Contact & Nicknames" else "New Contact in JARVIS Vault",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Saved privately on this device (does not alter phone Contacts)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier.size(32.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 10.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                showContactForm = false
+                                resetContactForm()
+                            }
+                        ) {
+                            Icon(Icons.Filled.Close, "Close Form", tint = palette.inkMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ClayTextField(
-                            value = aliasInput,
-                            onValueChange = { aliasInput = it },
-                            placeholder = "Nickname (Mom, Bhai)",
+                            value = givenNameDraft,
+                            onValueChange = { givenNameDraft = it },
+                            placeholder = "First Name",
+                            inputTestTag = "contact_given_name_input",
                             modifier = Modifier.weight(1f)
                         )
                         ClayTextField(
-                            value = targetInput,
-                            onValueChange = { targetInput = it },
-                            placeholder = "Real Name",
+                            value = familyNameDraft,
+                            onValueChange = { familyNameDraft = it },
+                            placeholder = "Last Name",
+                            inputTestTag = "contact_family_name_input",
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+
+                    ClayTextField(
+                        value = phoneDraft,
+                        onValueChange = { phoneDraft = it },
+                        placeholder = "Phone Number (e.g. +91 98765 43210)",
+                        monospace = true,
+                        inputTestTag = "contact_phone_input"
+                    )
+
+                    ClayTextField(
+                        value = nicknamesDraft,
+                        onValueChange = { nicknamesDraft = it },
+                        placeholder = "Spoken Nicknames (comma-separated: Mom, Ma, Baba)",
+                        inputTestTag = "contact_nicknames_input"
+                    )
+
+                    ClayTextField(
+                        value = emailDraft,
+                        onValueChange = { emailDraft = it },
+                        placeholder = "Email (optional)",
+                        inputTestTag = "contact_email_input"
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ClayTextField(
-                            value = phoneInput,
-                            onValueChange = { phoneInput = it },
-                            placeholder = "Phone (optional)",
-                            monospace = true,
+                            value = organizationDraft,
+                            onValueChange = { organizationDraft = it },
+                            placeholder = "Company / Org",
                             modifier = Modifier.weight(1f)
                         )
+                        ClayTextField(
+                            value = jobTitleDraft,
+                            onValueChange = { jobTitleDraft = it },
+                            placeholder = "Job Title",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    ClayTextField(
+                        value = notesDraft,
+                        onValueChange = { notesDraft = it },
+                        placeholder = "Notes (optional)",
+                        singleLine = false,
+                        maxLines = 3
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ClayButtonContainer(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("contacts_add_alias_button"),
-                            tone = ClayTone.PRIMARY,
-                            cornerRadius = 15.dp,
+                                .weight(1f)
+                                .height(44.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
                             onClick = {
-                                if (aliasInput.isNotBlank() && targetInput.isNotBlank()) {
-                                    onAddAlias(aliasInput.trim(), targetInput.trim(), phoneInput.trim())
-                                    aliasInput = ""
-                                    targetInput = ""
-                                    phoneInput = ""
+                                showContactForm = false
+                                resetContactForm()
+                            }
+                        ) {
+                            Text("Cancel", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("contacts_save_form_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                val saved = onSaveLocalContact(
+                                    editingContactId,
+                                    givenNameDraft,
+                                    familyNameDraft,
+                                    phoneDraft,
+                                    emailDraft,
+                                    organizationDraft,
+                                    jobTitleDraft,
+                                    nicknamesDraft,
+                                    notesDraft
+                                )
+                                if (saved) {
+                                    showContactForm = false
+                                    resetContactForm()
                                 }
                             }
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Save Nickname", tint = Color.White)
+                            Text(
+                                text = if (editingContactId != null) "Save Changes" else "Save Contact",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
                         }
                     }
                 }
             }
         }
 
-        if (aliases.isNotEmpty()) {
-            item(key = "saved_aliases_header") {
-                ClaySectionLabel("Saved Spoken Nicknames")
-            }
-            items(aliases, key = { it.id }) { alias ->
+        // Learned Voice Nicknames Section (v87 horizontal chips with × delete + quick add)
+        item(key = "learned_nicknames_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 20.dp, elevationDp = 3.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 18.dp, elevationDp = 3.dp)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "\"${alias.alias}\" -> ${alias.targetName}",
+                            text = "Learned Voice Nicknames (${aliases.size})",
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                             color = palette.ink
                         )
-                        if (alias.phone.isNotBlank()) {
+                        Text(
+                            text = "Say \"Call Mom\" or \"Message Bhai\" in any language",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier.height(32.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 10.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { showQuickAliasForm = !showQuickAliasForm }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, null, tint = palette.ink, modifier = Modifier.size(13.dp))
                             Text(
-                                text = alias.phone,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = palette.inkMuted
+                                text = if (showQuickAliasForm) "Hide" else "Alias",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
                             )
                         }
                     }
-                    ClayButtonContainer(
-                        modifier = Modifier.size(36.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 11.dp,
-                        enforceMinTouchTarget = false,
-                        onClick = { onDeleteAlias(alias.id) }
+                }
+
+                AnimatedVisibility(visible = showQuickAliasForm) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ClayTextField(
+                                value = aliasInput,
+                                onValueChange = { aliasInput = it },
+                                placeholder = "Nickname (Mom, Dada)",
+                                modifier = Modifier.weight(1f)
+                            )
+                            ClayTextField(
+                                value = targetInput,
+                                onValueChange = { targetInput = it },
+                                placeholder = "Real Name",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ClayTextField(
+                                value = aliasPhoneInput,
+                                onValueChange = { aliasPhoneInput = it },
+                                placeholder = "Phone (optional)",
+                                monospace = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .testTag("contacts_add_alias_button"),
+                                tone = ClayTone.TEAL,
+                                cornerRadius = 14.dp,
+                                onClick = {
+                                    if (aliasInput.isNotBlank() && targetInput.isNotBlank()) {
+                                        onAddAlias(aliasInput.trim(), targetInput.trim(), aliasPhoneInput.trim())
+                                        aliasInput = ""
+                                        targetInput = ""
+                                        aliasPhoneInput = ""
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Save Nickname", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                if (aliases.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete Nickname", tint = palette.inkMuted, modifier = Modifier.size(16.dp))
+                        aliases.forEach { alias ->
+                            Row(
+                                modifier = Modifier
+                                    .claySoftSurface(palette, cornerRadius = 12.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "\"${alias.alias}\" -> ${alias.targetName}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = palette.ink
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Delete nickname ${alias.alias}",
+                                    tint = palette.terracottaAccentText,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clayTactileClickable(cornerRadius = 7.dp) {
+                                            pendingConfirm = ContactsInlineConfirm.DeleteAlias(alias)
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
+        // Search Field (uses Indic Phonetic ContactResolver)
         item(key = "contacts_search_field") {
             ClayTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = "Search contacts or nicknames...",
+                placeholder = "Search name, nickname, phone, or phonetic (e.g. Provat)...",
+                inputTestTag = "contacts_search_input",
                 leading = {
                     Icon(
                         imageVector = Icons.Filled.Search,
@@ -492,11 +792,23 @@ fun ContactsSheet(
                         tint = palette.inkMuted,
                         modifier = Modifier.size(18.dp)
                     )
-                }
+                },
+                trailing = if (search.isNotEmpty()) {
+                    {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear search",
+                            tint = palette.inkMuted,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clayTactileClickable(cornerRadius = 9.dp) { search = "" }
+                        )
+                    }
+                } else null
             )
         }
 
-        if (contacts.isNotEmpty() && filtered.isEmpty()) {
+        if (contacts.isNotEmpty() && displayedRows.isEmpty()) {
             item(key = "contacts_empty_search") {
                 Column(
                     modifier = Modifier
@@ -526,7 +838,7 @@ fun ContactsSheet(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Try a different name, spoken nickname, or phone digits.",
+                        text = "Try a different name, spoken nickname, phonetic spelling, or phone digits.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                         textAlign = TextAlign.Center
@@ -535,90 +847,223 @@ fun ContactsSheet(
             }
         }
 
-        items(filtered, key = { it.id }) { contact ->
-            Row(
+        if (displayedRows.isNotEmpty()) {
+            item(key = "contacts_list_label") {
+                ClaySectionLabel(
+                    text = if (search.isBlank()) {
+                        "All Contacts (${contacts.size})"
+                    } else {
+                        "Matching Contacts (${displayedRows.size})"
+                    }
+                )
+            }
+        }
+
+        items(displayedRows, key = { it.contact.id }) { row ->
+            val contact = row.contact
+            val nicks = remember(contact.nickname) { contact.nicknameList() }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 20.dp, elevationDp = 4.dp)
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clayInset(palette, cornerRadius = 21.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val initials = remember(contact.name) {
-                        contact.name.trim().split(Regex("\\s+"))
-                            .filter { it.isNotEmpty() }
-                            .take(2)
-                            .joinToString("") { it.first().uppercaseChar().toString() }
-                            .ifBlank { "?" }
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clayInset(palette, cornerRadius = 21.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val initials = remember(contact.name) {
+                            contact.name.trim().split(Regex("\\s+"))
+                                .filter { it.isNotEmpty() }
+                                .take(2)
+                                .joinToString("") { it.first().uppercaseChar().toString() }
+                                .ifBlank { "?" }
+                        }
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.terracottaAccentText
+                        )
                     }
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.terracottaAccentText
-                    )
-                }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = contact.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                        color = palette.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            append(contact.phone)
-                            if (contact.nickname.isNotBlank()) append(" · \"${contact.nickname}\"")
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.5.sp
-                        ),
-                        color = if (contact.nickname.isNotBlank()) palette.tealAccentText else palette.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = contact.name,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                color = palette.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (row.matchKind == ContactMatchKind.PHONETIC) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.tealMid.copy(alpha = 0.16f))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Sound match",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = palette.tealAccentText
+                                    )
+                                }
+                            }
+                        }
 
-                ClayButtonContainer(
-                    modifier = Modifier.size(40.dp),
-                    tone = ClayTone.SOFT,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        editingContact = contact
-                        nicknameDraft = contact.nickname
+                        if (contact.phone.isNotBlank()) {
+                            Text(
+                                text = contact.phone,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.5.sp
+                                ),
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        val metaLine = listOfNotNull(
+                            contact.organization.takeIf { it.isNotBlank() },
+                            contact.jobTitle.takeIf { it.isNotBlank() },
+                            contact.email.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = palette.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Edit Nickname for ${contact.name}",
-                        tint = palette.inkSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
                 }
 
-                ClayButtonContainer(
-                    modifier = Modifier.size(40.dp),
-                    tone = ClayTone.TEAL,
-                    cornerRadius = 13.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = { onCallContact(contact.phone) }
+                // Terracotta spoken nickname pills (exact v87 visual polish)
+                if (nicks.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        nicks.forEach { nick ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.terracottaMid.copy(alpha = 0.15f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "\"$nick\"",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = palette.terracottaAccentText
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4 Sculpted v87 Action Buttons: Call, WhatsApp, Edit, Delete
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Call,
-                        contentDescription = "Call ${contact.name}",
-                        tint = Color.White,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { if (contact.phone.isNotBlank()) onCallContact(contact.phone) }
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Call,
+                                contentDescription = "Call ${contact.name}",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text("Call", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        }
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { if (contact.phone.isNotBlank()) onWhatsAppContact(contact.phone) }
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = "WhatsApp ${contact.name}",
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text("WhatsApp", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                        }
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier.size(38.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { openEditContactForm(contact) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit ${contact.name}",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier.size(38.dp),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { pendingConfirm = ContactsInlineConfirm.DeleteContact(contact) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete ${contact.name}",
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }

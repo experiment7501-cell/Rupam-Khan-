@@ -20,10 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -35,16 +39,21 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.SupportAgent
@@ -78,6 +87,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.companion.ExportedBridgeFile
+import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.DevicePermissionsHealth
@@ -86,6 +97,7 @@ import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.data.VoiceEnginePreference
+import kotlinx.coroutines.delay
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
@@ -112,6 +124,7 @@ private enum class InlineMemoryTab(val label: String) {
     NAVIGATION("Navigation")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheet(
     settings: JarvisSettings,
@@ -124,6 +137,7 @@ fun SettingsSheet(
     chatsCount: Int = 0,
     contactsCount: Int = 0,
     screenShareActive: Boolean = permissions.screenShareRunning,
+    lastExportedBridgeFile: ExportedBridgeFile? = null,
     onDismiss: () -> Unit,
     onOpenSubSheet: (ActiveModalSheet) -> Unit,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
@@ -148,6 +162,19 @@ fun SettingsSheet(
     onImportBackupJson: (String) -> Unit,
     onResetAllData: () -> Unit = {},
     onSavePcBridge: (String, String) -> Unit,
+    onSavePcBridgeValidated: (String, String) -> Pair<Boolean, String> = { u, t ->
+        onSavePcBridge(u, t)
+        true to "Saved PC Bridge."
+    },
+    onTestPcBridgeValidated: (String, String, (Boolean, String) -> Unit) -> Unit = { u, t, cb ->
+        onSavePcBridge(u, t)
+        onTestPcBridge()
+        cb(true, "Testing...")
+    },
+    onSavePcBridgeOrigin: (String) -> Unit = {},
+    onExportPcBridgePs1: (Boolean) -> Unit = {},
+    onExportPcBridgePy: () -> Unit = {},
+    onShareExportedBridgeFile: (ExportedBridgeFile) -> Unit = {},
     onTogglePcAutoConnect: (Boolean) -> Unit,
     onTestPcBridge: () -> Unit,
     onRequestRuntimePermissions: () -> Unit,
@@ -170,8 +197,26 @@ fun SettingsSheet(
     var showApiKeyPlain by remember { mutableStateOf(false) }
     var bridgeUrlDraft by remember(settings.pcBridgeUrl) { mutableStateOf(settings.pcBridgeUrl) }
     var bridgeTokenDraft by remember(settings.pcBridgeToken) { mutableStateOf(settings.pcBridgeToken) }
-    var pcBridgeExpanded by remember {
-        mutableStateOf(settings.pcBridgeAutoConnect || companionStatus.connected)
+    var showBridgeTokenPlain by remember { mutableStateOf(false) }
+    var pcSetupExpanded by remember { mutableStateOf(!companionStatus.connected) }
+    var pcLocalOnlyMode by remember { mutableStateOf(false) }
+    var pcCommandCopied by remember { mutableStateOf(false) }
+    var pcUniversalCopied by remember { mutableStateOf(false) }
+    var pcManualDrawerExpanded by remember { mutableStateOf(false) }
+    var pcOriginDraft by remember(settings.pcBridgeInstallerOrigin) { mutableStateOf(settings.pcBridgeInstallerOrigin) }
+    var pcInlineNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    LaunchedEffect(pcCommandCopied) {
+        if (pcCommandCopied) {
+            delay(2000)
+            pcCommandCopied = false
+        }
+    }
+    LaunchedEffect(pcUniversalCopied) {
+        if (pcUniversalCopied) {
+            delay(2000)
+            pcUniversalCopied = false
+        }
     }
 
     // Exact v87 collapsible Haptics accordion state
@@ -181,10 +226,10 @@ fun SettingsSheet(
         animationSpec = tween(220),
         label = "hapticsChevron"
     )
-    val pcChevronRotation by animateFloatAsState(
-        targetValue = if (pcBridgeExpanded) 180f else 0f,
+    val pcManualChevronRotation by animateFloatAsState(
+        targetValue = if (pcManualDrawerExpanded) 180f else 0f,
         animationSpec = tween(220),
-        label = "pcBridgeChevron"
+        label = "pcManualChevron"
     )
 
     // Inline Backup Paste Drawer & Reset All Data confirmation state
@@ -2139,31 +2184,31 @@ fun SettingsSheet(
         }
 
         // =====================================================================
-        // SECTION 6: DESKTOP COMPANION (Exact v87 Collapsible Remote PC Bridge Card)
+        // SECTION 6: DESKTOP PC AUTOMATION (100% v87 1-Click Setup & Bridge Card)
         // =====================================================================
         item(key = "sec_desktop") {
-            ClaySectionLabel("Desktop Companion")
+            ClaySectionLabel("Desktop PC Automation")
         }
 
         item(key = "desktop_companion_card") {
+            val oneLinePsCommand = remember(settings.pcBridgeInstallerOrigin, pcLocalOnlyMode) {
+                PcBridgeInstallerGenerator.buildOneLinePowerShellCommand(
+                    origin = settings.pcBridgeInstallerOrigin,
+                    localOnly = pcLocalOnlyMode
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 5.dp)
-                    .padding(16.dp),
+                    .claySurface(palette, cornerRadius = 24.dp, elevationDp = 5.dp)
+                    .padding(16.dp)
+                    .testTag("desktop_pc_automation_card"),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Header Row matching v87 screenshots: >_ badge, Title/Subtitle, 1-Click Setup / Hide Setup pill
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clayTactileClickable(
-                            role = Role.Button,
-                            hapticStyle = HapticStyle.LIGHT,
-                            cornerRadius = 12.dp
-                        ) {
-                            pcBridgeExpanded = !pcBridgeExpanded
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2174,28 +2219,33 @@ fun SettingsSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clayInset(palette, cornerRadius = 12.dp),
+                                .size(40.dp)
+                                .clayInset(palette, cornerRadius = 20.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Computer,
+                                imageVector = Icons.Filled.Terminal,
                                 contentDescription = null,
-                                tint = if (companionStatus.connected) palette.tealAccentText else palette.inkSecondary,
+                                tint = if (companionStatus.connected) palette.tealAccentText else palette.ink,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Remote PC Bridge",
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                                color = palette.ink
+                                text = "Desktop PC Automation",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = palette.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (companionStatus.connected) {
-                                    "Connected · ${companionStatus.hostname.ifBlank { companionStatus.url }}"
+                                    "Connected · v${companionStatus.version.ifBlank { "4.2" }} (${companionStatus.hostname.ifBlank { companionStatus.platform.ifBlank { "PC" } }})"
                                 } else {
-                                    "Control your desktop apps & terminal remotely"
+                                    "One address works on both PC Website & Android APK"
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                 color = if (companionStatus.connected) palette.tealAccentText else palette.inkMuted,
@@ -2204,37 +2254,156 @@ fun SettingsSheet(
                             )
                         }
                     }
-                    Icon(
-                        imageVector = Icons.Filled.ExpandMore,
-                        contentDescription = if (pcBridgeExpanded) "Collapse" else "Expand",
-                        tint = palette.inkMuted,
+
+                    ClayButtonContainer(
                         modifier = Modifier
-                            .size(20.dp)
-                            .rotate(pcChevronRotation)
-                    )
+                            .height(36.dp)
+                            .testTag("pc_bridge_toggle_setup_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 14.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { pcSetupExpanded = !pcSetupExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (pcSetupExpanded) "Hide Setup" else "1-Click Setup",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Icon(
+                                imageVector = if (pcSetupExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
-                AnimatedVisibility(visible = pcBridgeExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                        ClayTextField(
-                            value = bridgeUrlDraft,
-                            onValueChange = { bridgeUrlDraft = it },
-                            placeholder = "http://192.168.1.10:8765",
-                            monospace = true
+                // Collapsible Inset: Windows PowerShell 1-Command Setup (matches both screenshots 1:1)
+                AnimatedVisibility(visible = pcSetupExpanded) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 20.dp)
+                            .padding(14.dp)
+                            .testTag("pc_bridge_1click_setup_panel"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Windows PowerShell 1-Command Setup",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.ink
                         )
-                        ClayTextField(
-                            value = bridgeTokenDraft,
-                            onValueChange = { bridgeTokenDraft = it },
-                            placeholder = "Bridge pairing token (optional)",
-                            monospace = true
+
+                        // 2-Segment Toggle: PC + Android (Wi-Fi) vs Localhost Only (Laptop)
+                        Row(
+                            modifier = Modifier
+                                .clayInset(palette, cornerRadius = 13.dp)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("pc_bridge_mode_lan"),
+                                tone = if (!pcLocalOnlyMode) ClayTone.SOFT else ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { pcLocalOnlyMode = false }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (!pcLocalOnlyMode) palette.cardTop else Color.Transparent)
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = null,
+                                        tint = if (!pcLocalOnlyMode) palette.tealAccentText else palette.inkMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "PC + Android",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (!pcLocalOnlyMode) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (!pcLocalOnlyMode) palette.ink else palette.inkMuted
+                                    )
+                                }
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("pc_bridge_mode_local"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { pcLocalOnlyMode = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (pcLocalOnlyMode) palette.cardTop else Color.Transparent)
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Laptop,
+                                        contentDescription = null,
+                                        tint = if (pcLocalOnlyMode) palette.tealAccentText else palette.inkMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Localhost Only",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (pcLocalOnlyMode) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (pcLocalOnlyMode) palette.ink else palette.inkMuted
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Paste once in Windows PowerShell — auto-installs Python 3.12, all PC automation libraries, and silent Windows login auto-start.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = palette.inkSecondary
                         )
-                        SettingsToggleRow(
-                            label = "Auto-Connect on Launch",
-                            subtitle = "Keep desktop bridge synchronized automatically",
-                            checked = settings.pcBridgeAutoConnect,
-                            onCheckedChange = onTogglePcAutoConnect
-                        )
+
+                        // Selectable Monospace Command Card
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.cardTop)
+                                .padding(12.dp)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = oneLinePsCommand,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.5.sp
+                                    ),
+                                    color = palette.ink
+                                )
+                            }
+                        }
+
+                        // Copy Command (Teal) + Download .ps1 (Soft)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2242,33 +2411,424 @@ fun SettingsSheet(
                             ClayButtonContainer(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 14.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = {
-                                    onSavePcBridge(bridgeUrlDraft.trim(), bridgeTokenDraft.trim())
-                                }
-                            ) {
-                                Text("Save", style = MaterialTheme.typography.labelLarge, color = palette.ink)
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp),
+                                    .height(44.dp)
+                                    .testTag("pc_bridge_copy_command_button"),
                                 tone = ClayTone.TEAL,
                                 cornerRadius = 14.dp,
                                 enforceMinTouchTarget = false,
                                 onClick = {
-                                    onSavePcBridge(bridgeUrlDraft.trim(), bridgeTokenDraft.trim())
-                                    onTestPcBridge()
+                                    clipboard.setText(AnnotatedString(oneLinePsCommand))
+                                    pcCommandCopied = true
                                 }
                             ) {
-                                Text(
-                                    text = if (companionStatus.checking) "Testing..." else "Test Bridge",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (pcCommandCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (pcCommandCopied) "Copied!" else "Copy Command",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("pc_bridge_download_ps1_button"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 14.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { onExportPcBridgePs1(pcLocalOnlyMode) }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = palette.ink,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Download .ps1",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.ink
+                                    )
+                                }
+                            }
+                        }
+
+                        // Zero-permission Save + 1-tap Share to PC feedback strip
+                        lastExportedBridgeFile?.let { exported ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(palette.successSurface)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Saved ${exported.fileName}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.tealAccentText
+                                    )
+                                    Text(
+                                        text = exported.savedLocationLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = palette.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                ClayButtonContainer(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("pc_bridge_share_file_button"),
+                                    tone = ClayTone.TEAL,
+                                    cornerRadius = 11.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onShareExportedBridgeFile(exported) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Share, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Text("Share to PC", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bridge URL Input (smart normalized on Save/Test)
+                ClayTextField(
+                    value = bridgeUrlDraft,
+                    onValueChange = {
+                        bridgeUrlDraft = it
+                        pcInlineNotice = null
+                    },
+                    placeholder = "http://127.0.0.1:8765",
+                    monospace = true,
+                    inputTestTag = "pc_bridge_url_input"
+                )
+
+                // Masked Bridge Token Input with Eye / EyeOff toggle
+                ClayTextField(
+                    value = bridgeTokenDraft,
+                    onValueChange = {
+                        bridgeTokenDraft = it
+                        pcInlineNotice = null
+                    },
+                    placeholder = "Bridge Token (from PowerShell output)",
+                    monospace = true,
+                    inputTestTag = "pc_bridge_token_input",
+                    visualTransformation = if (showBridgeTokenPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailing = {
+                        Icon(
+                            imageVector = if (showBridgeTokenPlain) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showBridgeTokenPlain) "Hide token" else "Show token",
+                            tint = palette.inkMuted,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clayTactileClickable(cornerRadius = 10.dp) {
+                                    showBridgeTokenPlain = !showBridgeTokenPlain
+                                }
+                        )
+                    }
+                )
+
+                SettingsToggleRow(
+                    label = "Auto-Connect on Launch",
+                    subtitle = "Keep desktop bridge synchronized automatically",
+                    checked = settings.pcBridgeAutoConnect,
+                    onCheckedChange = onTogglePcAutoConnect
+                )
+
+                // Inline Validation / Connection Feedback Banner
+                pcInlineNotice?.let { (ok, msg) ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (ok) palette.tealAccentText else palette.terracottaAccentText
+                    )
+                }
+
+                // Save (Soft) + Test Bridge (Teal)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("pc_bridge_save_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 14.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            val res = onSavePcBridgeValidated(bridgeUrlDraft, bridgeTokenDraft)
+                            pcInlineNotice = res
+                            if (res.first) {
+                                val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(bridgeUrlDraft)
+                                if (norm.ok) bridgeUrlDraft = norm.url
+                            }
+                        }
+                    ) {
+                        Text("Save", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("pc_bridge_test_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 14.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            onTestPcBridgeValidated(bridgeUrlDraft, bridgeTokenDraft) { ok, msg ->
+                                pcInlineNotice = ok to msg
+                                if (ok) {
+                                    val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(bridgeUrlDraft)
+                                    if (norm.ok) bridgeUrlDraft = norm.url
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = if (companionStatus.checking) "Testing..." else "Test Bridge",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                // Live Health Status, Capability Chips & Universal Address Copy Strip
+                if (companionStatus.connected) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 16.dp)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Bridge Online · ${companionStatus.platform.ifBlank { "Windows" }}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.tealAccentText
+                            )
+                            Text(
+                                text = "${companionStatus.latencyMs}ms · ${companionStatus.routeMode}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = palette.inkMuted
+                            )
+                        }
+
+                        if (companionStatus.capabilities.isNotEmpty() || companionStatus.tools.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                companionStatus.capabilities.forEach { cap ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.tealMid.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = cap,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = palette.tealAccentText
+                                        )
+                                    }
+                                }
+                                if (companionStatus.tools.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.terracottaMid.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = "${companionStatus.tools.size} MCP Tools",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = palette.terracottaAccentText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (companionStatus.lanMode && companionStatus.universalUrl.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(palette.cardTop)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Same Address for PC & Android APK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.inkMuted
+                                    )
+                                    Text(
+                                        text = companionStatus.universalUrl,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(30.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 9.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(companionStatus.universalUrl))
+                                        pcUniversalCopied = true
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (pcUniversalCopied) "Copied" else "Copy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.tealAccentText,
+                                        modifier = Modifier.padding(horizontal = 9.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Collapsible Manual Python Script & Manage PC Bridge Drawer
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySoftSurface(palette, cornerRadius = 15.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayTactileClickable(
+                                role = Role.Button,
+                                hapticStyle = HapticStyle.LIGHT,
+                                cornerRadius = 10.dp
+                            ) {
+                                pcManualDrawerExpanded = !pcManualDrawerExpanded
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Manual Python Script & Manage PC Bridge",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = palette.inkSecondary
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = palette.inkMuted,
+                            modifier = Modifier
+                                .size(19.dp)
+                                .rotate(pcManualChevronRotation)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = pcManualDrawerExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                            Text(
+                                text = "Installed on Windows at %LOCALAPPDATA%\\JarvisPCBridge. Helper scripts: Show-JarvisAddress.bat, Stop-JarvisBridge.bat, Uninstall-JarvisBridge.ps1.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
+                                color = palette.inkMuted
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .testTag("pc_bridge_download_py_button"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = onExportPcBridgePy
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Download, null, tint = palette.tealAccentText, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "Download jarvis_os_bridge.py",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                        color = palette.ink
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "1-Command Installer Server Origin",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.inkMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ClayTextField(
+                                    value = pcOriginDraft,
+                                    onValueChange = { pcOriginDraft = it },
+                                    placeholder = PcBridgeInstallerGenerator.DEFAULT_INSTALLER_ORIGIN,
+                                    monospace = true,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(44.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 12.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onSavePcBridgeOrigin(pcOriginDraft) }
+                                ) {
+                                    Text(
+                                        text = "Save",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.ink,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
                             }
                         }
                     }

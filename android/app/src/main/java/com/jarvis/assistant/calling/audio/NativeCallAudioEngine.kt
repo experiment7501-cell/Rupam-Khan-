@@ -14,7 +14,9 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
+import android.util.Log
 import com.jarvis.assistant.JarvisVoiceService
+import com.jarvis.assistant.autopilot.CallAudioProfile
 import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
 import com.jarvis.assistant.calling.recorder.DualTrackCallRecorder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,24 +25,47 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
+data class AudioStateSnapshot(
+    val audioMode: Int,
+    val speakerphoneOn: Boolean,
+    val communicationDeviceId: Int?,
+    val streamMusicVolume: Int,
+    val streamVoiceCallVolume: Int
+)
+
+data class CallAudioSelfTestResult(
+    val ok: Boolean,
+    val profile: CallAudioProfile,
+    val speakerPinned: Boolean,
+    val bluetoothOverridden: Boolean,
+    val measuredMicRms: Float,
+    val playbackDurationMs: Long,
+    val summary: String
+)
+
 /**
- * 100% Native Kotlin Real-Time Telephony Audio Engine for Gemini Live AI Calls.
+ * 100% Native Kotlin Remote-Audible Telephony Audio Bridge (`InCallAudioBridge`) for Gemini Live AI Calls.
  *
- * Guarantees:
- * 1. Single Voice Source Lock: halts ambient TTS / voice services on start so opening
- *    greeting and replies originate exclusively from Gemini Live on a single AudioTrack.
- * 2. Hardware-Accurate Half-Duplex Software Gate (`HalfDuplexMicGate`): uses live
- *    `AudioTrack.getPlaybackHeadPosition()` vs `totalPcmFramesWritten` + 450ms cooldown,
- *    streaming clean zeroed PCM frames to Gemini Live while speaking/cooling.
- * 3. Hardware AEC Disabled: opens `VOICE_RECOGNITION` (fallback `MIC`) with hardware AEC
- *    explicitly disabled so far-end speakerphone callers are never suppressed, enhanced with
- *    DC-offset high-pass + 2.2x pre-amp + `tanh` soft-clipping limiter.
- * 4. Single-Pipeline Dual-Track Feeding: shares captured caller frames & 24kHz Gemini Live
- *    playback frames directly with `DualTrackCallRecorder` (zero duplicate `AudioRecord`).
- * 5. `<100ms` Atomic Human Takeover: instantly halts playback, flushes buffers, releases
- *    hardware handles & AudioFocus without stalling the caller thread.
+ * Guarantees on stock, non-rooted Android 14–17:
+ * 1. Remote-Audible Acoustic Speakerphone Coupling:
+ *    - Profile A (`MEDIA_AEC_BYPASS`, default): `USAGE_MEDIA + CONTENT_TYPE_SPEECH` pinned directly
+ *      to `TYPE_BUILTIN_SPEAKER` via `AudioTrack.setPreferredDevice(...)` so OEM cellular hardware AEC
+ *      does NOT subtract JARVIS's voice from the cellular uplink microphone.
+ *    - Profile B (`ASSISTANT_SPEECH`): `USAGE_ASSISTANT + CONTENT_TYPE_SPEECH` pinned to speaker.
+ *    - Profile C (`VOICE_COMMUNICATION`): `USAGE_VOICE_COMMUNICATION + CONTENT_TYPE_SPEECH` fallback.
+ * 2. Preserves Cellular Uplink Audio: NEVER mutates `AudioManager.isMicrophoneMute = true` and avoids
+ *    fighting cellular `MODE_IN_CALL` when Android Telephony is already in a call.
+ * 3. Deterministic Snapshot & Restore: Snapshots `AudioManager` mode, speakerphone flag, communication
+ *    device, `STREAM_MUSIC`, and `STREAM_VOICE_CALL` volume prior to engaging and restores them cleanly.
+ * 4. Single-Counted Half-Duplex Software Gate: `totalPcmFramesWritten` increments ONLY ONCE when
+ *    written to `AudioTrack` in `playbackThread`, while `markPlaybackQueued()` + `playbackQueue.size`
+ *    keep the gate closed before write — permanently eliminating self-echo AND permanent mute locks.
+ * 5. `<100ms` Atomic Teardown on Human Takeover or Call Disconnect.
  */
 class NativeCallAudioEngine(
     private val appContext: Context,
@@ -54,6 +79,12 @@ class NativeCallAudioEngine(
 
     private val _audioLevelFlow = MutableStateFlow(0f)
     val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
+
+    private val _activeAudioProfile = MutableStateFlow(CallAudioProfile.MEDIA_AEC_BYPASS)
+    val activeAudioProfile: StateFlow<CallAudioProfile> = _activeAudioProfile.asStateFlow()
+
+    private val _bluetoothOverridden = MutableStateFlow(false)
+    val bluetoothOverridden: StateFlow<Boolean> = _bluetoothOverridden.asStateFlow()
 
     private val playbackQueue = LinkedBlockingQueue<ByteArray>(128)
 
@@ -82,16 +113,16 @@ class NativeCallAudioEngine(
     private var onCallerSpeechActivity: (() -> Unit)? = null
 
     @Volatile
-    private var prevAudioMode: Int = AudioManager.MODE_NORMAL
-
-    @Volatile
-    private var prevSpeakerOn: Boolean = false
+    private var preCallSnapshot: AudioStateSnapshot? = null
 
     fun isRunning(): Boolean = running.get()
 
     @SuppressLint("MissingPermission")
     fun start(
         useSpeakerphone: Boolean = true,
+        audioProfile: CallAudioProfile = CallAudioProfile.MEDIA_AEC_BYPASS,
+        speakerVolumePercent: Int = DEFAULT_SPEAKER_VOLUME_PERCENT,
+        forceSpeakerOverBluetooth: Boolean = true,
         onUplinkChunk: (ByteArray) -> Unit,
         onCallerActivity: (() -> Unit)? = null
     ): Boolean {
@@ -111,8 +142,16 @@ class NativeCallAudioEngine(
         onCallerSpeechActivity = onCallerActivity
         _gateState.value = MicGateState.LISTENING
         _audioLevelFlow.value = 0f
+        _activeAudioProfile.value = audioProfile
+        _bluetoothOverridden.value = false
 
-        configureCallAudioRoutingAndFocus(useSpeakerphone)
+        val clampedVolume = speakerVolumePercent.coerceIn(50, 100)
+        val speakerDevice = configureCallAudioRoutingAndFocus(
+            useSpeakerphone = useSpeakerphone,
+            profile = audioProfile,
+            speakerVolumePercent = clampedVolume,
+            forceSpeakerOverBluetooth = forceSpeakerOverBluetooth
+        )
 
         val record = openCallCaptureAudioRecord()
         if (record == null) {
@@ -124,7 +163,7 @@ class NativeCallAudioEngine(
         audioRecord = record
         disableHardwareAecAndAttachNs(record.audioSessionId)
 
-        val track = buildLowLatencyCallAudioTrack()
+        val track = buildLowLatencyCallAudioTrack(audioProfile, speakerDevice)
         if (track == null) {
             runCatching { record.release() }
             audioRecord = null
@@ -211,8 +250,15 @@ class NativeCallAudioEngine(
                     if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
                         runCatching { activeTrack.play() }
                     }
-                    micGate.onPlaybackFramesEnqueuedOrWritten(frameCount)
-                    activeTrack.write(pcm, 0, pcm.size)
+                    // Single authoritative frame count increment matched 1:1 with AudioTrack.write()
+                    val writtenBytes = try {
+                        activeTrack.write(pcm, 0, pcm.size)
+                    } catch (_: Exception) {
+                        0
+                    }
+                    if (writtenBytes > 0) {
+                        micGate.onPlaybackFramesEnqueuedOrWritten(writtenBytes / 2)
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -226,8 +272,8 @@ class NativeCallAudioEngine(
 
     fun enqueueAssistantPcm24k(pcm24kMono: ByteArray) {
         if (!running.get() || pcm24kMono.size < 2) return
-        // Pre-signal mic gate BEFORE playback thread drains queue so echo never leaks
-        micGate.onPlaybackFramesEnqueuedOrWritten(pcm24kMono.size / 2)
+        // Pre-signal gate WITHOUT incrementing totalPcmFramesWritten (which happens 1:1 in playbackThread)
+        micGate.markPlaybackQueued()
         // Tee Track B into dual-track recorder right at playback enqueue time
         recorder.enqueueAssistantPcm24k(pcm24kMono)
         if (!playbackQueue.offer(pcm24kMono)) {
@@ -262,6 +308,7 @@ class NativeCallAudioEngine(
         recorder.clearAssistantQueue()
         _audioLevelFlow.value = 0f
         _gateState.value = MicGateState.LISTENING
+        _bluetoothOverridden.value = false
 
         val trackToStop = audioTrack
         val recordToStop = audioRecord
@@ -291,7 +338,7 @@ class NativeCallAudioEngine(
         captureThread = null
         playbackThread = null
 
-        // Release hardware buffers & focus right away; finalize native release asynchronously if needed
+        // Restore pre-call AudioManager snapshot & release AudioFocus deterministically
         releaseCallAudioRoutingAndFocus()
         runCatching { JarvisVoiceService.setPhoneCallActive(appContext, false) }
 
@@ -301,6 +348,184 @@ class NativeCallAudioEngine(
                 runCatching { recordToStop?.release() }
                 runCatching { trackToStop?.release() }
             }, "JarvisCallAudioCleanup").start()
+        }
+    }
+
+    /**
+     * Runs a 3-second local diagnostic self-test over the chosen [CallAudioProfile] and built-in
+     * speakerphone, measuring acoustic coupling on the device microphone to confirm remote-audible
+     * call audio readiness before placing live calls.
+     */
+    @SuppressLint("MissingPermission")
+    fun runThreeSecondCallAudioSelfTest(
+        audioProfile: CallAudioProfile,
+        speakerVolumePercent: Int = DEFAULT_SPEAKER_VOLUME_PERCENT,
+        forceSpeakerOverBluetooth: Boolean = true
+    ): CallAudioSelfTestResult {
+        if (running.get()) {
+            return CallAudioSelfTestResult(
+                ok = false,
+                profile = audioProfile,
+                speakerPinned = false,
+                bluetoothOverridden = false,
+                measuredMicRms = 0f,
+                playbackDurationMs = 0L,
+                summary = "Cannot run self-test while a live AI call is active."
+            )
+        }
+        val startedAt = System.currentTimeMillis()
+        var testTrack: AudioTrack? = null
+        var testRecord: AudioRecord? = null
+        var peakRms = 0f
+        var speakerPinned = false
+        var btOverridden = false
+
+        return try {
+            val speakerDevice = configureCallAudioRoutingAndFocus(
+                useSpeakerphone = true,
+                profile = audioProfile,
+                speakerVolumePercent = speakerVolumePercent.coerceIn(50, 100),
+                forceSpeakerOverBluetooth = forceSpeakerOverBluetooth
+            )
+            speakerPinned = speakerDevice != null
+            btOverridden = _bluetoothOverridden.value
+
+            testTrack = buildLowLatencyCallAudioTrack(audioProfile, speakerDevice)
+            if (testTrack == null) {
+                return CallAudioSelfTestResult(
+                    ok = false,
+                    profile = audioProfile,
+                    speakerPinned = speakerPinned,
+                    bluetoothOverridden = btOverridden,
+                    measuredMicRms = 0f,
+                    playbackDurationMs = System.currentTimeMillis() - startedAt,
+                    summary = "Failed to initialize AudioTrack for ${audioProfile.label}."
+                )
+            }
+
+            testRecord = openCallCaptureAudioRecord()
+            if (testRecord != null) {
+                disableHardwareAecAndAttachNs(testRecord.audioSessionId)
+            }
+
+            // Generate 2.6 seconds of warm speech-band dual-harmonic test tone (330Hz + 660Hz + 990Hz)
+            // shaped into 3 short spoken-cadence pulses at 24kHz mono PCM16
+            val totalSamples = (PLAYBACK_SAMPLE_RATE_HZ * 2.6).roundToInt()
+            val toneBytes = ByteArray(totalSamples * 2)
+            for (i in 0 until totalSamples) {
+                val t = i.toDouble() / PLAYBACK_SAMPLE_RATE_HZ.toDouble()
+                val pulseWindow = when {
+                    t in 0.05..0.70 -> 1.0
+                    t in 0.90..1.55 -> 1.0
+                    t in 1.75..2.45 -> 1.0
+                    else -> 0.0
+                }
+                val env = pulseWindow * 0.42
+                val wave = (
+                    0.55 * sin(2.0 * PI * 340.0 * t) +
+                        0.30 * sin(2.0 * PI * 680.0 * t) +
+                        0.15 * sin(2.0 * PI * 1020.0 * t)
+                    ) * env
+                val s = (wave * 32767.0).roundToInt().coerceIn(-32768, 32767)
+                toneBytes[i * 2] = (s and 0xFF).toByte()
+                toneBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+            }
+
+            val captureDone = AtomicBoolean(false)
+            val captureJob = if (testRecord != null) {
+                val activeRec = testRecord
+                Thread({
+                    val buf = ShortArray(CAPTURE_FRAME_SHORTS)
+                    runCatching {
+                        activeRec.startRecording()
+                        while (!captureDone.get()) {
+                            val n = activeRec.read(buf, 0, buf.size)
+                            if (n > 0) {
+                                var sumSq = 0.0
+                                for (k in 0 until n) {
+                                    val v = buf[k].toDouble() / 32768.0
+                                    sumSq += v * v
+                                }
+                                val rms = sqrt(sumSq / n.toDouble()).toFloat()
+                                if (rms > peakRms) peakRms = rms
+                            }
+                        }
+                        if (activeRec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            activeRec.stop()
+                        }
+                    }
+                }, "JarvisAudioSelfTestCapture").apply { start() }
+            } else {
+                null
+            }
+
+            testTrack.play()
+            var offset = 0
+            val chunkBytes = 4800 // 100ms @ 24kHz mono PCM16
+            while (offset < toneBytes.size) {
+                val len = minOf(chunkBytes, toneBytes.size - offset)
+                testTrack.write(toneBytes, offset, len)
+                offset += len
+            }
+            Thread.sleep(250L)
+            captureDone.set(true)
+            runCatching { captureJob?.join(600L) }
+
+            val elapsed = System.currentTimeMillis() - startedAt
+            val couplingOk = testRecord == null || peakRms >= 0.015f
+            val summary = buildString {
+                append(audioProfile.label)
+                append(" • ")
+                append(if (speakerPinned) "Built-in speaker pinned" else "Speaker fallback")
+                if (testRecord != null) {
+                    append(" • Mic RMS ")
+                    append(String.format(java.util.Locale.US, "%.3f", peakRms))
+                }
+                if (btOverridden) {
+                    append(" • Bluetooth overridden")
+                }
+                if (!couplingOk) {
+                    append(" (low speaker-to-mic pickup — try raising volume or switching profile)")
+                }
+            }
+            CallAudioSelfTestResult(
+                ok = true,
+                profile = audioProfile,
+                speakerPinned = speakerPinned,
+                bluetoothOverridden = btOverridden,
+                measuredMicRms = peakRms,
+                playbackDurationMs = elapsed,
+                summary = summary
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Call audio self-test failed: ${e.message}")
+            CallAudioSelfTestResult(
+                ok = false,
+                profile = audioProfile,
+                speakerPinned = speakerPinned,
+                bluetoothOverridden = btOverridden,
+                measuredMicRms = peakRms,
+                playbackDurationMs = System.currentTimeMillis() - startedAt,
+                summary = "Self-test error: ${e.message ?: "Audio hardware unavailable"}"
+            )
+        } finally {
+            runCatching {
+                testTrack?.pause()
+                testTrack?.flush()
+                testTrack?.stop()
+                testTrack?.release()
+            }
+            runCatching {
+                if (testRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    testRecord?.stop()
+                }
+                testRecord?.release()
+            }
+            runCatching {
+                noiseSuppressor?.release()
+                noiseSuppressor = null
+            }
+            releaseCallAudioRoutingAndFocus()
         }
     }
 
@@ -352,17 +577,17 @@ class NativeCallAudioEngine(
         }
     }
 
-    private fun buildLowLatencyCallAudioTrack(): AudioTrack? {
+    private fun buildLowLatencyCallAudioTrack(
+        profile: CallAudioProfile,
+        builtinSpeakerDevice: AudioDeviceInfo?
+    ): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(
             PLAYBACK_SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4800)
 
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
+        val attrs = buildAudioAttributesForProfile(profile)
         val format = AudioFormat.Builder()
             .setSampleRate(PLAYBACK_SAMPLE_RATE_HZ)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
@@ -377,48 +602,110 @@ class NativeCallAudioEngine(
             builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         }
         val track = runCatching { builder.build() }.getOrNull()
-        return if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-            track
-        } else {
-            runCatching { track?.release() }
-            null
+        if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+            if (builtinSpeakerDevice != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { track.preferredDevice = builtinSpeakerDevice }
+            }
+            return track
         }
+        runCatching { track?.release() }
+        return null
     }
 
-    private fun configureCallAudioRoutingAndFocus(useSpeakerphone: Boolean) {
-        try {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            prevAudioMode = am.mode
-            @Suppress("DEPRECATION")
-            prevSpeakerOn = am.isSpeakerphoneOn
+    private fun buildAudioAttributesForProfile(profile: CallAudioProfile): AudioAttributes {
+        val usage = when (profile) {
+            CallAudioProfile.MEDIA_AEC_BYPASS -> AudioAttributes.USAGE_MEDIA
+            CallAudioProfile.ASSISTANT_SPEECH ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AudioAttributes.USAGE_ASSISTANT
+                } else {
+                    AudioAttributes.USAGE_MEDIA
+                }
+            CallAudioProfile.VOICE_COMMUNICATION -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+        }
+        return AudioAttributes.Builder()
+            .setUsage(usage)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
 
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            val externalHeadset = isExternalAudioHeadsetConnected(am)
-            if (useSpeakerphone && !externalHeadset) {
+    private fun configureCallAudioRoutingAndFocus(
+        useSpeakerphone: Boolean,
+        profile: CallAudioProfile,
+        speakerVolumePercent: Int,
+        forceSpeakerOverBluetooth: Boolean
+    ): AudioDeviceInfo? {
+        return try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+            val currentCommDeviceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { am.communicationDevice?.id }.getOrNull()
+            } else {
+                null
+            }
+            @Suppress("DEPRECATION")
+            val currentSpeaker = am.isSpeakerphoneOn
+            val currentMusicVol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+            val currentCallVol = runCatching { am.getStreamVolume(AudioManager.STREAM_VOICE_CALL) }.getOrDefault(-1)
+
+            if (preCallSnapshot == null) {
+                preCallSnapshot = AudioStateSnapshot(
+                    audioMode = am.mode,
+                    speakerphoneOn = currentSpeaker,
+                    communicationDeviceId = currentCommDeviceId,
+                    streamMusicVolume = currentMusicVol,
+                    streamVoiceCallVolume = currentCallVol
+                )
+            }
+
+            // CRITICAL: Never mute the device microphone (`isMicrophoneMute` stays untouched / false)
+            // and never force MODE_IN_COMMUNICATION when Telephony already owns MODE_IN_CALL.
+            if (am.mode != AudioManager.MODE_IN_CALL && profile == CallAudioProfile.VOICE_COMMUNICATION) {
+                runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
+            }
+
+            val bluetoothConnected = isBluetoothAudioConnected(am)
+            val wiredConnected = isWiredHeadsetConnected(am)
+            val shouldForceSpeaker = useSpeakerphone &&
+                !wiredConnected &&
+                (!bluetoothConnected || forceSpeakerOverBluetooth)
+
+            var builtinSpeaker: AudioDeviceInfo? = findBuiltinSpeakerOutputDevice(am)
+            if (shouldForceSpeaker) {
+                if (bluetoothConnected && forceSpeakerOverBluetooth) {
+                    _bluetoothOverridden.value = true
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val speaker = am.availableCommunicationDevices.firstOrNull {
+                    val commSpeaker = am.availableCommunicationDevices.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
-                    if (speaker != null) {
-                        am.setCommunicationDevice(speaker)
+                    if (commSpeaker != null) {
+                        runCatching { am.setCommunicationDevice(commSpeaker) }
+                        if (builtinSpeaker == null) {
+                            builtinSpeaker = commSpeaker
+                        }
                     }
                 }
                 @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = true
+                runCatching { am.isSpeakerphoneOn = true }
             }
 
+            // Boost target playback volume (STREAM_MUSIC for Media/Assistant AEC-bypass + STREAM_VOICE_CALL)
+            applyStreamVolumePercent(am, AudioManager.STREAM_MUSIC, speakerVolumePercent)
+            applyStreamVolumePercent(am, AudioManager.STREAM_VOICE_CALL, speakerVolumePercent)
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                val attrs = buildAudioAttributesForProfile(profile)
+                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(attrs)
                     .setWillPauseWhenDucked(false)
                     .build()
-                focusRequest?.let { am.requestAudioFocus(it) }
+                focusRequest?.let { runCatching { am.requestAudioFocus(it) } }
             }
-        } catch (_: Exception) {
+
+            if (shouldForceSpeaker) builtinSpeaker else null
+        } catch (e: Exception) {
+            Log.w(TAG, "configureCallAudioRoutingAndFocus error: ${e.message}")
+            null
         }
     }
 
@@ -426,30 +713,66 @@ class NativeCallAudioEngine(
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { am.abandonAudioFocusRequest(it) }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                focusRequest?.let { runCatching { am.abandonAudioFocusRequest(it) } }
+            }
+            val snap = preCallSnapshot
+            preCallSnapshot = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val prevId = snap?.communicationDeviceId
+                if (prevId != null) {
+                    val prevDev = am.availableCommunicationDevices.firstOrNull { it.id == prevId }
+                    if (prevDev != null) {
+                        runCatching { am.setCommunicationDevice(prevDev) }
+                    } else {
+                        runCatching { am.clearCommunicationDevice() }
+                    }
+                } else {
                     runCatching { am.clearCommunicationDevice() }
                 }
             }
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = prevSpeakerOn
-            if (am.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                am.mode = AudioManager.MODE_IN_CALL
+            if (snap != null) {
+                @Suppress("DEPRECATION")
+                runCatching { am.isSpeakerphoneOn = snap.speakerphoneOn }
+                if (snap.streamMusicVolume >= 0) {
+                    runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, snap.streamMusicVolume, 0) }
+                }
+                if (snap.streamVoiceCallVolume >= 0) {
+                    runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, snap.streamVoiceCallVolume, 0) }
+                }
+                if (am.mode == AudioManager.MODE_IN_COMMUNICATION && snap.audioMode != AudioManager.MODE_IN_COMMUNICATION) {
+                    runCatching { am.mode = snap.audioMode }
+                }
             }
         } catch (_: Exception) {
         }
         focusRequest = null
     }
 
-    private fun isExternalAudioHeadsetConnected(am: AudioManager): Boolean {
+    private fun applyStreamVolumePercent(am: AudioManager, streamType: Int, percent: Int) {
+        runCatching {
+            val max = am.getStreamMaxVolume(streamType)
+            if (max <= 0) return
+            val target = ((max * percent.coerceIn(50, 100)) / 100.0).roundToInt().coerceIn(1, max)
+            am.setStreamVolume(streamType, target, 0)
+        }
+    }
+
+    private fun findBuiltinSpeakerOutputDevice(am: AudioManager): AudioDeviceInfo? {
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isBluetoothAudioConnected(am: AudioManager): Boolean {
         return try {
             am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
                 val t = dev.type
                 t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                     t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    t == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    t == AudioDeviceInfo.TYPE_USB_HEADSET ||
                     (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t == AudioDeviceInfo.TYPE_BLE_HEADSET)
             }
         } catch (_: Exception) {
@@ -457,9 +780,24 @@ class NativeCallAudioEngine(
         }
     }
 
+    private fun isWiredHeadsetConnected(am: AudioManager): Boolean {
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+                val t = dev.type
+                t == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    t == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        private const val TAG = "NativeCallAudioEngine"
         const val CAPTURE_SAMPLE_RATE_HZ = 16_000
         const val PLAYBACK_SAMPLE_RATE_HZ = 24_000
+        const val DEFAULT_SPEAKER_VOLUME_PERCENT = 90
         // 40ms frame at 16kHz mono
         const val CAPTURE_FRAME_SHORTS = 640
 

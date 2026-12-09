@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.calling.audio.MicGateState
 import com.jarvis.assistant.calling.bridge.CallCoordinatorStage
 import com.jarvis.assistant.calling.bridge.NativeCallHudState
@@ -47,6 +50,7 @@ import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import java.util.Locale
@@ -56,6 +60,9 @@ fun LiveCallBanner(
     hudState: NativeCallHudState,
     onTakeOver: () -> Unit,
     onEndCall: () -> Unit,
+    onHandBackToAi: () -> Unit = {},
+    onCancelAutoAnswer: () -> Unit = {},
+    applyStatusBarsPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val palette = JarvisTheme.clay
@@ -74,7 +81,7 @@ fun LiveCallBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .then(if (applyStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
                 .claySurface(palette, cornerRadius = 24.dp, elevationDp = 8.dp)
                 .padding(14.dp)
@@ -98,6 +105,7 @@ fun LiveCallBanner(
                             .background(
                                 when (hudState.stage) {
                                     CallCoordinatorStage.AI_ACTIVE -> palette.tealMid
+                                    CallCoordinatorStage.INCOMING_COUNTDOWN,
                                     CallCoordinatorStage.HUMAN_TAKEOVER -> palette.terracottaMid
                                     else -> palette.espressoMid
                                 }
@@ -105,10 +113,10 @@ fun LiveCallBanner(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (hudState.stage == CallCoordinatorStage.AI_ACTIVE) {
-                                Icons.Filled.RecordVoiceOver
-                            } else {
-                                Icons.Filled.PhoneInTalk
+                            imageVector = when (hudState.stage) {
+                                CallCoordinatorStage.AI_ACTIVE -> Icons.Filled.RecordVoiceOver
+                                CallCoordinatorStage.INCOMING_COUNTDOWN -> Icons.Filled.Timer
+                                else -> Icons.Filled.PhoneInTalk
                             },
                             contentDescription = "Live Call Status",
                             tint = Color.White,
@@ -124,26 +132,40 @@ fun LiveCallBanner(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val modeLabel = if (hudState.callingMode == CallingMode.SMART_DIAL_AND_ANNOUNCE) {
-                            "Smart Announce"
-                        } else if (hudState.gateState == MicGateState.ECHO_SUPPRESSED &&
-                            hudState.stage == CallCoordinatorStage.AI_ACTIVE
-                        ) {
-                            "AI Speaking · Echo Gate"
-                        } else {
-                            hudState.activityLabel
+                        val modeLabel = when {
+                            hudState.stage == CallCoordinatorStage.INCOMING_COUNTDOWN -> {
+                                val sec = hudState.countdownRemainingSec.coerceAtLeast(0)
+                                "Auto-answering in ${sec}s"
+                            }
+                            hudState.stage == CallCoordinatorStage.ANSWERING ->
+                                "Answering call · Preparing AI audio..."
+                            hudState.stage == CallCoordinatorStage.OUTGOING_DIALING ->
+                                "Dialing · Auto-engaging AI on pickup"
+                            hudState.stage == CallCoordinatorStage.HUMAN_TAKEOVER ->
+                                "Human Takeover · Your Call"
+                            hudState.callingMode == CallingMode.SMART_DIAL_AND_ANNOUNCE ->
+                                "Smart Announce"
+                            hudState.gateState == MicGateState.ECHO_SUPPRESSED &&
+                                hudState.stage == CallCoordinatorStage.AI_ACTIVE ->
+                                "AI Speaking · ${hudState.activeAudioProfile.shortLabel}"
+                            else ->
+                                hudState.activityLabel.ifBlank { "AI Call Active" }
                         }
                         Text(
                             text = modeLabel,
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.inkSecondary,
+                            color = when (hudState.stage) {
+                                CallCoordinatorStage.AI_ACTIVE -> palette.tealAccentText
+                                CallCoordinatorStage.INCOMING_COUNTDOWN -> palette.terracottaAccentText
+                                else -> palette.inkSecondary
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Audio Bars + Monospace Elapsed Timer
+                // Audio Bars + Monospace Countdown / Elapsed Timer
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -163,17 +185,38 @@ fun LiveCallBanner(
                             .clayInset(palette, cornerRadius = 10.dp)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
+                        val timerText = if (hudState.stage == CallCoordinatorStage.INCOMING_COUNTDOWN) {
+                            "${hudState.countdownRemainingSec.coerceAtLeast(0)}s"
+                        } else {
+                            formatDurationMmSs(hudState.elapsedSeconds)
+                        }
                         Text(
-                            text = formatDurationMmSs(hudState.elapsedSeconds),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.ink,
-                            fontWeight = FontWeight.SemiBold
+                            text = timerText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.ink
                         )
                     }
                 }
             }
 
-            if (hudState.reconnectWarningActive || hudState.diagnosticMessage.isNotBlank()) {
+            if (hudState.callObjective.isNotBlank()) {
+                Text(
+                    text = "Goal: ${hudState.callObjective}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = palette.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 10.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            if (hudState.reconnectWarningActive || hudState.diagnosticMessage.isNotBlank() || hudState.bluetoothOverridden) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -190,10 +233,13 @@ fun LiveCallBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (hudState.reconnectWarningActive) {
-                            "AI reconnecting (>10s) · Cellular call remains connected"
-                        } else {
-                            hudState.diagnosticMessage
+                        text = when {
+                            hudState.reconnectWarningActive ->
+                                "AI reconnecting (>10s) · Cellular call remains connected"
+                            hudState.diagnosticMessage.isNotBlank() ->
+                                hudState.diagnosticMessage
+                            else ->
+                                "Speakerphone active (Bluetooth temporarily bypassed for remote audibility)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.warningInk,
@@ -207,35 +253,83 @@ fun LiveCallBanner(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (hudState.stage != CallCoordinatorStage.HUMAN_TAKEOVER) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("live_call_takeover_button"),
-                        tone = ClayTone.PRIMARY,
-                        cornerRadius = 14.dp,
-                        onClick = onTakeOver
-                    ) {
-                        Text(
-                            text = "Take Over",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
-                        )
+                when (hudState.stage) {
+                    CallCoordinatorStage.INCOMING_COUNTDOWN -> {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_call_cancel_auto_answer_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            onClick = onCancelAutoAnswer
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cancel Auto-Answer",
+                                    tint = palette.ink,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Cancel Auto-Answer",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.ink
+                                )
+                            }
+                        }
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clayInset(palette, cornerRadius = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Handset Control Active",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.tealAccentText
-                        )
+
+                    CallCoordinatorStage.HUMAN_TAKEOVER,
+                    CallCoordinatorStage.OUTGOING_DIALING,
+                    CallCoordinatorStage.ANSWERING -> {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_call_handback_ai_button"),
+                            tone = ClayTone.TEAL,
+                            cornerRadius = 14.dp,
+                            onClick = onHandBackToAi
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.RecordVoiceOver,
+                                    contentDescription = "Let JARVIS Talk",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Let JARVIS Talk",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_call_takeover_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 14.dp,
+                            onClick = onTakeOver
+                        ) {
+                            Text(
+                                text = "Take Over",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 

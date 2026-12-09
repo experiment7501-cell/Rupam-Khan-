@@ -21,11 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -37,11 +41,13 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PhoneInTalk
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,18 +56,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.autopilot.CallAudioProfile
 import com.jarvis.assistant.autopilot.CallBriefingPlaybackState
 import com.jarvis.assistant.autopilot.CallRecordingEntity
 import com.jarvis.assistant.autopilot.IncomingChatNotification
 import com.jarvis.assistant.autopilot.MessagingAutoPilotMode
+import com.jarvis.assistant.autopilot.OemCompatibilityReport
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
+import com.jarvis.assistant.calling.audio.CallAudioSelfTestResult
 import com.jarvis.assistant.data.CallingMode
+import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.ui.components.formatDurationMmSs
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
@@ -71,8 +81,6 @@ import com.jarvis.assistant.ui.theme.ClaySlider
 import com.jarvis.assistant.ui.theme.ClaySwitch
 import com.jarvis.assistant.ui.theme.ClayTextField
 import com.jarvis.assistant.ui.theme.ClayTone
-import com.jarvis.assistant.ui.theme.HapticStyle
-import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
@@ -102,21 +110,15 @@ private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
 private val RING_DELAY_PRESETS = listOf(3, 6, 10, 15)
 private val PLAYBACK_SPEED_OPTIONS = listOf(1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x")
 
-private val SUPPORTED_CHAT_APPS = listOf(
-    "com.whatsapp" to "WhatsApp",
-    "com.whatsapp.w4b" to "WhatsApp Biz",
-    "com.instagram.android" to "Instagram",
-    "org.telegram.messenger" to "Telegram",
-    "com.facebook.orca" to "Messenger",
-    "com.google.android.apps.messaging" to "Messages",
-    "com.samsung.android.messaging" to "Samsung SMS",
-    "org.thoughtcrime.securesms" to "Signal"
-)
-
 private val GREETING_PREVIEW_LANGUAGES = listOf(
     "hi-IN" to "Hinglish",
     "bn-IN" to "Benglish",
-    "en-IN" to "English"
+    "en-IN" to "English",
+    "ta-IN" to "Tamil",
+    "te-IN" to "Telugu",
+    "mr-IN" to "Marathi",
+    "gu-IN" to "Gujarati",
+    "kn-IN" to "Kannada"
 )
 
 // Exact 28-bar waveform profile matching v87 AutonomousCommunicationSheet.tsx
@@ -134,12 +136,17 @@ fun AutonomousCommSheet(
     recordings: List<CallRecordingEntity>,
     playbackState: CallBriefingPlaybackState,
     incomingChats: List<IncomingChatNotification>,
+    contacts: List<ContactRecord> = emptyList(),
+    oemReport: OemCompatibilityReport? = null,
+    callAudioSelfTestResult: CallAudioSelfTestResult? = null,
+    isRunningCallAudioSelfTest: Boolean = false,
     onDismiss: () -> Unit,
     onBackToSettings: () -> Unit = onDismiss,
     onReconnectBridge: () -> Unit,
     onOpenDialerApp: () -> Unit,
     onUpdateIdentity: (String, String, String) -> Unit,
     onSetCallingMode: (CallingMode) -> Unit,
+    onToggleVoiceOverride: (Boolean) -> Unit = {},
     onToggleAutoPilot: (Boolean) -> Unit,
     onToggleCallAssistant: (Boolean) -> Unit,
     onSetMessagingMode: (MessagingAutoPilotMode) -> Unit,
@@ -147,6 +154,24 @@ fun AutonomousCommSheet(
     onSetPickupDelay: (Int) -> Unit = {},
     onUpdateVipNumbers: (Set<String>) -> Unit = {},
     onUpdateWhitelistedPackages: (Set<String>) -> Unit = {},
+    onUpdateCallAudioSettings: (
+        profile: CallAudioProfile?,
+        speakerVolumePercent: Int?,
+        forceSpeakerOverBluetooth: Boolean?,
+        outgoingPickupFallbackSeconds: Int?
+    ) -> Unit = { _, _, _, _ -> },
+    onRunCallAudioSelfTest: () -> Unit = {},
+    onUpdateAutoReplySettings: (
+        quietHoursEnabled: Boolean?,
+        quietHoursStartHour: Int?,
+        quietHoursEndHour: Int?,
+        customBusyMessage: String?
+    ) -> Unit = { _, _, _, _ -> },
+    onApproveDraft: (String, String) -> Unit = { _, _ -> },
+    onDismissDraft: (String) -> Unit = {},
+    onClearAutoReplyHistory: () -> Unit = {},
+    onRefreshOemReport: () -> Unit = {},
+    onOpenOemPermissionScreen: (String) -> Unit = {},
     onUpdateBridgeConfig: (String, String) -> Unit = { _, _ -> },
     onVerifyVoiceAndSpeaker: () -> Unit = {},
     onSpeakGreetingPreview: (String) -> Unit = {},
@@ -159,7 +184,6 @@ fun AutonomousCommSheet(
     onDeleteRecording: (Long) -> Unit
 ) {
     val palette = JarvisTheme.clay
-    val context = LocalContext.current
 
     var activeSubTab by remember { mutableStateOf(AutonomousCommSubTab.RULES) }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
@@ -169,15 +193,22 @@ fun AutonomousCommSheet(
     var assistantDraft by remember(config.assistantName) { mutableStateOf(config.assistantName) }
     var greetingPreviewLang by remember { mutableStateOf("hi-IN") }
     var vipNumberDraft by remember { mutableStateOf("") }
+    var showVipContactPicker by remember { mutableStateOf(false) }
     var pairingTokenDraft by remember(config.pairingToken) { mutableStateOf(config.pairingToken) }
     var companionPkgDraft by remember(config.companionPackage) { mutableStateOf(config.companionPackage) }
+    var customBusyDraft by remember(config.customBusyMessage) { mutableStateOf(config.customBusyMessage) }
 
+    val draftReplyEdits = remember { mutableStateMapOf<String, String>() }
     val expandedTranscripts = remember { mutableStateMapOf<Long, Boolean>() }
     val timeFormatter = remember { SimpleDateFormat("MMM d, hh:mm a", Locale.US) }
 
     val isBridgeConnected = bridgeStatusText.contains("connected", ignoreCase = true) &&
         !bridgeStatusText.contains("disconnected", ignoreCase = true) &&
         !bridgeStatusText.contains("not", ignoreCase = true)
+
+    val pendingDrafts = remember(incomingChats) {
+        incomingChats.filter { it.status == "queued_draft" }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -186,11 +217,11 @@ fun AutonomousCommSheet(
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Unified Sculpted Header with Back to Settings pill matching AutonomousCommunicationSheet.tsx
+        // Unified Sculpted Header with Back to Settings pill
         item {
             ClaySheetHeader(
                 title = "Autonomous Communication",
-                subtitle = "JARVIS Phone Bridge + Auto-Pilot",
+                subtitle = "Universal Stock-Android AI Calls + Background Auto-Reply",
                 onDismiss = onDismiss,
                 trailingAction = {
                     ClayButtonContainer(
@@ -222,7 +253,7 @@ fun AutonomousCommSheet(
             )
         }
 
-        // 5-Tab Recessed Segmented Bar matching AutonomousCommunicationSheet.tsx (Rules, Msgs, Vault, Profile, Device)
+        // 5-Tab Recessed Segmented Bar (Rules, Msgs, Vault, Profile, Device)
         item {
             ClaySegmentedBar(
                 items = AutonomousCommSubTab.entries,
@@ -230,13 +261,293 @@ fun AutonomousCommSheet(
                 onSelect = { activeSubTab = it },
                 cornerRadius = 16.dp,
                 activeLabelColor = palette.tealAccentText,
-                labelProvider = { it.label }
+                labelProvider = { tab ->
+                    if (tab == AutonomousCommSubTab.MSGS && pendingDrafts.isNotEmpty()) {
+                        "Msgs (${pendingDrafts.size})"
+                    } else {
+                        tab.label
+                    }
+                }
             )
         }
 
-        // Calling Mode Card (available in RULES default tab & DEVICE tab so comm_calling_mode_* testTags stay accessible)
+        // =====================================================================
+        // RULES TAB: Exact v87 MESSAGING & OVERRIDE RULES + 17-App Switch List
+        // + Call Assistant + Call Audio Routing + Quiet Hours
+        // =====================================================================
+        if (activeSubTab == AutonomousCommSubTab.RULES) {
+            // 1. Exact Screenshot Card: MESSAGING & OVERRIDE RULES
+            item(key = "comm_messaging_override_rules") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClaySectionLabel(text = "MESSAGING & OVERRIDE RULES")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                            .padding(14.dp)
+                            .testTag("comm_messaging_rules_card"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Voice Override Mode",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "Instantly forces Full Auto-Reply + Call Auto-Answer",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClaySwitch(
+                                checked = config.voiceOverrideActive,
+                                onCheckedChange = onToggleVoiceOverride,
+                                modifier = Modifier.testTag("comm_voice_override_switch")
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Autonomous Messaging",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "Auto-reply in background even when JARVIS is closed",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClaySwitch(
+                                checked = config.autoPilotEnabled,
+                                onCheckedChange = onToggleAutoPilot,
+                                modifier = Modifier.testTag("comm_autopilot_messaging_switch")
+                            )
+                        }
+
+                        ClaySegmentedBar(
+                            items = listOf(
+                                MessagingAutoPilotMode.ASK_BEFORE_REPLYING,
+                                MessagingAutoPilotMode.FULL_AUTONOMOUS
+                            ),
+                            selected = config.messagingMode,
+                            onSelect = onSetMessagingMode,
+                            activeLabelColor = if (config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS) {
+                                palette.terracottaAccentText
+                            } else {
+                                palette.tealAccentText
+                            },
+                            labelProvider = { mode ->
+                                when (mode) {
+                                    MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying"
+                                    MessagingAutoPilotMode.FULL_AUTONOMOUS -> "Full Auto-Reply"
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 2. Exact Screenshot Card: MONITORED MESSAGING APPS (X active) with 17 Vertical ClaySwitch Rows
+            item(key = "comm_monitored_apps_card") {
+                val catalog = UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG
+                val activeCount = catalog.count { config.whitelistedPackages.contains(it.packageName) }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClaySectionLabel(text = "MONITORED MESSAGING APPS")
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (activeCount > 0) palette.tealMid.copy(alpha = 0.16f) else palette.insetTop
+                                )
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "$activeCount active",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (activeCount > 0) palette.tealAccentText else palette.inkMuted
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                            .padding(vertical = 4.dp)
+                            .testTag("comm_monitored_apps_list")
+                    ) {
+                        catalog.forEachIndexed { idx, appSpec ->
+                            val enabled = config.whitelistedPackages.contains(appSpec.packageName)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = appSpec.displayName,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = palette.ink,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ClaySwitch(
+                                    checked = enabled,
+                                    onCheckedChange = { checked ->
+                                        val next = if (checked) {
+                                            config.whitelistedPackages + appSpec.packageName
+                                        } else {
+                                            config.whitelistedPackages - appSpec.packageName
+                                        }
+                                        onUpdateWhitelistedPackages(next)
+                                    },
+                                    modifier = Modifier.testTag("comm_app_switch_${appSpec.packageName}")
+                                )
+                            }
+                            if (idx < catalog.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = palette.divider,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Quiet Hours & Custom Busy Persona Card
+            item(key = "comm_quiet_hours_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Quiet Hours & Busy Persona",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Pause auto-replies during sleep hours or set a custom busy note",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = config.quietHoursEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAutoReplySettings(enabled, null, null, null)
+                            }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = config.quietHoursEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clayInset(palette, cornerRadius = 14.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HourStepperChip(
+                                label = "Start",
+                                hour24 = config.quietHoursStartHour,
+                                onChange = { h -> onUpdateAutoReplySettings(null, h, null, null) }
+                            )
+                            Text(
+                                text = "to",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.inkMuted
+                            )
+                            HourStepperChip(
+                                label = "End",
+                                hour24 = config.quietHoursEndHour,
+                                onChange = { h -> onUpdateAutoReplySettings(null, null, h, null) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClayTextField(
+                            value = customBusyDraft,
+                            onValueChange = { customBusyDraft = it },
+                            placeholder = "Custom busy message (e.g. In a meeting, will text back at 6 PM)",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier.height(44.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                onUpdateAutoReplySettings(null, null, null, customBusyDraft.trim())
+                            }
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Calling Mode Card (available in RULES & DEVICE tabs)
         if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.DEVICE) {
-            item {
+            item(key = "comm_calling_mode_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -247,7 +558,7 @@ fun AutonomousCommSheet(
                     ClaySectionLabel(text = "Calling Mode")
                     Text(
                         text = if (callingMode == CallingMode.FULL_AI_ASSISTANT) {
-                            "Full AI Assistant: Half-duplex Gemini Live voice + Dual-Track WAV recording + 1-tap Take Over."
+                            "Full AI Assistant: Stock-Android universal auto-answer + outbound auto-engage + AEC-bypass speakerphone bridge + 1-tap Take Over."
                         } else {
                             "Smart Dial & Announce: Announces caller aloud cleanly on ring, never auto-answers or touches audio."
                         },
@@ -293,9 +604,9 @@ fun AutonomousCommSheet(
             }
         }
 
-        // Autonomous Call Assistant + Auto-Answer Delay Presets + 2x2 Caller Filter + VIP Bypass Numbers
+        // 5. Autonomous Call Assistant + Auto-Answer Delay + Outgoing Fallback + Caller Filter + VIP Contact Picker
         if (activeSubTab == AutonomousCommSubTab.RULES) {
-            item {
+            item(key = "comm_call_assistant_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -321,7 +632,7 @@ fun AutonomousCommSheet(
                             )
                             Text(
                                 text = if (callingMode == CallingMode.FULL_AI_ASSISTANT) {
-                                    "Auto-answer via JARVIS Phone after ${config.pickupDelaySeconds}s"
+                                    "Universal stock-Android auto-answer after ${config.pickupDelaySeconds}s"
                                 } else {
                                     "Paused in Smart Announce mode (outbound smart dial stays active)"
                                 },
@@ -331,11 +642,12 @@ fun AutonomousCommSheet(
                         }
                         ClaySwitch(
                             checked = config.callAssistantEnabled,
-                            onCheckedChange = onToggleCallAssistant
+                            onCheckedChange = onToggleCallAssistant,
+                            modifier = Modifier.testTag("comm_call_assistant_switch")
                         )
                     }
 
-                    // Exact v87 Auto-Answer Delay Presets (3s, 6s, 10s, 15s) + fine ClaySlider
+                    // Auto-Answer Delay Presets (3s, 6s, 10s, 15s) + ClaySlider
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -349,7 +661,7 @@ fun AutonomousCommSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Auto-Answer Delay",
+                                text = "Incoming Auto-Answer Countdown",
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
                                 color = palette.inkSecondary
                             )
@@ -394,9 +706,39 @@ fun AutonomousCommSheet(
                             valueRange = 3f..15f,
                             accentTone = ClayTone.TEAL
                         )
+
+                        HorizontalDivider(thickness = 0.7.dp, color = palette.divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Outgoing AI Ring Fallback Timeout",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = palette.inkSecondary
+                            )
+                            Text(
+                                text = "${config.outgoingPickupFallbackSeconds}s",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp
+                                ),
+                                color = palette.terracottaAccentText
+                            )
+                        }
+                        ClaySlider(
+                            value = config.outgoingPickupFallbackSeconds.coerceIn(4, 20).toFloat(),
+                            onValueChange = { sec ->
+                                onUpdateCallAudioSettings(null, null, null, sec.roundToInt().coerceIn(4, 20))
+                            },
+                            valueRange = 4f..20f,
+                            accentTone = ClayTone.PRIMARY
+                        )
                     }
 
-                    ClaySectionLabel(text = "Caller Filter")
+                    ClaySectionLabel(text = "Incoming Caller Filter")
                     val filterRows = listOf(
                         listOf("all" to "All Callers", "unknown_only" to "Unknown Only"),
                         listOf("contacts_only" to "Contacts Only", "vip_exclude" to "VIP Exclude")
@@ -429,7 +771,7 @@ fun AutonomousCommSheet(
                         }
                     }
 
-                    // Exact v87 VIP Bypass Numbers manager
+                    // VIP Bypass Numbers manager + Contact Vault Quick-Pick
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -437,11 +779,66 @@ fun AutonomousCommSheet(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "VIP Bypass Numbers (${config.vipExcludedNumbers.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                            color = palette.inkSecondary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "VIP Bypass Numbers (${config.vipExcludedNumbers.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                color = palette.inkSecondary
+                            )
+                            if (contacts.isNotEmpty()) {
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(28.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 9.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { showVipContactPicker = !showVipContactPicker }
+                                ) {
+                                    Text(
+                                        text = if (showVipContactPicker) "Hide Picker" else "Pick Contact",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.tealAccentText,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showVipContactPicker && contacts.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                contacts.filter { it.phone.isNotBlank() }.take(12).forEach { ct ->
+                                    val selected = config.vipExcludedNumbers.contains(ct.phone)
+                                    ClayButtonContainer(
+                                        modifier = Modifier.height(30.dp),
+                                        tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                                        cornerRadius = 9.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = {
+                                            val next = if (selected) {
+                                                config.vipExcludedNumbers - ct.phone
+                                            } else {
+                                                config.vipExcludedNumbers + ct.phone
+                                            }
+                                            onUpdateVipNumbers(next)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = ct.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) Color.White else palette.ink,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -514,99 +911,242 @@ fun AutonomousCommSheet(
                     }
                 }
             }
-        }
 
-        // Messaging Auto-Pilot + Supported Chat Apps Chips + Recent Feed
-        if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.MSGS) {
-            item {
+            // 6. Call Audio Routing & Remote Audibility Self-Test Card
+            item(key = "comm_call_audio_routing_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                        .padding(14.dp)
+                        .testTag("comm_call_audio_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    ClaySectionLabel(text = "Call Audio & Remote Audibility")
+                    Text(
+                        text = "Choose how JARVIS routes speech into the live phone call so the remote person hears JARVIS loudly and clearly.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary
+                    )
+
+                    CallAudioProfile.entries.forEach { profile ->
+                        val selected = config.callAudioProfile == profile
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) palette.tealMid.copy(alpha = 0.14f) else palette.insetTop
+                                )
+                                .clayTactileClickable(cornerRadius = 14.dp) {
+                                    onUpdateCallAudioSettings(profile, null, null, null)
+                                }
+                                .padding(11.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = profile.displayLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) palette.tealAccentText else palette.ink
+                            )
+                            Text(
+                                text = profile.description,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                color = palette.inkMuted
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                        Text(
+                            text = "Speakerphone Output Volume",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            color = palette.inkSecondary
+                        )
+                        Text(
+                            text = "${config.callSpeakerVolumePercent}%",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = palette.tealAccentText
+                        )
+                    }
+                    ClaySlider(
+                        value = config.callSpeakerVolumePercent.coerceIn(50, 100).toFloat(),
+                        onValueChange = { pct ->
+                            onUpdateCallAudioSettings(null, pct.roundToInt().coerceIn(50, 100), null, null)
+                        },
+                        valueRange = 50f..100f,
+                        accentTone = ClayTone.TEAL
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(
-                                text = "Messaging Auto-Pilot",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Force Speakerphone Over Bluetooth",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 color = palette.ink
                             )
                             Text(
-                                text = "WhatsApp, Telegram, Instagram & SMS replies",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Temporarily routes AI call to built-in speaker so remote caller hears JARVIS",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                 color = palette.inkMuted
                             )
                         }
                         ClaySwitch(
-                            checked = config.autoPilotEnabled,
-                            onCheckedChange = onToggleAutoPilot
+                            checked = config.forceSpeakerOverBluetooth,
+                            onCheckedChange = { checked ->
+                                onUpdateCallAudioSettings(null, null, checked, null)
+                            }
                         )
                     }
 
-                    ClaySegmentedBar(
-                        items = listOf(
-                            MessagingAutoPilotMode.ASK_BEFORE_REPLYING,
-                            MessagingAutoPilotMode.FULL_AUTONOMOUS
-                        ),
-                        selected = config.messagingMode,
-                        onSelect = onSetMessagingMode,
-                        activeLabelColor = if (config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS) {
-                            palette.terracottaAccentText
-                        } else {
-                            palette.tealAccentText
-                        },
-                        labelProvider = { mode ->
-                            when (mode) {
-                                MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying"
-                                MessagingAutoPilotMode.FULL_AUTONOMOUS -> "Full Auto-Reply"
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("comm_call_audio_selftest_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 13.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onRunCallAudioSelfTest
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.GraphicEq, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                            Text(
+                                text = if (isRunningCallAudioSelfTest) "Running 3s Audio Self-Test..." else "Run 3s Call Audio Self-Test",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    callAudioSelfTestResult?.let { res ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(if (res.ok) palette.successSurface else palette.warningSurface)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = res.summary,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (res.ok) palette.tealAccentText else palette.warningInk
+                            )
+                            Text(
+                                text = "Speaker pinned: ${if (res.speakerPinned) "Yes" else "Fallback"} · Mic pickup RMS: ${"%.3f".format(res.measuredMicRms)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = palette.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // MSGS TAB: Editable Pending Drafts + Persistent Auto-Reply History Log
+        // =====================================================================
+        if (activeSubTab == AutonomousCommSubTab.MSGS) {
+            if (pendingDrafts.isNotEmpty()) {
+                item(key = "comm_pending_drafts_header") {
+                    ClaySectionLabel(text = "Pending Approval Drafts (${pendingDrafts.size})")
+                }
+                items(pendingDrafts, key = { "draft_${it.key}_${it.timestampMs}" }) { draft ->
+                    val currentEdit = draftReplyEdits[draft.key] ?: draft.generatedReply
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 4.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${draft.appLabel} · ${draft.senderName}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                color = palette.ink,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.terracottaMid.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Awaiting Approval",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.terracottaAccentText
+                                )
                             }
                         }
-                    )
-
-                    // Exact v87 Supported Chat Apps toggle chips
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Supported Chat Apps (${config.whitelistedPackages.size} enabled)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.inkMuted
+                            text = draft.messageText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ClayTextField(
+                            value = currentEdit,
+                            onValueChange = { draftReplyEdits[draft.key] = it },
+                            placeholder = "Edit JARVIS reply before sending...",
+                            singleLine = false,
+                            maxLines = 3
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SUPPORTED_CHAT_APPS.forEach { (pkg, label) ->
-                                val enabled = config.whitelistedPackages.contains(pkg)
-                                ClayButtonContainer(
-                                    modifier = Modifier.height(32.dp),
-                                    tone = if (enabled) ClayTone.TEAL else ClayTone.SOFT,
-                                    cornerRadius = 10.dp,
-                                    enforceMinTouchTarget = false,
-                                    onClick = {
-                                        val next = if (enabled) {
-                                            config.whitelistedPackages - pkg
-                                        } else {
-                                            config.whitelistedPackages + pkg
-                                        }
-                                        onUpdateWhitelistedPackages(next)
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    draftReplyEdits.remove(draft.key)
+                                    onDismissDraft(draft.key)
+                                }
+                            ) {
+                                Text("Dismiss", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .height(40.dp),
+                                tone = ClayTone.TEAL,
+                                cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    val finalReply = currentEdit.trim()
+                                    if (finalReply.isNotEmpty()) {
+                                        draftReplyEdits.remove(draft.key)
+                                        onApproveDraft(draft.key, finalReply)
                                     }
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = if (enabled) Color.White else palette.ink,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    )
+                                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Text("Approve & Send", style = MaterialTheme.typography.labelLarge, color = Color.White)
                                 }
                             }
                         }
@@ -614,8 +1154,41 @@ fun AutonomousCommSheet(
                 }
             }
 
-            if (incomingChats.isEmpty() && activeSubTab == AutonomousCommSubTab.MSGS) {
-                item {
+            item(key = "comm_history_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ClaySectionLabel(
+                        text = "Auto-Reply History (${incomingChats.size})",
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (incomingChats.isNotEmpty()) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("comm_clear_reply_history_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 10.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onClearAutoReplyHistory
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.DeleteSweep, null, tint = palette.terracottaAccentText, modifier = Modifier.size(14.dp))
+                                Text("Clear Log", style = MaterialTheme.typography.labelSmall, color = palette.terracottaAccentText)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (incomingChats.isEmpty()) {
+                item(key = "comm_empty_msgs") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -643,30 +1216,49 @@ fun AutonomousCommSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = "Incoming WhatsApp, Telegram, Instagram, and SMS drafts handled by JARVIS will appear here.",
+                            text = "Enable one or more apps under Rules -> Monitored Messaging Apps. Background auto-replies persist here even across restarts.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
                         )
                     }
                 }
-            } else if (incomingChats.isNotEmpty()) {
-                item {
-                    ClaySectionLabel(text = "Recent Auto-Pilot Messages (${incomingChats.size})")
-                }
-                items(incomingChats.take(10), key = { it.key + "_" + it.timestampMs }) { chat ->
+            } else {
+                items(incomingChats.take(40), key = { "${it.key}_${it.timestampMs}" }) { chat ->
+                    val statusBadge = when (chat.status) {
+                        "auto_sent" -> "Auto-Sent" to palette.tealAccentText
+                        "approved_sent" -> "Sent" to palette.tealAccentText
+                        "queued_draft" -> "Draft" to palette.terracottaAccentText
+                        "skipped" -> "Skipped" to palette.inkMuted
+                        "failed" -> "Failed" to palette.terracottaAccentText
+                        else -> "Received" to palette.inkSecondary
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .claySurface(palette, cornerRadius = 18.dp)
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = "${chat.appLabel} · ${chat.senderName}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.ink
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${chat.appLabel} · ${chat.senderName}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                color = palette.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = statusBadge.first,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = statusBadge.second
+                            )
+                        }
                         Text(
                             text = chat.messageText,
                             style = MaterialTheme.typography.bodySmall,
@@ -679,20 +1271,34 @@ fun AutonomousCommSheet(
                                 color = palette.tealAccentText
                             )
                         }
+                        val meta = listOfNotNull(
+                            timeFormatter.format(Date(chat.timestampMs)),
+                            chat.skipReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
+                        ).joinToString(" · ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = palette.inkMuted
+                        )
                     }
                 }
             }
         }
 
-        // Call Greeting Identity (Profile) + 8-Language Greeting Preview Picker
-        if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.PROFILE) {
-            item {
-                val cleanName = userNameDraft.trim().ifBlank { "User" }
+        // =====================================================================
+        // PROFILE TAB: Clean-Slate Identity ("Sir" until user enters their name)
+        // + 8-Language Greeting Preview
+        // =====================================================================
+        if (activeSubTab == AutonomousCommSubTab.PROFILE) {
+            item(key = "comm_profile_card") {
+                val cleanName = userNameDraft.trim()
                 val cleanHonorific = if (honorificDraft.equals("None", ignoreCase = true)) "" else honorificDraft.trim()
                 val cleanAssistant = assistantDraft.trim().ifBlank { "JARVIS" }
-                val addressedOwner = listOf(cleanName, cleanHonorific)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
+                val addressedOwner = when {
+                    cleanName.isEmpty() -> cleanHonorific.ifEmpty { "Sir" }
+                    cleanHonorific.isEmpty() -> cleanName
+                    else -> "$cleanName $cleanHonorific"
+                }
                 val previewSentence = buildLocalizedGreetingPreview(
                     localeCode = greetingPreviewLang,
                     assistantName = cleanAssistant,
@@ -706,12 +1312,17 @@ fun AutonomousCommSheet(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ClaySectionLabel(text = "Call Greeting Identity")
+                    ClaySectionLabel(text = "Assistant & User Identity")
+                    Text(
+                        text = "Leave Your Name blank to be addressed strictly as \"Sir\" until you introduce yourself.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ClayTextField(
                             value = userNameDraft,
                             onValueChange = { userNameDraft = it },
-                            placeholder = "Your Name",
+                            placeholder = "Your Name (optional)",
                             modifier = Modifier.weight(1f)
                         )
                         ClayTextField(
@@ -722,7 +1333,7 @@ fun AutonomousCommSheet(
                         )
                     }
 
-                    // 5 Sculpted Honorific Presets matching AutonomousCommunicationSheet.tsx
+                    // 5 Sculpted Honorific Presets
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -748,10 +1359,10 @@ fun AutonomousCommSheet(
                         }
                     }
 
-                    // Exact v87 8-Language Greeting Preview Selector
+                    // 8-Language Greeting Preview Selector (v87 parity)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Greeting Preview Language",
+                            text = "Greeting Preview Language (8 Languages)",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.inkMuted
                         )
@@ -849,9 +1460,140 @@ fun AutonomousCommSheet(
             }
         }
 
-        // JARVIS Phone Companion Bridge (with Pairing Token, Companion Package & Verify Voice & Speakerphone)
-        if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.DEVICE) {
-            item {
+        // =====================================================================
+        // DEVICE TAB: OEM Compatibility Checklist + Optional JARVIS Phone Bridge
+        // =====================================================================
+        if (activeSubTab == AutonomousCommSubTab.DEVICE) {
+            oemReport?.let { report ->
+                item(key = "comm_oem_diagnostics_card") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                            .padding(14.dp)
+                            .testTag("comm_oem_diagnostics_card"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Device & Required Permissions",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "${report.manufacturer} ${report.model} · API ${report.sdkInt} (${report.oemFamily})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier.height(34.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = onRefreshOemReport
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Refresh Diagnostics",
+                                    tint = palette.tealAccentText,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp)
+                                        .size(16.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = report.guidanceSummary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = palette.inkSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clayInset(palette, cornerRadius = 12.dp)
+                                .padding(10.dp)
+                        )
+
+                        report.checks.forEachIndexed { idx, check ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (check.granted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                                        contentDescription = null,
+                                        tint = if (check.granted) palette.tealAccentText else palette.terracottaAccentText,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = check.title,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = palette.ink
+                                        )
+                                        Text(
+                                            text = check.description,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = palette.inkMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (check.granted) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.tealMid.copy(alpha = 0.14f))
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Ready",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.tealAccentText
+                                        )
+                                    }
+                                } else {
+                                    ClayButtonContainer(
+                                        modifier = Modifier.height(34.dp),
+                                        tone = ClayTone.PRIMARY,
+                                        cornerRadius = 11.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = { onOpenOemPermissionScreen(check.key) }
+                                    ) {
+                                        Text(
+                                            text = "Fix",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (idx < report.checks.lastIndex) {
+                                HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "comm_jarvis_phone_bridge_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -865,7 +1607,7 @@ fun AutonomousCommSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "JARVIS Phone Bridge",
+                            text = "Optional: JARVIS Phone Companion",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
                         )
@@ -888,19 +1630,18 @@ fun AutonomousCommSheet(
                                     )
                             )
                             Text(
-                                text = if (isBridgeConnected) "Connected" else "Standby",
+                                text = if (isBridgeConnected) "Connected" else "Optional",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (isBridgeConnected) palette.tealAccentText else palette.inkSecondary
                             )
                         }
                     }
                     Text(
-                        text = bridgeStatusText,
+                        text = "$bridgeStatusText (Universal Stock-Android calling works even without this companion.)",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary
                     )
 
-                    // Exact v87 Shared Pairing Token & Companion Package fields
                     ClayTextField(
                         value = pairingTokenDraft,
                         onValueChange = { pairingTokenDraft = it },
@@ -910,7 +1651,7 @@ fun AutonomousCommSheet(
                     ClayTextField(
                         value = companionPkgDraft,
                         onValueChange = { companionPkgDraft = it },
-                        placeholder = "Companion Package (com.rupam.jarvis.phone)",
+                        placeholder = "Companion Package",
                         monospace = true
                     )
 
@@ -958,7 +1699,6 @@ fun AutonomousCommSheet(
                         }
                     }
 
-                    // Exact v87 Verify Voice & Speakerphone Self-Test button
                     ClayButtonContainer(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -989,9 +1729,11 @@ fun AutonomousCommSheet(
             }
         }
 
-        // Call Recordings Audio Vault (28-bar visual waveform + -10s/+10s skip + 1x/1.5x/2x + Speaker/Earpiece)
-        if (activeSubTab == AutonomousCommSubTab.RULES || activeSubTab == AutonomousCommSubTab.VAULT) {
-            item {
+        // =====================================================================
+        // VAULT TAB: Call Recordings Audio Vault (28-bar waveform + transcripts)
+        // =====================================================================
+        if (activeSubTab == AutonomousCommSubTab.VAULT) {
+            item(key = "comm_vault_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1023,7 +1765,7 @@ fun AutonomousCommSheet(
             }
 
             if (recordings.isEmpty()) {
-                item {
+                item(key = "comm_vault_empty") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1186,7 +1928,6 @@ fun AutonomousCommSheet(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Exact v87 28-bar visual waveform
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1237,7 +1978,6 @@ fun AutonomousCommSheet(
                                     accentTone = ClayTone.TEAL
                                 )
 
-                                // -10s / +10s skip, 1x/1.5x/2x pills & Speaker/Earpiece route toggle
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1407,14 +2147,61 @@ fun AutonomousCommSheet(
     }
 }
 
+@Composable
+private fun HourStepperChip(
+    label: String,
+    hour24: Int,
+    onChange: (Int) -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val display = String.format(Locale.US, "%02d:00", hour24.coerceIn(0, 23))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+        ClayButtonContainer(
+            modifier = Modifier.size(28.dp),
+            tone = ClayTone.SOFT,
+            cornerRadius = 8.dp,
+            enforceMinTouchTarget = false,
+            onClick = { onChange((hour24 + 23) % 24) }
+        ) {
+            Text("-", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+        }
+        Text(
+            text = display,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = palette.ink
+        )
+        ClayButtonContainer(
+            modifier = Modifier.size(28.dp),
+            tone = ClayTone.SOFT,
+            cornerRadius = 8.dp,
+            enforceMinTouchTarget = false,
+            onClick = { onChange((hour24 + 1) % 24) }
+        ) {
+            Text("+", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+        }
+    }
+}
+
 private fun buildLocalizedGreetingPreview(
     localeCode: String,
     assistantName: String,
     addressedOwner: String
 ): String = when (localeCode) {
-    "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka AI assistant. Bataiye main aapki kya madad kar sakta hoon?"
-    "bn-IN" -> "Hello, ami $assistantName bolchi, $addressedOwner-er AI assistant. Bolun ami apnake ki bhabe shahajjo korte pari?"
-    else -> "Hello, this is $assistantName, $addressedOwner's AI assistant. How may I help you?"
+    "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka personal assistant. Woh abhi busy hain—bataiye main aapki kya madad kar sakta hoon?"
+    "bn-IN" -> "Nomoshkar, ami $assistantName bolchi, $addressedOwner-er personal assistant. Uni ekhon busy achen—bolun ami apnake ki bhabe shahajjo korte pari?"
+    "ta-IN" -> "Vanakkam, naan $assistantName pesugiren, $addressedOwner-in personal assistant. Avargal ippo busy-aa irukkanga—epdi udhavi seyyalaam?"
+    "te-IN" -> "Namaskaram, nenu $assistantName matladutunnanu, $addressedOwner personal assistant. Vaaru ipudu busy-ga unnaru—nenu meeku ela sahayam cheyagalanu?"
+    "mr-IN" -> "Namaskar, mi $assistantName boltoy, $addressedOwner cha personal assistant. Te sadhya busy aahet—sanga mi tumchi kay madat karu shakto?"
+    "gu-IN" -> "Namaste, hu $assistantName bolu chhu, $addressedOwner no personal assistant. Te haal busy chhe—kaho hu tamari shu madad kari shaku?"
+    "kn-IN" -> "Namaskara, naanu $assistantName mathadthaidini, $addressedOwner avara personal assistant. Avaru eega busy iddare—naanu hege sahaya madabahudu?"
+    else -> "Hello! This is $assistantName, $addressedOwner's personal assistant. They are unavailable right now—how may I help you?"
 }
 
 private fun parseTranscriptBubbles(rawJson: String): List<TranscriptBubbleUi> {

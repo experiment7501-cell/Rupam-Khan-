@@ -41,6 +41,45 @@ enum class MessagingAutoPilotMode(val wireValue: String) {
     }
 }
 
+enum class CallAudioProfile(
+    val wireValue: String,
+    val displayLabel: String,
+    val shortLabel: String,
+    val description: String
+) {
+    MEDIA_AEC_BYPASS(
+        wireValue = "media_aec_bypass",
+        displayLabel = "Profile A · AEC Bypass (Media)",
+        shortLabel = "AEC Bypass",
+        description = "Routes JARVIS speech via Media stream over built-in speakerphone so OEM echo cancellers do not mute JARVIS to the remote caller."
+    ),
+    ASSISTANT_SPEECH(
+        wireValue = "assistant_speech",
+        displayLabel = "Profile B · Assistant Speech",
+        shortLabel = "Assistant",
+        description = "Routes JARVIS speech via Android Assistant usage over built-in speakerphone for devices that throttle Media during calls."
+    ),
+    VOICE_COMMUNICATION(
+        wireValue = "voice_communication",
+        displayLabel = "Profile C · Voice Comm",
+        shortLabel = "Voice Comm",
+        description = "Standard Voice Communication stream for handsets with permissive telephony mixing."
+    );
+
+    companion object {
+        fun fromWire(raw: String?): CallAudioProfile {
+            val clean = raw?.trim()?.lowercase() ?: ""
+            return entries.firstOrNull { it.wireValue == clean || it.name.equals(clean, ignoreCase = true) }
+                ?: MEDIA_AEC_BYPASS
+        }
+    }
+}
+
+data class MonitoredMessagingAppSpec(
+    val packageName: String,
+    val displayName: String
+)
+
 data class UserPersonalizationConfig(
     val userName: String = "",
     val userHonorific: String = "Sir",
@@ -55,23 +94,35 @@ data class UserPersonalizationConfig(
     val vipExcludedNumbers: Set<String> = emptySet(),
     val companionPackage: String = DEFAULT_COMPANION_PACKAGE,
     val pairingToken: String = DEFAULT_PAIRING_TOKEN,
-    val whitelistedPackages: Set<String> = DEFAULT_WHITELISTED_PACKAGES,
+    val whitelistedPackages: Set<String> = emptySet(),
     val voiceOverrideActive: Boolean = false,
     val voiceOverrideReason: String = "",
-    val voiceOverrideUpdatedAtMs: Long = 0L
+    val voiceOverrideUpdatedAtMs: Long = 0L,
+    val callAudioProfile: CallAudioProfile = CallAudioProfile.MEDIA_AEC_BYPASS,
+    val callSpeakerVolumePercent: Int = 90,
+    val forceSpeakerOverBluetooth: Boolean = true,
+    val outgoingPickupFallbackSeconds: Int = 8,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartHour: Int = 23,
+    val quietHoursEndHour: Int = 7,
+    val customBusyMessage: String = ""
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
-     * E.g. "Alex Sir", "Alex Bhai", or "Alex" if honorific is empty/None.
+     * Until the user shares or configures their own name, strictly resolves to "Sir" (never "User Sir").
      */
     val formattedUserTitle: String
         get() {
-            val cleanName = userName.trim().ifEmpty { "User" }
+            val cleanName = userName.trim()
             val cleanHon = userHonorific.trim()
-            return if (cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true)) {
+            val effectiveHon = if (cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true)) "" else cleanHon
+            if (cleanName.isEmpty()) {
+                return effectiveHon.ifEmpty { "Sir" }
+            }
+            return if (effectiveHon.isEmpty()) {
                 cleanName
             } else {
-                "$cleanName $cleanHon"
+                "$cleanName $effectiveHon"
             }
         }
 
@@ -94,6 +145,19 @@ data class UserPersonalizationConfig(
             messagingMode
         }
 
+    fun isWithinQuietHours(hourOfDay24: Int): Boolean {
+        if (!quietHoursEnabled) return false
+        val h = hourOfDay24.coerceIn(0, 23)
+        val start = quietHoursStartHour.coerceIn(0, 23)
+        val end = quietHoursEndHour.coerceIn(0, 23)
+        if (start == end) return false
+        return if (start < end) {
+            h in start until end
+        } else {
+            h >= start || h < end
+        }
+    }
+
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
             put("userName", userName)
@@ -114,6 +178,14 @@ data class UserPersonalizationConfig(
             put("voiceOverrideActive", voiceOverrideActive)
             put("voiceOverrideReason", voiceOverrideReason)
             put("voiceOverrideUpdatedAtMs", voiceOverrideUpdatedAtMs)
+            put("callAudioProfile", callAudioProfile.wireValue)
+            put("callSpeakerVolumePercent", callSpeakerVolumePercent.coerceIn(50, 100))
+            put("forceSpeakerOverBluetooth", forceSpeakerOverBluetooth)
+            put("outgoingPickupFallbackSeconds", outgoingPickupFallbackSeconds.coerceIn(4, 20))
+            put("quietHoursEnabled", quietHoursEnabled)
+            put("quietHoursStartHour", quietHoursStartHour.coerceIn(0, 23))
+            put("quietHoursEndHour", quietHoursEndHour.coerceIn(0, 23))
+            put("customBusyMessage", customBusyMessage)
             put("effectiveAutoPilotActive", effectiveAutoPilotActive)
             put("effectiveCallAssistantActive", effectiveCallAssistantActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
@@ -182,6 +254,26 @@ data class UserPersonalizationConfig(
             return if (VALID_CALL_FILTER_MODES.contains(clean)) clean else "all"
         }
 
+        val MONITORED_MESSAGING_APP_CATALOG: List<MonitoredMessagingAppSpec> = listOf(
+            MonitoredMessagingAppSpec("com.whatsapp", "WhatsApp"),
+            MonitoredMessagingAppSpec("com.whatsapp.w4b", "WhatsApp Business"),
+            MonitoredMessagingAppSpec("com.instagram.android", "Instagram"),
+            MonitoredMessagingAppSpec("com.instagram.lite", "Instagram Lite"),
+            MonitoredMessagingAppSpec("com.facebook.katana", "Facebook"),
+            MonitoredMessagingAppSpec("com.facebook.orca", "Messenger"),
+            MonitoredMessagingAppSpec("com.facebook.mlite", "Messenger Lite"),
+            MonitoredMessagingAppSpec("com.facebook.lite", "Facebook Lite"),
+            MonitoredMessagingAppSpec("org.telegram.messenger", "Telegram"),
+            MonitoredMessagingAppSpec("org.thunderdog.challegram", "Telegram X"),
+            MonitoredMessagingAppSpec("org.telegram.plus", "Plus Messenger"),
+            MonitoredMessagingAppSpec("org.telegram.messenger.web", "Telegram Web"),
+            MonitoredMessagingAppSpec("com.google.android.apps.messaging", "Google Messages"),
+            MonitoredMessagingAppSpec("com.samsung.android.messaging", "Samsung Messages"),
+            MonitoredMessagingAppSpec("org.thoughtcrime.securesms", "Signal"),
+            MonitoredMessagingAppSpec("com.snapchat.android", "Snapchat"),
+            MonitoredMessagingAppSpec("com.linkedin.android", "LinkedIn")
+        )
+
         val NEWLY_ADDED_MESSAGING_PACKAGES_V2: Set<String> = setOf(
             "com.instagram.lite",
             "com.facebook.orca",
@@ -195,25 +287,9 @@ data class UserPersonalizationConfig(
             "com.linkedin.android"
         )
 
-        val DEFAULT_WHITELISTED_PACKAGES: Set<String> = setOf(
-            "com.whatsapp",
-            "com.whatsapp.w4b",
-            "com.instagram.android",
-            "com.instagram.lite",
-            "com.facebook.katana",
-            "com.facebook.orca",
-            "com.facebook.mlite",
-            "com.facebook.lite",
-            "org.telegram.messenger",
-            "org.thunderdog.challegram",
-            "org.telegram.plus",
-            "org.telegram.messenger.web",
-            "com.google.android.apps.messaging",
-            "com.samsung.android.messaging",
-            "org.thoughtcrime.securesms",
-            "com.snapchat.android",
-            "com.linkedin.android"
-        )
+        val DEFAULT_WHITELISTED_PACKAGES: Set<String> = MONITORED_MESSAGING_APP_CATALOG
+            .map { it.packageName }
+            .toSet()
     }
 }
 
@@ -239,6 +315,14 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val VOICE_OVERRIDE_ACTIVE = booleanPreferencesKey("voice_override_active")
         val VOICE_OVERRIDE_REASON = stringPreferencesKey("voice_override_reason")
         val VOICE_OVERRIDE_UPDATED_AT = stringPreferencesKey("voice_override_updated_at")
+        val CALL_AUDIO_PROFILE = stringPreferencesKey("call_audio_profile")
+        val CALL_SPEAKER_VOLUME_PCT = intPreferencesKey("call_speaker_volume_pct")
+        val FORCE_SPEAKER_OVER_BT = booleanPreferencesKey("force_speaker_over_bt")
+        val OUTGOING_PICKUP_FALLBACK_SEC = intPreferencesKey("outgoing_pickup_fallback_sec")
+        val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
+        val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
+        val CUSTOM_BUSY_MESSAGE = stringPreferencesKey("custom_busy_message")
     }
 
     private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
@@ -256,9 +340,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 if (!hasDataStoreValues) {
                     return@collectLatest
                 }
-                val rawWhitelist = prefs[Keys.WHITELISTED_PACKAGES]
+                val loadedWhitelist = prefs[Keys.WHITELISTED_PACKAGES]
                     ?: _configFlow.value.whitelistedPackages
-                val migratedWhitelist = migrateMessagingPackagesIfNeeded(rawWhitelist)
                 val loaded = UserPersonalizationConfig(
                     userName = prefs[Keys.USER_NAME]?.trim() ?: _configFlow.value.userName,
                     userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
@@ -281,40 +364,43 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     pairingToken = prefs[Keys.PAIRING_TOKEN]?.trim()?.ifEmpty {
                         UserPersonalizationConfig.DEFAULT_PAIRING_TOKEN
                     } ?: _configFlow.value.pairingToken,
-                    whitelistedPackages = migratedWhitelist,
+                    whitelistedPackages = loadedWhitelist,
                     voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
                     voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: _configFlow.value.voiceOverrideReason,
                     voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull()
-                        ?: _configFlow.value.voiceOverrideUpdatedAtMs
+                        ?: _configFlow.value.voiceOverrideUpdatedAtMs,
+                    callAudioProfile = prefs[Keys.CALL_AUDIO_PROFILE]?.let { CallAudioProfile.fromWire(it) }
+                        ?: _configFlow.value.callAudioProfile,
+                    callSpeakerVolumePercent = (prefs[Keys.CALL_SPEAKER_VOLUME_PCT]
+                        ?: _configFlow.value.callSpeakerVolumePercent).coerceIn(50, 100),
+                    forceSpeakerOverBluetooth = prefs[Keys.FORCE_SPEAKER_OVER_BT]
+                        ?: _configFlow.value.forceSpeakerOverBluetooth,
+                    outgoingPickupFallbackSeconds = (prefs[Keys.OUTGOING_PICKUP_FALLBACK_SEC]
+                        ?: _configFlow.value.outgoingPickupFallbackSeconds).coerceIn(4, 20),
+                    quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED]
+                        ?: _configFlow.value.quietHoursEnabled,
+                    quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR]
+                        ?: _configFlow.value.quietHoursStartHour).coerceIn(0, 23),
+                    quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR]
+                        ?: _configFlow.value.quietHoursEndHour).coerceIn(0, 23),
+                    customBusyMessage = prefs[Keys.CUSTOM_BUSY_MESSAGE]
+                        ?: _configFlow.value.customBusyMessage
                 )
                 _configFlow.value = loaded
                 persistSyncSnapshot(loaded)
-                if (migratedWhitelist != rawWhitelist) {
-                    appContext.jarvisAutoPilotDataStore.edit { editPrefs ->
-                        editPrefs[Keys.WHITELISTED_PACKAGES] = migratedWhitelist
-                    }
-                }
             }
         }
     }
 
-    private fun migrateMessagingPackagesIfNeeded(existing: Set<String>): Set<String> {
-        if (syncPrefs.getBoolean("migrated_messaging_apps_v2", false)) {
-            return existing
-        }
-        val merged = HashSet(existing)
-        merged.addAll(UserPersonalizationConfig.NEWLY_ADDED_MESSAGING_PACKAGES_V2)
-        syncPrefs.edit().putBoolean("migrated_messaging_apps_v2", true).apply()
-        return merged
-    }
-
     private fun loadSyncSnapshot(): UserPersonalizationConfig {
         return try {
+            val hasExplicitWhitelist = syncPrefs.getBoolean("whitelisted_packages_explicit_v3", false)
             val savedPackages = syncPrefs.getStringSet("whitelisted_packages", null)
-            val resolvedPackages = if (savedPackages != null && savedPackages.isNotEmpty()) {
-                migrateMessagingPackagesIfNeeded(HashSet(savedPackages))
+            val resolvedPackages: Set<String> = if (hasExplicitWhitelist && savedPackages != null) {
+                HashSet(savedPackages)
             } else {
-                UserPersonalizationConfig.DEFAULT_WHITELISTED_PACKAGES
+                // Opt-in by default: 0 messaging apps enabled until the user selects apps manually
+                emptySet()
             }
             val savedVip = syncPrefs.getStringSet("vip_excluded_numbers", null)
             val savedAliases = syncPrefs.getStringSet("self_aliases", null)
@@ -345,16 +431,24 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 whitelistedPackages = resolvedPackages,
                 voiceOverrideActive = syncPrefs.getBoolean("voice_override_active", false),
                 voiceOverrideReason = syncPrefs.getString("voice_override_reason", "") ?: "",
-                voiceOverrideUpdatedAtMs = syncPrefs.getLong("voice_override_updated_at", 0L)
+                voiceOverrideUpdatedAtMs = syncPrefs.getLong("voice_override_updated_at", 0L),
+                callAudioProfile = CallAudioProfile.fromWire(syncPrefs.getString("call_audio_profile", null)),
+                callSpeakerVolumePercent = syncPrefs.getInt("call_speaker_volume_pct", 90).coerceIn(50, 100),
+                forceSpeakerOverBluetooth = syncPrefs.getBoolean("force_speaker_over_bt", true),
+                outgoingPickupFallbackSeconds = syncPrefs.getInt("outgoing_pickup_fallback_sec", 8).coerceIn(4, 20),
+                quietHoursEnabled = syncPrefs.getBoolean("quiet_hours_enabled", false),
+                quietHoursStartHour = syncPrefs.getInt("quiet_hours_start_hour", 23).coerceIn(0, 23),
+                quietHoursEndHour = syncPrefs.getInt("quiet_hours_end_hour", 7).coerceIn(0, 23),
+                customBusyMessage = syncPrefs.getString("custom_busy_message", "") ?: ""
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
         }
     }
 
-    private fun persistSyncSnapshot(cfg: UserPersonalizationConfig) {
+    private fun persistSyncSnapshot(cfg: UserPersonalizationConfig, markWhitelistExplicit: Boolean = false) {
         try {
-            syncPrefs.edit()
+            val editor = syncPrefs.edit()
                 .putString("user_name", cfg.userName)
                 .putString("user_honorific", cfg.userHonorific)
                 .putString("assistant_name", cfg.assistantName)
@@ -372,7 +466,18 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("voice_override_active", cfg.voiceOverrideActive)
                 .putString("voice_override_reason", cfg.voiceOverrideReason)
                 .putLong("voice_override_updated_at", cfg.voiceOverrideUpdatedAtMs)
-                .apply()
+                .putString("call_audio_profile", cfg.callAudioProfile.wireValue)
+                .putInt("call_speaker_volume_pct", cfg.callSpeakerVolumePercent.coerceIn(50, 100))
+                .putBoolean("force_speaker_over_bt", cfg.forceSpeakerOverBluetooth)
+                .putInt("outgoing_pickup_fallback_sec", cfg.outgoingPickupFallbackSeconds.coerceIn(4, 20))
+                .putBoolean("quiet_hours_enabled", cfg.quietHoursEnabled)
+                .putInt("quiet_hours_start_hour", cfg.quietHoursStartHour.coerceIn(0, 23))
+                .putInt("quiet_hours_end_hour", cfg.quietHoursEndHour.coerceIn(0, 23))
+                .putString("custom_busy_message", cfg.customBusyMessage)
+            if (markWhitelistExplicit) {
+                editor.putBoolean("whitelisted_packages_explicit_v3", true)
+            }
+            editor.apply()
         } catch (_: Exception) {
         }
     }
@@ -456,6 +561,64 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         updateAutoPilotControls(callingMode = mode)
     }
 
+    fun updateCallAudioSettings(
+        callAudioProfile: CallAudioProfile? = null,
+        callSpeakerVolumePercent: Int? = null,
+        forceSpeakerOverBluetooth: Boolean? = null,
+        outgoingPickupFallbackSeconds: Int? = null
+    ) {
+        val cur = _configFlow.value
+        val nextProfile = callAudioProfile ?: cur.callAudioProfile
+        val nextVol = (callSpeakerVolumePercent ?: cur.callSpeakerVolumePercent).coerceIn(50, 100)
+        val nextForceBt = forceSpeakerOverBluetooth ?: cur.forceSpeakerOverBluetooth
+        val nextFallbackSec = (outgoingPickupFallbackSeconds ?: cur.outgoingPickupFallbackSeconds).coerceIn(4, 20)
+        val nextCfg = cur.copy(
+            callAudioProfile = nextProfile,
+            callSpeakerVolumePercent = nextVol,
+            forceSpeakerOverBluetooth = nextForceBt,
+            outgoingPickupFallbackSeconds = nextFallbackSec
+        )
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.CALL_AUDIO_PROFILE] = nextProfile.wireValue
+                prefs[Keys.CALL_SPEAKER_VOLUME_PCT] = nextVol
+                prefs[Keys.FORCE_SPEAKER_OVER_BT] = nextForceBt
+                prefs[Keys.OUTGOING_PICKUP_FALLBACK_SEC] = nextFallbackSec
+            }
+        }
+    }
+
+    fun updateAutoReplySettings(
+        quietHoursEnabled: Boolean? = null,
+        quietHoursStartHour: Int? = null,
+        quietHoursEndHour: Int? = null,
+        customBusyMessage: String? = null
+    ) {
+        val cur = _configFlow.value
+        val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
+        val nextStart = (quietHoursStartHour ?: cur.quietHoursStartHour).coerceIn(0, 23)
+        val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
+        val nextBusy = customBusyMessage?.trim() ?: cur.customBusyMessage
+        val nextCfg = cur.copy(
+            quietHoursEnabled = nextQuiet,
+            quietHoursStartHour = nextStart,
+            quietHoursEndHour = nextEnd,
+            customBusyMessage = nextBusy
+        )
+        _configFlow.value = nextCfg
+        persistSyncSnapshot(nextCfg)
+        scope.launch {
+            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+                prefs[Keys.QUIET_HOURS_ENABLED] = nextQuiet
+                prefs[Keys.QUIET_HOURS_START_HOUR] = nextStart
+                prefs[Keys.QUIET_HOURS_END_HOUR] = nextEnd
+                prefs[Keys.CUSTOM_BUSY_MESSAGE] = nextBusy
+            }
+        }
+    }
+
     fun updateAutoPilotControls(
         autoPilotEnabled: Boolean? = null,
         messagingMode: MessagingAutoPilotMode? = null,
@@ -503,7 +666,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             voiceOverrideActive = nextOverride
         )
         _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg)
+        persistSyncSnapshot(nextCfg, markWhitelistExplicit = whitelistedPackages != null)
 
         scope.launch {
             appContext.jarvisAutoPilotDataStore.edit { prefs ->

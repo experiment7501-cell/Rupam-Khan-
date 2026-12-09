@@ -1266,10 +1266,22 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         fun resolveConfiguredGeminiApiKey(context: Context? = null): String {
             val ctx = context ?: INSTANCE?.appContext ?: return ""
             return try {
+                val nativeSyncPrefs = ctx.getSharedPreferences("jarvis_native_sync_prefs", Context.MODE_PRIVATE)
+                val nativeExplicit = nativeSyncPrefs.getBoolean("api_key_explicitly_set", false)
+                val nativeKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
+                    nativeSyncPrefs.getString("gemini_api_key", "") ?: ""
+                )
+                if (nativeKey.isNotEmpty()) {
+                    return nativeKey
+                }
                 val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
+                val legacyKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
                     prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
                 )
+                if (legacyKey.isNotEmpty()) {
+                    return legacyKey
+                }
+                if (nativeExplicit) "" else ""
             } catch (_: Exception) {
                 ""
             }
@@ -1711,11 +1723,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val screenText = if (screenContext.isEmpty()) "" else "\nScreen context:\n" + screenContext.takeLast(10).joinToString("\n")
             val prevText = if (previousJarvisReplies.isEmpty()) "" else "\nAvoid repeating these recent JARVIS replies:\n" + previousJarvisReplies.takeLast(5).joinToString("\n")
 
+            val customBusyNote = config.customBusyMessage.trim()
             val sysPrompt = buildString {
                 append("You are ${config.assistantName}, the deeply intelligent, emotionally perceptive autonomous messaging brain for ${config.formattedUserTitle}.\n")
                 append("1. ANALYZE FIRST: Inspect the incoming message, conversation history, and any open screen context to infer intent, urgency (low|normal|urgent), relationship (friend|family|work|unknown), shouldSkip (true ONLY for group chatter, OTPs, bank/delivery bots, promos, story/status likes, or pure message emoji reactions like 'Liked a message' / 'Reacted ❤️ to ...'; NEVER skip genuine text replies to a story or status), and detectedLanguage (strictly hinglish|benglish|english).\n")
                 append("2. STRICT ROMAN SCRIPT ONLY: NEVER output Devanagari, Bengali, or any non-Latin Indic script. Every replyText MUST be 100% Roman script (Hinglish, Benglish, or English).\n")
                 append("3. SMART ADAPTIVE REPLY: Directly address what the sender specifically asked/said. Casual and warm for friends/family; polite and clear as ${config.assistantName} on behalf of ${config.formattedUserTitle} for work/unknown. Keep reply 1-2 concise chat sentences (max 240 chars).\n")
+                if (customBusyNote.isNotEmpty()) {
+                    append("4. USER BUSY CONTEXT: Incorporate this user status naturally when appropriate: \"$customBusyNote\".\n")
+                }
                 append("Return STRICT JSON: {\"shouldSkip\":false,\"skipReason\":\"\",\"intent\":\"...\",\"urgency\":\"low|normal|urgent\",\"relationship\":\"friend|family|work|unknown\",\"detectedLanguage\":\"hinglish|benglish|english\",\"replyText\":\"...\"}")
             }
 
@@ -1727,7 +1743,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 append("\n\nLatest incoming message to analyze and reply to:\n$incomingMessage")
             }
 
-            for (model in listOf("gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
+            for (model in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-4-hydrogen", "gemini-3.1-flash-lite")) {
                 val body = JSONObject().apply {
                     put("systemInstruction", JSONObject().apply {
                         put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
@@ -1814,6 +1830,27 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 )
             }
             val ctx = context ?: INSTANCE?.appContext
+
+            // Fast-path: When a Gemini API key is configured, call Direct Gemini REST FIRST
+            // so background replies never stall for 15-20s on unreachable preview backend URLs.
+            val apiKey = resolveConfiguredGeminiApiKey(ctx)
+            if (apiKey.isNotBlank()) {
+                val direct = analyzeChatMessageDirectGemini(
+                    config = config,
+                    appPackage = appPackage,
+                    appLabel = appLabel,
+                    senderName = senderName,
+                    incomingMessage = incomingMessage,
+                    conversationHistory = conversationHistory,
+                    previousJarvisReplies = previousJarvisReplies,
+                    screenContext = screenContext,
+                    apiKey = apiKey
+                )
+                if (direct != null) {
+                    return direct
+                }
+            }
+
             val historyArr = JSONArray()
             conversationHistory.takeLast(12).forEach { historyArr.put(it) }
             val prevRepliesArr = JSONArray()
@@ -1833,9 +1870,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("previousJarvisReplies", prevRepliesArr)
                 put("screenContext", screenArr)
                 put("isGroupConversation", isGroupConversation)
+                if (config.customBusyMessage.isNotBlank()) {
+                    put("customBusyMessage", config.customBusyMessage.trim())
+                }
             }
 
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 9_500, respectCallAbort = false)
+            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500, respectCallAbort = false)
             if (cloud != null && cloud.optBoolean("ok", false)) {
                 val shouldSkip = cloud.optBoolean("shouldSkip", false)
                 val skipReason = cloud.optString("skipReason", "").trim()
@@ -1870,32 +1910,20 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            // Failover directly to Gemini REST API when backend URL is unreachable
-            val apiKey = resolveConfiguredGeminiApiKey(ctx)
-            if (apiKey.isNotBlank()) {
-                val direct = analyzeChatMessageDirectGemini(
-                    config = config,
-                    appPackage = appPackage,
-                    appLabel = appLabel,
-                    senderName = senderName,
-                    incomingMessage = incomingMessage,
-                    conversationHistory = conversationHistory,
-                    previousJarvisReplies = previousJarvisReplies,
-                    screenContext = screenContext,
-                    apiKey = apiKey
-                )
-                if (direct != null) {
-                    return direct
-                }
-            }
-
             // Strictly Romanized local offline fallback (zero Devanagari / Bengali Unicode)
             val fallbackLang = normalizeChatLanguageTag("", incomingMessage)
             val lower = incomingMessage.lowercase(Locale.ROOT)
             val isUrgent = lower.contains("urgent") || lower.contains("jaldi") || lower.contains("emergency") || lower.contains("taratari")
             val isFriendly = Regex("\\b(bhai|yaar|bro|dude|dada|didi|bhalo|kemon|kahan|kya haal)\\b").containsMatchIn(lower)
             val cleanSender = senderName.trim().ifEmpty { "friend" }
+            val customBusy = config.customBusyMessage.trim()
             val fallbackReply = when {
+                customBusy.isNotEmpty() -> enforceRomanizedChatReply(
+                    "Hi $cleanSender, this is ${config.assistantName} for ${config.formattedUserTitle}. $customBusy",
+                    fallbackLang,
+                    senderName,
+                    config
+                )
                 fallbackLang == "benglish" && isFriendly ->
                     "Hey $cleanSender! ${config.userName} ekhon phone er kache nei, ami ${config.assistantName} bolchi—tor message ta dekhe nilam, free holei toke ping korbe."
                 fallbackLang == "benglish" ->

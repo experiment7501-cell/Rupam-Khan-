@@ -2,6 +2,7 @@ package com.jarvis.assistant.automation
 
 import android.content.Context
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
@@ -229,12 +230,38 @@ class NativeToolExecutor(
             "make_phone_call" -> {
                 val recipient = args.optString("recipient", args.optString("target", "")).trim()
                 val simSlot = args.optInt("sim_slot", 1).coerceIn(1, 2)
-                val resolvedPhone = resolvePhoneOrRaw(recipient)
+                val callObjective = args.optString("call_objective", args.optString("objective", "")).trim()
+                val autoEngageAi = args.optBoolean("auto_engage_ai", callObjective.isNotBlank())
+                val matches = ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
+                val bestContact = matches.firstOrNull()?.contact
+                val resolvedPhone = bestContact?.phone?.takeIf { it.isNotBlank() } ?: resolvePhoneOrRaw(recipient)
+                val displayName = bestContact?.name?.takeIf { it.isNotBlank() } ?: recipient
                 if (resolvedPhone.isEmpty()) {
                     JSONObject().put("ok", false).put("error", "Could not find phone number for '$recipient'.")
                 } else {
+                    if (autoEngageAi || callObjective.isNotBlank()) {
+                        CallSessionCoordinator.getInstance(appContext).startOutgoingAiCallSession(
+                            phoneNumber = resolvedPhone,
+                            targetName = displayName,
+                            callObjective = callObjective,
+                            simSlot = simSlot,
+                            autoEngageAi = true
+                        )
+                    }
                     val (ok, msg) = deviceController.placePhoneCall(resolvedPhone, simSlot)
-                    JSONObject().put("ok", ok).put("phone", resolvedPhone).put("message", msg)
+                    if (!ok && (autoEngageAi || callObjective.isNotBlank())) {
+                        CallSessionCoordinator.getInstance(appContext).forceResetToIdle("Outgoing dial failed")
+                    }
+                    JSONObject()
+                        .put("ok", ok)
+                        .put("phone", resolvedPhone)
+                        .put("recipient", displayName)
+                        .put("auto_engage_ai", autoEngageAi || callObjective.isNotBlank())
+                        .put("message", if (ok && (autoEngageAi || callObjective.isNotBlank())) {
+                            "Dialing $displayName now. JARVIS will automatically speak as soon as the call connects."
+                        } else {
+                            msg
+                        })
                 }
             }
 
@@ -569,6 +596,36 @@ class NativeToolExecutor(
             "manage_reminder" -> handleReminderTool(args, lowerName)
 
             "manage_memory" -> handleMemoryTool(args)
+
+            "set_user_name" -> {
+                val rawName = args.optString("name", args.optString("user_name", "")).trim()
+                if (rawName.isEmpty()) {
+                    return JSONObject().put("ok", false).put("error", "Missing user name.")
+                }
+                val rawHon = args.optString("honorific", "").trim()
+                val updatedHon = when {
+                    rawHon.isEmpty() -> null
+                    rawHon.equals("none", ignoreCase = true) -> ""
+                    else -> rawHon
+                }
+                val cfgRepo = com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(appContext)
+                val updated = cfgRepo.updateIdentity(
+                    userName = rawName,
+                    userHonorific = updatedHon,
+                    assistantName = null
+                )
+                vault.upsertMemory(
+                    fact = "User's name is $rawName",
+                    category = MemoryCategory.PROFILE,
+                    importance = 5
+                )
+                JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
+                JSONObject()
+                    .put("ok", true)
+                    .put("userName", updated.userName)
+                    .put("addressedAs", updated.formattedUserTitle)
+                    .put("message", "Saved user name: ${updated.formattedUserTitle}")
+            }
 
             "save_memory" -> {
                 val content = args.optString("content", args.optString("fact", "")).trim()

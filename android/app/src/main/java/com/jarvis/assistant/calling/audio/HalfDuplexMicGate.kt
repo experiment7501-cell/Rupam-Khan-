@@ -53,6 +53,18 @@ class HalfDuplexMicGate(
         }
     }
 
+    /**
+     * Marks that an audio chunk has been queued for playback without incrementing
+     * `totalPcmFramesWritten`, preventing double-counting when the playback thread
+     * writes the actual frames to `AudioTrack`.
+     */
+    fun markPlaybackQueued(nowMs: Long = timeProviderMs()) {
+        synchronized(lock) {
+            playbackPendingOrDraining = true
+            lastPlaybackActiveAtMs = nowMs
+        }
+    }
+
     fun onPlaybackFramesEnqueuedOrWritten(
         frameCount: Int,
         nowMs: Long = timeProviderMs()
@@ -64,6 +76,8 @@ class HalfDuplexMicGate(
             lastPlaybackActiveAtMs = nowMs
         }
     }
+
+    fun getTotalPcmFramesWritten(): Long = synchronized(lock) { totalPcmFramesWritten }
 
     fun onPlaybackFlushed(nowMs: Long = timeProviderMs()) {
         synchronized(lock) {
@@ -179,7 +193,7 @@ class HalfDuplexMicGate(
     }
 
     companion object {
-        const val DEFAULT_TAIL_COOLDOWN_MS = 450L
+        const val DEFAULT_TAIL_COOLDOWN_MS = 400L
         const val DEFAULT_CALLER_PREAMP_GAIN = 2.2f
         private const val DC_HIGHPASS_R = 0.992f
         private const val CALLER_SPEECH_RMS_THRESHOLD = 360.0

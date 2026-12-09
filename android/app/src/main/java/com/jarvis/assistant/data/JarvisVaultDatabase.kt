@@ -104,7 +104,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 notes TEXT NOT NULL DEFAULT '',
                 photo_uri TEXT NOT NULL DEFAULT '',
                 source TEXT NOT NULL DEFAULT 'local',
-                updated_at_ms INTEGER NOT NULL
+                updated_at_ms INTEGER NOT NULL,
+                given_name TEXT NOT NULL DEFAULT '',
+                family_name TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                organization TEXT NOT NULL DEFAULT '',
+                job_title TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -144,6 +149,13 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }
         if (oldVersion < 3) {
             addColumnIfMissing(db, "chat_messages", "archived_from_chat", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 4) {
+            addColumnIfMissing(db, "contacts_vault", "given_name", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "contacts_vault", "family_name", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "contacts_vault", "email", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "contacts_vault", "organization", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "contacts_vault", "job_title", "TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -441,6 +453,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         )
         cursor.use { c ->
             val photoIdx = c.getColumnIndex("photo_uri")
+            val givenIdx = c.getColumnIndex("given_name")
+            val familyIdx = c.getColumnIndex("family_name")
+            val emailIdx = c.getColumnIndex("email")
+            val orgIdx = c.getColumnIndex("organization")
+            val titleIdx = c.getColumnIndex("job_title")
             while (c.moveToNext()) {
                 list.add(
                     ContactRecord(
@@ -451,7 +468,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                         notes = c.getString(c.getColumnIndexOrThrow("notes")) ?: "",
                         photoUri = if (photoIdx >= 0) c.getString(photoIdx).orEmpty() else "",
                         source = c.getString(c.getColumnIndexOrThrow("source")) ?: "local",
-                        updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at_ms"))
+                        updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at_ms")),
+                        givenName = if (givenIdx >= 0) c.getString(givenIdx).orEmpty() else "",
+                        familyName = if (familyIdx >= 0) c.getString(familyIdx).orEmpty() else "",
+                        email = if (emailIdx >= 0) c.getString(emailIdx).orEmpty() else "",
+                        organization = if (orgIdx >= 0) c.getString(orgIdx).orEmpty() else "",
+                        jobTitle = if (titleIdx >= 0) c.getString(titleIdx).orEmpty() else ""
                     )
                 )
             }
@@ -461,19 +483,95 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     @Synchronized
     fun upsertContact(contact: ContactRecord): ContactRecord {
+        val cleanId = contact.id.ifBlank { "ct_${UUID.randomUUID().toString().take(8)}" }
+        val resolvedName = contact.name.trim().ifBlank {
+            listOf(contact.givenName.trim(), contact.familyName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                .ifBlank { contact.phone.trim() }
+        }
+        val normalized = contact.copy(
+            id = cleanId,
+            name = resolvedName,
+            phone = contact.phone.trim(),
+            nickname = contact.nickname.trim(),
+            notes = contact.notes.trim(),
+            photoUri = contact.photoUri.trim(),
+            givenName = contact.givenName.trim(),
+            familyName = contact.familyName.trim(),
+            email = contact.email.trim(),
+            organization = contact.organization.trim(),
+            jobTitle = contact.jobTitle.trim(),
+            updatedAtMs = System.currentTimeMillis()
+        )
         val values = ContentValues().apply {
-            put("id", contact.id.ifBlank { "ct_${UUID.randomUUID().toString().take(8)}" })
-            put("name", contact.name.trim())
-            put("phone", contact.phone.trim())
-            put("nickname", contact.nickname.trim())
-            put("notes", contact.notes.trim())
-            put("photo_uri", contact.photoUri.trim())
-            put("source", contact.source)
-            put("updated_at_ms", contact.updatedAtMs)
+            put("id", normalized.id)
+            put("name", normalized.name)
+            put("phone", normalized.phone)
+            put("nickname", normalized.nickname)
+            put("notes", normalized.notes)
+            put("photo_uri", normalized.photoUri)
+            put("source", normalized.source)
+            put("updated_at_ms", normalized.updatedAtMs)
+            put("given_name", normalized.givenName)
+            put("family_name", normalized.familyName)
+            put("email", normalized.email)
+            put("organization", normalized.organization)
+            put("job_title", normalized.jobTitle)
         }
         writableDatabase.insertWithOnConflict("contacts_vault", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         _contacts.value = queryContacts()
-        return contact
+        return normalized
+    }
+
+    @Synchronized
+    fun mergeImportedContacts(imported: List<ContactRecord>): Int {
+        if (imported.isEmpty()) return 0
+        val existingByPhone = _contacts.value
+            .filter { ContactResolver.normalizeDigits(it.phone).length >= 7 }
+            .associateBy { ContactResolver.normalizeDigits(it.phone) }
+        val existingByName = _contacts.value
+            .associateBy { ContactResolver.normalizeText(it.name) }
+        val db = writableDatabase
+        var count = 0
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for (c in imported) {
+                val cleanName = c.name.trim()
+                val cleanPhone = c.phone.trim()
+                if (cleanName.isEmpty() && cleanPhone.isEmpty()) continue
+                val digits = ContactResolver.normalizeDigits(cleanPhone)
+                val prev = (if (digits.length >= 7) existingByPhone[digits] else null)
+                    ?: existingByName[ContactResolver.normalizeText(cleanName)]
+                val mergedNickname = listOf(prev?.nickname.orEmpty(), c.nickname)
+                    .flatMap { it.split(',', ';') }
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .joinToString(", ")
+                val values = ContentValues().apply {
+                    put("id", prev?.id ?: c.id.ifBlank { "ct_${UUID.randomUUID().toString().take(8)}" })
+                    put("name", cleanName.ifBlank { prev?.name ?: cleanPhone })
+                    put("phone", cleanPhone.ifBlank { prev?.phone.orEmpty() })
+                    put("nickname", mergedNickname)
+                    put("notes", c.notes.ifBlank { prev?.notes.orEmpty() })
+                    put("photo_uri", c.photoUri.ifBlank { prev?.photoUri.orEmpty() })
+                    put("source", prev?.source?.takeIf { it == "local" } ?: c.source.ifBlank { "local" })
+                    put("updated_at_ms", now)
+                    put("given_name", c.givenName.ifBlank { prev?.givenName.orEmpty() })
+                    put("family_name", c.familyName.ifBlank { prev?.familyName.orEmpty() })
+                    put("email", c.email.ifBlank { prev?.email.orEmpty() })
+                    put("organization", c.organization.ifBlank { prev?.organization.orEmpty() })
+                    put("job_title", c.jobTitle.ifBlank { prev?.jobTitle.orEmpty() })
+                }
+                db.insertWithOnConflict("contacts_vault", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                count++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _contacts.value = queryContacts()
+        return count
     }
 
     @Synchronized
@@ -498,6 +596,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     put("photo_uri", mergedPhoto)
                     put("source", "device_sync")
                     put("updated_at_ms", System.currentTimeMillis())
+                    put("given_name", c.givenName.ifBlank { prev?.givenName.orEmpty() })
+                    put("family_name", c.familyName.ifBlank { prev?.familyName.orEmpty() })
+                    put("email", c.email.ifBlank { prev?.email.orEmpty() })
+                    put("organization", c.organization.ifBlank { prev?.organization.orEmpty() })
+                    put("job_title", c.jobTitle.ifBlank { prev?.jobTitle.orEmpty() })
                 }
                 db.insertWithOnConflict("contacts_vault", null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -695,6 +798,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     put("photo_uri", c.photoUri)
                     put("source", c.source)
                     put("updated_at_ms", c.updatedAtMs)
+                    put("given_name", c.givenName)
+                    put("family_name", c.familyName)
+                    put("email", c.email)
+                    put("organization", c.organization)
+                    put("job_title", c.jobTitle)
                 }
                 db.insertWithOnConflict("contacts_vault", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
@@ -764,7 +872,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     companion object {
         private const val DB_NAME = "jarvis_native_vault_v1.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
 
         @Volatile
         private var INSTANCE: JarvisVaultDatabase? = null

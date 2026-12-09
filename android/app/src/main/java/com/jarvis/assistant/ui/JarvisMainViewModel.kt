@@ -13,6 +13,7 @@ import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
+import com.jarvis.assistant.autopilot.CallAudioProfile
 import com.jarvis.assistant.autopilot.CallBriefingPlaybackState
 import com.jarvis.assistant.autopilot.CallRecordingEntity
 import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
@@ -20,12 +21,18 @@ import com.jarvis.assistant.autopilot.IncomingChatNotification
 import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
 import com.jarvis.assistant.autopilot.JarvisCallManager
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+import com.jarvis.assistant.autopilot.OemCompatibilityReport
+import com.jarvis.assistant.autopilot.OemCompatibilityWizard
 import com.jarvis.assistant.autopilot.PostCallBriefingManager
 import com.jarvis.assistant.autopilot.UserConfigRepository
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
 import com.jarvis.assistant.bridge.JarvisPhoneBridgeClient
+import com.jarvis.assistant.calling.audio.CallAudioSelfTestResult
 import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
 import com.jarvis.assistant.calling.bridge.NativeCallHudState
+import com.jarvis.assistant.calling.telephony.NativeTelephonyMonitor
+import com.jarvis.assistant.companion.ExportedBridgeFile
+import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
@@ -34,7 +41,9 @@ import com.jarvis.assistant.data.CallingMode
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.ContactFileImporter
 import com.jarvis.assistant.data.ContactRecord
+import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.DevicePermissionsHealth
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
 import com.jarvis.assistant.data.JarvisSettings
@@ -218,6 +227,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _bridgeStatusText = MutableStateFlow("Checking JARVIS Phone bridge...")
     val bridgeStatusText: StateFlow<String> = _bridgeStatusText.asStateFlow()
 
+    private val _oemCompatibilityReport = MutableStateFlow(
+        OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
+    )
+    val oemCompatibilityReport: StateFlow<OemCompatibilityReport> = _oemCompatibilityReport.asStateFlow()
+
+    private val _callAudioSelfTestResult = MutableStateFlow<CallAudioSelfTestResult?>(null)
+    val callAudioSelfTestResult: StateFlow<CallAudioSelfTestResult?> = _callAudioSelfTestResult.asStateFlow()
+
+    private val _isRunningCallAudioSelfTest = MutableStateFlow(false)
+    val isRunningCallAudioSelfTest: StateFlow<Boolean> = _isRunningCallAudioSelfTest.asStateFlow()
+
+    private val _lastExportedBridgeFile = MutableStateFlow<ExportedBridgeFile?>(null)
+    val lastExportedBridgeFile: StateFlow<ExportedBridgeFile?> = _lastExportedBridgeFile.asStateFlow()
+
     private val assistantTurnBuffer = StringBuilder()
 
     private data class InternalLiveTurn(
@@ -378,6 +401,37 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             refreshAutonomousCommData()
         }
 
+        callCoordinator.setPreCallResourceYieldHook {
+            if (_liveState.value.isActive) {
+                viewModelScope.launch(Dispatchers.Main) {
+                    stopLiveSession()
+                }
+            }
+            stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
+            offlineTts.stop()
+        }
+
+        callCoordinator.setPostCallStandbyResumeHook {
+            viewModelScope.launch(Dispatchers.Main) {
+                if (settingsStore.current.allTimeBgVoice &&
+                    !_liveState.value.isActive &&
+                    !voiceSessionRequested.get()
+                ) {
+                    startBackgroundVoiceStandby()
+                }
+            }
+        }
+
+        callCoordinator.setOnToastNoticeHook { notice ->
+            showToast(notice)
+        }
+
+        viewModelScope.launch {
+            JarvisNotificationListenerService.incomingFlow.collect {
+                _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+            }
+        }
+
         screenVisionController.attachListeners(
             onScreenFrameBase64 = { base64Jpeg ->
                 if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
@@ -416,6 +470,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 showToast("Migrated $migrated items from previous JARVIS backup.")
             }
             phoneBridgeClient.ensureBound(forceReconnect = false)
+            reconcileCallStateOnResume()
             refreshAutonomousCommData()
         }
 
@@ -1174,14 +1229,57 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         showToast("Human takeover active — your call.")
     }
 
+    fun handBackToAiMidCall() {
+        val ok = callCoordinator.handBackToAiMidCall()
+        if (ok) {
+            showToast("JARVIS AI Call Assistant re-engaged.")
+        } else {
+            showToast("No active call to hand back to JARVIS.")
+        }
+    }
+
+    fun cancelIncomingAutoAnswer() {
+        val canceled = callCoordinator.cancelIncomingAutoAnswer()
+        if (canceled) {
+            showToast("Incoming auto-answer canceled.")
+        }
+    }
+
     fun endActiveAiCall() {
+        callCoordinator.endCallFromUserAction()
         callManager.endActiveCall()
+    }
+
+    fun reconcileCallStateOnResume() {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            NativeTelephonyMonitor.getInstance(appContext).register()
+        }
+        callCoordinator.reconcileWithOsCallState("activity_resume")
+    }
+
+    fun runCallAudioSelfTest() {
+        if (_isRunningCallAudioSelfTest.value) return
+        _isRunningCallAudioSelfTest.value = true
+        _callAudioSelfTestResult.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                callCoordinator.runCallAudioSelfTest()
+            }.getOrNull()
+            _callAudioSelfTestResult.value = result
+            _isRunningCallAudioSelfTest.value = false
+            withContext(Dispatchers.Main) {
+                showToast(result?.summary ?: "Call audio self-test could not run.")
+            }
+        }
     }
 
     fun saveGeminiApiKey(key: String) {
         val clean = JarvisSettings.sanitizeGeminiApiKey(key)
         if (clean.isEmpty()) {
             settingsStore.update { it.copy(geminiApiKey = "") }
+            CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
             showToast("Gemini API key cleared.")
             return
@@ -1192,6 +1290,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         settingsStore.update { it.copy(geminiApiKey = clean) }
+        CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, clean, "Puck")
         _isValidatingApiKey.value = true
         _apiKeyValidationStatus.value = "Validating key..."
         showToast("Gemini API key saved locally.")
@@ -1205,9 +1304,115 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun savePcBridgeConfig(rawUrl: String, token: String): Pair<Boolean, String> {
+        val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(rawUrl)
+        if (!norm.ok) {
+            showToast(norm.error)
+            return false to norm.error
+        }
+        val cleanToken = token.trim()
+        settingsStore.update { it.copy(pcBridgeUrl = norm.url, pcBridgeToken = cleanToken) }
+        scheduleDebouncedAutoBackup()
+        val msg = "Saved PC Bridge (${norm.url})."
+        showToast(msg)
+        return true to msg
+    }
+
+    fun testPcBridgeConfig(
+        rawUrl: String,
+        token: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(rawUrl)
+        if (!norm.ok) {
+            showToast(norm.error)
+            onResult?.invoke(false, norm.error)
+            return
+        }
+        val cleanToken = token.trim()
+        viewModelScope.launch {
+            val st = pcCompanionClient.checkHealthAndDiscoverTools(
+                baseUrl = norm.url,
+                token = cleanToken,
+                fetchToolsIfAlreadyConnected = true
+            )
+            if (st.connected) {
+                settingsStore.update { it.copy(pcBridgeUrl = norm.url, pcBridgeToken = cleanToken) }
+                scheduleDebouncedAutoBackup()
+                val msg = "PC Bridge connected · v${st.version.ifBlank { "4.2" }} (${st.latencyMs}ms)"
+                showToast(msg)
+                onResult?.invoke(true, msg)
+            } else {
+                val err = st.lastError.ifBlank { "PC Bridge unreachable at ${norm.url}" }
+                showToast(err)
+                onResult?.invoke(false, err)
+            }
+        }
+    }
+
+    fun savePcBridgeInstallerOrigin(rawOrigin: String) {
+        val cleanOrigin = PcBridgeInstallerGenerator.sanitizeInstallerOrigin(rawOrigin)
+        settingsStore.update { it.copy(pcBridgeInstallerOrigin = cleanOrigin) }
+        showToast("Installer origin updated.")
+    }
+
+    fun exportPcBridgePowerShellInstaller(localOnly: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val template = PcBridgeInstallerGenerator.readBundledInstallerTemplate(appContext)
+            val bridgePy = PcBridgeInstallerGenerator.readBundledBridgePython(appContext)
+            val script = PcBridgeInstallerGenerator.buildStandalonePowerShellInstaller(
+                templateScript = template,
+                sourceBaseUrl = settingsStore.current.pcBridgeInstallerOrigin,
+                localOnlyDefault = localOnly,
+                embeddedBridgePython = bridgePy
+            )
+            val exported = PcBridgeInstallerGenerator.exportBridgeScriptForSaveAndShare(
+                context = appContext,
+                fileName = "setup-jarvis-pc.ps1",
+                mimeType = "text/plain",
+                content = script
+            )
+            _lastExportedBridgeFile.value = exported
+            withContext(Dispatchers.Main) {
+                if (exported != null) {
+                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
+                } else {
+                    showToast("Failed to export setup-jarvis-pc.ps1.")
+                }
+            }
+        }
+    }
+
+    fun exportPcBridgePythonScript() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bridgePy = PcBridgeInstallerGenerator.readBundledBridgePython(appContext)
+            val exported = PcBridgeInstallerGenerator.exportBridgeScriptForSaveAndShare(
+                context = appContext,
+                fileName = "jarvis_os_bridge.py",
+                mimeType = "text/x-python",
+                content = bridgePy
+            )
+            _lastExportedBridgeFile.value = exported
+            withContext(Dispatchers.Main) {
+                if (exported != null) {
+                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
+                } else {
+                    showToast("Failed to export jarvis_os_bridge.py.")
+                }
+            }
+        }
+    }
+
+    fun shareExportedBridgeFile(file: ExportedBridgeFile) {
+        runCatching {
+            appContext.startActivity(PcBridgeInstallerGenerator.buildShareToPcIntent(file))
+        }.onFailure {
+            showToast("Unable to open Share sheet for ${file.fileName}.")
+        }
+    }
+
     fun updatePcBridgeConfig(url: String, token: String) {
-        settingsStore.update { it.copy(pcBridgeUrl = url.trim(), pcBridgeToken = token.trim()) }
-        checkPcCompanion()
+        testPcBridgeConfig(url, token)
     }
 
     fun setPcBridgeAutoConnect(enabled: Boolean) {
@@ -1219,13 +1424,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun checkPcCompanion() {
         val s = settings.value
-        viewModelScope.launch {
-            val st = pcCompanionClient.checkHealthAndDiscoverTools(s.pcBridgeUrl, s.pcBridgeToken, fetchToolsIfAlreadyConnected = true)
-            showToast(
-                if (st.connected) "PC Companion online (${st.toolCount} MCP tools, ${st.latencyMs}ms)."
-                else st.lastError.ifBlank { "PC Companion offline." }
-            )
-        }
+        testPcBridgeConfig(s.pcBridgeUrl, s.pcBridgeToken)
     }
 
     private fun scheduleDebouncedAutoBackup() {
@@ -1314,10 +1513,102 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val cleanNick = nickname.trim()
             vault.upsertContact(contact.copy(nickname = cleanNick, updatedAtMs = System.currentTimeMillis()))
             if (cleanNick.isNotBlank()) {
-                vault.upsertAlias(alias = cleanNick, targetName = contact.name, phone = contact.phone)
+                cleanNick.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { nick ->
+                    vault.upsertAlias(alias = nick, targetName = contact.name, phone = contact.phone)
+                }
             }
             scheduleDebouncedAutoBackup()
             showToast(if (cleanNick.isNotBlank()) "Saved nickname \"$cleanNick\" for ${contact.name}." else "Cleared nickname for ${contact.name}.")
+        }
+    }
+
+    fun saveLocalContact(
+        existingId: String?,
+        givenName: String,
+        familyName: String,
+        phone: String,
+        email: String,
+        organization: String,
+        jobTitle: String,
+        nickname: String,
+        notes: String
+    ): Boolean {
+        val cleanGiven = givenName.trim()
+        val cleanFamily = familyName.trim()
+        val cleanPhone = phone.trim()
+        val cleanName = listOf(cleanGiven, cleanFamily).filter { it.isNotEmpty() }.joinToString(" ")
+        if (cleanName.isBlank() && cleanPhone.isBlank()) {
+            showToast("Enter a name or phone number.")
+            return false
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = existingId?.let { id -> vault.contacts.value.firstOrNull { it.id == id } }
+            val record = ContactRecord(
+                id = existing?.id ?: "ct_${UUID.randomUUID().toString().take(8)}",
+                name = cleanName.ifBlank { cleanPhone },
+                phone = cleanPhone,
+                nickname = nickname.trim(),
+                notes = notes.trim(),
+                photoUri = existing?.photoUri.orEmpty(),
+                source = existing?.source ?: "local",
+                updatedAtMs = System.currentTimeMillis(),
+                givenName = cleanGiven,
+                familyName = cleanFamily,
+                email = email.trim(),
+                organization = organization.trim(),
+                jobTitle = jobTitle.trim()
+            )
+            val saved = vault.upsertContact(record)
+            saved.nicknameList().forEach { nick ->
+                vault.upsertAlias(alias = nick, targetName = saved.name, phone = saved.phone)
+            }
+            scheduleDebouncedAutoBackup()
+            showToast(if (existing != null) "Updated ${saved.name} in JARVIS vault." else "Added ${saved.name} to JARVIS vault.")
+        }
+        return true
+    }
+
+    fun deleteLocalContact(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = vault.contacts.value.firstOrNull { it.id == id }
+            vault.deleteContact(id)
+            scheduleDebouncedAutoBackup()
+            showToast(if (target != null) "Deleted ${target.name} from JARVIS vault." else "Deleted contact.")
+        }
+    }
+
+    fun importContactsFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = ContactFileImporter.importFromUri(appContext, uri)
+            if (result.contacts.isEmpty()) {
+                showToast(result.error.ifBlank { "No contacts found in selected file." })
+                return@launch
+            }
+            val merged = vault.mergeImportedContacts(result.contacts)
+            result.contacts.forEach { ct ->
+                ct.nicknameList().forEach { nick ->
+                    vault.upsertAlias(alias = nick, targetName = ct.name, phone = ct.phone)
+                }
+            }
+            scheduleDebouncedAutoBackup()
+            showToast("Imported $merged contact(s) from .${result.format} into JARVIS vault.")
+        }
+    }
+
+    fun openWhatsAppForContact(phone: String) {
+        val digits = phone.filter { it.isDigit() }
+        if (digits.length < 7) {
+            showToast("No valid phone number for WhatsApp.")
+            return
+        }
+        val normalized = if (digits.length == 10) "91$digits" else digits
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$normalized")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+        }.onFailure {
+            showToast("Unable to open WhatsApp.")
         }
     }
 
@@ -1499,7 +1790,81 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val statusJson = phoneBridgeClient.getBridgeStatusJson()
             _bridgeStatusText.value = statusJson.optString("statusMessage", "JARVIS Phone Bridge")
             _recentRecordings.value = autonomousDb.getRecentCalls(40)
+            _recentIncomingChats.value = JarvisNotificationListenerService.loadPersistedNotifications(appContext)
+            _oemCompatibilityReport.value = OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
+        }
+    }
+
+    fun toggleVoiceOverride(active: Boolean, reason: String = "Manual toggle") {
+        autoPilotConfigRepo.setVoiceOverride(active, if (active) reason else "")
+        showToast(if (active) "Voice Override Mode ON — full auto-pilot active." else "Voice Override Mode OFF.")
+    }
+
+    fun updateCallAudioSettings(
+        profile: CallAudioProfile? = null,
+        speakerVolumePercent: Int? = null,
+        forceSpeakerOverBluetooth: Boolean? = null,
+        outgoingPickupFallbackSeconds: Int? = null
+    ) {
+        autoPilotConfigRepo.updateCallAudioSettings(
+            callAudioProfile = profile,
+            callSpeakerVolumePercent = speakerVolumePercent,
+            forceSpeakerOverBluetooth = forceSpeakerOverBluetooth,
+            outgoingPickupFallbackSeconds = outgoingPickupFallbackSeconds
+        )
+    }
+
+    fun updateAutoReplySettings(
+        quietHoursEnabled: Boolean? = null,
+        quietHoursStartHour: Int? = null,
+        quietHoursEndHour: Int? = null,
+        customBusyMessage: String? = null
+    ) {
+        autoPilotConfigRepo.updateAutoReplySettings(
+            quietHoursEnabled = quietHoursEnabled,
+            quietHoursStartHour = quietHoursStartHour,
+            quietHoursEndHour = quietHoursEndHour,
+            customBusyMessage = customBusyMessage
+        )
+    }
+
+    fun approvePendingChatDraft(notificationKey: String, customReply: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sent = JarvisNotificationListenerService.approveAndSendDraft(notificationKey, customReply)
             _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+            withContext(Dispatchers.Main) {
+                showToast(if (sent) "Reply sent silently." else "Reply could not be dispatched — notification may have expired.")
+            }
+        }
+    }
+
+    fun dismissPendingChatDraft(notificationKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            JarvisNotificationListenerService.dismissDraft(notificationKey)
+            _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+        }
+    }
+
+    fun clearAutoReplyHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            JarvisNotificationListenerService.clearAutoReplyHistory(appContext)
+            _recentIncomingChats.value = emptyList()
+            withContext(Dispatchers.Main) {
+                showToast("Auto-reply history log cleared.")
+            }
+        }
+    }
+
+    fun refreshOemCompatibilityReport() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _oemCompatibilityReport.value = OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
+        }
+    }
+
+    fun openOemPermissionScreen(screenKey: String) {
+        val opened = OemCompatibilityWizard.openOemScreenByKey(appContext, screenKey)
+        if (!opened) {
+            showToast("Could not open system screen directly. Check Android Settings.")
         }
     }
 

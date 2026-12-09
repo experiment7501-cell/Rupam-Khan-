@@ -2,19 +2,30 @@ package com.jarvis.assistant.data
 
 import kotlin.math.min
 
+enum class ContactMatchKind {
+    ALIAS,
+    EXACT,
+    PREFIX,
+    PHONETIC,
+    FUZZY,
+    PHONE
+}
+
 data class ContactMatchResult(
     val contact: ContactRecord,
     val score: Double,
-    val reason: String
+    val reason: String,
+    val matchKind: ContactMatchKind = ContactMatchKind.EXACT
 )
 
 /**
  * Pure-Kotlin, JVM-testable Smart Contact & Spoken Nickname Resolver.
  * Priority order:
- * 1. Exact spoken alias / nickname match
- * 2. Exact normalized full name match
- * 3. Indic phonetic softKey & consonant skeleton match (handles Hinglish/Benglish transliteration variants like Suman/Sumanth, Shubham/Subham, Didi/Di)
- * 4. Damerau-Levenshtein fuzzy & token prefix match
+ * 1. Exact spoken alias / comma-separated nickname match
+ * 2. Exact normalized full name / phone match
+ * 3. Indic phonetic softKey & consonant skeleton match (handles Hinglish/Benglish transliteration variants
+ *    like Prabhat/Provat, Bikash/Vikas, Shubham/Subham, Didi/Di)
+ * 4. Prefix, substring (including email/organization), and Damerau-Levenshtein fuzzy match
  */
 object ContactResolver {
 
@@ -47,7 +58,8 @@ object ContactResolver {
     /**
      * Normalizes common South Asian Romanization variants:
      * ph -> f, bh -> b, dh -> d, kh -> k, gh -> g, sh -> s, th -> t, chh -> c,
-     * v/w -> b, ee/ii -> i, oo/uu -> u, aa -> a, z -> j, double letters collapsed.
+     * v/w -> b (handles Benglish/Hinglish Prabhat/Provat, Bikash/Vikas),
+     * ee/ii -> i, oo/uu -> u, aa -> a, z -> j, double letters collapsed.
      */
     fun phoneticSoftKey(raw: String): String {
         var s = stripHonorifics(raw)
@@ -65,7 +77,8 @@ object ContactResolver {
             .replace("ii", "i")
             .replace("oo", "u")
             .replace("uu", "u")
-            .replace('w', 'v')
+            .replace('v', 'b')
+            .replace('w', 'b')
             .replace('z', 'j')
             .replace('y', 'i')
         val collapsed = StringBuilder()
@@ -121,21 +134,22 @@ object ContactResolver {
         if (queryDigits.length >= 7) {
             val byPhone = contacts.filter { normalizeDigits(it.phone) == queryDigits }
             if (byPhone.isNotEmpty()) {
-                return byPhone.map { ContactMatchResult(it, 1.0, "exact_phone") }
+                return byPhone.map { ContactMatchResult(it, 1.0, "exact_phone", ContactMatchKind.PHONE) }
             }
         }
 
         val strippedQuery = stripHonorifics(cleanQuery)
         val softQuery = phoneticSoftKey(cleanQuery)
         val consQuery = consonantSkeleton(cleanQuery)
+        val rawLowerQuery = query.trim().lowercase()
 
         val candidates = linkedMapOf<String, ContactMatchResult>()
 
-        fun consider(contact: ContactRecord, score: Double, reason: String) {
+        fun consider(contact: ContactRecord, score: Double, reason: String, kind: ContactMatchKind) {
             val key = contact.id.ifBlank { normalizeDigits(contact.phone) }
             val existing = candidates[key]
             if (existing == null || score > existing.score) {
-                candidates[key] = ContactMatchResult(contact, score, reason)
+                candidates[key] = ContactMatchResult(contact, score, reason, kind)
             }
         }
 
@@ -164,51 +178,74 @@ object ContactResolver {
                 }
                 if (linked != null) {
                     val exact = normAlias == cleanQuery
-                    consider(linked, if (exact) 0.99 else 0.94, "spoken_alias")
+                    consider(linked, if (exact) 0.99 else 0.94, "spoken_alias", ContactMatchKind.ALIAS)
                 }
             }
         }
 
-        // 2. Contact name & nickname scoring
+        // 2. Contact name, multi-nickname, phone fragment, email, organization & phonetic scoring
         for (contact in contacts) {
             val nameNorm = normalizeText(contact.name)
             val nameStripped = stripHonorifics(contact.name)
-            val nickNorm = normalizeText(contact.nickname)
-            val nickStripped = stripHonorifics(contact.nickname)
+            val nicknameEntries = contact.nicknameList()
+            val nickNorms = nicknameEntries.map { normalizeText(it) }.filter { it.isNotEmpty() }
+            val nickStrippedList = nicknameEntries.map { stripHonorifics(it) }.filter { it.isNotEmpty() }
+            val emailLower = contact.email.trim().lowercase()
+            val orgNorm = normalizeText(contact.organization)
+            val phoneDigits = contact.phone.filter { it.isDigit() }
 
             when {
-                nickNorm.isNotEmpty() && (nickNorm == cleanQuery || nickStripped == strippedQuery) ->
-                    consider(contact, 0.98, "exact_nickname")
+                nickNorms.any { it == cleanQuery } || nickStrippedList.any { it == strippedQuery } ->
+                    consider(contact, 0.98, "exact_nickname", ContactMatchKind.ALIAS)
 
                 nameNorm == cleanQuery || nameStripped == strippedQuery ->
-                    consider(contact, 0.96, "exact_name")
+                    consider(contact, 0.96, "exact_name", ContactMatchKind.EXACT)
 
-                nickNorm.isNotEmpty() && softQuery.length >= 3 && phoneticSoftKey(nickNorm) == softQuery ->
-                    consider(contact, 0.91, "phonetic_nickname")
+                queryDigits.length >= 4 && phoneDigits.contains(queryDigits) ->
+                    consider(contact, 0.93, "phone_fragment", ContactMatchKind.PHONE)
+
+                nickNorms.any { softQuery.length >= 3 && phoneticSoftKey(it) == softQuery } ->
+                    consider(contact, 0.91, "phonetic_nickname", ContactMatchKind.PHONETIC)
 
                 softQuery.length >= 3 && phoneticSoftKey(nameNorm) == softQuery ->
-                    consider(contact, 0.89, "phonetic_name")
+                    consider(contact, 0.89, "phonetic_name", ContactMatchKind.PHONETIC)
 
-                nameNorm.split(" ").any { it == strippedQuery || (softQuery.length >= 3 && phoneticSoftKey(it) == softQuery) } ->
-                    consider(contact, 0.86, "token_match")
+                nameNorm.startsWith(strippedQuery) || nickNorms.any { it.startsWith(strippedQuery) } ->
+                    consider(contact, 0.88, "prefix_match", ContactMatchKind.PREFIX)
 
-                consQuery.length >= 3 && (consonantSkeleton(nameNorm) == consQuery ||
-                    (nickNorm.isNotEmpty() && consonantSkeleton(nickNorm) == consQuery)) ->
-                    consider(contact, 0.82, "consonant_skeleton")
+                nameNorm.split(" ").any { it == strippedQuery } ->
+                    consider(contact, 0.87, "token_match", ContactMatchKind.EXACT)
 
-                nameNorm.contains(strippedQuery) || (nickNorm.isNotEmpty() && nickNorm.contains(strippedQuery)) ->
-                    consider(contact, 0.78, "substring")
+                nameNorm.split(" ").any { softQuery.length >= 3 && phoneticSoftKey(it) == softQuery } ->
+                    consider(contact, 0.86, "phonetic_token", ContactMatchKind.PHONETIC)
+
+                consQuery.length >= 3 && (
+                    consonantSkeleton(nameNorm) == consQuery ||
+                        nameNorm.split(" ").any { it.length >= 3 && consonantSkeleton(it) == consQuery } ||
+                        nickNorms.any { consonantSkeleton(it) == consQuery }
+                    ) ->
+                    consider(contact, 0.84, "consonant_skeleton", ContactMatchKind.PHONETIC)
+
+                nameNorm.contains(strippedQuery) ||
+                    nickNorms.any { it.contains(strippedQuery) } ||
+                    (emailLower.isNotEmpty() && emailLower.contains(rawLowerQuery)) ||
+                    (orgNorm.isNotEmpty() && orgNorm.contains(strippedQuery)) ->
+                    consider(contact, 0.78, "substring", ContactMatchKind.PREFIX)
 
                 else -> {
-                    // Fuzzy Damerau-Levenshtein across name tokens
-                    val tokens = (nameNorm.split(" ") + nickNorm.split(" ")).filter { it.length >= 3 }
+                    val tokens = (nameNorm.split(" ") + nickNorms.flatMap { it.split(" ") }).filter { it.length >= 3 }
                     val bestDist = tokens.minOfOrNull { token ->
                         damerauLevenshtein(phoneticSoftKey(token), softQuery)
                     } ?: Int.MAX_VALUE
                     val maxLen = maxOf(softQuery.length, 3)
                     val sim = 1.0 - (bestDist.toDouble() / maxLen.toDouble())
                     if (bestDist <= 2 && sim >= 0.65) {
-                        consider(contact, (0.60 + sim * 0.25).coerceAtMost(0.84), "fuzzy_phonetic")
+                        consider(
+                            contact,
+                            (0.60 + sim * 0.25).coerceAtMost(0.83),
+                            "fuzzy_phonetic",
+                            ContactMatchKind.FUZZY
+                        )
                     }
                 }
             }

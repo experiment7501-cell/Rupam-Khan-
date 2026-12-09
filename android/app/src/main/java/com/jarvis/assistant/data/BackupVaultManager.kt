@@ -98,6 +98,11 @@ object BackupVaultManager {
                     put("nickname", ct.nickname)
                     put("notes", ct.notes)
                     if (ct.photoUri.isNotBlank()) put("photoUri", ct.photoUri)
+                    if (ct.givenName.isNotBlank()) put("givenName", ct.givenName)
+                    if (ct.familyName.isNotBlank()) put("familyName", ct.familyName)
+                    if (ct.email.isNotBlank()) put("email", ct.email)
+                    if (ct.organization.isNotBlank()) put("organization", ct.organization)
+                    if (ct.jobTitle.isNotBlank()) put("jobTitle", ct.jobTitle)
                     put("source", ct.source)
                     put("updatedAt", ct.updatedAtMs)
                 }
@@ -160,6 +165,7 @@ object BackupVaultManager {
         }
         storage.put("jarvis_local_bridge_url_v1", settings.pcBridgeUrl)
         storage.put("jarvis_local_bridge_autoconnect_v1", settings.pcBridgeAutoConnect.toString())
+        storage.put("jarvis_pc_bridge_installer_origin_v1", settings.pcBridgeInstallerOrigin)
         if (settings.pcBridgeToken.isNotBlank()) {
             storage.put("jarvis_local_bridge_token_v1", settings.pcBridgeToken)
         }
@@ -212,6 +218,7 @@ object BackupVaultManager {
         val bridgeUrlRaw = storage.optString("jarvis_local_bridge_url_v1", "").trim()
         val bridgeTokenRaw = storage.optString("jarvis_local_bridge_token_v1", "").trim()
         val bridgeAutoRaw = storage.optString("jarvis_local_bridge_autoconnect_v1", "")
+        val bridgeInstallerOriginRaw = storage.optString("jarvis_pc_bridge_installer_origin_v1", "").trim()
         val autoVisionRaw = storage.optString("jarvis_auto_screen_vision_v1", "")
         val hapticsEnabledRaw = storage.optString("jarvis_haptics_enabled_v1", "")
         val hapticsIntensityRaw = storage.optString("jarvis_haptics_intensity_v1", "")
@@ -238,7 +245,8 @@ object BackupVaultManager {
                 hapticsIntensity = hapticsIntensityRaw.toFloatOrNull()?.coerceIn(0.1f, 1.0f) ?: cur.hapticsIntensity,
                 pcBridgeUrl = bridgeUrlRaw.ifBlank { cur.pcBridgeUrl },
                 pcBridgeToken = bridgeTokenRaw.ifBlank { cur.pcBridgeToken },
-                pcBridgeAutoConnect = bridgeAutoRaw.toBooleanStrictOrNull() ?: cur.pcBridgeAutoConnect
+                pcBridgeAutoConnect = bridgeAutoRaw.toBooleanStrictOrNull() ?: cur.pcBridgeAutoConnect,
+                pcBridgeInstallerOrigin = bridgeInstallerOriginRaw.ifBlank { cur.pcBridgeInstallerOrigin }
             )
         }
 
@@ -538,16 +546,21 @@ object BackupVaultManager {
             val phone = o.optString("phone", o.optString("phoneNumber", "")).trim()
             if (name.isEmpty() && phone.isEmpty()) continue
             add(
-                ContactRecord(
-                    id = o.optString("id", "ct_${UUID.randomUUID().toString().take(8)}"),
-                    name = name.ifEmpty { phone },
-                    phone = phone,
-                    nickname = o.optString("nickname", "").trim(),
-                    notes = o.optString("notes", "").trim(),
-                    photoUri = o.optString("photoUri", "").trim(),
-                    source = o.optString("source", "backup"),
-                    updatedAtMs = o.optLong("updatedAt", System.currentTimeMillis())
-                )
+                    ContactRecord(
+                        id = o.optString("id", "ct_${UUID.randomUUID().toString().take(8)}"),
+                        name = name.ifEmpty { phone },
+                        phone = phone,
+                        nickname = o.optString("nickname", "").trim(),
+                        notes = o.optString("notes", "").trim(),
+                        photoUri = o.optString("photoUri", "").trim(),
+                        source = o.optString("source", "backup"),
+                        updatedAtMs = o.optLong("updatedAt", System.currentTimeMillis()),
+                        givenName = o.optString("givenName", "").trim(),
+                        familyName = o.optString("familyName", "").trim(),
+                        email = o.optString("email", "").trim(),
+                        organization = o.optString("organization", "").trim(),
+                        jobTitle = o.optString("jobTitle", "").trim()
+                    )
             )
         }
     }

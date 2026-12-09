@@ -270,6 +270,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Stock-Android Telephony Safety-Net BroadcastReceiver for Incoming Calls & Anti-Zombie Disconnect Detection -->
+        <receiver
+            android:name=".calling.telephony.JarvisPhoneStateReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

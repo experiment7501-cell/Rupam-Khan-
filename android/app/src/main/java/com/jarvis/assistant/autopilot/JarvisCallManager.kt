@@ -1511,7 +1511,7 @@ class JarvisCallManager private constructor(private val appContext: Context) {
 
         @JvmStatic
         fun isCallActiveOrRingingStatic(): Boolean {
-            return isCallRingingOrActiveFlag.get()
+            return isCallRingingOrActiveFlag.get() || CallSessionCoordinator.isAnyCallActiveStatic()
         }
 
         /**

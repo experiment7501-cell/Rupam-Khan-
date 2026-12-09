@@ -330,18 +330,41 @@ class PcCompanionClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun normalizeBaseUrl(raw: String): String {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return "http://127.0.0.1:8765"
-            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                trimmed
-            } else {
-                "http://$trimmed"
+            val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(raw)
+            return if (norm.ok) norm.url else raw.trim().trimEnd('/').ifEmpty { PcBridgeInstallerGenerator.DEFAULT_BRIDGE_URL }
+        }
+
+        fun detectRouteMode(url: String): String {
+            val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(url)
+            return when {
+                norm.isLoopback -> "same_pc_loopback"
+                norm.isPrivateLan -> "native_android_lan"
+                else -> "direct"
             }
         }
 
         fun parseHealthJson(rawJson: String, url: String, latencyMs: Long): CompanionStatus {
+            val routeMode = detectRouteMode(url)
             return try {
                 val obj = JSONObject(rawJson)
+                val capsObj = obj.optJSONObject("capabilities")
+                val capsMap = linkedMapOf<String, Boolean>()
+                if (capsObj != null) {
+                    val keys = capsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        capsMap[k] = capsObj.optBoolean(k, false)
+                    }
+                }
+                val mcpEnabled = obj.optBoolean("mcp", false) || (capsMap["mcp"] == true)
+                val lanMode = obj.optBoolean("lanMode", obj.optBoolean("universalLanMode", false))
+                val universalUrl = obj.optString("universalUrl", "").trim().ifEmpty {
+                    val localIps = obj.optJSONArray("localIps")
+                    val firstIp = localIps?.optString(0, "")?.trim().orEmpty()
+                    val port = obj.optInt("port", PcBridgeInstallerGenerator.DEFAULT_BRIDGE_PORT)
+                    if (lanMode && firstIp.isNotEmpty()) "http://$firstIp:$port" else ""
+                }
+
                 CompanionStatus(
                     connected = obj.optBoolean("ok", false) || obj.optString("status") == "ok",
                     checking = false,
@@ -349,10 +372,21 @@ class PcCompanionClient {
                     version = obj.optString("version", obj.optString("bridgeVersion", "")),
                     platform = obj.optString("platform", obj.optString("os", "")),
                     hostname = obj.optString("hostname", ""),
-                    latencyMs = latencyMs
+                    latencyMs = latencyMs,
+                    lanMode = lanMode,
+                    universalUrl = universalUrl,
+                    routeMode = routeMode,
+                    capabilities = capsMap,
+                    mcpEnabled = mcpEnabled
                 )
             } catch (_: Exception) {
-                CompanionStatus(connected = true, checking = false, url = url, latencyMs = latencyMs)
+                CompanionStatus(
+                    connected = true,
+                    checking = false,
+                    url = url,
+                    latencyMs = latencyMs,
+                    routeMode = routeMode
+                )
             }
         }
 

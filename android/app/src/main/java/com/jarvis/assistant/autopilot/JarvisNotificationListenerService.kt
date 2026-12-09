@@ -12,12 +12,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.jarvis.assistant.JarvisAccessibilityService
+import com.jarvis.assistant.calling.bridge.CallSessionCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -157,12 +160,23 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val token: String
     )
 
+    private data class ActiveCallNotificationEntry(
+        val key: String,
+        val packageName: String,
+        val title: String,
+        val usesChronometer: Boolean,
+        val whenMs: Long,
+        val answerIntent: PendingIntent?,
+        val capturedAtMs: Long
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
         scope.launch {
+            loadPersistedNotifications(applicationContext)
             syncActiveNotificationsFromBinder()
         }
     }
@@ -190,12 +204,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val notification = notificationSbn.notification ?: return
         val sbnKey = notificationSbn.key ?: return
 
+        val now = System.currentTimeMillis()
+        trackCallNotificationIfApplicable(notificationSbn, notification, now)
+
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
 
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        val now = System.currentTimeMillis()
         indexSbnIntoRegistryIfEligible(notificationSbn, cfg, now)
 
         if (!cfg.whitelistedPackages.contains(pkg)) return
@@ -302,7 +318,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         // Append incoming message to rolling per-contact thread memory
         appendContactHistoryLine(convKey, "$senderName: $messageText")
 
-        // Coalesce rapid message bursts from the same sender (~1.6s) before analyzing & replying
+        // Coalesce rapid message bursts from the same sender (2.5s) before analyzing & replying
         val burst = synchronized(pendingBursts) {
             val existing = pendingBursts[convKey]
             val target = existing ?: PendingConversationBurst(
@@ -327,7 +343,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             target.isGroupConversation = target.isGroupConversation || extracted.isGroupConversation
             target.job?.cancel()
             target.job = scope.launch {
-                delay(1_600L)
+                delay(2_500L)
                 val snapshot = synchronized(pendingBursts) {
                     val cur = pendingBursts[convKey]
                     if (cur === target) {
@@ -337,12 +353,31 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         null
                     }
                 } ?: return@launch
-                processCoalescedConversationBurst(snapshot)
+                processCoalescedConversationBurstWithWakeLock(snapshot)
             }
             target
         }
         // Keep compiler happy about burst reference
         if (burst.messages.isEmpty()) return
+    }
+
+    private suspend fun processCoalescedConversationBurstWithWakeLock(burst: PendingConversationBurst) {
+        val wakeLock = runCatching {
+            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Jarvis:AutoReplyBurst")?.apply {
+                setReferenceCounted(false)
+                acquire(20_000L)
+            }
+        }.getOrNull()
+        try {
+            processCoalescedConversationBurst(burst)
+        } finally {
+            runCatching {
+                if (wakeLock != null && wakeLock.isHeld) {
+                    wakeLock.release()
+                }
+            }
+        }
     }
 
     private suspend fun processCoalescedConversationBurst(burst: PendingConversationBurst) {
@@ -381,13 +416,22 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             hasDirectRemoteReply = burst.hasDirectRemoteReply,
             status = "received"
         )
-        upsertRecentMessage(baseEvent)
+        upsertRecentMessage(baseEvent, applicationContext)
         emitIncomingEvent(baseEvent)
 
         if (!cfg.effectiveAutoPilotActive) {
             return
         }
-        if (JarvisCallManager.isCallActiveOrRingingStatic()) {
+        if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
+            val quietSkipped = baseEvent.copy(
+                status = "skipped",
+                skipReason = "Quiet hours active"
+            )
+            upsertRecentMessage(quietSkipped, applicationContext)
+            emitIncomingEvent(quietSkipped)
+            return
+        }
+        if (JarvisCallManager.isCallActiveOrRingingStatic() || CallSessionCoordinator.isAnyCallActiveStatic()) {
             return
         }
 
@@ -400,7 +444,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         try {
             val acc = JarvisAccessibilityService.getInstance()
             val fgPkg = acc?.foregroundPackageName ?: ""
-            if (acc != null && fgPkg == burst.packageName && !JarvisCallManager.isCallActiveOrRingingStatic()) {
+            if (acc != null && fgPkg == burst.packageName &&
+                !JarvisCallManager.isCallActiveOrRingingStatic() &&
+                !CallSessionCoordinator.isAnyCallActiveStatic()
+            ) {
                 val screenSnap = ChatScrollReader.readDeepChatHistory(acc, 0)
                 if (screenSnap.messages.isNotEmpty()) {
                     screenSnap.messages.takeLast(10).forEach { turn ->
@@ -518,6 +565,56 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val sbnKey = sbn?.key ?: return
         markNotificationRemoved(sbnKey)
         cachedReplyActions.remove(sbnKey)
+        activeCallNotifications.remove(sbnKey)
+    }
+
+    private fun trackCallNotificationIfApplicable(
+        sbn: StatusBarNotification,
+        notification: Notification,
+        nowMs: Long
+    ) {
+        val key = sbn.key ?: return
+        val pkg = sbn.packageName.orEmpty()
+        val isCallCategory = notification.category == Notification.CATEGORY_CALL
+        val isKnownDialer = pkg.contains("dialer", ignoreCase = true) ||
+            pkg.contains("incallui", ignoreCase = true) ||
+            pkg.contains("telecom", ignoreCase = true) ||
+            pkg.contains("phone", ignoreCase = true)
+
+        val actions = notification.actions ?: emptyArray()
+        var answerIntent: PendingIntent? = null
+        var hasCallActionLabel = false
+        for (action in actions) {
+            val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (label.isEmpty()) continue
+            if (label == "answer" || label == "accept" || label == "pick up" || label == "receive" ||
+                label.contains("answer") || label.contains("accept")
+            ) {
+                if (answerIntent == null) {
+                    answerIntent = action.actionIntent
+                }
+                hasCallActionLabel = true
+            } else if (label.contains("hang up") || label.contains("end call") || label.contains("decline") || label.contains("reject")) {
+                hasCallActionLabel = true
+            }
+        }
+
+        if (!isCallCategory && !(isKnownDialer && (hasCallActionLabel || (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0))) {
+            return
+        }
+
+        val extras = notification.extras
+        val usesChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        activeCallNotifications[key] = ActiveCallNotificationEntry(
+            key = key,
+            packageName = pkg,
+            title = title,
+            usesChronometer = usesChronometer,
+            whenMs = notification.`when`,
+            answerIntent = answerIntent,
+            capturedAtMs = nowMs
+        )
     }
 
     private fun syncActiveNotificationsFromBinder() {
@@ -529,10 +626,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val key = sbn?.key ?: continue
             liveKeys.add(key)
             val n = sbn.notification ?: continue
+            trackCallNotificationIfApplicable(sbn, n, now)
             if ((n.flags and Notification.FLAG_GROUP_SUMMARY) == 0) {
                 indexSbnIntoRegistryIfEligible(sbn, cfg, now)
             }
         }
+        activeCallNotifications.keys.removeIf { !liveKeys.contains(it) }
         for ((key, entry) in activeNotificationRegistry.entries) {
             if (entry.isActive && !liveKeys.contains(key)) {
                 activeNotificationRegistry[key] = entry.copy(
@@ -910,6 +1009,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         private var instance: JarvisNotificationListenerService? = null
 
         private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
+        private val activeCallNotifications = ConcurrentHashMap<String, ActiveCallNotificationEntry>()
         private val activeNotificationRegistry = ConcurrentHashMap<String, ActiveNotificationEntry>()
         private val recentSignatures = ConcurrentHashMap<String, Long>()
         private val sentReplyEchoCache = ConcurrentHashMap<String, CopyOnWriteArrayList<SentReplyEchoEntry>>()
@@ -1922,7 +2022,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        private fun upsertRecentMessage(item: IncomingChatNotification) {
+        private fun upsertRecentMessage(item: IncomingChatNotification, context: Context? = null) {
             synchronized(recentMessages) {
                 val idx = recentMessages.indexOfFirst { it.key == item.key && it.timestampMs == item.timestampMs }
                 if (idx >= 0) {
@@ -1935,6 +2035,91 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     recentMessages.removeAt(recentMessages.lastIndex)
                 }
             }
+            val persistCtx = context ?: instance?.applicationContext
+            if (persistCtx != null && item.status != "received") {
+                runCatching {
+                    JarvisAutonomousDatabase.getInstance(persistCtx).upsertAutoReplyHistory(item)
+                }
+            }
+        }
+
+        @JvmStatic
+        fun loadPersistedNotifications(context: Context): List<IncomingChatNotification> {
+            val fromDb = runCatching {
+                JarvisAutonomousDatabase.getInstance(context.applicationContext).getRecentAutoReplyHistory(40)
+            }.getOrDefault(emptyList())
+            synchronized(recentMessages) {
+                if (recentMessages.isEmpty() && fromDb.isNotEmpty()) {
+                    recentMessages.addAll(fromDb)
+                } else if (fromDb.isNotEmpty()) {
+                    val existingKeys = recentMessages.map { "${it.key}|${it.timestampMs}" }.toHashSet()
+                    for (item in fromDb) {
+                        if (existingKeys.add("${item.key}|${item.timestampMs}")) {
+                            recentMessages.add(item)
+                        }
+                    }
+                    recentMessages.sortByDescending { it.timestampMs }
+                    while (recentMessages.size > 40) {
+                        recentMessages.removeAt(recentMessages.lastIndex)
+                    }
+                }
+                return ArrayList(recentMessages)
+            }
+        }
+
+        @JvmStatic
+        fun clearAutoReplyHistory(context: Context) {
+            synchronized(recentMessages) {
+                recentMessages.clear()
+            }
+            runCatching {
+                JarvisAutonomousDatabase.getInstance(context.applicationContext).clearAutoReplyHistory()
+            }
+        }
+
+        @JvmStatic
+        fun triggerActiveCallAnswerAction(): Boolean {
+            val svc = instance ?: return false
+            val entry = activeCallNotifications.values
+                .filter { it.answerIntent != null }
+                .maxByOrNull { it.capturedAtMs }
+                ?: return false
+            val intent = entry.answerIntent ?: return false
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                    opts.setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    intent.send(svc.applicationContext, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    intent.send()
+                }
+                true
+            } catch (_: Exception) {
+                runCatching {
+                    intent.send()
+                    true
+                }.getOrDefault(false)
+            }
+        }
+
+        @JvmStatic
+        fun isActiveCallChronometerRunning(): Boolean {
+            return activeCallNotifications.values.any { it.usesChronometer }
+        }
+
+        @JvmStatic
+        fun hasActiveCallNotification(): Boolean {
+            return activeCallNotifications.isNotEmpty()
+        }
+
+        @JvmStatic
+        fun getActiveCallNotificationTitle(): String {
+            return activeCallNotifications.values
+                .maxByOrNull { it.capturedAtMs }
+                ?.title
+                .orEmpty()
         }
 
         @JvmStatic
@@ -2095,6 +2280,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         @JvmStatic
         fun clearAllCaches() {
             cachedReplyActions.clear()
+            activeCallNotifications.clear()
             activeNotificationRegistry.clear()
             recentSignatures.clear()
             sentReplyEchoCache.clear()

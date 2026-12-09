@@ -97,6 +97,7 @@ fun JarvisApp(
     onRequestScreenShare: () -> Unit,
     onLaunchBackupExport: () -> Unit,
     onLaunchBackupImport: () -> Unit,
+    onLaunchContactsImport: () -> Unit = {},
     onMoveToBackground: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -132,6 +133,10 @@ fun JarvisApp(
     val bridgeStatusText by viewModel.bridgeStatusText.collectAsStateWithLifecycle()
     val callHudState by viewModel.callHudState.collectAsStateWithLifecycle()
     val callPlaybackState by viewModel.callPlaybackState.collectAsStateWithLifecycle()
+    val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
+    val callAudioSelfTestResult by viewModel.callAudioSelfTestResult.collectAsStateWithLifecycle()
+    val isRunningCallAudioSelfTest by viewModel.isRunningCallAudioSelfTest.collectAsStateWithLifecycle()
+    val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
@@ -206,47 +211,59 @@ fun JarvisApp(
                 .fillMaxSize()
                 .cottonCanvasBackground(palette)
         ) {
-            AnimatedContent(
-                targetState = isPagerWorkspace to selectedTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                contentKey = { (isWorkspace, tab) -> if (isWorkspace) "WORKSPACE_PAGER" else tab.name },
-                label = "jarvisMainTabTransition"
-            ) { (isWorkspace, tab) ->
-                if (isWorkspace) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        JarvisTopHeaderBar(
-                            selectedTab = selectedTab,
-                            pendingRemindersCount = reminders.count { !it.completed },
-                            onNavigateHome = { viewModel.selectTab(MainTab.HOME) },
-                            onToggleTheme = viewModel::toggleLightDarkTheme,
-                            onOpenSheet = viewModel::openSheet,
-                            bootIntroPhase = bootIntroPhase
-                        )
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Non-overlapping Top-Flow Live AI Call Banner (pushes top bar & "Good to see you, Sir" downward cleanly)
+                LiveCallBanner(
+                    hudState = callHudState,
+                    onTakeOver = viewModel::takeOverActiveAiCall,
+                    onHandBackToAi = viewModel::handBackToAiMidCall,
+                    onCancelAutoAnswer = viewModel::cancelIncomingAutoAnswer,
+                    onEndCall = viewModel::endActiveAiCall,
+                    applyStatusBarsPadding = true
+                )
 
-                        ActiveTimersBar(
-                            timers = activeTimers,
-                            onMarkCompleted = viewModel::markTimersCompleted,
-                            onDismiss = viewModel::dismissActiveTimer
-                        )
+                AnimatedContent(
+                    targetState = isPagerWorkspace to selectedTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    contentKey = { (isWorkspace, tab) -> if (isWorkspace) "WORKSPACE_PAGER" else tab.name },
+                    label = "jarvisMainTabTransition",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) { (isWorkspace, tab) ->
+                    if (isWorkspace) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            JarvisTopHeaderBar(
+                                selectedTab = selectedTab,
+                                pendingRemindersCount = reminders.count { !it.completed },
+                                onNavigateHome = { viewModel.selectTab(MainTab.HOME) },
+                                onToggleTheme = viewModel::toggleLightDarkTheme,
+                                onOpenSheet = viewModel::openSheet,
+                                bootIntroPhase = bootIntroPhase
+                            )
 
-                        HorizontalPager(
-                            state = pagerState,
-                            beyondViewportPageCount = 0,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) { page ->
-                            if (page == 0) {
-                                val nowMs = System.currentTimeMillis()
-                                val missedCount = reminders.count {
-                                    val due = it.dueAtMs ?: 0L
-                                    !it.completed && due in 1L until nowMs
-                                }
-                                HomeHubScreen(
-                                    settings = settings,
-                                    userName = autoPilotConfig.userHonorific.ifBlank {
-                                        autoPilotConfig.userName.ifBlank { "Sir" }
-                                    },
+                            ActiveTimersBar(
+                                timers = activeTimers,
+                                onMarkCompleted = viewModel::markTimersCompleted,
+                                onDismiss = viewModel::dismissActiveTimer
+                            )
+
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 0,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) { page ->
+                                if (page == 0) {
+                                    val nowMs = System.currentTimeMillis()
+                                    val missedCount = reminders.count {
+                                        val due = it.dueAtMs ?: 0L
+                                        !it.completed && due in 1L until nowMs
+                                    }
+                                    HomeHubScreen(
+                                        settings = settings,
+                                        userName = autoPilotConfig.userName.trim().ifBlank { "Sir" },
                                     permissions = permissions,
                                     liveState = liveState,
                                     audioLevelState = audioLevelState,
@@ -375,14 +392,7 @@ fun JarvisApp(
                     )
                 }
             }
-
-            // Live AI Call Top HUD Banner (1-tap Human Takeover + End Call)
-            LiveCallBanner(
-                hudState = callHudState,
-                onTakeOver = viewModel::takeOverActiveAiCall,
-                onEndCall = viewModel::endActiveAiCall,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+            }
 
             // Non-blocking Floating Reminder Alert + Missed Notice Overlay
             if (activeSheet != ActiveModalSheet.REMINDERS) {
@@ -476,6 +486,7 @@ fun JarvisApp(
                             chatsCount = historyMessages.size,
                             contactsCount = contacts.size,
                             screenShareActive = screenVisionState.active || permissions.screenShareRunning,
+                            lastExportedBridgeFile = lastExportedBridgeFile,
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
@@ -508,6 +519,12 @@ fun JarvisApp(
                             onImportBackupJson = viewModel::importBackupFromClipboard,
                             onResetAllData = viewModel::resetAllAppData,
                             onSavePcBridge = viewModel::updatePcBridgeConfig,
+                            onSavePcBridgeValidated = viewModel::savePcBridgeConfig,
+                            onTestPcBridgeValidated = viewModel::testPcBridgeConfig,
+                            onSavePcBridgeOrigin = viewModel::savePcBridgeInstallerOrigin,
+                            onExportPcBridgePs1 = viewModel::exportPcBridgePowerShellInstaller,
+                            onExportPcBridgePy = viewModel::exportPcBridgePythonScript,
+                            onShareExportedBridgeFile = viewModel::shareExportedBridgeFile,
                             onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
                             onTestPcBridge = viewModel::checkPcCompanion,
                             onRequestRuntimePermissions = onRequestRuntimePermissions,
@@ -527,13 +544,17 @@ fun JarvisApp(
                                 }
                             },
                             onUnsyncPhonebook = viewModel::unsyncPhonebookContacts,
+                            onImportContactsFile = onLaunchContactsImport,
                             onAddAlias = viewModel::addSpokenAlias,
                             onDeleteAlias = viewModel::deleteSpokenAlias,
                             onEditContactNickname = viewModel::saveContactNickname,
+                            onSaveLocalContact = viewModel::saveLocalContact,
+                            onDeleteLocalContact = viewModel::deleteLocalContact,
                             onCallContact = { phone ->
                                 val (_, msg) = viewModel.deviceController.placePhoneCall(phone)
                                 viewModel.showToast(msg)
-                            }
+                            },
+                            onWhatsAppContact = viewModel::openWhatsAppForContact
                         )
 
                         ActiveModalSheet.MEMORY_AND_GUIDES -> MemoryAndGuidesSheet(
@@ -554,6 +575,10 @@ fun JarvisApp(
                             recordings = recordings,
                             playbackState = callPlaybackState,
                             incomingChats = incomingChats,
+                            contacts = contacts,
+                            oemReport = oemCompatibilityReport,
+                            callAudioSelfTestResult = callAudioSelfTestResult,
+                            isRunningCallAudioSelfTest = isRunningCallAudioSelfTest,
                             onDismiss = viewModel::dismissSheet,
                             onBackToSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                             onReconnectBridge = {
@@ -568,9 +593,10 @@ fun JarvisApp(
                             },
                             onUpdateIdentity = { name, hon, aiName ->
                                 viewModel.autoPilotConfigRepo.updateIdentity(name, hon, aiName)
-                                viewModel.showToast("Call identity updated.")
+                                viewModel.showToast("Identity updated.")
                             },
                             onSetCallingMode = viewModel::setCallingMode,
+                            onToggleVoiceOverride = viewModel::toggleVoiceOverride,
                             onToggleAutoPilot = { enabled ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(autoPilotEnabled = enabled)
                             },
@@ -592,6 +618,14 @@ fun JarvisApp(
                             onUpdateWhitelistedPackages = { pkgs ->
                                 viewModel.autoPilotConfigRepo.updateAutoPilotControls(whitelistedPackages = pkgs)
                             },
+                            onUpdateCallAudioSettings = viewModel::updateCallAudioSettings,
+                            onRunCallAudioSelfTest = viewModel::runCallAudioSelfTest,
+                            onUpdateAutoReplySettings = viewModel::updateAutoReplySettings,
+                            onApproveDraft = viewModel::approvePendingChatDraft,
+                            onDismissDraft = viewModel::dismissPendingChatDraft,
+                            onClearAutoReplyHistory = viewModel::clearAutoReplyHistory,
+                            onRefreshOemReport = viewModel::refreshOemCompatibilityReport,
+                            onOpenOemPermissionScreen = viewModel::openOemPermissionScreen,
                             onUpdateBridgeConfig = { token, pkg ->
                                 viewModel.autoPilotConfigRepo.updateCallBridgeSettings(
                                     callFilterMode = null,

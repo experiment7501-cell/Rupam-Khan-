@@ -180,6 +180,29 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_AUTO_REPLY_HISTORY (
+                event_key TEXT PRIMARY KEY,
+                package_name TEXT NOT NULL,
+                app_label TEXT NOT NULL,
+                sender_name_enc TEXT NOT NULL,
+                message_text_enc TEXT NOT NULL,
+                generated_reply_enc TEXT NOT NULL DEFAULT '',
+                timestamp_ms INTEGER NOT NULL,
+                has_direct_reply INTEGER NOT NULL DEFAULT 0,
+                auto_replied INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'received',
+                intent TEXT NOT NULL DEFAULT '',
+                urgency TEXT NOT NULL DEFAULT 'normal',
+                relationship TEXT NOT NULL DEFAULT 'unknown',
+                language TEXT NOT NULL DEFAULT 'hinglish',
+                skip_reason TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_ts ON $TABLE_AUTO_REPLY_HISTORY(timestamp_ms DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -543,10 +566,97 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         try {
             writableDatabase.delete(TABLE_CALLS, null, null)
             writableDatabase.delete(TABLE_CONTACT_LANGUAGE, null, null)
+            writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
         }
+    }
+
+    @Synchronized
+    fun upsertAutoReplyHistory(event: IncomingChatNotification) {
+        val cleanKey = event.key.trim().ifEmpty {
+            "${event.packageName}|${event.senderName}|${event.timestampMs}"
+        }
+        val values = ContentValues().apply {
+            put("event_key", cleanKey)
+            put("package_name", event.packageName)
+            put("app_label", event.appLabel)
+            put("sender_name_enc", encryptField(event.senderName))
+            put("message_text_enc", encryptField(event.messageText))
+            put("generated_reply_enc", encryptField(event.generatedReply))
+            put("timestamp_ms", event.timestampMs)
+            put("has_direct_reply", if (event.hasDirectRemoteReply) 1 else 0)
+            put("auto_replied", if (event.autoReplied) 1 else 0)
+            put("status", event.status)
+            put("intent", event.intent)
+            put("urgency", event.urgency)
+            put("relationship", event.relationship)
+            put("language", event.language)
+            put("skip_reason", event.skipReason)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_AUTO_REPLY_HISTORY,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        // Trim table to latest 120 entries to keep storage compact
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_AUTO_REPLY_HISTORY
+                WHERE event_key NOT IN (
+                    SELECT event_key FROM $TABLE_AUTO_REPLY_HISTORY
+                    ORDER BY timestamp_ms DESC LIMIT 120
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun getRecentAutoReplyHistory(limit: Int = 50): List<IncomingChatNotification> {
+        val list = mutableListOf<IncomingChatNotification>()
+        val cursor = readableDatabase.query(
+            TABLE_AUTO_REPLY_HISTORY,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "timestamp_ms DESC",
+            limit.coerceIn(1, 120).toString()
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    IncomingChatNotification(
+                        key = c.getString(c.getColumnIndexOrThrow("event_key")),
+                        packageName = c.getString(c.getColumnIndexOrThrow("package_name")),
+                        appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
+                        senderName = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc"))),
+                        messageText = decryptField(c.getString(c.getColumnIndexOrThrow("message_text_enc"))),
+                        timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
+                        hasDirectRemoteReply = c.getInt(c.getColumnIndexOrThrow("has_direct_reply")) != 0,
+                        autoReplied = c.getInt(c.getColumnIndexOrThrow("auto_replied")) != 0,
+                        generatedReply = decryptField(c.getString(c.getColumnIndexOrThrow("generated_reply_enc"))),
+                        status = c.getString(c.getColumnIndexOrThrow("status")) ?: "received",
+                        intent = c.getString(c.getColumnIndexOrThrow("intent")) ?: "",
+                        urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
+                        relationship = c.getString(c.getColumnIndexOrThrow("relationship")) ?: "unknown",
+                        language = c.getString(c.getColumnIndexOrThrow("language")) ?: "hinglish",
+                        skipReason = c.getString(c.getColumnIndexOrThrow("skip_reason")) ?: ""
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun clearAutoReplyHistory() {
+        writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
     }
 
     private fun readEntity(c: Cursor): CallRecordingEntity {
@@ -648,9 +758,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
         private const val TABLE_CALLS = "autonomous_call_recordings"
         private const val TABLE_CONTACT_LANGUAGE = "contact_language_memory"
+        private const val TABLE_AUTO_REPLY_HISTORY = "autonomous_reply_history"
 
         @Volatile
         private var INSTANCE: JarvisAutonomousDatabase? = null
