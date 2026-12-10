@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 enum class InferredSenderGender(val wireValue: String) {
@@ -264,15 +265,101 @@ object AutoReplyHyperContextEngine {
         "com.google.android.gm"
     )
 
-    private val STOP_WORDS = setOf(
-        "the", "and", "for", "are", "you", "your", "this", "that", "with", "have", "from", "what",
-        "when", "where", "will", "just", "like", "know", "about", "there", "here", "bhai", "yaar",
-        "bro", "dude", "sir", "mam", "haan", "nahi", "kya", "hai", "hain", "hoon", "kar", "karo",
-        "raha", "rahe", "rahi", "tum", "aap", "main", "mera", "tera", "apna", "ekhon", "tumi", "tui",
-        "ami", "amar", "tomar", "tor", "kore", "korcho", "kemon", "acho", "achis", "bhalo", "bol",
-        "bolo", "batao", "abhi", "thoda", "bahut", "please", "pls", "plz", "hey", "hello", "hi",
-        "hii", "hiii", "hlo", "ok", "okay", "hmm", "accha", "acha", "theek", "thik"
+    private val threadLanguageMemory = ConcurrentHashMap<String, String>()
+
+    @JvmStatic
+    fun normalizeThreadLanguageKey(threadKey: String?): String =
+        threadKey?.trim()?.lowercase(Locale.ROOT)?.replace(Regex("\\s+"), " ").orEmpty()
+
+    @JvmStatic
+    fun rememberThreadLanguage(threadKey: String?, language: String) {
+        val cleanKey = normalizeThreadLanguageKey(threadKey)
+        val cleanLang = language.trim().lowercase(Locale.ROOT)
+        if (cleanKey.isNotEmpty() && cleanLang in setOf("bangla", "benglish", "hinglish", "english")) {
+            threadLanguageMemory[cleanKey] = cleanLang
+            if (threadLanguageMemory.size > 300) {
+                val oldestKey = threadLanguageMemory.keys.firstOrNull()
+                if (oldestKey != null) threadLanguageMemory.remove(oldestKey)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun getRememberedThreadLanguage(threadKey: String?): String? {
+        val cleanKey = normalizeThreadLanguageKey(threadKey)
+        return if (cleanKey.isEmpty()) null else threadLanguageMemory[cleanKey]
+    }
+
+    @JvmStatic
+    fun clearThreadLanguageCache() {
+        threadLanguageMemory.clear()
+    }
+
+    // -------------------------------------------------------------------------
+    // Bot / AI / Official System Account Guard
+    // -------------------------------------------------------------------------
+
+    private val BLOCKED_BOT_OR_OFFICIAL_EXACT = setOf(
+        "meta ai", "whatsapp", "whatsapp business", "instagram", "google", "google messages",
+        "myjio", "jio", "airtel", "airtel thanks", "vi", "bsnl", "paytm", "phonepe",
+        "google pay", "gpay", "amazon", "amazon pay", "flipkart", "swiggy", "zomato",
+        "hdfc", "hdfc bank", "sbi", "state bank of india", "icici", "icici bank",
+        "axis", "axis bank", "kotak", "kotak bank", "telegram", "snap ai", "my ai",
+        "chatgpt", "openai", "copilot", "microsoft copilot", "gemini", "perplexity",
+        "claude", "truecaller", "uber", "ola", "irctc", "myntra", "meesho", "cred",
+        "zerodha", "groww", "facebook", "messenger", "linkedin", "twitter", "snapchat",
+        "youtube", "netflix", "spotify", "blinkit", "zepto", "instamart", "bigbasket",
+        "dominos", "bookmyshow", "makemytrip", "redbus", "rapido", "porter", "delhivery",
+        "bluedart", "ekart", "nykaa", "ajio", "bajaj finserv", "lic", "epfo", "uidai"
     )
+
+    private val BLOCKED_BOT_OR_OFFICIAL_SUFFIX_REGEX = Regex(
+        "(?:^|\\s)(?:ai|bot|support|official|care|helpdesk|alerts?|updates?|team|services?|bank|notifications?|noreply|no-reply|info|concierge)$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Strictly blocks AI assistants, chatbots, platform accounts, telecom/bank/delivery senders,
+     * and official/support accounts (e.g. `Meta AI`, `WhatsApp`, `Instagram`, `Google`, `MyJio`,
+     * `Airtel`, or names ending with ` AI` / ` Bot` / ` Support` / ` Official`).
+     */
+    @JvmStatic
+    fun isBotOrOfficialSystemAccount(senderName: String?): Boolean {
+        val raw = senderName?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val nfkc = runCatching { Normalizer.normalize(raw, Normalizer.Form.NFKC) }.getOrDefault(raw).trim()
+        if (AUTOMATED_SENDER_ID_REGEX.matches(nfkc)) return true
+
+        val lowerRaw = nfkc.lowercase(Locale.ROOT)
+        if (lowerRaw.contains("noreply") || lowerRaw.contains("no-reply")) return true
+
+        // Strip decorative emojis/checkmarks/symbols to normalize e.g. "Meta AI ✨" or "WhatsApp ✅"
+        val normalized = buildString(nfkc.length) {
+            var i = 0
+            while (i < nfkc.length) {
+                val cp = nfkc.codePointAt(i)
+                val charCount = Character.charCount(cp)
+                when {
+                    (cp in 'A'.code..'Z'.code) || (cp in 'a'.code..'z'.code) ||
+                        (cp in '0'.code..'9'.code) || cp == '-'.code -> appendCodePoint(cp)
+                    Character.isWhitespace(cp) || cp == '_'.code -> append(' ')
+                    else -> append(' ')
+                }
+                i += charCount
+            }
+        }.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+        if (normalized.isEmpty()) return false
+        if (normalized in BLOCKED_BOT_OR_OFFICIAL_EXACT) return true
+        if (BLOCKED_BOT_OR_OFFICIAL_SUFFIX_REGEX.containsMatchIn(normalized)) return true
+        if (normalized.startsWith("meta ai ") || normalized.startsWith("whatsapp ") ||
+            normalized.startsWith("instagram ") || normalized.startsWith("google ") ||
+            normalized.startsWith("myjio ") || normalized.startsWith("airtel ")
+        ) {
+            return true
+        }
+        return false
+    }
 
     /**
      * Strictly detects pure emoji messages (e.g. "😂😂", "👍", "❤️🔥") and emoji-only replies
@@ -838,25 +925,231 @@ object AutoReplyHyperContextEngine {
         }
     }
 
+    /**
+     * Thread-aware language & script detector: remembers the last established language per conversation
+     * thread (`threadKey`) so short or ambiguous follow-ups (e.g. `"5 mins"`, `"later"`, `"sure"`,
+     * `"phone charge"`) NEVER randomly flip a Hinglish/Benglish/Bangla chat into English.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun detectLanguageWithThreadContinuity(
+        incomingMessage: String,
+        threadKey: String? = null,
+        modelHint: String = "",
+        threadTurns: List<ThreadConversationTurn> = emptyList(),
+        previousJarvisReplies: List<String> = emptyList()
+    ): String {
+        val text = incomingMessage.trim()
+        // 1. Explicit Unicode scripts always win and update thread memory
+        if (text.any { it in '\u0980'..'\u09FF' }) {
+            rememberThreadLanguage(threadKey, "bangla")
+            return "bangla"
+        }
+        if (text.any { it in '\u0900'..'\u097F' }) {
+            rememberThreadLanguage(threadKey, "hinglish")
+            return "hinglish"
+        }
+
+        val tokens = text.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z]+"))
+            .filter { it.isNotEmpty() }
+
+        var benglishScore = 0
+        var hinglishScore = 0
+        var sharedIndicCount = 0
+        for (token in tokens) {
+            when {
+                token in STRONG_BENGLISH_TOKENS -> benglishScore += 3
+                token in MEDIUM_BENGLISH_TOKENS -> benglishScore += 2
+                token in STRONG_HINGLISH_TOKENS -> hinglishScore += 3
+                token in SHARED_INDIC_TOKENS -> sharedIndicCount += 1
+            }
+        }
+        val lowerText = text.lowercase(Locale.ROOT)
+        if (Regex("\\b(ki\\s+korchis|ki\\s+korcho|ki\\s+bolli|ki\\s+khobor|kemon\\s+achis|kemon\\s+acho|thik\\s+ache|thik\\s+achhe|valo\\s+ache|bhalo\\s+ache|ki\\s+hobe|kothay\\s+achis|kothay\\s+acho)\\b")
+                .containsMatchIn(lowerText)
+        ) {
+            benglishScore += 4
+        }
+
+        if (benglishScore > 0 && benglishScore >= hinglishScore) {
+            rememberThreadLanguage(threadKey, "benglish")
+            return "benglish"
+        }
+        if (hinglishScore > benglishScore && hinglishScore > 0) {
+            rememberThreadLanguage(threadKey, "hinglish")
+            return "hinglish"
+        }
+
+        // Resolve prior established language from cache or recent thread turns
+        val priorLang = getRememberedThreadLanguage(threadKey)
+            ?: inferPriorThreadLanguage(threadTurns, previousJarvisReplies)
+
+        if (sharedIndicCount > 0) {
+            val resolved = when {
+                priorLang == "benglish" || priorLang == "bangla" -> "benglish"
+                priorLang == "hinglish" -> "hinglish"
+                modelHint.trim().lowercase(Locale.ROOT).contains("beng") -> "benglish"
+                else -> "hinglish"
+            }
+            rememberThreadLanguage(threadKey, resolved)
+            return resolved
+        }
+
+        // Short / ambiguous follow-up (<= 4 alphabetic tokens without clear full English sentence):
+        // preserve the established thread language so chats never randomly flip to English!
+        val isSubstantialEnglishSentence = tokens.size >= 5 ||
+            (tokens.size >= 3 && tokens.any {
+                it in setOf("are", "were", "have", "has", "will", "would", "could", "should", "please", "what", "when", "where", "why", "how", "because", "about", "going", "coming", "meeting", "tomorrow", "today", "calling")
+            })
+
+        if (!isSubstantialEnglishSentence && priorLang != null) {
+            rememberThreadLanguage(threadKey, priorLang)
+            return priorLang
+        }
+
+        val hint = modelHint.trim().lowercase(Locale.ROOT)
+        val resolved = when {
+            hint == "benglish" || hint == "hinglish" -> if (isSubstantialEnglishSentence) "english" else hint
+            else -> "english"
+        }
+        if (isSubstantialEnglishSentence || priorLang == null) {
+            rememberThreadLanguage(threadKey, resolved)
+        }
+        return resolved
+    }
+
+    private fun inferPriorThreadLanguage(
+        threadTurns: List<ThreadConversationTurn>,
+        previousJarvisReplies: List<String>
+    ): String? {
+        val recentSenderTexts = threadTurns
+            .filter { it.senderRole != "jarvis" }
+            .takeLast(6)
+            .map { it.messageText }
+            .reversed()
+        for (msg in recentSenderTexts) {
+            val detected = detectLanguageAndScript(msg)
+            if (detected == "bangla" || detected == "benglish" || detected == "hinglish") {
+                return detected
+            }
+        }
+        for (reply in previousJarvisReplies.takeLast(4).reversed()) {
+            val detected = detectLanguageAndScript(reply)
+            if (detected == "bangla" || detected == "benglish" || detected == "hinglish") {
+                return detected
+            }
+        }
+        return null
+    }
+
     // -------------------------------------------------------------------------
-    // Short Low-Signal Acknowledgement, Media/Sticker/Call, and Group Mention Filters
+    // Short Low-Signal Acknowledgement, Post-Away Closing, Media/Sticker & Group Filters
     // -------------------------------------------------------------------------
 
     private val SHORT_LOW_SIGNAL_ACKS = setOf(
-        "ok", "okk", "okay", "okey", "okie", "oky", "k", "kk", "hm", "hmm",
-        "achha", "accha", "acha", "thik", "thik ache", "thik achhe", "thik ase", "thikache", "thikase",
-        "theek", "theek hai", "thik hai", "thk", "thk hai", "done", "noted", "cool", "nice",
-        "fine", "yup", "yep", "yeah", "ya", "yes", "haan", "ha", "han", "hyan", "hya", "hyang",
+        "ok", "okk", "okay", "okey", "okie", "oky", "k", "kk", "hm", "hmm", "hmmm",
+        "achha", "achhaa", "accha", "acchaa", "acha", "achaa",
+        "thik", "thik ache", "thik achhe", "thik ase", "thikache", "thikase", "thik aache",
+        "theek", "theek hai", "thik hai", "theek ache", "thk", "thk hai",
+        "done", "noted", "cool", "nice", "fine", "alright", "aight", "all right",
+        "got it", "all good", "no rush", "no worries", "no issue", "no issues",
+        "np", "no problem", "no prob", "sounds good", "fair enough", "understood",
+        "yup", "yep", "yeah", "ya", "yes", "haan", "ha", "han", "hyan", "hya", "hyang",
         "ji", "ji sir", "ok sir", "ok bhai", "ok bro", "ok dada", "ok yaar", "okay bro", "okay bhai",
-        "got it", "alright", "aight", "sure", "np", "no problem", "welcome", "wc",
-        "thanks", "thank you", "thank u", "thx", "ty", "tnx", "tx", "shukriya", "dhonnobad",
+        "sure", "welcome", "wc", "youre welcome", "your welcome",
+        "thanks", "thank you", "thank u", "thx", "ty", "tnx", "tx", "shukriya", "dhonnobad", "thanks a lot", "thank you so much",
         "lol", "lmao", "haha", "hehe", "hihi", "xd", "great", "awesome", "perfect",
-        "sahi", "sahi hai", "bhalo", "valo", "besh", "oh", "ohh", "oho",
-        "acha thik ache", "acha thik hai", "accha thik ache", "ok done", "ok noted", "kk done",
-        "hmm ok", "hmm thik ache", "hmm theek hai", "okk done", "ok cool", "ok fine", "ok thanks",
+        "sahi", "sahi hai", "bhalo", "valo", "besh", "oh", "ohh", "oho", "bye", "ok bye", "good night", "gn",
+        "acha thik ache", "acha thik hai", "accha thik ache", "accha thik hai", "achha thik hai", "achha thik ache",
+        "acha ok", "accha ok", "achha ok", "ok done", "ok noted", "kk done", "okk done",
+        "hmm ok", "hmm thik ache", "hmm theek hai", "hmm thik hai", "ok cool", "ok fine",
+        "ok thanks", "okay thanks", "ok thank you", "all good thanks", "all good thank you",
+        "got it thanks", "got it thank you", "no rush thanks", "no worries thanks", "cool thanks", "nice thanks",
+        "ok jarvis", "okay jarvis", "got it jarvis", "thanks jarvis", "thank you jarvis",
+        "all good jarvis", "no rush jarvis", "cool jarvis", "alright jarvis",
+        "acha jarvis", "accha jarvis", "achha jarvis", "thik hai jarvis", "theek hai jarvis", "thik ache jarvis",
         // Native Bengali short acks
-        "ওকে", "ঠিক আছে", "আচ্ছা", "হুঁ", "হ্যাঁ", "ধন্যবাদ", "বেশ", "ভালো", "দারুণ", "ডান", "বুঝলাম"
+        "ওকে", "ঠিক আছে", "আচ্ছা", "হুঁ", "হুম", "হ্যাঁ", "ধন্যবাদ", "বেশ", "ভালো", "দারুণ", "ডান", "বুঝলাম"
     )
+
+    private val AWAY_NOTICE_MARKERS = listOf(
+        "away from the phone", "phone se thoda door", "phone theke ektu dure",
+        "ফোন থেকে একটু দূরে", "busy", "ব্যস্ত", "drive", "driving", "ড্রাইভ",
+        "call pe hain", "call-e achen", "কলে আছেন", "resting", "বিশ্রাম",
+        "padhai", "studying", "পড়াশোনায়", "game", "গেম",
+        "i'm jarvis", "this is jarvis", "main jarvis", "ami jarvis", "আমি jarvis",
+        "free hote hi", "free holei", "once free", "when he's free", "as soon as free", "ফ্রি হলেই"
+    )
+
+    private val CLOSING_LOOP_PATTERNS = listOf(
+        Regex("^(?:ok|okay|okk|k|kk|acha|accha|achha|thik|theek|alright|cool|sure|haan|ha|ji|hm|hmm)?[\\s,]*(?:got it|all good|no rush|no worries|no problem|np|sounds good|take your time|whenever (?:he is|hes|he's|free)|tell him i said hi|say hi to him|convey my regards|pass it on|let him know|bata dena|bol dena|janiye dio|janiye diyo|pore kotha hobe|baad mein baat karenge|talk later|catch up later|thanks|thank you|thx|ty|shukriya|dhonnobad|bye|take care)[\\s,!.]*(?:jarvis|bro|bhai|buddy|thanks|thank you|thx|ok|okay|too)?[\\s!.]*$", RegexOption.IGNORE_CASE),
+        Regex("^(?:thanks|thank you|thx|ty|got it|ok|okay|alright|cool|all good|no rush|no worries|bye|take care|acha|accha|achha|thik hai|theek hai|thik ache|shukriya|dhonnobad)[\\s,!.]*(?:jarvis|assistant)[\\s,!.]*(?:thanks|thank you|no rush|all good|take care|bye|bro|bhai)?[\\s!.]*$", RegexOption.IGNORE_CASE)
+    )
+
+    @JvmStatic
+    fun hasRecentAwayNoticeFromJarvis(
+        previousJarvisReplies: List<String> = emptyList(),
+        threadTurns: List<ThreadConversationTurn> = emptyList(),
+        assistantName: String = "JARVIS"
+    ): Boolean {
+        val jarvisTexts = buildList {
+            previousJarvisReplies.takeLast(6).forEach { add(it) }
+            threadTurns.filter { it.senderRole == "jarvis" }.takeLast(6).forEach { add(it.messageText) }
+        }
+        if (jarvisTexts.isEmpty()) return false
+        val lowerAssistant = assistantName.trim().lowercase(Locale.ROOT).ifEmpty { "jarvis" }
+        return jarvisTexts.any { txt ->
+            val lower = txt.lowercase(Locale.ROOT)
+            lower.contains(lowerAssistant) || AWAY_NOTICE_MARKERS.any { lower.contains(it) }
+        }
+    }
+
+    /**
+     * Zero-cost loop-closing guard: once JARVIS has already delivered an away notice in the active thread,
+     * blocks follow-ups that simply thank/acknowledge JARVIS or close the conversation loop
+     * (e.g. `"Got it, JARVIS"`, `"All good, thanks"`, `"No rush"`, `"Tell him I said hi"`).
+     * Never blocks genuine new questions (messages with `?`).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun isPostAwayClosingOrThanksForJarvis(
+        rawMessage: String?,
+        assistantName: String = "JARVIS",
+        previousJarvisReplies: List<String> = emptyList(),
+        threadTurns: List<ThreadConversationTurn> = emptyList()
+    ): Boolean {
+        val trimmed = rawMessage?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.contains('?')) return false
+        if (!hasRecentAwayNoticeFromJarvis(previousJarvisReplies, threadTurns, assistantName)) {
+            return false
+        }
+        if (isShortLowSignalAcknowledgement(trimmed)) return true
+
+        val normalized = trimmed
+            .replace(Regex("[\\u200B-\\u200F\\uFE0E\\uFE0F]"), "")
+            .replace(Regex("[^\\p{L}\\p{N}\\s,'!.]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.length > 90) return false
+
+        val lower = normalized.lowercase(Locale.ROOT)
+        val cleanAssistant = assistantName.trim().lowercase(Locale.ROOT).ifEmpty { "jarvis" }
+        val replacedAssistant = if (cleanAssistant != "jarvis") {
+            lower.replace(cleanAssistant, "jarvis")
+        } else {
+            lower
+        }
+        if (CLOSING_LOOP_PATTERNS.any { it.matches(replacedAssistant) }) {
+            return true
+        }
+        // Directly thanking or acknowledging JARVIS in a short closing message
+        val mentionsJarvis = replacedAssistant.contains("jarvis")
+        val hasClosingWord = Regex("\\b(thanks|thank you|thx|ty|got it|all good|no rush|no worries|ok|okay|alright|cool|sure|noted|bye|take care|acha|accha|achha|thik|theek|shukriya|dhonnobad|tell him|let him know|bata dena|bol dena)\\b")
+            .containsMatchIn(replacedAssistant)
+        return mentionsJarvis && hasClosingWord && replacedAssistant.split(' ').size <= 10
+    }
 
     private val MEDIA_STICKER_CALL_PLACEHOLDER_PATTERNS = listOf(
         Regex("^(?:photo|image|picture|video|gif|sticker|audio|voice\\s+message|voice\\s+note|document|file|contact|location|live\\s+location|poll|reel|story)(?:\\s*\\(\\d+:\\d+\\))?\\.?$", RegexOption.IGNORE_CASE),
@@ -1501,7 +1794,10 @@ object AutoReplyHyperContextEngine {
             }
         }
         val returnSuffix = config.returnTimeNote.trim().takeIf { it.isNotEmpty() && effectiveLang != "bangla" }?.let { " ($it)" }.orEmpty()
-        val topicHint = if (effectiveLang == "bangla") "" else extractTopicKeyword(incomingMessage)
+        val isFemaleUser = config.userHonorific.equals("Ma'am", ignoreCase = true) ||
+            config.userHonorific.equals("Madam", ignoreCase = true) ||
+            config.userHonorific.equals("Ms", ignoreCase = true) ||
+            config.userHonorific.equals("Mrs", ignoreCase = true)
 
         // Classify message intent accurately (including native Bengali keywords)
         val intent = when {
@@ -1534,9 +1830,9 @@ object AutoReplyHyperContextEngine {
             assistant = assistant,
             liveStatus = liveStatus,
             returnSuffix = returnSuffix,
-            topicHint = topicHint,
             isCasual = isCasual,
-            skipIntro = skipIntro
+            skipIntro = skipIntro,
+            isFemaleUser = isFemaleUser
         )
 
         val prevNorms = previousJarvisReplies.map { it.lowercase(Locale.ROOT).take(42) }.toSet()
@@ -1551,15 +1847,6 @@ object AutoReplyHyperContextEngine {
             .replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
 
         return chosen to intent
-    }
-
-    private fun extractTopicKeyword(message: String): String {
-        val tokens = message
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 4 && it !in STOP_WORDS && !it.all { ch -> ch.isDigit() } }
-        return tokens.firstOrNull().orEmpty()
     }
 
     private fun withCommaAddress(sender: String): String =
@@ -1579,20 +1866,46 @@ object AutoReplyHyperContextEngine {
         assistant: String,
         liveStatus: String,
         returnSuffix: String,
-        topicHint: String,
         isCasual: Boolean,
-        skipIntro: Boolean
+        skipIntro: Boolean,
+        isFemaleUser: Boolean
     ): List<String> {
         val introHi = if (skipIntro) "" else "Main $assistant bol raha hoon — "
         val introBn = if (skipIntro) "" else "Ami $assistant bolchi — "
         val introBangla = if (skipIntro) "" else "আমি $assistant বলছি — "
         val introEn = if (skipIntro) "" else "This is $assistant — "
-        val topicTagHi = if (topicHint.isNotEmpty()) " ($topicHint ke baare mein)" else ""
-        val topicTagBn = if (topicHint.isNotEmpty()) " ($topicHint niye)" else ""
-        val topicTagEn = if (topicHint.isNotEmpty()) " about $topicHint" else ""
         val commaAddr = withCommaAddress(sender)
         val spaceAddr = withSpaceAddress(sender)
         val leadAddr = if (sender.isNotBlank()) "$sender, " else ""
+
+        // Natural English pronouns (strictly he/him/his for Rupam Sir / default male user; never "they/them")
+        val subj = if (isFemaleUser) "she" else "he"
+        val subjCap = if (isFemaleUser) "She" else "He"
+        val obj = if (isFemaleUser) "her" else "him"
+        val poss = if (isFemaleUser) "her" else "his"
+        val subjIs = if (isFemaleUser) "she's" else "he's"
+
+        // Follow-up turns when JARVIS already delivered an away notice: keep it warm and brief without repeating away boilerplate
+        if (skipIntro && intent in setOf("general_message", "specific_question", "meetup_plan", "work_or_file_request")) {
+            return when (lang) {
+                "bangla" -> listOf(
+                    "নোট করে রাখলাম$commaAddr — $userTitle ফ্রি হলেই আপনার এই মেসেজটা দেখবেন।",
+                    "বুঝেছি$commaAddr, $userTitle-কে জানিয়ে রাখছি।"
+                )
+                "benglish" -> listOf(
+                    "Note kore rakhlam$commaAddr — $userTitle free holei eta dekhe reply deben.",
+                    "Bujhechi$commaAddr, $userTitle-ke janiye rakhbo."
+                )
+                "english" -> listOf(
+                    "Noted$commaAddr — I'll pass this along to $userTitle so $subj sees it right away.",
+                    "Got that$commaAddr — I'll make sure $userTitle catches up on this as soon as $subjIs back."
+                )
+                else -> listOf(
+                    "Note kar liya$spaceAddr — $userTitle free hote hi yeh dekh kar reply denge.",
+                    "Samajh gaya$commaAddr, $userTitle ko bata dunga."
+                )
+            }
+        }
 
         return when (lang) {
             "bangla" -> when (intent) {
@@ -1648,12 +1961,12 @@ object AutoReplyHyperContextEngine {
                     "Ekhon $userTitle $liveStatus$returnSuffix — free howar sathe sathei janaben$commaAddr."
                 )
                 "meetup_plan" -> listOf(
-                    "${leadAddr}${introBn}plan-er kotha ta note kore nilam$topicTagBn! $userTitle $liveStatus$returnSuffix, free holei nije confirm korben.",
-                    "Tomar plan-er message ta peye gechi$topicTagBn$commaAddr — $userTitle $liveStatus$returnSuffix, free holei confirm korben."
+                    "${leadAddr}${introBn}plan-er kotha ta note kore nilam! $userTitle $liveStatus$returnSuffix, free holei nije confirm korben.",
+                    "Tomar plan-er message ta peye gechi$commaAddr — $userTitle $liveStatus$returnSuffix, free holei confirm korben."
                 )
                 "work_or_file_request" -> listOf(
-                    "${leadAddr}${introBn}tomar request ta note kore rakhlam$topicTagBn. $userTitle $liveStatus$returnSuffix, free holei pathiye deben.",
-                    "Dekhe nilam$commaAddr$topicTagBn — $userTitle $liveStatus$returnSuffix, free holei update deben."
+                    "${leadAddr}${introBn}tomar request ta note kore rakhlam. $userTitle $liveStatus$returnSuffix, free holei pathiye deben.",
+                    "Dekhe nilam$commaAddr — $userTitle $liveStatus$returnSuffix, free holei update deben."
                 )
                 "urgent_ping" -> listOf(
                     "${leadAddr}${introBn}eta urgent hisebe mark kore nilam! $userTitle $liveStatus$returnSuffix, uni free holei sobar aage dekhe reply korben.",
@@ -1672,34 +1985,34 @@ object AutoReplyHyperContextEngine {
                     "${withGreetingPrefix("Hi", sender)}${introBn}$userTitle $liveStatus$returnSuffix. Free holei tomar sathe kotha bolben!"
                 )
                 else -> listOf(
-                    "${leadAddr}${introBn}tomar message ta dekhechi$topicTagBn. $userTitle $liveStatus$returnSuffix, free holei nije reply deben.",
-                    "Note kore nilam$commaAddr$topicTagBn — $userTitle $liveStatus$returnSuffix, uni ektu porei reply korben."
+                    "${leadAddr}${introBn}tomar message ta dekhechi. $userTitle $liveStatus$returnSuffix, free holei nije reply deben.",
+                    "Note kore nilam$commaAddr — $userTitle $liveStatus$returnSuffix, uni ektu porei reply korben."
                 )
             }
 
             "english" -> when (intent) {
                 "call_request" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix so they can't pick up right now. I've flagged your call request so they ring you back as soon as free!",
-                    "Noted$commaAddr — $userTitle is $liveStatus$returnSuffix, and I'll remind them to call you back right away."
+                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix so $subj can't pick up right now. I've flagged your call request so $subj rings you back as soon as $subjIs free!",
+                    "Noted$commaAddr — $userTitle is $liveStatus$returnSuffix, and I'll remind $obj to call you back right away."
                 )
                 "location_check" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix. They'll share their exact update with you as soon as they're free!",
+                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix. $subjCap'll share $poss update with you as soon as $subjIs free!",
                     "Got your check-in$commaAddr — $userTitle is $liveStatus$returnSuffix and will message you back shortly."
                 )
                 "availability_check" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix, so they aren't free right this minute. I'll have them ping you once available!",
-                    "$userTitle is $liveStatus$returnSuffix — I've noted your check-in$commaAddr and they'll reach out as soon as they free up."
+                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix, so $subj isn't free right this minute. I'll have $obj ping you once available!",
+                    "$userTitle is $liveStatus$returnSuffix — I've noted your check-in$commaAddr and $subj'll reach out as soon as $subjIs free."
                 )
                 "meetup_plan" -> listOf(
-                    "${leadAddr}${introEn}I've noted your plan$topicTagEn! $userTitle is $liveStatus$returnSuffix and will confirm with you personally once free.",
-                    "Got your plan message$topicTagEn$commaAddr — $userTitle is $liveStatus$returnSuffix and will confirm shortly."
+                    "${leadAddr}${introEn}I've noted your plan! $userTitle is $liveStatus$returnSuffix and will confirm with you personally once $subjIs free.",
+                    "Got your plan message$commaAddr — $userTitle is $liveStatus$returnSuffix and will confirm with you shortly."
                 )
                 "work_or_file_request" -> listOf(
-                    "${leadAddr}${introEn}I've logged your request$topicTagEn. $userTitle is $liveStatus$returnSuffix and will send the update as soon as they're back.",
-                    "Noted your request$topicTagEn$commaAddr — $userTitle is $liveStatus$returnSuffix and will follow up shortly."
+                    "${leadAddr}${introEn}I've logged your request. $userTitle is $liveStatus$returnSuffix and will send the update as soon as $subjIs back.",
+                    "Noted your request$commaAddr — $userTitle is $liveStatus$returnSuffix and will follow up shortly."
                 )
                 "urgent_ping" -> listOf(
-                    "${leadAddr}${introEn}I've marked this as urgent! $userTitle is $liveStatus$returnSuffix and I'll make sure they see this first once free.",
+                    "${leadAddr}${introEn}I've marked this as urgent! $userTitle is $liveStatus$returnSuffix and I'll make sure $subj sees this first once $subjIs free.",
                     "Flagged as high priority$commaAddr — $userTitle is $liveStatus$returnSuffix and will respond as quickly as possible."
                 )
                 "acknowledgment" -> listOf(
@@ -1711,12 +2024,12 @@ object AutoReplyHyperContextEngine {
                     "Talk soon$commaAddr — I've kept $userTitle updated!"
                 )
                 "greeting_checkin" -> listOf(
-                    "${withGreetingPrefix("Hey", sender, "! ")}${introEn}$userTitle is $liveStatus$returnSuffix, all good otherwise. I'll let them know you pinged!",
-                    "${withGreetingPrefix("Hi", sender)}${introEn}$userTitle is $liveStatus$returnSuffix and will catch up with you once free."
+                    "${withGreetingPrefix("Hey", sender, "! ")}${introEn}$userTitle is $liveStatus$returnSuffix, all good otherwise. I'll let $obj know you pinged!",
+                    "${withGreetingPrefix("Hi", sender)}${introEn}$userTitle is $liveStatus$returnSuffix and will catch up with you once $subjIs free."
                 )
                 else -> listOf(
-                    "${leadAddr}${introEn}I saw your message$topicTagEn. $userTitle is $liveStatus$returnSuffix and will get back to you personally once free.",
-                    "Noted your message$topicTagEn$commaAddr — $userTitle is $liveStatus$returnSuffix and will reply shortly."
+                    "${leadAddr}${introEn}I saw your message. $userTitle is $liveStatus$returnSuffix and will get back to you personally once $subjIs free.",
+                    "Noted your message$commaAddr — $userTitle is $liveStatus$returnSuffix and will reply shortly."
                 )
             }
 
@@ -1734,12 +2047,12 @@ object AutoReplyHyperContextEngine {
                     "Abhi $userTitle $liveStatus$returnSuffix — free hote hi woh khud baat kar lenge$commaAddr."
                 )
                 "meetup_plan" -> listOf(
-                    "${leadAddr}${introHi}plan ka message note kar liya hai$topicTagHi! $userTitle $liveStatus$returnSuffix, free hote hi khud confirm kar denge.",
-                    "Aapka plan dekh liya$spaceAddr$topicTagHi — $userTitle $liveStatus$returnSuffix, free hote hi final bata denge."
+                    "${leadAddr}${introHi}plan ka message note kar liya hai! $userTitle $liveStatus$returnSuffix, free hote hi khud confirm kar denge.",
+                    "Aapka plan dekh liya$spaceAddr — $userTitle $liveStatus$returnSuffix, free hote hi final bata denge."
                 )
                 "work_or_file_request" -> listOf(
-                    "${leadAddr}${introHi}aapki request note kar li hai$topicTagHi. $userTitle $liveStatus$returnSuffix, free hote hi bhej denge.",
-                    "Dekh liya$spaceAddr$topicTagHi — $userTitle $liveStatus$returnSuffix, free hote hi update de denge."
+                    "${leadAddr}${introHi}aapki request note kar li hai. $userTitle $liveStatus$returnSuffix, free hote hi bhej denge.",
+                    "Dekh liya$spaceAddr — $userTitle $liveStatus$returnSuffix, free hote hi update de denge."
                 )
                 "urgent_ping" -> listOf(
                     "${leadAddr}${introHi}isko urgent mark kar diya hai! $userTitle $liveStatus$returnSuffix, free hote hi sabse pehle aapko reply karenge.",
@@ -1758,8 +2071,8 @@ object AutoReplyHyperContextEngine {
                     "${withGreetingPrefix("Hi", sender)}${introHi}$userTitle $liveStatus$returnSuffix — aapka message unhe bata dunga."
                 )
                 else -> listOf(
-                    "${leadAddr}${introHi}aapka message padh liya$topicTagHi. $userTitle $liveStatus$returnSuffix, free hote hi khud proper reply denge.",
-                    "Note kar liya$spaceAddr$topicTagHi — $userTitle $liveStatus$returnSuffix, thodi der mein reply kar denge."
+                    "${leadAddr}${introHi}aapka message padh liya. $userTitle $liveStatus$returnSuffix, free hote hi khud proper reply denge.",
+                    "Note kar liya$spaceAddr — $userTitle $liveStatus$returnSuffix, thodi der mein reply kar denge."
                 )
             }
         }

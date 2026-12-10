@@ -1257,6 +1257,24 @@ fun AutonomousCommSheet(
                             statusBgColor = palette.insetTop
                         }
                     }
+                    val sourceBadge: Triple<String, Color, Color>? = when (chat.replySource.lowercase(Locale.ROOT)) {
+                        "gemini" -> Triple(
+                            "Gemini AI",
+                            palette.tealAccentText,
+                            palette.tealMid.copy(alpha = 0.14f)
+                        )
+                        "cloud" -> Triple(
+                            "Cloud AI",
+                            palette.tealAccentText,
+                            palette.tealMid.copy(alpha = 0.12f)
+                        )
+                        "local_fallback" -> Triple(
+                            "Local Fallback",
+                            palette.terracottaAccentText,
+                            palette.terracottaMid.copy(alpha = 0.18f)
+                        )
+                        else -> null
+                    }
                     val confPct = (chat.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
                         modifier = Modifier
@@ -1305,20 +1323,45 @@ fun AutonomousCommSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(statusBgColor)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.5.sp
-                                    ),
-                                    color = statusTextColor
-                                )
+                                if (sourceBadge != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .testTag("comm_hist_source_${chat.id}")
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(sourceBadge.third)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = sourceBadge.first,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = sourceBadge.second,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(statusBgColor)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.5.sp
+                                        ),
+                                        color = statusTextColor,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -1333,11 +1376,25 @@ fun AutonomousCommSheet(
                                 color = palette.tealAccentText
                             )
                         }
+                        if (chat.fallbackReason.isNotBlank()) {
+                            Text(
+                                text = "Fallback: ${chat.fallbackReason}",
+                                modifier = Modifier.testTag("comm_hist_fallback_reason_${chat.id}"),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = palette.terracottaAccentText
+                            )
+                        }
+                        val effectiveReason = chat.skipReason.ifBlank {
+                            if (chat.status == "skipped") chat.triageReason else ""
+                        }
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),
                             if (confPct > 0) "$confPct% conf" else null,
                             chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
-                            chat.skipReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
+                            effectiveReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
                         ).joinToString(" · ")
                         Text(
                             text = meta,

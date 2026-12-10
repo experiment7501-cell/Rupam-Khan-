@@ -124,7 +124,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 decision TEXT NOT NULL DEFAULT 'AUTO_SEND',
                 confidence REAL NOT NULL DEFAULT 0.85,
                 risk_flags TEXT NOT NULL DEFAULT 'NONE',
-                triage_reason TEXT NOT NULL DEFAULT ''
+                triage_reason TEXT NOT NULL DEFAULT '',
+                reply_source TEXT NOT NULL DEFAULT '',
+                fallback_reason TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -230,6 +232,15 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_fp ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
             }
         }
+        if (oldVersion < 12) {
+            // Safe non-destructive schema migration for v12 reply_source & fallback_reason diagnostics
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN reply_source TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN fallback_reason TEXT NOT NULL DEFAULT ''")
+            }
+        }
     }
 
     @Synchronized
@@ -284,6 +295,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("confidence", event.confidence.toDouble())
             put("risk_flags", riskFlagsWire)
             put("triage_reason", event.triageReason)
+            put("reply_source", event.replySource)
+            put("fallback_reason", event.fallbackReason)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_AUTO_REPLY_HISTORY,
@@ -325,6 +338,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             val confidenceIdx = c.getColumnIndex("confidence")
             val riskFlagsIdx = c.getColumnIndex("risk_flags")
             val triageReasonIdx = c.getColumnIndex("triage_reason")
+            val replySourceIdx = c.getColumnIndex("reply_source")
+            val fallbackReasonIdx = c.getColumnIndex("fallback_reason")
             while (c.moveToNext()) {
                 val storedEventKey = c.getString(c.getColumnIndexOrThrow("event_key"))
                 val storedDraftId = if (draftIdIdx >= 0) c.getString(draftIdIdx).orEmpty().trim() else ""
@@ -361,7 +376,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                         id = storedDraftId.ifEmpty { storedEventKey },
                         messageFingerprint = storedFp.ifEmpty {
                             JarvisNotificationListenerService.computeMessageFingerprint(pkg, sender, msg)
-                        }
+                        },
+                        replySource = if (replySourceIdx >= 0) c.getString(replySourceIdx) ?: "" else "",
+                        fallbackReason = if (fallbackReasonIdx >= 0) c.getString(fallbackReasonIdx) ?: "" else ""
                     )
                 )
             }
@@ -1096,7 +1113,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 11
+        const val DB_VERSION = 12
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
         private const val LEGACY_TABLE_CONTACT_LANGUAGE = "contact_language_memory"
         private const val TABLE_AUTO_REPLY_HISTORY = "autonomous_reply_history"

@@ -37,6 +37,13 @@ object AssistantPersonality {
         "gemini-2.5-flash-lite",
         "gemini-2.5-pro"
     )
+    val AUTO_REPLY_MODEL_CANDIDATES = listOf(
+        "gemini-3.8-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        FALLBACK_CHAT_MODEL,
+        PRIMARY_CHAT_MODEL
+    )
     val WEB_SEARCH_MODEL_CANDIDATES = listOf(
         PRIMARY_CHAT_MODEL,
         FALLBACK_CHAT_MODEL,

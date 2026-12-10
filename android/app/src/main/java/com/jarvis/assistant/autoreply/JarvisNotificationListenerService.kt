@@ -60,7 +60,9 @@ data class IncomingChatNotification(
     val riskFlags: List<String> = emptyList(),
     val triageReason: String = "",
     val id: String = UUID.randomUUID().toString(),
-    val messageFingerprint: String = ""
+    val messageFingerprint: String = "",
+    val replySource: String = "", // "gemini" | "cloud" | "local_fallback" | ""
+    val fallbackReason: String = ""
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -85,6 +87,8 @@ data class IncomingChatNotification(
             put("confidence", confidence.toDouble())
             put("riskFlags", JSONArray(riskFlags))
             put("triageReason", triageReason)
+            put("replySource", replySource)
+            put("fallbackReason", fallbackReason)
         }
     }
 }
@@ -283,10 +287,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Smart skip unmentioned group chatter, promos, bots, OTPs, pure emojis, short low-signal acks,
-        // stickers/reactions/media-only alerts, and story/status likes BEFORE thread history or AI invocation.
+        // Smart skip unmentioned group chatter, promos, bots/AI/official accounts, OTPs, pure emojis,
+        // short low-signal acks, stickers/reactions/media-only alerts, and story/status likes BEFORE thread history or AI invocation.
         if ((extracted.isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(messageText, cfg)) ||
             notification.category == Notification.CATEGORY_PROMO ||
+            AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(senderName) ||
             isAutomatedBotOrOtpNotification(senderName, messageText) ||
             AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(messageText) ||
             AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(messageText) ||
@@ -420,6 +425,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         // Defense-in-depth re-check before generating any reply or logging to inbox
         if (isFingerprintHandled(burstFingerprint, applicationContext) ||
+            AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(burst.senderName) ||
             AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(mergedIncoming) ||
             AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(mergedIncoming) ||
             AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(mergedIncoming) ||
@@ -545,7 +551,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 decision = "IGNORE",
                 confidence = analysis.confidence,
                 riskFlags = analysis.riskFlags,
-                triageReason = analysis.triageReason
+                triageReason = analysis.triageReason,
+                replySource = analysis.replySource,
+                fallbackReason = analysis.fallbackReason
             )
             upsertRecentMessage(skippedEvent, applicationContext)
             emitIncomingEvent(skippedEvent)
@@ -564,7 +572,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 decision = "IGNORE",
                 confidence = 0.0f,
                 riskFlags = analysis.riskFlags,
-                triageReason = "Zero-Leak guard blocked invalid reply payload"
+                triageReason = "Zero-Leak guard blocked invalid reply payload",
+                replySource = analysis.replySource,
+                fallbackReason = analysis.fallbackReason
             )
             upsertRecentMessage(unsafeSkipped, applicationContext)
             emitIncomingEvent(unsafeSkipped)
@@ -593,7 +603,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 decision = "DRAFT_ONLY",
                 confidence = analysis.confidence,
                 riskFlags = analysis.riskFlags,
-                triageReason = draftReason
+                triageReason = draftReason,
+                replySource = analysis.replySource,
+                fallbackReason = analysis.fallbackReason
             )
             upsertRecentMessage(draftEvent, applicationContext)
             emitIncomingEvent(draftEvent)
@@ -672,7 +684,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 decision = "AUTO_SEND",
                 confidence = analysis.confidence,
                 riskFlags = analysis.riskFlags,
-                triageReason = analysis.triageReason
+                triageReason = analysis.triageReason,
+                replySource = analysis.replySource,
+                fallbackReason = analysis.fallbackReason
             )
             upsertRecentMessage(sentEvent, applicationContext)
             emitIncomingEvent(sentEvent)
@@ -707,7 +721,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 decision = "DRAFT_ONLY",
                 confidence = analysis.confidence,
                 riskFlags = analysis.riskFlags,
-                triageReason = "Background reply unavailable; ready for one-tap send"
+                triageReason = "Background reply unavailable; ready for one-tap send",
+                replySource = analysis.replySource,
+                fallbackReason = analysis.fallbackReason
             )
             upsertRecentMessage(fallbackDraft, applicationContext)
             emitIncomingEvent(fallbackDraft)
@@ -1052,6 +1068,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     private fun isAutomatedBotOrOtpNotification(sender: String, message: String): Boolean {
         val sTrim = sender.trim()
+        if (AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(sTrim)) {
+            return true
+        }
         val sLower = sTrim.lowercase(Locale.ROOT)
         val mLower = message.trim().lowercase(Locale.ROOT)
         val combined = "$sLower $mLower"
@@ -2419,6 +2438,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
 
             val fromDb = runCatching { db.getRecentAutoReplyHistory(40) }.getOrDefault(emptyList())
+            // Hydrate per-thread language continuity cache from persisted history (oldest -> newest so latest turn wins)
+            for (item in fromDb.asReversed()) {
+                if (item.language.isNotBlank() && item.status != "received") {
+                    AutoReplyHyperContextEngine.rememberThreadLanguage(
+                        threadKey = "${item.packageName}|${item.senderName}",
+                        language = item.language
+                    )
+                }
+            }
             synchronized(recentMessages) {
                 if (recentMessages.isEmpty() && fromDb.isNotEmpty()) {
                     recentMessages.addAll(fromDb)
@@ -2864,6 +2892,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             synchronized(recentMessages) {
                 recentMessages.clear()
             }
+            AutoReplyHyperContextEngine.clearThreadLanguageCache()
         }
     }
 }

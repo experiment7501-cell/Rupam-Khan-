@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 data class MessageAnalysisResult(
     val replyText: String,
-    val detectedLanguage: String, // "hinglish" | "benglish" | "english"
+    val detectedLanguage: String, // "bangla" | "benglish" | "hinglish" | "english"
     val intent: String,
     val urgency: String, // "low" | "normal" | "urgent"
     val relationship: String, // "friend" | "family" | "work" | "unknown"
@@ -39,7 +39,9 @@ data class MessageAnalysisResult(
     val decision: String = "AUTO_SEND", // "IGNORE" | "DRAFT_ONLY" | "AUTO_SEND"
     val confidence: Float = 0.85f,
     val riskFlags: List<String> = emptyList(),
-    val triageReason: String = ""
+    val triageReason: String = "",
+    val replySource: String = "", // "gemini" | "cloud" | "local_fallback" | ""
+    val fallbackReason: String = ""
 )
 
 /**
@@ -563,7 +565,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 if (legacyKey.isNotEmpty()) {
                     return legacyKey
                 }
-                if (nativeExplicit) "" else ""
+                // Cold-boot background service fallback: read cached JarvisSettingsStore key if explicit clear wasn't saved
+                if (!nativeExplicit) {
+                    val storeKey = runCatching {
+                        com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
+                            com.jarvis.assistant.data.JarvisSettingsStore.getInstance(ctx).current.geminiApiKey
+                        )
+                    }.getOrDefault("")
+                    if (storeKey.isNotEmpty()) {
+                        return storeKey
+                    }
+                }
+                ""
             } catch (_: Exception) {
                 ""
             }
@@ -810,14 +823,22 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return sb.toString().trim()
         }
 
-        private fun executeDirectGeminiPost(
+        private data class DirectGeminiCallOutcome(
+            val json: JSONObject?,
+            val httpStatus: Int,
+            val errorSummary: String
+        )
+
+        private fun executeDirectGeminiPostDetailed(
             model: String,
             body: JSONObject,
             apiKey: String,
-            connectTimeoutMs: Int = 4_000,
-            readTimeoutMs: Int = 10_000
-        ): JSONObject? {
-            if (apiKey.isBlank()) return null
+            connectTimeoutMs: Int = 5_000,
+            readTimeoutMs: Int = 18_000
+        ): DirectGeminiCallOutcome {
+            if (apiKey.isBlank()) {
+                return DirectGeminiCallOutcome(null, 0, "No Gemini API key configured")
+            }
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
@@ -843,21 +864,26 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                         it.readText()
                     }
-                    JSONObject(responseText)
+                    DirectGeminiCallOutcome(JSONObject(responseText), statusCode, "")
                 } else {
                     val errSnippet = try {
                         conn.errorStream?.let { errStream ->
                             BufferedReader(InputStreamReader(errStream, Charsets.UTF_8)).use { it.readText() }
-                        }?.replace(Regex("\\s+"), " ")?.take(300).orEmpty()
+                        }?.replace(Regex("\\s+"), " ")?.take(220).orEmpty()
                     } catch (_: Exception) {
                         ""
                     }
-                    Log.w(TAG, "Direct Gemini POST ($model) failed with HTTP $statusCode: $errSnippet")
-                    null
+                    val conciseMsg = extractShortGeminiErrorMessage(errSnippet)
+                    val summary = if (conciseMsg.isNotEmpty()) "HTTP $statusCode ($conciseMsg)" else "HTTP $statusCode"
+                    Log.w(TAG, "Direct Gemini POST ($model) failed with $summary: $errSnippet")
+                    DirectGeminiCallOutcome(null, statusCode, summary)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Direct Gemini POST ($model) exception: ${e.message}")
-                null
+                val errType = e.javaClass.simpleName.ifEmpty { "NetworkError" }
+                val errMsg = e.message?.replace(Regex("\\s+"), " ")?.take(90).orEmpty()
+                val summary = if (errMsg.isNotEmpty()) "$errType: $errMsg" else errType
+                Log.w(TAG, "Direct Gemini POST ($model) exception: $summary")
+                DirectGeminiCallOutcome(null, 0, summary)
             } finally {
                 if (conn != null) {
                     activeHttpConnections.remove(conn)
@@ -867,6 +893,29 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     }
                 }
             }
+        }
+
+        private fun extractShortGeminiErrorMessage(rawError: String): String {
+            if (rawError.isBlank()) return ""
+            val parsed = runCatching { JSONObject(rawError) }.getOrNull()
+            val msg = parsed?.optJSONObject("error")?.optString("message", "")?.trim().orEmpty()
+            return (if (msg.isNotEmpty()) msg else rawError).replace(Regex("\\s+"), " ").take(80)
+        }
+
+        private fun executeDirectGeminiPost(
+            model: String,
+            body: JSONObject,
+            apiKey: String,
+            connectTimeoutMs: Int = 4_000,
+            readTimeoutMs: Int = 10_000
+        ): JSONObject? {
+            return executeDirectGeminiPostDetailed(
+                model = model,
+                body = body,
+                apiKey = apiKey,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs
+            ).json
         }
 
         @JvmStatic
@@ -904,11 +953,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (cleaned.isNotEmpty() && !hasNonRomanIndic) {
                 return cleaned
             }
+            val isFemaleUser = config.userHonorific.equals("Ma'am", ignoreCase = true) ||
+                config.userHonorific.equals("Madam", ignoreCase = true) ||
+                config.userHonorific.equals("Ms", ignoreCase = true) ||
+                config.userHonorific.equals("Mrs", ignoreCase = true)
+            val subjIs = if (isFemaleUser) "she's" else "he's"
             return when (lang) {
                 "benglish" ->
                     "${romanLead}Ami ${config.assistantName} bolchi — tomar message ta dekhechi. ${config.formattedUserTitle} ekhon phone theke ektu dure achen, free holei nije reply deben."
                 "english" ->
-                    "${romanLead}This is ${config.assistantName} — I saw your message. ${config.formattedUserTitle} is away from the phone right now and will reply personally once free."
+                    "${romanLead}This is ${config.assistantName} — I saw your message. ${config.formattedUserTitle} is away from the phone right now and will reply personally once $subjIs free."
                 else ->
                     "${romanLead}Main ${config.assistantName} bol raha hoon — aapka message dekh liya hai. ${config.formattedUserTitle} abhi phone se thoda door hain, free hote hi khud reply karenge."
             }
@@ -1032,8 +1086,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 flags.add("OTP_SECURITY")
             }
 
-            // 2. Automated Bot / Promo / System Spam
-            if (Regex("^[a-z]{2}-[a-z0-9]+$", RegexOption.IGNORE_CASE).matches(senderName.trim()) ||
+            // 2. Automated Bot / AI / Official Account / Promo / System Spam
+            if (AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(senderName) ||
+                Regex("^[a-z]{2}-[a-z0-9]+$", RegexOption.IGNORE_CASE).matches(senderName.trim()) ||
                 sLower.contains("noreply") || sLower.contains("no-reply") ||
                 Regex("\\b(unsubscribe|flat \\d+%|coupon code|promo code|track your order|out for delivery|bill generated)\\b").containsMatchIn(combined)
             ) {
@@ -1146,20 +1201,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         private fun buildAutoReplyResponseSchema(): JSONObject {
             val props = JSONObject().apply {
-                put("context_summary", JSONObject().put("type", "STRING").put("description", "Brief internal synthesis of thread arc, live user situation, and sender subtext."))
-                put("sender_emotion", JSONObject().put("type", "STRING").put("description", "Detected sender emotional tone (e.g. neutral, curious_question, stressed_urgent, excited_playful, frustrated, warm_caring)."))
-                put("key_question_or_request", JSONObject().put("type", "STRING").put("description", "Exact core question, plan, or request the sender needs addressed."))
+                put("should_reply", JSONObject().put("type", "BOOLEAN").put("description", "False whenever the sender is merely acknowledging JARVIS, thanking JARVIS, saying goodbye, closing the loop, or when no human reply is needed; true only when a genuine helpful reply is appropriate."))
                 put("decision", JSONObject().put("type", "STRING").put("enum", JSONArray().put("IGNORE").put("DRAFT_ONLY").put("AUTO_SEND")))
-                put("confidence", JSONObject().put("type", "NUMBER"))
+                put("reason", JSONObject().put("type", "STRING").put("description", "Concise reason explaining why should_reply/decision was chosen."))
+                put("reply_text", JSONObject().put("type", "STRING").put("description", "Fresh, brief, natural, script-matched assistant reply directly answering what the sender actually said. Empty string if should_reply is false."))
                 put("detected_language", JSONObject().put("type", "STRING").put("enum", JSONArray().put("bangla").put("benglish").put("hinglish").put("english")))
                 put("sender_gender_confidence", JSONObject().put("type", "STRING").put("enum", JSONArray().put("male").put("female").put("unknown_or_unisex")))
                 put("preferred_sender_address", JSONObject().put("type", "STRING").put("description", "Clean respectful sender address using NFKC-sanitized first name + Sir/Ma'am (or স্যার/ম্যাম in native Bangla), bare first name if unisex/ambiguous, or empty string if handle/empty."))
+                put("confidence", JSONObject().put("type", "NUMBER"))
                 put("urgency", JSONObject().put("type", "STRING").put("enum", JSONArray().put("LOW").put("MEDIUM").put("HIGH")))
                 put("risk_flags", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
-                put("reason", JSONObject().put("type", "STRING"))
                 put("intent", JSONObject().put("type", "STRING"))
                 put("relationship", JSONObject().put("type", "STRING").put("enum", JSONArray().put("friend").put("family").put("work").put("unknown")))
-                put("reply_text", JSONObject().put("type", "STRING").put("description", "Fresh, specific, natural script-matched assistant reply directly answering the sender."))
             }
             return JSONObject().apply {
                 put("type", "OBJECT")
@@ -1167,21 +1220,192 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put(
                     "required",
                     JSONArray()
-                        .put("context_summary")
-                        .put("sender_emotion")
-                        .put("key_question_or_request")
+                        .put("should_reply")
                         .put("decision")
-                        .put("confidence")
+                        .put("reason")
+                        .put("reply_text")
                         .put("detected_language")
                         .put("sender_gender_confidence")
                         .put("preferred_sender_address")
+                        .put("confidence")
                         .put("urgency")
                         .put("risk_flags")
-                        .put("reason")
                         .put("intent")
                         .put("relationship")
-                        .put("reply_text")
                 )
+            }
+        }
+
+        private fun formatLabeledThreadTurns(
+            threadTurns: List<ThreadConversationTurn>,
+            conversationHistory: List<String>,
+            previousJarvisReplies: List<String>,
+            assistantName: String
+        ): String {
+            val cleanAssistant = assistantName.trim().ifEmpty { "JARVIS" }
+            if (threadTurns.isNotEmpty()) {
+                return threadTurns.takeLast(8).joinToString("\n") { turn ->
+                    val roleLabel = if (turn.senderRole == "jarvis") cleanAssistant else "Sender"
+                    "$roleLabel: ${turn.messageText.trim()}"
+                }
+            }
+            val lines = mutableListOf<String>()
+            val jarvisNormSet = previousJarvisReplies.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+            conversationHistory.takeLast(8).forEach { rawLine ->
+                val cleanLine = rawLine.trim()
+                if (cleanLine.isEmpty()) return@forEach
+                val colonIdx = cleanLine.indexOf(':')
+                val prefix = if (colonIdx in 1..40) cleanLine.substring(0, colonIdx).trim() else ""
+                val body = if (colonIdx in 1..40) cleanLine.substring(colonIdx + 1).trim() else cleanLine
+                val isJarvisTurn = prefix.equals(cleanAssistant, ignoreCase = true) ||
+                    prefix.equals("JARVIS", ignoreCase = true) ||
+                    body.lowercase(Locale.ROOT) in jarvisNormSet
+                lines.add("${if (isJarvisTurn) cleanAssistant else "Sender"}: $body")
+            }
+            if (lines.isEmpty() && previousJarvisReplies.isNotEmpty()) {
+                previousJarvisReplies.takeLast(4).forEach { reply ->
+                    lines.add("$cleanAssistant: ${reply.trim()}")
+                }
+            }
+            return if (lines.isEmpty()) "(No prior turns in this thread)" else lines.takeLast(8).joinToString("\n")
+        }
+
+        @JvmStatic
+        fun parseStructuredAutoReplyJson(
+            parsed: JSONObject,
+            incomingMessage: String,
+            senderName: String,
+            threadKey: String,
+            config: UserPersonalizationConfig,
+            hyperContext: AutoReplyHyperContext,
+            deterministicFlags: List<String>,
+            threadTurns: List<ThreadConversationTurn> = emptyList(),
+            previousJarvisReplies: List<String> = emptyList(),
+            replySource: String = "gemini"
+        ): MessageAnalysisResult? {
+            val hasShouldReply = parsed.has("should_reply") || parsed.has("shouldReply")
+            val shouldReplyFlag = when {
+                parsed.has("should_reply") -> parsed.optBoolean("should_reply", true)
+                parsed.has("shouldReply") -> parsed.optBoolean("shouldReply", true)
+                parsed.has("shouldSkip") -> !parsed.optBoolean("shouldSkip", false)
+                else -> true
+            }
+            val rawDecision = if (hasShouldReply && !shouldReplyFlag) {
+                "IGNORE"
+            } else {
+                parsed.optString(
+                    "decision",
+                    if (!shouldReplyFlag) "IGNORE" else "AUTO_SEND"
+                )
+            }
+            val rawConfidence = parsed.optDouble("confidence", 0.90).toFloat()
+            val lang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                incomingMessage = incomingMessage,
+                threadKey = threadKey,
+                modelHint = parsed.optString("detected_language", parsed.optString("detectedLanguage", "")),
+                threadTurns = threadTurns,
+                previousJarvisReplies = previousJarvisReplies
+            )
+            val intent = parsed.optString("intent", "conversation").trim().ifEmpty { "conversation" }
+            val urgencyRaw = parsed.optString("urgency", "normal").trim().lowercase(Locale.ROOT)
+            val urgency = when (urgencyRaw) {
+                "high", "urgent" -> "urgent"
+                "low" -> "low"
+                else -> "normal"
+            }
+            val relRaw = parsed.optString("relationship", hyperContext.contactProfile.legacyRelationship).trim().lowercase(Locale.ROOT)
+            val relationship = if (relRaw in listOf("friend", "family", "work")) relRaw else hyperContext.contactProfile.legacyRelationship
+
+            val modelFlags = mutableListOf<String>()
+            val flagsArr = parsed.optJSONArray("risk_flags")
+            if (flagsArr != null) {
+                for (i in 0 until flagsArr.length()) {
+                    val f = flagsArr.optString(i, "").trim().uppercase(Locale.ROOT)
+                    if (f.isNotEmpty() && f != "NONE") modelFlags.add(f)
+                }
+            }
+
+            val rawReply = parsed.optString("reply_text", parsed.optString("replyText", "")).trim()
+            val reason = parsed.optString("reason", parsed.optString("skipReason", "")).trim()
+
+            val safeReply = if (!shouldReplyFlag || rawDecision.equals("IGNORE", ignoreCase = true) || rawReply.isEmpty()) {
+                ""
+            } else {
+                enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
+            }
+
+            val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
+                rawDecision = rawDecision,
+                rawConfidence = rawConfidence,
+                modelRiskFlags = modelFlags,
+                deterministicRiskFlags = deterministicFlags,
+                replyText = safeReply,
+                config = config,
+                contactRuleMode = hyperContext.contactProfile.contactRuleMode
+            )
+
+            val shouldSkip = !shouldReplyFlag || finalDecision == "IGNORE"
+            if (!shouldSkip && safeReply.isEmpty()) return null
+
+            return MessageAnalysisResult(
+                replyText = if (shouldSkip) "" else safeReply,
+                detectedLanguage = lang,
+                intent = intent,
+                urgency = urgency,
+                relationship = relationship,
+                shouldSkip = shouldSkip,
+                skipReason = if (shouldSkip) reason.ifEmpty { "Gemini decided no reply needed (should_reply=false)" } else "",
+                decision = if (shouldSkip) "IGNORE" else finalDecision,
+                confidence = finalConf,
+                riskFlags = finalFlags,
+                triageReason = reason.ifEmpty {
+                    if (finalFlags.contains("MONEY_UPI")) "Held as draft due to MONEY_UPI"
+                    else if (shouldSkip) "No reply needed"
+                    else "Gemini context-aware $finalDecision (${(finalConf * 100).toInt()}%)"
+                },
+                replySource = replySource,
+                fallbackReason = ""
+            )
+        }
+
+        private fun buildThinkingAwareBody(
+            model: String,
+            sysPrompt: String,
+            userPrompt: String,
+            responseSchema: JSONObject?,
+            includeThinkingConfig: Boolean
+        ): JSONObject {
+            val genConfig = JSONObject().apply {
+                put("responseMimeType", "application/json")
+                if (responseSchema != null) {
+                    put("responseSchema", responseSchema)
+                }
+                put("temperature", 0.42)
+                // Generous 2048-token budget so internal thinking tokens NEVER truncate JSON output
+                put("maxOutputTokens", 2048)
+                if (includeThinkingConfig) {
+                    val lowerModel = model.lowercase(Locale.ROOT)
+                    when {
+                        lowerModel.startsWith("gemini-3") || lowerModel.startsWith("gemini-4") -> {
+                            put("thinkingConfig", JSONObject().put("thinkingLevel", "LOW"))
+                        }
+                        lowerModel.startsWith("gemini-2.5") -> {
+                            put("thinkingConfig", JSONObject().put("thinkingBudget", 512))
+                        }
+                    }
+                }
+            }
+            return JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
+                })
+                put("contents", JSONArray().put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                    }
+                ))
+                put("generationConfig", genConfig)
             }
         }
 
@@ -1190,178 +1414,179 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             appPackage: String,
             appLabel: String,
             senderName: String,
+            threadKey: String,
             incomingMessage: String,
             conversationHistory: List<String>,
             previousJarvisReplies: List<String>,
             screenContext: List<String>,
             hyperContext: AutoReplyHyperContext,
             deterministicFlags: List<String>,
+            threadTurns: List<ThreadConversationTurn>,
             apiKey: String
-        ): MessageAnalysisResult? {
-            if (apiKey.isBlank()) return null
-            val effectiveHistory = if (hyperContext.threadArc.timestampedHistory.isNotEmpty()) {
-                hyperContext.threadArc.timestampedHistory.takeLast(20)
-            } else {
-                conversationHistory.takeLast(20)
+        ): Pair<MessageAnalysisResult?, String> {
+            if (apiKey.isBlank()) {
+                return null to "No Gemini API key configured"
             }
-            val historyText = if (effectiveHistory.isEmpty()) "(No prior messages)" else effectiveHistory.joinToString("\n")
-            val screenText = if (screenContext.isEmpty()) "" else "\nOpen chat screen context:\n" + screenContext.takeLast(12).joinToString("\n")
+            val labeledTurnsText = formatLabeledThreadTurns(
+                threadTurns = threadTurns,
+                conversationHistory = conversationHistory,
+                previousJarvisReplies = previousJarvisReplies,
+                assistantName = config.assistantName
+            )
+            val alreadyInformedAway = AutoReplyHyperContextEngine.hasRecentAwayNoticeFromJarvis(
+                previousJarvisReplies = previousJarvisReplies,
+                threadTurns = threadTurns,
+                assistantName = config.assistantName
+            )
+            val screenText = if (screenContext.isEmpty()) "" else "\nOpen chat screen context:\n" + screenContext.takeLast(8).joinToString("\n")
             val prevText = if (previousJarvisReplies.isEmpty()) {
                 ""
             } else {
-                "\nRecent ${config.assistantName} replies in this thread (STRICT ANTI-REPETITION — NEVER reuse the same opening or boilerplate):\n" +
-                    previousJarvisReplies.takeLast(8).joinToString("\n")
+                "\nRecent ${config.assistantName} replies in this thread (STRICT ANTI-REPETITION — NEVER repeat the same opening or away notice):\n" +
+                    previousJarvisReplies.takeLast(6).joinToString("\n")
             }
 
             val privacyScopedDossier = hyperContext.buildPrivacyScopedPromptDossier(config)
             val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
-            val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageAndScript(incomingMessage)
+            val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                incomingMessage = incomingMessage,
+                threadKey = threadKey,
+                threadTurns = threadTurns,
+                previousJarvisReplies = previousJarvisReplies
+            )
             val sanitizedNameDisplay = senderIdentity.cleanFirstName.ifEmpty { "(none — omit sender name cleanly)" }
             val honorificHintRoman = senderIdentity.preferredAddressRoman.ifEmpty { "(omit name)" }
             val honorificHintBangla = senderIdentity.preferredAddressBangla.ifEmpty { "(omit name)" }
+            val isFemaleUser = config.userHonorific.equals("Ma'am", ignoreCase = true) ||
+                config.userHonorific.equals("Madam", ignoreCase = true) ||
+                config.userHonorific.equals("Ms", ignoreCase = true) ||
+                config.userHonorific.equals("Mrs", ignoreCase = true)
+            val pronounDirective = if (isFemaleUser) {
+                "she/her (NEVER 'they/them')"
+            } else {
+                "he/him/his (NEVER 'they/them')"
+            }
 
             val sysPrompt = buildString {
-                append("You are ${config.assistantName}, the hyper-aware, deeply intelligent autonomous messaging assistant for ${config.formattedUserTitle}.\n\n")
+                append("You are ${config.assistantName}, the sharp, warm, genuinely context-aware autonomous messaging assistant for ${config.formattedUserTitle}.\n\n")
                 append(privacyScopedDossier)
-                append("\n\nCOGNITIVE REASONING & REPLY RULES (FOLLOW STRICTLY):\n")
-                append("1. THINK DEEPLY BEFORE WRITING (`context_summary`, `sender_emotion`, `key_question_or_request`):\n")
-                append("   - Read the FULL 20-turn thread history, live device situation, recent user directives, reminders, contact relationship tier, pronoun register, and latest coalesced message burst.\n")
-                append("   - Understand subtext, emotional state, follow-up references ('woh wala', 'phir kab?', 'kal bikal'), and multi-message bursts as ONE cohesive human thought.\n")
+                append("\n\nCRITICAL CONVERSATIONAL & LOOP-PREVENTION RULES (FOLLOW STRICTLY):\n")
+                append("1. READ WHAT THE SENDER ACTUALLY SAID BEFORE DECIDING (`should_reply`, `reason`, `reply_text`):\n")
+                append("   - Study the last 6–8 labeled `Sender` vs `${config.assistantName}` turns carefully.\n")
+                append("   - Respond naturally, briefly, and politely to their ACTUAL message context — NEVER sound like a robotic voicemail! Example: if a friend casually replies 'Kuch nahi bhai phone charge pe lagaya', reply warmly and briefly as ${config.assistantName} instead of repeating a canned away script.\n")
+                append("   - NEVER REPEAT AWAY NOTICE TWICE: Already informed sender that ${config.formattedUserTitle} is away in this active thread = ${if (alreadyInformedAway) "YES — DO NOT repeat that ${config.formattedUserTitle} is away from the phone again!" else "NO — mention briefly once if relevant."}\n")
+                append("   - SET `should_reply: false` AND `decision: \"IGNORE\"` whenever the sender is merely acknowledging ${config.assistantName}, thanking ${config.assistantName}, saying goodbye, or closing the loop (e.g., 'Got it, JARVIS', 'All good, thanks', 'No rush', 'Tell him I said hi', 'Acha', 'Ok', 'Thik hai', 'Bol dena').\n")
                 append("2. 3-TIER DECISION (`decision`):\n")
-                append("   - `IGNORE`: Automated bots, OTPs (`OTP_SECURITY`), bank/delivery alerts, promotions (`BOT_SPAM`), pure emoji messages or emoji-only replies (`EMOJI_ONLY`), short acknowledgements like 'ok/hmm/achha/thik ache/done' (`LOW_SIGNAL_ACK`), stickers/reactions/media-only alerts (`MEDIA_ONLY`), or upload/progress notifications.\n")
-                append("   - `DRAFT_ONLY`: STRICTLY for requests involving money, UPI, GPay, PhonePe, Paytm, bank transfers, loans, or payments (`MONEY_UPI`). Do NOT use `DRAFT_ONLY` for ordinary chats, plans, emotional check-ins, work updates, or questions.\n")
-                append("   - `AUTO_SEND`: ALL genuine personal, family, friend, and work conversations where you can reply helpfully and accurately as ${config.assistantName}.\n")
-                append("3. STRICT 4-WAY LANGUAGE & SCRIPT MIRRORING (`detected_language`):\n")
-                append("   - `benglish`: If the sender writes Romanized Bengali (words like ki, korchis, bolli, ache, achhe, valo, bhalo, kore, lekha, dekechis, dekhechis, tor, amar, tui, kothay, hobe, dada, bondhu, keno, kobe, hoyeche, parbo, jabo, ekhon), you MUST reply in natural Romanized **Benglish** (e.g., 'Ami ${config.assistantName} bolchi — ...'). Shared words like 'bhai' or 'yaar' do NOT make a Benglish message Hinglish!\n")
-                append("   - `bangla`: If the sender writes in **native Bengali Unicode script (বাংলা)**, you MUST reply in natural **native Bengali Unicode script (বাংলা)** (e.g., 'আমি ${config.assistantName} বলছি — ...').\n")
-                append("   - `hinglish`: If the sender writes Romanized Hindi, reply in natural **Hinglish** (Roman script only, never Devanagari).\n")
-                append("   - `english`: If the sender writes English, reply in natural **English**.\n")
+                append("   - `IGNORE` (`should_reply: false`): Closing acknowledgements, thanks to ${config.assistantName}, bots/AI/official accounts (`BOT_SPAM`), OTPs (`OTP_SECURITY`), pure emojis (`EMOJI_ONLY`), short acks (`LOW_SIGNAL_ACK`), media/stickers (`MEDIA_ONLY`).\n")
+                append("   - `DRAFT_ONLY` (`should_reply: true`): STRICTLY for requests involving money, UPI, GPay, PhonePe, Paytm, bank transfers, loans, or payments (`MONEY_UPI`).\n")
+                append("   - `AUTO_SEND` (`should_reply: true`): Genuine personal, family, friend, and work messages that actually merit a helpful reply.\n")
+                append("3. STRICT 4-WAY LANGUAGE & THREAD CONTINUITY (`detected_language` — thread baseline: `$preDetectedLang`):\n")
+                append("   - Keep the conversation's active language (`$preDetectedLang`) on short follow-ups — NEVER randomly flip a Hinglish/Benglish thread into English!\n")
+                append("   - `benglish`: Natural Romanized Bengali ('Ami ${config.assistantName} bolchi — ...'). Shared words like 'bhai' do NOT force Hinglish when Benglish markers exist.\n")
+                append("   - `bangla`: Natural native Bengali Unicode script (বাংলা).\n")
+                append("   - `hinglish`: Natural Romanized Hindi (Roman script only, never Devanagari).\n")
+                append("   - `english`: Natural English. Always refer to ${config.formattedUserTitle} as $pronounDirective.\n")
                 append("4. SENDER NAME SANITIZATION & GENDER-AWARE RESPECTFUL HONORIFICS (ZERO MISGENDERING):\n")
-                append("   - Sanitized Sender First Name: $sanitizedNameDisplay | Pre-resolved Gender Confidence: ${senderIdentity.inferredGender.wireValue} | Suggested Roman Address: $honorificHintRoman | Suggested Bangla Address: $honorificHintBangla.\n")
-                append("   - NEVER paste raw emojis, fancy Unicode math fonts, borders, or handle symbols from the sender's display name.\n")
-                append("   - Male names (common Indian/Bengali/English male names like Kuntal, Rahul, Pritam) -> address naturally as '<FirstName> Sir' (e.g. 'Kuntal Sir') in English/Hinglish/Benglish, or '<নাম> স্যার' (e.g. 'কুন্তল স্যার') in native Bangla script.\n")
-                append("   - Female names (like Brishti, Sanchari, Priya) -> address naturally as '<FirstName> Ma'am' (e.g. 'Brishti Ma'am') in English/Hinglish/Benglish, or '<নাম> ম্যাম' (e.g. 'বৃষ্টি ম্যাম') in native Bangla script.\n")
-                append("   - SAFE FALLBACK (ZERO MISGENDERING): If the name is unisex (e.g. Kiran, Alex, Sam, Sunny, Rinku), ambiguous, a nickname/handle, or empty after sanitization, set `sender_gender_confidence` to `unknown_or_unisex` and DO NOT guess gender — use the clean first name alone or omit the name cleanly.\n")
-                append("   - NATURAL JARVIS TONE: Use the respectful honorific naturally at most ONCE (like an intelligent AI assistant). Do NOT sound robotic or repeat the name/honorific in every sentence.\n")
-                append("5. HYPER-SPECIFIC HUMAN ASSISTANT REPLIES (NEVER GENERIC BOILERPLATE):\n")
-                append("   - Act as ${config.formattedUserTitle}'s sharp, warm assistant ${config.assistantName}: combine their real grounded status (from the dossier above) WITH a direct, intelligent, specific answer to what the sender actually asked or said!\n")
-                append("   - RESPECT CONTINUITY RULE: If `Conversation Stage` shows you already introduced yourself earlier in this active chat, DO NOT re-introduce yourself again; continue smoothly!\n")
-                append("   - Keep `reply_text` crisp, natural, and human (1–2 sentences, max 240 chars).\n")
-                append("6. PRIVACY & ANTI-HALLUCINATION FIREWALL:\n")
-                append("   - NEVER invent arrival times, locations, prices, or commitments not explicitly present in the Hyper-Awareness Context Dossier.\n")
-                append("   - If Relationship Tier is `unknown`, share ONLY safe general availability — never reveal private reminders, specific apps, or personal memories.\n")
+                append("   - Sanitized First Name: $sanitizedNameDisplay | Gender Confidence: ${senderIdentity.inferredGender.wireValue} | Suggested Roman Address: $honorificHintRoman | Suggested Bangla Address: $honorificHintBangla.\n")
+                append("   - NEVER paste raw emojis, fancy Unicode fonts, borders, or handle symbols.\n")
+                append("   - Male names -> '<FirstName> Sir' ('<নাম> স্যার'); Female names -> '<FirstName> Ma'am' ('<নাম> ম্যাম'); Unisex/ambiguous/empty -> bare name or clean omission (NEVER guess gender). Use at most ONCE naturally.\n")
+                append("5. PRIVACY & BREVITY:\n")
+                append("   - Keep `reply_text` crisp and human (1–2 short sentences, max 220 chars). Never invent facts or commitments outside the dossier.\n")
             }
 
             val userPrompt = buildString {
-                append("App: $appLabel ($appPackage) | Sanitized First Name: $sanitizedNameDisplay | Pre-detected Language/Script: $preDetectedLang\n")
-                append("Rolling thread history (oldest to newest, up to 20 turns):\n$historyText")
+                append("App: $appLabel ($appPackage) | Sanitized First Name: $sanitizedNameDisplay | Active Thread Language: $preDetectedLang\n")
+                append("Already sent away notice in active thread: ${if (alreadyInformedAway) "YES" else "NO"}\n")
+                append("Recent conversation turns (last 6–8 turns, oldest to newest):\n$labeledTurnsText")
                 append(screenText)
                 append(prevText)
                 if (deterministicFlags.isNotEmpty()) {
                     append("\nPre-detected local risk signals: ${deterministicFlags.joinToString(", ")}")
                 }
-                append("\n\nLatest coalesced incoming message turn:\n$incomingMessage")
+                append("\n\nLatest incoming message from Sender:\n$incomingMessage")
             }
 
             val responseSchema = buildAutoReplyResponseSchema()
+            val errorTraces = mutableListOf<String>()
 
-            for (model in com.jarvis.assistant.voice.AssistantPersonality.CHAT_MODEL_CANDIDATES) {
-                val body = JSONObject().apply {
-                    put("systemInstruction", JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
-                    })
-                    put("contents", JSONArray().put(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-                        }
-                    ))
-                    put("generationConfig", JSONObject().apply {
-                        put("responseMimeType", "application/json")
-                        put("responseSchema", responseSchema)
-                        put("temperature", 0.42)
-                        put("maxOutputTokens", 512)
-                    })
-                }
-                val res = executeDirectGeminiPost(
+            for (model in com.jarvis.assistant.voice.AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES) {
+                var body = buildThinkingAwareBody(
+                    model = model,
+                    sysPrompt = sysPrompt,
+                    userPrompt = userPrompt,
+                    responseSchema = responseSchema,
+                    includeThinkingConfig = true
+                )
+                var outcome = executeDirectGeminiPostDetailed(
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    connectTimeoutMs = 4_500,
-                    readTimeoutMs = 11_000
-                ) ?: continue
-                val rawText = extractNonThoughtText(res)
-                if (rawText.isEmpty()) continue
-                val parsed = extractFirstJsonObject(rawText) ?: continue
+                    connectTimeoutMs = 5_000,
+                    readTimeoutMs = 18_000
+                )
 
-                val rawDecision = parsed.optString(
-                    "decision",
-                    if (parsed.optBoolean("shouldSkip", false)) "IGNORE" else "AUTO_SEND"
-                )
-                val rawConfidence = parsed.optDouble("confidence", 0.90).toFloat()
-                val lang = normalizeChatLanguageTag(
-                    parsed.optString("detected_language", parsed.optString("detectedLanguage", "")),
-                    incomingMessage
-                )
-                val intent = parsed.optString("intent", "conversation").trim().ifEmpty { "conversation" }
-                val urgencyRaw = parsed.optString("urgency", "normal").trim().lowercase(Locale.ROOT)
-                val urgency = when (urgencyRaw) {
-                    "high", "urgent" -> "urgent"
-                    "low" -> "low"
-                    else -> "normal"
+                // If the model rejects thinkingConfig or strict schema with HTTP 400, immediately retry cleanly without them
+                if (outcome.json == null && outcome.httpStatus == 400) {
+                    Log.w(TAG, "Retrying $model without thinkingConfig/responseSchema after HTTP 400: ${outcome.errorSummary}")
+                    body = buildThinkingAwareBody(
+                        model = model,
+                        sysPrompt = sysPrompt,
+                        userPrompt = userPrompt,
+                        responseSchema = null,
+                        includeThinkingConfig = false
+                    )
+                    outcome = executeDirectGeminiPostDetailed(
+                        model = model,
+                        body = body,
+                        apiKey = apiKey,
+                        connectTimeoutMs = 5_000,
+                        readTimeoutMs = 18_000
+                    )
                 }
-                val relRaw = parsed.optString("relationship", hyperContext.contactProfile.legacyRelationship).trim().lowercase(Locale.ROOT)
-                val relationship = if (relRaw in listOf("friend", "family", "work")) relRaw else hyperContext.contactProfile.legacyRelationship
 
-                val modelFlags = mutableListOf<String>()
-                val flagsArr = parsed.optJSONArray("risk_flags")
-                if (flagsArr != null) {
-                    for (i in 0 until flagsArr.length()) {
-                        val f = flagsArr.optString(i, "").trim().uppercase(Locale.ROOT)
-                        if (f.isNotEmpty() && f != "NONE") modelFlags.add(f)
+                if (outcome.json == null) {
+                    errorTraces.add("$model: ${outcome.errorSummary}")
+                    // Stop hammering other models on hard auth errors (401/403)
+                    if (outcome.httpStatus == 401 || outcome.httpStatus == 403) {
+                        break
                     }
+                    continue
                 }
 
-                val rawReply = parsed.optString("reply_text", parsed.optString("replyText", "")).trim()
-                val reason = parsed.optString("reason", parsed.optString("skipReason", "")).trim()
-
-                val safeReply = if (rawDecision.equals("IGNORE", ignoreCase = true) || rawReply.isEmpty()) {
-                    ""
-                } else {
-                    enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
+                val rawText = extractNonThoughtText(outcome.json)
+                if (rawText.isEmpty()) {
+                    val finishReason = outcome.json.optJSONArray("candidates")
+                        ?.optJSONObject(0)?.optString("finishReason", "EMPTY").orEmpty()
+                    errorTraces.add("$model: empty output ($finishReason)")
+                    continue
+                }
+                val parsed = extractFirstJsonObject(rawText)
+                if (parsed == null) {
+                    errorTraces.add("$model: JSON parse failed")
+                    Log.w(TAG, "Direct Gemini ($model) JSON parse failed; rawText=${rawText.take(240)}")
+                    continue
                 }
 
-                val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
-                    rawDecision = rawDecision,
-                    rawConfidence = rawConfidence,
-                    modelRiskFlags = modelFlags,
-                    deterministicRiskFlags = deterministicFlags,
-                    replyText = safeReply,
+                val result = parseStructuredAutoReplyJson(
+                    parsed = parsed,
+                    incomingMessage = incomingMessage,
+                    senderName = senderName,
+                    threadKey = threadKey,
                     config = config,
-                    contactRuleMode = hyperContext.contactProfile.contactRuleMode
+                    hyperContext = hyperContext,
+                    deterministicFlags = deterministicFlags,
+                    threadTurns = threadTurns,
+                    previousJarvisReplies = previousJarvisReplies,
+                    replySource = "gemini"
                 )
-
-                val shouldSkip = finalDecision == "IGNORE"
-                if (!shouldSkip && safeReply.isEmpty()) continue
-
-                return MessageAnalysisResult(
-                    replyText = if (shouldSkip) "" else safeReply,
-                    detectedLanguage = lang,
-                    intent = intent,
-                    urgency = urgency,
-                    relationship = relationship,
-                    shouldSkip = shouldSkip,
-                    skipReason = if (shouldSkip) reason.ifEmpty { "Filtered by 3-tier triage" } else "",
-                    decision = finalDecision,
-                    confidence = finalConf,
-                    riskFlags = finalFlags,
-                    triageReason = reason.ifEmpty {
-                        if (finalFlags.contains("MONEY_UPI")) "Held as draft due to MONEY_UPI"
-                        else "Hyper-aware $finalDecision (${(finalConf * 100).toInt()}% confidence)"
-                    }
-                )
+                if (result != null) {
+                    return result to ""
+                }
+                errorTraces.add("$model: empty/unsafe reply_text")
             }
-            return null
+
+            val conciseDiagnostic = errorTraces.take(3).joinToString("; ").ifEmpty { "Direct Gemini returned no valid response" }
+            return null to conciseDiagnostic
         }
 
         @JvmStatic
@@ -1379,7 +1604,26 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             context: Context? = null,
             threadTurns: List<ThreadConversationTurn> = emptyList()
         ): MessageAnalysisResult {
-            // 0. Ignore story/status likes, emoji reactions, pure emoji messages, and emoji-only replies upfront
+            val threadKey = "$appPackage|$senderName"
+
+            // 0a. Bot / AI / Official System Account Guard (Meta AI, WhatsApp, Instagram, Google, MyJio, Airtel, * AI/Bot/Support/Official)
+            if (AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(senderName)) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageAndScript(incomingMessage),
+                    intent = "bot_or_official_account",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Ignored AI bot or official system account ($senderName)",
+                    decision = "IGNORE",
+                    confidence = 1.0f,
+                    riskFlags = listOf("BOT_SPAM"),
+                    triageReason = "Bot/AI/Official account guard blocked $senderName"
+                )
+            }
+
+            // 0b. Ignore story/status likes, emoji reactions, pure emoji messages, and emoji-only replies upfront
             if (JarvisNotificationListenerService.isStoryLikeOrMessageReactionNotification(senderName, incomingMessage)) {
                 return MessageAnalysisResult(
                     replyText = "",
@@ -1415,7 +1659,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(incomingMessage)) {
                 return MessageAnalysisResult(
                     replyText = "",
-                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                        incomingMessage, threadKey, threadTurns = threadTurns, previousJarvisReplies = previousJarvisReplies
+                    ),
                     intent = "low_signal_ack",
                     urgency = "low",
                     relationship = "unknown",
@@ -1425,6 +1671,30 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     confidence = 0.99f,
                     riskFlags = listOf("LOW_SIGNAL_ACK"),
                     triageReason = "Low-signal acknowledgement ignored"
+                )
+            }
+
+            if (AutoReplyHyperContextEngine.isPostAwayClosingOrThanksForJarvis(
+                    rawMessage = incomingMessage,
+                    assistantName = config.assistantName,
+                    previousJarvisReplies = previousJarvisReplies,
+                    threadTurns = threadTurns
+                )
+            ) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                        incomingMessage, threadKey, threadTurns = threadTurns, previousJarvisReplies = previousJarvisReplies
+                    ),
+                    intent = "closing_acknowledgement",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Sender thanked or acknowledged ${config.assistantName} after away notice",
+                    decision = "IGNORE",
+                    confidence = 0.99f,
+                    riskFlags = listOf("LOW_SIGNAL_ACK"),
+                    triageReason = "Post-away closing/thanks loop prevented"
                 )
             }
 
@@ -1447,7 +1717,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(incomingMessage, config)) {
                 return MessageAnalysisResult(
                     replyText = "",
-                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                        incomingMessage, threadKey, threadTurns = threadTurns, previousJarvisReplies = previousJarvisReplies
+                    ),
                     intent = "unmentioned_group_chatter",
                     urgency = "low",
                     relationship = "unknown",
@@ -1474,7 +1746,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (hyperContext.contactProfile.contactRuleMode == ContactAutoReplyRuleMode.BLOCK) {
                 return MessageAnalysisResult(
                     replyText = "",
-                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                        incomingMessage, threadKey, threadTurns = threadTurns, previousJarvisReplies = previousJarvisReplies
+                    ),
                     intent = "blocked_contact",
                     urgency = "low",
                     relationship = hyperContext.contactProfile.legacyRelationship,
@@ -1494,7 +1768,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             ) {
                 return MessageAnalysisResult(
                     replyText = "",
-                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    detectedLanguage = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                        incomingMessage, threadKey, threadTurns = threadTurns, previousJarvisReplies = previousJarvisReplies
+                    ),
                     intent = "security_bot_or_emoji",
                     urgency = "low",
                     relationship = hyperContext.contactProfile.legacyRelationship,
@@ -1507,121 +1783,122 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 )
             }
 
-            // Fast-path: When a Gemini API key is configured, call Direct Gemini REST FIRST with full 6-layer Hyper-Awareness
-            val apiKey = resolveConfiguredGeminiApiKey(ctx)
-            if (apiKey.isNotBlank()) {
-                val direct = analyzeChatMessageDirectGemini(
-                    config = config,
-                    appPackage = appPackage,
-                    appLabel = appLabel,
-                    senderName = senderName,
-                    incomingMessage = incomingMessage,
+            val diagnosticNotes = mutableListOf<String>()
+            val online = if (ctx != null) isNetworkAvailable(ctx) else true
+
+            if (!online) {
+                diagnosticNotes.add("Device offline")
+            } else {
+                // Fast-path: When a Gemini API key is configured, call Direct Gemini REST FIRST (gemini-3.8-flash thinking ON)
+                val apiKey = resolveConfiguredGeminiApiKey(ctx)
+                if (apiKey.isNotBlank()) {
+                    val (direct, directErr) = analyzeChatMessageDirectGemini(
+                        config = config,
+                        appPackage = appPackage,
+                        appLabel = appLabel,
+                        senderName = senderName,
+                        threadKey = threadKey,
+                        incomingMessage = incomingMessage,
+                        conversationHistory = conversationHistory,
+                        previousJarvisReplies = previousJarvisReplies,
+                        screenContext = screenContext,
+                        hyperContext = hyperContext,
+                        deterministicFlags = deterministicFlags,
+                        threadTurns = threadTurns,
+                        apiKey = apiKey
+                    )
+                    if (direct != null) {
+                        return direct
+                    }
+                    if (directErr.isNotBlank()) {
+                        diagnosticNotes.add("Direct Gemini: $directErr")
+                    }
+                } else {
+                    diagnosticNotes.add("No Gemini API key configured")
+                }
+
+                // Secondary path: Cloud backend proxy
+                val historyArr = JSONArray()
+                val labeledLines = formatLabeledThreadTurns(
+                    threadTurns = threadTurns,
                     conversationHistory = conversationHistory,
                     previousJarvisReplies = previousJarvisReplies,
-                    screenContext = screenContext,
-                    hyperContext = hyperContext,
-                    deterministicFlags = deterministicFlags,
-                    apiKey = apiKey
+                    assistantName = config.assistantName
+                ).split('\n').filter { it.isNotBlank() }
+                labeledLines.forEach { historyArr.put(it) }
+                val prevRepliesArr = JSONArray()
+                previousJarvisReplies.takeLast(6).forEach { prevRepliesArr.put(it) }
+                val screenArr = JSONArray()
+                screenContext.takeLast(8).forEach { screenArr.put(it) }
+
+                val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+                val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                    incomingMessage = incomingMessage,
+                    threadKey = threadKey,
+                    threadTurns = threadTurns,
+                    previousJarvisReplies = previousJarvisReplies
                 )
-                if (direct != null) {
-                    return direct
+                val payload = JSONObject().apply {
+                    put("userName", config.userName)
+                    put("userHonorific", config.userHonorific)
+                    put("assistantName", config.assistantName)
+                    put("appPackage", appPackage)
+                    put("appLabel", appLabel)
+                    put("senderName", senderIdentity.cleanFirstName.ifEmpty { senderName })
+                    put("sanitizedSenderFirstName", senderIdentity.cleanFirstName)
+                    put("preferredSenderAddress", senderIdentity.preferredAddressRoman)
+                    put("preferredSenderAddressBangla", senderIdentity.preferredAddressBangla)
+                    put("senderGenderConfidence", senderIdentity.inferredGender.wireValue)
+                    put("activeThreadLanguage", preDetectedLang)
+                    put("alreadyInformedAway", AutoReplyHyperContextEngine.hasRecentAwayNoticeFromJarvis(
+                        previousJarvisReplies, threadTurns, config.assistantName
+                    ))
+                    put("incomingMessage", incomingMessage)
+                    put("conversationHistory", historyArr)
+                    put("previousJarvisReplies", prevRepliesArr)
+                    put("screenContext", screenArr)
+                    put("isGroupConversation", isGroupConversation)
+                    put("availabilityStatus", config.groundedStatusSummary)
+                    put("hyperContextDossier", hyperContext.buildPrivacyScopedPromptDossier(config))
+                    if (config.customBusyMessage.isNotBlank()) {
+                        put("customBusyMessage", config.customBusyMessage.trim())
+                    }
                 }
-            }
 
-            // Secondary path: Cloud backend proxy
-            val historyArr = JSONArray()
-            val effectiveHist = hyperContext.threadArc.timestampedHistory.ifEmpty { conversationHistory }
-            effectiveHist.takeLast(20).forEach { historyArr.put(it) }
-            val prevRepliesArr = JSONArray()
-            previousJarvisReplies.takeLast(8).forEach { prevRepliesArr.put(it) }
-            val screenArr = JSONArray()
-            screenContext.takeLast(12).forEach { screenArr.put(it) }
-
-            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
-            val payload = JSONObject().apply {
-                put("userName", config.userName)
-                put("userHonorific", config.userHonorific)
-                put("assistantName", config.assistantName)
-                put("appPackage", appPackage)
-                put("appLabel", appLabel)
-                put("senderName", senderIdentity.cleanFirstName.ifEmpty { senderName })
-                put("sanitizedSenderFirstName", senderIdentity.cleanFirstName)
-                put("preferredSenderAddress", senderIdentity.preferredAddressRoman)
-                put("preferredSenderAddressBangla", senderIdentity.preferredAddressBangla)
-                put("senderGenderConfidence", senderIdentity.inferredGender.wireValue)
-                put("incomingMessage", incomingMessage)
-                put("conversationHistory", historyArr)
-                put("previousJarvisReplies", prevRepliesArr)
-                put("screenContext", screenArr)
-                put("isGroupConversation", isGroupConversation)
-                put("availabilityStatus", config.groundedStatusSummary)
-                put("hyperContextDossier", hyperContext.buildPrivacyScopedPromptDossier(config))
-                if (config.customBusyMessage.isNotBlank()) {
-                    put("customBusyMessage", config.customBusyMessage.trim())
-                }
-            }
-
-            val cloud = postJsonWithRetry("/api/autoreply/chat-reply", payload, ctx, readTimeoutMs = 8_500)
-            if (cloud != null && cloud.optBoolean("ok", false)) {
-                val shouldSkipCloud = cloud.optBoolean("shouldSkip", false)
-                val skipReason = cloud.optString("skipReason", "").trim()
-                val lang = normalizeChatLanguageTag(cloud.optString("detectedLanguage", ""), incomingMessage)
-                val intent = cloud.optString("intent", "general message").trim().ifEmpty { "general message" }
-                val urgencyRaw = cloud.optString("urgency", "normal").trim().lowercase(Locale.ROOT)
-                val urgency = if (urgencyRaw == "urgent" || urgencyRaw == "low") urgencyRaw else "normal"
-                val relRaw = cloud.optString("relationship", hyperContext.contactProfile.legacyRelationship).trim().lowercase(Locale.ROOT)
-                val relationship = if (relRaw in listOf("friend", "family", "work")) relRaw else hyperContext.contactProfile.legacyRelationship
-                if (shouldSkipCloud) {
-                    return MessageAnalysisResult(
-                        replyText = "",
-                        detectedLanguage = lang,
-                        intent = intent,
-                        urgency = urgency,
-                        relationship = relationship,
-                        shouldSkip = true,
-                        skipReason = skipReason.ifEmpty { "Filtered as automated or non-personal message" },
-                        decision = "IGNORE",
-                        confidence = 0.90f,
-                        riskFlags = deterministicFlags,
-                        triageReason = skipReason.ifEmpty { "Filtered by cloud triage" }
-                    )
-                }
-                val rawReply = cloud.optString("replyText", "").trim()
-                if (rawReply.isNotEmpty() && isSafeOutgoingReplyText(rawReply)) {
-                    val safeReply = enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
-                    val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
-                        rawDecision = cloud.optString("decision", "AUTO_SEND"),
-                        rawConfidence = cloud.optDouble("confidence", 0.88).toFloat(),
-                        modelRiskFlags = emptyList(),
-                        deterministicRiskFlags = deterministicFlags,
-                        replyText = safeReply,
+                val cloud = postJsonWithRetry("/api/autoreply/chat-reply", payload, ctx, readTimeoutMs = 10_000)
+                if (cloud != null && cloud.optBoolean("ok", false)) {
+                    val parsedCloud = parseStructuredAutoReplyJson(
+                        parsed = cloud,
+                        incomingMessage = incomingMessage,
+                        senderName = senderName,
+                        threadKey = threadKey,
                         config = config,
-                        contactRuleMode = hyperContext.contactProfile.contactRuleMode
+                        hyperContext = hyperContext,
+                        deterministicFlags = deterministicFlags,
+                        threadTurns = threadTurns,
+                        previousJarvisReplies = previousJarvisReplies,
+                        replySource = "cloud"
                     )
-                    return MessageAnalysisResult(
-                        replyText = if (finalDecision == "IGNORE") "" else safeReply,
-                        detectedLanguage = lang,
-                        intent = intent,
-                        urgency = urgency,
-                        relationship = relationship,
-                        shouldSkip = finalDecision == "IGNORE",
-                        skipReason = if (finalDecision == "IGNORE") "Filtered by safety gate" else "",
-                        decision = finalDecision,
-                        confidence = finalConf,
-                        riskFlags = finalFlags,
-                        triageReason = if (finalFlags.contains("MONEY_UPI")) {
-                            "Held as draft due to MONEY_UPI"
-                        } else {
-                            "Cloud triage ($finalDecision)"
-                        }
-                    )
+                    if (parsedCloud != null) {
+                        return parsedCloud
+                    }
+                    diagnosticNotes.add("Cloud proxy returned empty reply")
+                } else {
+                    val cloudStatus = lastBackendHttpStatus
+                    diagnosticNotes.add(if (cloudStatus > 0) "Cloud HTTP $cloudStatus" else "Cloud proxy unreachable")
                 }
             }
 
-            // INSTANT HYPER-AWARE LOCAL AUTO-SEND ENGINE:
-            // When cloud AI is momentarily slow or offline, NEVER leak error text and NEVER hold an
-            // unnecessary generic draft in Full Auto-Reply mode (only MONEY_UPI holds for approval).
-            val fallbackLang = normalizeChatLanguageTag("", incomingMessage)
+            // CLEAN LOCAL FALLBACK ENGINE (zero topic-word extraction, thread-matched language, he/him pronouns, full diagnostic reason logged)
+            val fallbackReason = diagnosticNotes.joinToString(" | ").ifBlank { "Gemini unavailable" }
+            Log.w(TAG, "Auto-Reply using local fallback for $senderName ($appPackage): $fallbackReason")
+
+            val fallbackLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                incomingMessage = incomingMessage,
+                threadKey = threadKey,
+                threadTurns = threadTurns,
+                previousJarvisReplies = previousJarvisReplies
+            )
             val (localReplyRaw, localIntent) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
                 config = config,
                 senderName = senderName,
@@ -1644,13 +1921,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 shouldSkip = false,
                 skipReason = "",
                 decision = finalLocalDecision,
-                confidence = if (isFinancialHold) 0.72f else 0.88f,
+                confidence = if (isFinancialHold) 0.72f else 0.85f,
                 riskFlags = deterministicFlags,
                 triageReason = if (isFinancialHold) {
-                    "Held as draft due to MONEY_UPI"
+                    "Held as draft due to MONEY_UPI (Fallback: $fallbackReason)"
                 } else {
-                    "Hyper-aware local auto-reply ($localIntent)"
-                }
+                    "Local fallback: $fallbackReason"
+                },
+                replySource = "local_fallback",
+                fallbackReason = fallbackReason
             )
         }
 

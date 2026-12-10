@@ -3,10 +3,13 @@ package com.jarvis.assistant.autoreply
 import android.app.Notification
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.jarvis.assistant.voice.AssistantPersonality
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -533,5 +536,336 @@ class AutoReplyAdvancedFixesTest {
             assertEquals("benglish", secondReply.detectedLanguage)
             assertTrue(secondReply.replyText.isNotBlank())
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Live Auto-Reply Fixes: Zero Naive Topic Extractor, should_reply JSON,
+    //    Expanded Ack/Closing Guard, Bot/AI Guard, Thread Language Continuity,
+    //    English he/him Pronouns, Model Cascade & Fallback Diagnostics Persistence
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun localFallback_neverInjectsNaiveTopicFragmentsAndUsesCleanHeHimPronouns() {
+        val rupamCfg = UserPersonalizationConfig(
+            userName = "Rupam",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            autoReplyEnabled = true,
+            messagingMode = MessagingAutoReplyMode.FULL_AUTONOMOUS,
+            availabilityStatus = AvailabilityStatus.BUSY
+        )
+
+        // Hinglish message that previously produced broken "(kuch ke baare mein)"
+        val (hinglishReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
+            config = rupamCfg,
+            senderName = "Rahul",
+            incomingMessage = "Kuch nahi bhai phone charge pe lagaya",
+            detectedLanguage = "hinglish",
+            hyperContext = AutoReplyHyperContext()
+        )
+        assertFalse("Must never contain naive topic fragment", hinglishReply.lowercase().contains("ke baare mein"))
+        assertFalse("Must never contain parenthetical topic fragment", hinglishReply.contains("("))
+        assertTrue(hinglishReply.isNotBlank())
+
+        // Benglish message must never contain naive "(kuch niye)"
+        val (benglishReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
+            config = rupamCfg,
+            senderName = "Kuntal",
+            incomingMessage = "Kuch nahi dada phone ta charge e boshiyechi",
+            detectedLanguage = "benglish",
+            hyperContext = AutoReplyHyperContext()
+        )
+        assertFalse("Must never contain naive Benglish topic fragment", benglishReply.lowercase().contains("niye)"))
+        assertFalse("Must never contain parenthetical topic fragment", benglishReply.contains("("))
+
+        // English replies for Rupam Sir MUST use he/him/his/he's — NEVER they/them/their
+        val englishMessages = listOf(
+            "Where are you right now?",
+            "Can you call me back when free?",
+            "Are we meeting at 6pm?",
+            "Can you send the project notes?",
+            "Hey, just checking in on today's update"
+        )
+        for (msg in englishMessages) {
+            val (enReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
+                config = rupamCfg,
+                senderName = "Alex",
+                incomingMessage = msg,
+                detectedLanguage = "english",
+                hyperContext = AutoReplyHyperContext()
+            )
+            val lower = enReply.lowercase()
+            assertFalse("English reply must not contain 'they' for Rupam Sir: $enReply", Regex("\\bthey('ll|'re|'ve)?\\b").containsMatchIn(lower))
+            assertFalse("English reply must not contain 'them' for Rupam Sir: $enReply", Regex("\\bthem\\b").containsMatchIn(lower))
+            assertFalse("English reply must not contain 'their' for Rupam Sir: $enReply", Regex("\\btheir\\b").containsMatchIn(lower))
+            assertFalse("English reply must not contain naive '(about ...)' fragment: $enReply", lower.contains("(about "))
+            assertTrue(
+                "English reply should use he/him/his/he's for Rupam Sir: $enReply",
+                Regex("\\b(he|he's|he'll|him|his)\\b").containsMatchIn(lower)
+            )
+        }
+    }
+
+    @Test
+    fun parseStructuredAutoReplyJson_honorsShouldReplyFalseAndPreservesReasonAndSource() {
+        val cfg = fullAutoConfig()
+        val closingJson = JSONObject().apply {
+            put("should_reply", false)
+            put("reason", "Sender is just thanking JARVIS and closing the loop.")
+            put("reply_text", "")
+            put("decision", "IGNORE")
+            put("confidence", 0.96)
+            put("detected_language", "english")
+            put("intent", "closing acknowledgement")
+            put("urgency", "low")
+            put("relationship", "friend")
+        }
+        val parsedIgnore = CallerIntelligencePipeline.parseStructuredAutoReplyJson(
+            parsed = closingJson,
+            incomingMessage = "Got it, JARVIS. Tell him I said hi!",
+            senderName = "Rahul",
+            threadKey = "com.whatsapp|Rahul",
+            config = cfg,
+            hyperContext = AutoReplyHyperContext(),
+            deterministicFlags = emptyList(),
+            replySource = "gemini"
+        )
+        assertNotNull(parsedIgnore)
+        assertEquals("IGNORE", parsedIgnore!!.decision)
+        assertTrue(parsedIgnore.shouldSkip)
+        assertEquals("", parsedIgnore.replyText)
+        assertEquals("gemini", parsedIgnore.replySource)
+        assertTrue(parsedIgnore.triageReason.contains("closing the loop"))
+
+        val replyJson = JSONObject().apply {
+            put("should_reply", true)
+            put("reason", "Direct question about evening plans.")
+            put("reply_text", "Rahul Sir, noted — Abhishek Sir will reply as soon as he is back.")
+            put("decision", "AUTO_SEND")
+            put("confidence", 0.94)
+            put("detected_language", "english")
+            put("intent", "schedule question")
+            put("urgency", "normal")
+            put("relationship", "friend")
+        }
+        val parsedSend = CallerIntelligencePipeline.parseStructuredAutoReplyJson(
+            parsed = replyJson,
+            incomingMessage = "Are we still on for 7 PM?",
+            senderName = "Rahul",
+            threadKey = "com.whatsapp|Rahul",
+            config = cfg,
+            hyperContext = AutoReplyHyperContext(),
+            deterministicFlags = emptyList(),
+            replySource = "gemini"
+        )
+        assertNotNull(parsedSend)
+        assertEquals("AUTO_SEND", parsedSend!!.decision)
+        assertFalse(parsedSend.shouldSkip)
+        assertEquals("gemini", parsedSend.replySource)
+        assertEquals("", parsedSend.fallbackReason)
+        assertTrue(parsedSend.replyText.contains("Rahul Sir"))
+    }
+
+    @Test
+    fun expandedLowSignalAcksAndPostAwayClosingGuard_blockClosingLoopsWithoutBlockingQuestions() {
+        val allRequestedAcks = listOf(
+            "acha", "accha", "achha", "achhaa",
+            "ok", "okk", "okay", "k", "kk",
+            "hm", "hmm", "hmmm",
+            "thik", "theek", "thik hai", "theek hai", "thik ache",
+            "done", "alright", "got it", "all good",
+            "thanks", "thank you", "no rush", "np",
+            "cool", "nice", "sahi hai", "haan", "ha", "ji",
+            "Accha!! 👍", "Theek hai..."
+        )
+        for (ack in allRequestedAcks) {
+            assertTrue(
+                "Expected expanded short ack to be ignored: '$ack'",
+                AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(ack)
+            )
+        }
+
+        val priorAwayReplies = listOf(
+            "Rahul Sir, main JARVIS bol raha hoon — Rupam Sir abhi phone se thoda door hain, free hote hi reply karenge."
+        )
+        val closingFollowUps = listOf(
+            "Got it, JARVIS",
+            "All good, thanks",
+            "No rush",
+            "Tell him I said hi",
+            "Ok JARVIS thanks",
+            "Acha theek hai bhai"
+        )
+        for (closing in closingFollowUps) {
+            assertTrue(
+                "Expected post-away closing follow-up to be blocked: '$closing'",
+                AutoReplyHyperContextEngine.isPostAwayClosingOrThanksForJarvis(
+                    rawMessage = closing,
+                    assistantName = "JARVIS",
+                    previousJarvisReplies = priorAwayReplies
+                )
+            )
+        }
+
+        // Genuine follow-up questions MUST NOT be blocked by the closing guard
+        assertFalse(
+            AutoReplyHyperContextEngine.isPostAwayClosingOrThanksForJarvis(
+                rawMessage = "Kab tak free honge Rupam?",
+                assistantName = "JARVIS",
+                previousJarvisReplies = priorAwayReplies
+            )
+        )
+        assertFalse(
+            AutoReplyHyperContextEngine.isPostAwayClosingOrThanksForJarvis(
+                rawMessage = "Got it, JARVIS — can you remind him about the 8 PM train?",
+                assistantName = "JARVIS",
+                previousJarvisReplies = priorAwayReplies
+            )
+        )
+    }
+
+    @Test
+    fun botAndOfficialAccountGuard_blocksAiAndOfficialSendersAndAllowsRealContacts() {
+        val blockedSenders = listOf(
+            "Meta AI",
+            "WhatsApp",
+            "Instagram",
+            "Google",
+            "MyJio",
+            "Airtel",
+            "Customer Support",
+            "Axis Official",
+            "Crypto Bot",
+            "Snap AI",
+            "HDFC Bank",
+            "Swiggy Care"
+        )
+        for (bot in blockedSenders) {
+            assertTrue(
+                "Expected bot/official account to be blocked: '$bot'",
+                AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(bot)
+            )
+        }
+
+        val realContacts = listOf("Kuntal", "Brishti", "Rahul", "Sanchari Roy", "★彡[𝓚𝓾𝓷𝓽𝓪𝓵]彡★", "Ritu")
+        for (person in realContacts) {
+            assertFalse(
+                "Expected real contact to be allowed: '$person'",
+                AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(person)
+            )
+        }
+
+        // End-to-end pipeline must skip Meta AI with BOT_SPAM flag
+        runBlocking {
+            val result = CallerIntelligencePipeline.analyzeAndGenerateSmartChatReply(
+                config = fullAutoConfig(),
+                appPackage = "com.whatsapp",
+                appLabel = "WhatsApp",
+                senderName = "Meta AI",
+                incomingMessage = "Here are 3 ideas for your weekend trip!",
+                context = context
+            )
+            assertEquals("IGNORE", result.decision)
+            assertTrue(result.shouldSkip)
+            assertTrue(result.riskFlags.contains("BOT_SPAM"))
+        }
+    }
+
+    @Test
+    fun threadLanguageContinuity_preservesActiveLanguageAcrossShortAmbiguousFollowUps() {
+        val threadKey = "com.whatsapp|Rahul"
+        AutoReplyHyperContextEngine.clearThreadLanguageCache()
+
+        // Turn 1 establishes Hinglish on this thread
+        val turn1Lang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+            incomingMessage = "Bhai kahan hai abhi? Phone utha",
+            threadKey = threadKey
+        )
+        assertEquals("hinglish", turn1Lang)
+        assertEquals("hinglish", AutoReplyHyperContextEngine.getRememberedThreadLanguage(threadKey))
+
+        // Turn 2 is a short ambiguous follow-up that has no strong Hinglish markers on its own
+        val turn2Lang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+            incomingMessage = "5 mins",
+            threadKey = threadKey
+        )
+        assertEquals("Short follow-up must stay in Hinglish instead of flipping to English", "hinglish", turn2Lang)
+
+        // Separate Benglish thread stays in Benglish on short follow-up
+        val bnKey = "com.whatsapp|Kuntal"
+        assertEquals(
+            "benglish",
+            AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                incomingMessage = "bhai ki korchis? amar lekha ta dekhechis?",
+                threadKey = bnKey
+            )
+        )
+        assertEquals(
+            "benglish",
+            AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
+                incomingMessage = "2 min later",
+                threadKey = bnKey
+            )
+        )
+    }
+
+    @Test
+    fun replySourceAndFallbackReason_persistAcrossDatabaseRoundTripAndModelCascadeStartsWithGemini38Flash() {
+        // Model cascade must start with gemini-3.8-flash while keeping legacy chat constants intact
+        assertEquals("gemini-3.8-flash", AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.first())
+        assertTrue(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.contains("gemini-2.5-flash"))
+
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        val event = IncomingChatNotification(
+            key = "0|com.whatsapp|777|tag|1000",
+            packageName = "com.whatsapp",
+            appLabel = "WhatsApp",
+            senderName = "Rahul",
+            messageText = "Kuch nahi bhai phone charge pe lagaya",
+            timestampMs = System.currentTimeMillis(),
+            hasDirectRemoteReply = true,
+            autoReplied = true,
+            generatedReply = "Rahul Sir, main JARVIS bol raha hoon — Rupam Sir abhi phone se thoda door hain.",
+            status = "auto_sent",
+            language = "hinglish",
+            replySource = "local_fallback",
+            fallbackReason = "gemini-3.8-flash: HTTP 429 quota exceeded"
+        )
+        db.upsertAutoReplyHistory(event)
+
+        val loaded = db.getRecentAutoReplyHistory(10).firstOrNull { it.id == event.id }
+        assertNotNull(loaded)
+        assertEquals("local_fallback", loaded!!.replySource)
+        assertEquals("gemini-3.8-flash: HTTP 429 quota exceeded", loaded.fallbackReason)
+        assertEquals("local_fallback", loaded.toJsonObject().optString("replySource"))
+        assertEquals("gemini-3.8-flash: HTTP 429 quota exceeded", loaded.toJsonObject().optString("fallbackReason"))
+    }
+
+    @Test
+    fun postAwayLocalFallback_doesNotRepeatAwayNoticeWhenAlreadyInformed() {
+        val rupamCfg = UserPersonalizationConfig(
+            userName = "Rupam",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            autoReplyEnabled = true,
+            messagingMode = MessagingAutoReplyMode.FULL_AUTONOMOUS,
+            availabilityStatus = AvailabilityStatus.BUSY
+        )
+        val priorAway = listOf(
+            "I'm JARVIS, Rupam Sir's assistant. He's away from his phone right now, and he'll get back to you soon."
+        )
+        val (followUpReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
+            config = rupamCfg,
+            senderName = "Alex",
+            incomingMessage = "Just letting him know the slides are uploaded",
+            detectedLanguage = "english",
+            hyperContext = AutoReplyHyperContext(),
+            previousJarvisReplies = priorAway
+        )
+        assertFalse(
+            "Follow-up reply must NOT repeat 'away from his phone': $followUpReply",
+            followUpReply.lowercase().contains("away from his phone")
+        )
+        assertTrue(followUpReply.isNotBlank())
     }
 }
