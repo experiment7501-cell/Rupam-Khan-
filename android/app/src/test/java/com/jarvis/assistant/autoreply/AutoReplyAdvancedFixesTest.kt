@@ -259,13 +259,13 @@ class AutoReplyAdvancedFixesTest {
         JarvisNotificationListenerService.seedRecentNotificationForTesting(draft1, context)
         JarvisNotificationListenerService.seedRecentNotificationForTesting(draft2, context)
 
-        assertEquals(2, JarvisNotificationListenerService.getPendingDrafts().size)
+        assertEquals(2, JarvisNotificationListenerService.getRecentNotifications().count { it.status == "queued_draft" })
         assertEquals(2, db.getRecentAutoReplyHistory(20).count { it.status == "queued_draft" })
 
         // Dismiss draft1 by UUID while listener service is unbound
         val dismissed = JarvisNotificationListenerService.dismissDraft(draft1.id, context)
         assertTrue(dismissed)
-        val remainingAfterOne = JarvisNotificationListenerService.getPendingDrafts()
+        val remainingAfterOne = JarvisNotificationListenerService.getRecentNotifications().filter { it.status == "queued_draft" }
         assertEquals(1, remainingAfterOne.size)
         assertEquals(draft2.id, remainingAfterOne.first().id)
 
@@ -281,7 +281,7 @@ class AutoReplyAdvancedFixesTest {
         // Clear All removes all remaining pending drafts and records their fingerprints as DISMISSED
         val clearedCount = JarvisNotificationListenerService.dismissAllPendingDrafts(context)
         assertEquals(1, clearedCount)
-        assertTrue(JarvisNotificationListenerService.getPendingDrafts().isEmpty())
+        assertTrue(JarvisNotificationListenerService.getRecentNotifications().none { it.status == "queued_draft" })
         assertTrue(JarvisNotificationListenerService.isFingerprintHandled(fp2, context))
 
         // Verify reload still has zero pending drafts
@@ -309,7 +309,7 @@ class AutoReplyAdvancedFixesTest {
             messageFingerprint = fp
         )
         JarvisNotificationListenerService.seedRecentNotificationForTesting(pending, context)
-        assertEquals(1, JarvisNotificationListenerService.getPendingDrafts().size)
+        assertEquals(1, JarvisNotificationListenerService.getRecentNotifications().count { it.status == "queued_draft" })
 
         val pruned = JarvisNotificationListenerService.prunePendingDraftsForSentMessage(
             fingerprint = fp,
@@ -317,7 +317,7 @@ class AutoReplyAdvancedFixesTest {
             context = context
         )
         assertEquals(1, pruned)
-        assertTrue(JarvisNotificationListenerService.getPendingDrafts().isEmpty())
+        assertTrue(JarvisNotificationListenerService.getRecentNotifications().none { it.status == "queued_draft" })
         assertTrue(JarvisNotificationListenerService.isFingerprintHandled(fp, context))
     }
 
