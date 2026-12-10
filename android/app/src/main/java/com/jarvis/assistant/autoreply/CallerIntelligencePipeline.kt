@@ -555,6 +555,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val nativeKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
                     nativeSyncPrefs.getString("gemini_api_key", "") ?: ""
                 )
+                if (nativeExplicit) {
+                    return nativeKey
+                }
                 if (nativeKey.isNotEmpty()) {
                     return nativeKey
                 }
@@ -564,17 +567,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 )
                 if (legacyKey.isNotEmpty()) {
                     return legacyKey
-                }
-                // Cold-boot background service fallback: read cached JarvisSettingsStore key if explicit clear wasn't saved
-                if (!nativeExplicit) {
-                    val storeKey = runCatching {
-                        com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(
-                            com.jarvis.assistant.data.JarvisSettingsStore.getInstance(ctx).current.geminiApiKey
-                        )
-                    }.getOrDefault("")
-                    if (storeKey.isNotEmpty()) {
-                        return storeKey
-                    }
                 }
                 ""
             } catch (_: Exception) {

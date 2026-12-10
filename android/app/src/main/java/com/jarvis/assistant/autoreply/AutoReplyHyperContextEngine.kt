@@ -1061,7 +1061,17 @@ object AutoReplyHyperContextEngine {
         "thanks", "thank you", "thank u", "thx", "ty", "tnx", "tx", "shukriya", "dhonnobad", "thanks a lot", "thank you so much",
         "lol", "lmao", "haha", "hehe", "hihi", "xd", "great", "awesome", "perfect",
         "sahi", "sahi hai", "bhalo", "valo", "besh", "oh", "ohh", "oho", "bye", "ok bye", "good night", "gn",
-        "acha thik ache", "acha thik hai", "accha thik ache", "accha thik hai", "achha thik hai", "achha thik ache",
+        "acha thik ache", "acha thik hai", "acha theek hai", "acha theek ache",
+        "accha thik ache", "accha thik hai", "accha theek hai", "accha theek ache",
+        "achha thik hai", "achha thik ache", "achha theek hai", "achha theek ache",
+        "theek hai bhai", "thik hai bhai", "theek hai bro", "thik hai bro", "theek hai ji", "thik hai ji",
+        "theek hai yaar", "thik hai yaar", "theek hai sir", "thik hai sir",
+        "thik ache dada", "thik ache bhai", "thik ache bro", "acha bhai", "accha bhai", "achha bhai",
+        "acha bro", "accha bro", "achha bro", "acha ji", "accha ji", "achha ji", "acha yaar", "accha yaar",
+        "acha theek hai bhai", "acha thik hai bhai", "accha theek hai bhai", "accha thik hai bhai",
+        "achha theek hai bhai", "achha thik hai bhai", "acha theek hai bro", "acha thik hai bro",
+        "acha thik ache dada", "accha thik ache dada", "acha thik ache bhai", "accha thik ache bhai",
+        "chalo theek hai", "chalo thik hai", "chalo theek hai bhai", "chalo thik hai bhai",
         "acha ok", "accha ok", "achha ok", "ok done", "ok noted", "kk done", "okk done",
         "hmm ok", "hmm thik ache", "hmm theek hai", "hmm thik hai", "ok cool", "ok fine",
         "ok thanks", "okay thanks", "ok thank you", "all good thanks", "all good thank you",
@@ -1071,6 +1081,11 @@ object AutoReplyHyperContextEngine {
         "acha jarvis", "accha jarvis", "achha jarvis", "thik hai jarvis", "theek hai jarvis", "thik ache jarvis",
         // Native Bengali short acks
         "ওকে", "ঠিক আছে", "আচ্ছা", "হুঁ", "হুম", "হ্যাঁ", "ধন্যবাদ", "বেশ", "ভালো", "দারুণ", "ডান", "বুঝলাম"
+    )
+
+    private val TRAILING_ACK_VOCATIVES = setOf(
+        "bhai", "bro", "ji", "yaar", "sir", "maam", "madam", "dada", "didi",
+        "boss", "buddy", "broo", "bhaiya", "dost", "bondhu", "jarvis"
     )
 
     private val AWAY_NOTICE_MARKERS = listOf(
@@ -1083,8 +1098,8 @@ object AutoReplyHyperContextEngine {
     )
 
     private val CLOSING_LOOP_PATTERNS = listOf(
-        Regex("^(?:ok|okay|okk|k|kk|acha|accha|achha|thik|theek|alright|cool|sure|haan|ha|ji|hm|hmm)?[\\s,]*(?:got it|all good|no rush|no worries|no problem|np|sounds good|take your time|whenever (?:he is|hes|he's|free)|tell him i said hi|say hi to him|convey my regards|pass it on|let him know|bata dena|bol dena|janiye dio|janiye diyo|pore kotha hobe|baad mein baat karenge|talk later|catch up later|thanks|thank you|thx|ty|shukriya|dhonnobad|bye|take care)[\\s,!.]*(?:jarvis|bro|bhai|buddy|thanks|thank you|thx|ok|okay|too)?[\\s!.]*$", RegexOption.IGNORE_CASE),
-        Regex("^(?:thanks|thank you|thx|ty|got it|ok|okay|alright|cool|all good|no rush|no worries|bye|take care|acha|accha|achha|thik hai|theek hai|thik ache|shukriya|dhonnobad)[\\s,!.]*(?:jarvis|assistant)[\\s,!.]*(?:thanks|thank you|no rush|all good|take care|bye|bro|bhai)?[\\s!.]*$", RegexOption.IGNORE_CASE)
+        Regex("^(?:ok|okay|okk|k|kk|acha|accha|achha|achhaa|thik|theek|thik hai|theek hai|thik ache|theek ache|chalo|alright|cool|sure|haan|ha|ji|hm|hmm)?[\\s,]*(?:got it|all good|no rush|no worries|no problem|np|sounds good|take your time|whenever (?:he is|hes|he's|free)|tell him i said hi|say hi to him|convey my regards|pass it on|let him know|bata dena|bol dena|janiye dio|janiye diyo|pore kotha hobe|baad mein baat karenge|talk later|catch up later|thanks|thank you|thx|ty|shukriya|dhonnobad|bye|take care|thik hai|theek hai|thik ache|theek ache|sahi hai|done|noted|fine|alright|cool|okay|ok)[\\s,!.]*(?:jarvis|bro|bhai|bhaiya|yaar|ji|sir|ma'?am|madam|dada|didi|boss|buddy|bondhu|thanks|thank you|thx|ok|okay|too)*[\\s!.]*$", RegexOption.IGNORE_CASE),
+        Regex("^(?:thanks|thank you|thx|ty|got it|ok|okay|alright|cool|all good|no rush|no worries|bye|take care|acha|accha|achha|thik hai|theek hai|thik ache|theek ache|shukriya|dhonnobad)[\\s,!.]*(?:jarvis|assistant|bhai|bro|ji|yaar|sir|dada|didi)[\\s,!.]*(?:thanks|thank you|no rush|all good|take care|bye|bro|bhai|ji|yaar|sir)?[\\s!.]*$", RegexOption.IGNORE_CASE)
     )
 
     @JvmStatic
@@ -1108,8 +1123,8 @@ object AutoReplyHyperContextEngine {
     /**
      * Zero-cost loop-closing guard: once JARVIS has already delivered an away notice in the active thread,
      * blocks follow-ups that simply thank/acknowledge JARVIS or close the conversation loop
-     * (e.g. `"Got it, JARVIS"`, `"All good, thanks"`, `"No rush"`, `"Tell him I said hi"`).
-     * Never blocks genuine new questions (messages with `?`).
+     * (e.g. `"Got it, JARVIS"`, `"All good, thanks"`, `"No rush"`, `"Tell him I said hi"`, `"Acha theek hai bhai"`).
+     * Never blocks genuine new questions (messages with `?` or interrogative words).
      */
     @JvmStatic
     @JvmOverloads
@@ -1135,6 +1150,12 @@ object AutoReplyHyperContextEngine {
         if (normalized.length > 90) return false
 
         val lower = normalized.lowercase(Locale.ROOT)
+        // Never treat messages containing question keywords as closing acknowledgements
+        if (Regex("\\b(kya|kab|kahan|kidhar|kyu|kyun|kaise|kitna|kitne|kaun|kobe|kothay|keno|kemon|ki|when|where|why|how|what|who|which|can you|could you|will he|is he)\\b")
+                .containsMatchIn(lower)
+        ) {
+            return false
+        }
         val cleanAssistant = assistantName.trim().lowercase(Locale.ROOT).ifEmpty { "jarvis" }
         val replacedAssistant = if (cleanAssistant != "jarvis") {
             lower.replace(cleanAssistant, "jarvis")
@@ -1163,8 +1184,9 @@ object AutoReplyHyperContextEngine {
 
     /**
      * Strictly ignores low-signal short acknowledgements (`ok`, `okay`, `k`, `kk`, `hmm`, `achha`,
-     * `thik ache`, `done`, `thanks`, `ওকে`, `ঠিক আছে`, pure punctuation) while preserving
-     * substantive messages or questions (e.g. `"ok bhai kal 5 baje milte hai kya?"`).
+     * `thik ache`, `Acha theek hai bhai`, `theek hai bhai`, `ok bro`, `done`, `thanks`, `ওকে`, `ঠিক আছে`,
+     * pure punctuation) while preserving substantive messages or questions
+     * (e.g. `"ok bhai kal 5 baje milte hai kya?"`).
      */
     @JvmStatic
     fun isShortLowSignalAcknowledgement(rawMessage: String?): Boolean {
@@ -1201,15 +1223,31 @@ object AutoReplyHyperContextEngine {
         }.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 
         if (cleaned.isEmpty()) return true
-        if (cleaned.length > 32) return false
+        if (cleaned.length > 42) return false
 
         val words = cleaned.split(' ').filter { it.isNotEmpty() }
-        if (words.size > 4) return false
+        if (words.size > 5) return false
 
-        // Collapse elongated repeated Latin letters ("hmmmm" -> "hmm", "okkkk" -> "okk", "haaaan" -> "haan")
-        val collapsed2 = cleaned.replace(Regex("([a-z])\\1{2,}"), "$1$1")
-        val collapsed1 = cleaned.replace(Regex("([a-z])\\1+"), "$1")
-        return cleaned in SHORT_LOW_SIGNAL_ACKS ||
+        if (matchesLowSignalAckSet(cleaned)) return true
+
+        // Strip trailing vocatives/honorifics ("bhai", "bro", "ji", "yaar", "sir", "dada", "didi", "jarvis")
+        // so multi-word phrases like "acha theek hai bhai", "theek hai bhai", "ok bro", "thik ache dada"
+        // resolve cleanly to their core acknowledgement without matching longer substantive sentences.
+        val strippedWords = words.toMutableList()
+        while (strippedWords.size > 1 && strippedWords.last() in TRAILING_ACK_VOCATIVES) {
+            strippedWords.removeAt(strippedWords.lastIndex)
+        }
+        if (strippedWords.size != words.size && strippedWords.size <= 4) {
+            val corePhrase = strippedWords.joinToString(" ")
+            if (matchesLowSignalAckSet(corePhrase)) return true
+        }
+        return false
+    }
+
+    private fun matchesLowSignalAckSet(phrase: String): Boolean {
+        val collapsed2 = phrase.replace(Regex("([a-z])\\1{2,}"), "$1$1")
+        val collapsed1 = phrase.replace(Regex("([a-z])\\1+"), "$1")
+        return phrase in SHORT_LOW_SIGNAL_ACKS ||
             collapsed2 in SHORT_LOW_SIGNAL_ACKS ||
             collapsed1 in SHORT_LOW_SIGNAL_ACKS
     }

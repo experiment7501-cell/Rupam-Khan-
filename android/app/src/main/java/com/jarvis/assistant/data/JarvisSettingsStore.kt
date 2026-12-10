@@ -74,6 +74,17 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     val current: JarvisSettings
         get() = _settings.value
 
+    private fun readLegacyCloudMirrorGeminiKey(): String {
+        return try {
+            val legacyPrefs = appContext.getSharedPreferences(LEGACY_CLOUD_PREFS_NAME, Context.MODE_PRIVATE)
+            JarvisSettings.sanitizeGeminiApiKey(
+                legacyPrefs.getString(LEGACY_KEY_GEMINI_API_KEY, "") ?: ""
+            )
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     private fun resolveInitialGeminiApiKey(): String {
         val explicit = syncPrefs.getBoolean(SYNC_KEY_EXPLICIT, false)
         val syncKey = JarvisSettings.sanitizeGeminiApiKey(
@@ -81,9 +92,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         )
         if (explicit) return syncKey
         if (syncKey.isNotEmpty()) return syncKey
-        return JarvisSettings.sanitizeGeminiApiKey(
-            CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
-        )
+        return readLegacyCloudMirrorGeminiKey()
     }
 
     init {
@@ -91,9 +100,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             appContext.jarvisCoreSettingsDataStore.data.collectLatest { prefs ->
                 val storedRaw = prefs[Keys.GEMINI_API_KEY]
                 val storedKey = JarvisSettings.sanitizeGeminiApiKey(storedRaw.orEmpty())
-                val legacyKey = JarvisSettings.sanitizeGeminiApiKey(
-                    CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
-                )
+                val legacyKey = readLegacyCloudMirrorGeminiKey()
                 val explicit = storedRaw != null || syncPrefs.getBoolean(SYNC_KEY_EXPLICIT, false)
                 val resolvedKey = if (explicit) storedKey else legacyKey
 
@@ -255,6 +262,8 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         private const val SYNC_PREFS_NAME = "jarvis_native_sync_prefs"
         private const val SYNC_KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val SYNC_KEY_EXPLICIT = "api_key_explicitly_set"
+        private const val LEGACY_CLOUD_PREFS_NAME = "CapWebViewSettings"
+        private const val LEGACY_KEY_GEMINI_API_KEY = "jarvis_custom_gemini_api_key"
 
         @Volatile
         private var INSTANCE: JarvisSettingsStore? = null

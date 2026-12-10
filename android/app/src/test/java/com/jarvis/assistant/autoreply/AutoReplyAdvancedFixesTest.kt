@@ -668,6 +668,11 @@ class AutoReplyAdvancedFixesTest {
 
     @Test
     fun expandedLowSignalAcksAndPostAwayClosingGuard_blockClosingLoopsWithoutBlockingQuestions() {
+        // Regression guard for circular initialization between JarvisSettingsStore & CallerIntelligencePipeline
+        val store = com.jarvis.assistant.data.JarvisSettingsStore.getInstance(context)
+        assertNotNull(store.current.language)
+        assertNotNull(CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(context))
+
         val allRequestedAcks = listOf(
             "acha", "accha", "achha", "achhaa",
             "ok", "okk", "okay", "k", "kk",
@@ -676,7 +681,8 @@ class AutoReplyAdvancedFixesTest {
             "done", "alright", "got it", "all good",
             "thanks", "thank you", "no rush", "np",
             "cool", "nice", "sahi hai", "haan", "ha", "ji",
-            "Accha!! 👍", "Theek hai..."
+            "Accha!! 👍", "Theek hai...",
+            "Acha theek hai bhai", "theek hai bhai", "ok bro", "thik ache dada", "acha ji", "ok yaar", "theek hai sir"
         )
         for (ack in allRequestedAcks) {
             assertTrue(
@@ -694,7 +700,10 @@ class AutoReplyAdvancedFixesTest {
             "No rush",
             "Tell him I said hi",
             "Ok JARVIS thanks",
-            "Acha theek hai bhai"
+            "Acha theek hai bhai",
+            "theek hai bhai",
+            "ok bro",
+            "accha thik ache dada"
         )
         for (closing in closingFollowUps) {
             assertTrue(
