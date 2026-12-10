@@ -961,6 +961,7 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
             }
         }
     }
