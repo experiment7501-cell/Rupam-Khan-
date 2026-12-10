@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MarkUnreadChatAlt
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.CircularProgressIndicator
@@ -312,7 +313,7 @@ fun SettingsSheet(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 SettingsNavRow(
-                    icon = Icons.Outlined.SupportAgent,
+                    icon = Icons.Outlined.MarkUnreadChatAlt,
                     iconTint = palette.terracottaAccentText,
                     title = "Autonomous Communication",
                     subtitle = "Message auto-reply, quiet hours & language rules",

@@ -43,13 +43,25 @@ enum class BootIntroPhase {
 val EaseOutExpo = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 /**
- * Process-scoped cold-launch guard so the 1.95s boot choreography & studio sound
- * play strictly ONCE per cold app launch — never replaying on screen rotation,
- * activity recreation, tab switches, or sheet dismissals.
+ * Session-scoped launch guard so the 1.95s boot choreography & studio sound
+ * play on every fresh app launch and reopen after closing, while never replaying
+ * on screen rotation, configuration changes, tab switches, or sheet dismissals.
  */
 object BootIntroSessionGuard {
     @Volatile
     var hasCompletedColdBootIntro: Boolean = false
+
+    fun onActivityCreated(isFreshLaunch: Boolean) {
+        if (isFreshLaunch) {
+            hasCompletedColdBootIntro = false
+        }
+    }
+
+    fun onActivityDestroyed(isConfigurationChange: Boolean) {
+        if (!isConfigurationChange) {
+            hasCompletedColdBootIntro = false
+        }
+    }
 
     fun markCompleted() {
         hasCompletedColdBootIntro = true

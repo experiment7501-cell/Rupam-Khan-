@@ -482,16 +482,8 @@ fun Modifier.clayTactileClickable(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    var wasPressed by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val palette = JarvisTheme.clay
-
-    LaunchedEffect(isPressed, enabled) {
-        if (enabled && isPressed && !wasPressed) {
-            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
-        }
-        wasPressed = isPressed
-    }
 
     val pressFraction by animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
@@ -538,7 +530,7 @@ fun Modifier.clayTactileClickable(
  * - Calm diffused ambient shadow + crisp physical bottom bevel lip
  * - Subtle matte clay tonal gradient with restrained top rim (no harsh white glare)
  * - Unmistakable mechanical keycap depression (`3.2dp–3.6dp` travel compressing bevel lip cleanly,
- *   pressed-face darkening, and dual-phase slider-scaled haptic feedback on press + release)
+ *   pressed-face darkening, and unified slider-scaled haptic feedback on click)
  */
 fun Modifier.clayButton(
     palette: JarvisClayPalette,
@@ -552,15 +544,7 @@ fun Modifier.clayButton(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    var wasPressed by remember { mutableStateOf(false) }
     val context = LocalContext.current
-
-    LaunchedEffect(isPressed, enabled) {
-        if (enabled && isPressed && !wasPressed) {
-            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
-        }
-        wasPressed = isPressed
-    }
 
     val pressFraction by animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,

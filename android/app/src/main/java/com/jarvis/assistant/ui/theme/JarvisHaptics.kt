@@ -81,13 +81,14 @@ object JarvisHaptics {
     /** Scales continuous pulse width in ms cleanly from 10%..100% for both amplitude & ERM devices. */
     fun durationForStyle(style: HapticStyle, percent: Int, hasAmplitudeControl: Boolean): Long {
         val norm = normalizedSlider(percent)
+        val unifiedTapMs = if (hasAmplitudeControl) (16f + norm * 20f).toLong() else (14f + norm * 26f).toLong()
         return when (style) {
-            HapticStyle.PRESS_DOWN -> if (hasAmplitudeControl) (7f + norm * 7f).toLong() else (7f + norm * 9f).toLong()
-            HapticStyle.SLIDER_DETENT -> if (hasAmplitudeControl) (8f + norm * 8f).toLong() else (8f + norm * 11f).toLong()
             HapticStyle.BOOT_TICK -> if (hasAmplitudeControl) (10f + norm * 10f).toLong() else (9f + norm * 13f).toLong()
-            HapticStyle.LIGHT -> if (hasAmplitudeControl) (11f + norm * 15f).toLong() else (10f + norm * 18f).toLong()
+            HapticStyle.PRESS_DOWN,
+            HapticStyle.SLIDER_DETENT,
+            HapticStyle.LIGHT,
             HapticStyle.MEDIUM,
-            HapticStyle.BOOT_CONFIRM -> if (hasAmplitudeControl) (16f + norm * 20f).toLong() else (14f + norm * 26f).toLong()
+            HapticStyle.BOOT_CONFIRM -> unifiedTapMs
             HapticStyle.SUCCESS -> if (hasAmplitudeControl) (14f + norm * 16f).toLong() else (12f + norm * 20f).toLong()
             HapticStyle.ERROR -> if (hasAmplitudeControl) (18f + norm * 20f).toLong() else (16f + norm * 24f).toLong()
             HapticStyle.LONG_PRESS -> if (hasAmplitudeControl) (22f + norm * 24f).toLong() else (20f + norm * 32f).toLong()
@@ -127,7 +128,7 @@ object JarvisHaptics {
         val now = System.currentTimeMillis()
         if (now - lastDetentTimestampMs < 20L) return
         lastDetentTimestampMs = now
-        trigger(context, HapticStyle.SLIDER_DETENT, customIntensity.coerceIn(10, 100))
+        trigger(context, HapticStyle.MEDIUM, customIntensity.coerceIn(10, 100))
     }
 
     @Suppress("DEPRECATION")
@@ -194,10 +195,10 @@ object JarvisHaptics {
                             VibrationEffect.createWaveform(longArrayOf(0L, d, 46L, d), -1)
                         }
                     }
-                    HapticStyle.PRESS_DOWN -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.62f))
-                    HapticStyle.SLIDER_DETENT -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.70f))
                     HapticStyle.BOOT_TICK -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.60f))
-                    HapticStyle.LIGHT -> VibrationEffect.createOneShot(durationMs, ampForEffect(0.84f))
+                    HapticStyle.PRESS_DOWN,
+                    HapticStyle.SLIDER_DETENT,
+                    HapticStyle.LIGHT,
                     HapticStyle.MEDIUM,
                     HapticStyle.BOOT_CONFIRM,
                     HapticStyle.LONG_PRESS -> VibrationEffect.createOneShot(durationMs, ampForEffect(1.0f))
@@ -243,10 +244,10 @@ object JarvisHaptics {
             }
 
             when (style) {
-                HapticStyle.PRESS_DOWN -> comp.addPrimitive(pickLow, (baseScale * 0.56f).coerceIn(0.10f, 1.0f))
-                HapticStyle.SLIDER_DETENT -> comp.addPrimitive(pickLow, (baseScale * 0.64f).coerceIn(0.10f, 1.0f))
                 HapticStyle.BOOT_TICK -> comp.addPrimitive(pickLow, (baseScale * 0.52f).coerceIn(0.10f, 1.0f))
-                HapticStyle.LIGHT -> comp.addPrimitive(pickTick, (baseScale * 0.80f).coerceIn(0.12f, 1.0f))
+                HapticStyle.PRESS_DOWN,
+                HapticStyle.SLIDER_DETENT,
+                HapticStyle.LIGHT,
                 HapticStyle.MEDIUM,
                 HapticStyle.BOOT_CONFIRM -> comp.addPrimitive(pickClick, baseScale.coerceIn(0.14f, 1.0f))
                 HapticStyle.LONG_PRESS -> {

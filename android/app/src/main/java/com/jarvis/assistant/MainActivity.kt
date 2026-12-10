@@ -22,6 +22,7 @@ import com.jarvis.assistant.autopilot.JarvisAutoPilotService
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
+import com.jarvis.assistant.ui.components.BootIntroSessionGuard
 import kotlinx.coroutines.launch
 
 /**
@@ -80,6 +81,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Ensure intro choreography & sound play on every fresh app launch / reopen (skip on rotation)
+        BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
+
         // Keep Message Auto-Pilot service alive when configured
         runCatching { JarvisAutoPilotService.ensureRunning(applicationContext) }
 
@@ -134,6 +138,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         viewModel.flushPendingDeleteImmediately()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        BootIntroSessionGuard.onActivityDestroyed(isConfigurationChange = isChangingConfigurations)
+        super.onDestroy()
     }
 
     private fun requestCoreRuntimePermissions() {

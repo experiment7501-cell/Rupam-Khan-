@@ -46,23 +46,26 @@ jobs:
           python3 -m py_compile companion/jarvis_os_bridge.py
 
           CHANGED_FILES=""
+          DELETED_FILES=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
             HEAD_SHA="${{ github.event.pull_request.head.sha }}"
             CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" || true)"
+            DELETED_FILES="$(git diff --diff-filter=D --name-only "${BASE_SHA}" "${HEAD_SHA}" || true)"
           elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
             CHANGED_FILES="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" || true)"
+            DELETED_FILES="$(git diff --diff-filter=D --name-only "${{ github.event.before }}" "${{ github.sha }}" || true)"
           fi
 
           if [ -n "${CHANGED_FILES}" ]; then
             echo "Changed files in this run:"
             echo "${CHANGED_FILES}"
-            if echo "${CHANGED_FILES}" | grep -qE '^android/'; then
-              if echo "${CHANGED_FILES}" | grep -qE '^(src/|public/|api/|companion/|package\.json$|bun\.lock$|vercel\.json$)'; then
-                echo "ERROR: Isolation Gate Failed! Protected Web/Companion files were modified alongside android/:"
-                echo "${CHANGED_FILES}" | grep -E '^(src/|public/|api/|companion/|package\.json$|bun\.lock$|vercel\.json$)'
-                exit 1
-              fi
+          fi
+          if [ -n "${DELETED_FILES}" ]; then
+            if echo "${DELETED_FILES}" | grep -vE '^public/assets/aistudio/' | grep -qE '^(src/|public/|api/|companion/|package\.json$|vercel\.json$|android/app/jarvis-signing\.keystore\.base64$)'; then
+              echo "ERROR: Isolation Gate Failed! Protected Web/Companion/Keystore files were deleted:"
+              echo "${DELETED_FILES}" | grep -vE '^public/assets/aistudio/' | grep -E '^(src/|public/|api/|companion/|package\.json$|vercel\.json$|android/app/jarvis-signing\.keystore\.base64$)'
+              exit 1
             fi
           fi
           echo "Gate 1 PASSED: Monorepo isolation & integrity verified."

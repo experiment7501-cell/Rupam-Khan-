@@ -577,8 +577,10 @@ fun <T> ClaySegmentedBar(
 }
 
 /**
- * Soft Matte Clay Mechanical Toggle Switch with press-down sink, dual-phase slider-scaled haptics,
- * restrained top rim catchlight, and crisp 120Hz thumb travel.
+/**
+ * Soft Matte Clay Mechanical Toggle Switch with press-down sink, unified slider-scaled haptics,
+ * 3D matte seafoam-to-pine teal ON track with dark-teal bottom bevel lip, carved warm-stone
+ * 3D matte OFF track with bottom bevel lip, and 3D warm-porcelain sphere thumb.
  */
 @Composable
 fun ClaySwitch(
@@ -592,14 +594,6 @@ fun ClaySwitch(
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    var wasPressed by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isPressed, enabled) {
-        if (enabled && isPressed && !wasPressed) {
-            JarvisHaptics.perform(context, HapticStyle.PRESS_DOWN)
-        }
-        wasPressed = isPressed
-    }
 
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
@@ -622,36 +616,49 @@ fun ClaySwitch(
 
     Box(
         modifier = taggedModifier
-            .width(48.dp)
-            .height(27.dp)
+            .width(50.dp)
+            .height(28.dp)
             .graphicsLayer {
                 val scale = 1f - (0.04f * pressFraction)
                 scaleX = scale
                 scaleY = scale
-                translationY = (1.3.dp.toPx()) * pressFraction
+                translationY = (1.4.dp.toPx()) * pressFraction
                 alpha = if (enabled) 1f else 0.5f
             }
             .drawBehind {
                 val cr = CornerRadius(size.height / 2f, size.height / 2f)
                 if (checked) {
-                    val activeLipPx = (1.5.dp.toPx()) * (1f - pressFraction * 0.85f)
+                    val activeLipPx = (2.4.dp.toPx()) * (1f - pressFraction * 0.82f)
                     drawDiffusedShadow(
                         cornerRadiusPx = size.height / 2f,
-                        blurRadiusPx = (5.dp.toPx()) * (1f - pressFraction * 0.55f),
-                        offsetY = activeLipPx + (1.0.dp.toPx()) * (1f - pressFraction * 0.6f),
-                        shadowColor = palette.tealBevel.copy(alpha = 0.24f),
+                        blurRadiusPx = (6.dp.toPx()) * (1f - pressFraction * 0.55f),
+                        offsetY = activeLipPx + (1.4.dp.toPx()) * (1f - pressFraction * 0.6f),
+                        shadowColor = Color(0xFF113739).copy(alpha = 0.28f),
                         insetPx = 1.dp.toPx()
                     )
                     drawSharpBottomBevelLip(
                         cornerRadius = cr,
                         lipHeightPx = activeLipPx,
-                        bevelColor = palette.tealBevel
+                        bevelColor = Color(0xFF113739),
+                        rimShadowColor = Color(0x26092022)
                     )
                     drawRoundRect(
                         brush = Brush.linearGradient(
-                            colors = listOf(palette.tealTop, palette.tealMid, palette.tealBottom),
+                            colors = listOf(
+                                Color(0xFF3B8A8A),
+                                Color(0xFF2A6E70),
+                                Color(0xFF1E5658)
+                            ),
                             start = Offset(0f, 0f),
-                            end = Offset(size.width * 0.45f, size.height)
+                            end = Offset(size.width * 0.52f, size.height)
+                        ),
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0x1E0D2B2D)),
+                            startY = size.height * 0.55f,
+                            endY = size.height
                         ),
                         cornerRadius = cr
                     )
@@ -663,43 +670,54 @@ fun ClaySwitch(
                     }
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0x3BE6FCF9), Color.Transparent),
+                            colors = listOf(Color(0x42E6FCF9), Color.Transparent),
                             startY = 0f,
-                            endY = size.height * 0.36f
+                            endY = size.height * 0.38f
                         ),
                         cornerRadius = cr,
                         style = Stroke(width = 1.1.dp.toPx())
                     )
                 } else {
-                    val outerCatchlight = if (palette.isDark) Color(0x14FFFFFF) else Color(0x88FFFFFF)
+                    val offLipPx = (1.3.dp.toPx()) * (1f - pressFraction * 0.80f)
+                    val outerCatchlight = if (palette.isDark) Color(0x18FFFFFF) else Color(0xD8FFFFFF)
                     drawRoundRect(
                         color = outerCatchlight,
-                        topLeft = Offset(0f, 1.0.dp.toPx()),
+                        topLeft = Offset(0f, offLipPx + 0.8.dp.toPx()),
                         size = Size(size.width, size.height),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.0.dp.toPx())
+                        style = Stroke(width = 1.1.dp.toPx())
+                    )
+                    drawSharpBottomBevelLip(
+                        cornerRadius = cr,
+                        lipHeightPx = offLipPx,
+                        bevelColor = if (palette.isDark) Color(0xFF14100D) else Color(0xFFC4B8A8),
+                        rimShadowColor = if (palette.isDark) Color(0x40000000) else Color(0x1E3D2E1E)
                     )
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(palette.switchOffTop, palette.switchOffBottom)
+                            colors = if (palette.isDark) {
+                                listOf(Color(0xFF1E1915), Color(0xFF27211C))
+                            } else {
+                                listOf(Color(0xFFDDD4C6), Color(0xFFE9E1D5))
+                            }
                         ),
                         cornerRadius = cr
                     )
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                if (palette.isDark) Color(0x70000000) else Color(0x20523F2D),
+                                if (palette.isDark) Color(0x78000000) else Color(0x26523F2D),
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = size.height * 0.48f
+                            endY = size.height * 0.50f
                         ),
                         cornerRadius = cr
                     )
                     drawRoundRect(
-                        color = palette.switchOffBorder,
+                        color = if (palette.isDark) Color(0xFF3B322B) else Color(0xFFC8BDB0),
                         cornerRadius = cr,
-                        style = Stroke(width = 1.dp.toPx())
+                        style = Stroke(width = 1.1.dp.toPx())
                     )
                 }
             }
@@ -723,29 +741,33 @@ fun ClaySwitch(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    val travelPx = (48.dp - 27.dp).toPx()
+                    val travelPx = (50.dp - 28.dp).toPx()
                     translationX = travelPx * thumbProgress
                     val kScale = 1f - (0.05f * pressFraction)
                     scaleX = kScale
                     scaleY = kScale
                 }
-                .size(21.dp)
+                .size(22.dp)
                 .drawBehind {
                     val r = size.minDimension / 2f
                     val center = Offset(size.width / 2f, size.height / 2f)
                     drawCircle(
                         color = Color(0x2E000000),
                         radius = r,
-                        center = Offset(center.x, center.y + 1.8.dp.toPx())
+                        center = Offset(center.x, center.y + 1.9.dp.toPx())
                     )
                     drawCircle(
-                        color = if (palette.isDark) Color(0xFFBEB3A2) else Color(0xFFD0C4B2),
+                        color = if (palette.isDark) Color(0xFFB5A896) else Color(0xFFC6B9A8),
                         radius = r,
-                        center = Offset(center.x, center.y + 1.3.dp.toPx())
+                        center = Offset(center.x, center.y + 1.4.dp.toPx())
                     )
                     drawCircle(
                         brush = Brush.linearGradient(
-                            colors = listOf(Color(0xFFFCF9F4), Color(0xFFF3ECE1), Color(0xFFE7DDD0)),
+                            colors = listOf(
+                                Color(0xFFFDFBF7),
+                                Color(0xFFF2EAE0),
+                                Color(0xFFE5DCD0)
+                            ),
                             start = Offset(0f, 0f),
                             end = Offset(size.width, size.height)
                         ),
@@ -754,12 +776,18 @@ fun ClaySwitch(
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0x52FFFFFF), Color.Transparent),
+                            colors = listOf(Color(0x66FFFFFF), Color.Transparent),
                             center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
-                            radius = r * 0.6f
+                            radius = r * 0.62f
                         ),
                         radius = r,
                         center = center
+                    )
+                    drawCircle(
+                        color = Color(0xB8FFFDF9),
+                        radius = r - 0.4.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = 0.8.dp.toPx())
                     )
                 }
         )
