@@ -104,8 +104,8 @@ class AutoReplyAdvancedFixesTest {
     fun enforceScriptMatchedChatReply_strictlyMirrorsBanglaUnicodeAndBenglishRoman() {
         val cfg = fullAutoConfig()
 
-        // Native Bangla preserves native Bengali Unicode output
-        val banglaModelReply = "কুন্তল স্যার, আমি JARVIS বলছি — স্যার এখন ব্যস্ত আছেন, ফ্রি হলেই কল করবেন।"
+        // Native Bangla preserves native Bengali Unicode output (including shared Danda '।' U+0964)
+        val banglaModelReply = "কুন্তল স্যার, আমি JARVIS বলছি — আপনার মেসেজটা দেখেছি। স্যার এখন ফোন থেকে একটু দূরে আছেন, ফ্রি হলেই নিজে রিপ্লাই দেবেন।"
         val enforcedBangla = CallerIntelligencePipeline.enforceScriptMatchedChatReply(
             rawReply = banglaModelReply,
             lang = "bangla",
@@ -113,6 +113,18 @@ class AutoReplyAdvancedFixesTest {
             config = cfg
         )
         assertEquals(banglaModelReply, enforcedBangla)
+
+        // Custom contextual Bangla Unicode replies ending with Danda '।' are also preserved verbatim
+        val customBanglaReply = "কুন্তল স্যার, আমি JARVIS বলছি — স্যার এখন ব্যস্ত আছেন, ফ্রি হলেই কল করবেন।"
+        assertEquals(
+            customBanglaReply,
+            CallerIntelligencePipeline.enforceScriptMatchedChatReply(
+                rawReply = customBanglaReply,
+                lang = "bangla",
+                senderName = "★彡[𝓚𝓾𝓷𝓽𝓪𝓵]彡★",
+                config = cfg
+            )
+        )
 
         // If model mistakenly outputs Romanized text for a native Bangla message, fallback converts to Bengali Unicode with Bangla honorific
         val banglaFallback = CallerIntelligencePipeline.enforceScriptMatchedChatReply(

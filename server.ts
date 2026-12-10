@@ -2631,7 +2631,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
   ): string => {
     const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
     if (lang === 'bangla') {
-      if (cleaned && !/[\u0900-\u097F]/.test(cleaned)) {
+      if (cleaned && !/[\u0900-\u0963\u0966-\u097F]/.test(cleaned)) {
         return cleaned;
       }
       return `আমি ${assistantLabel} বলছি — আপনার মেসেজটা দেখেছি। ${userTitle} এখন ফোন থেকে একটু দূরে আছেন, ফ্রি হলেই নিজে রিপ্লাই দেবেন।`;

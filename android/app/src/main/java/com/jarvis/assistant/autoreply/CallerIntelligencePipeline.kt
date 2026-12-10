@@ -930,7 +930,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val banglaLead = if (banglaAddr.isNotBlank()) "$banglaAddr, " else ""
 
             if (lang == "bangla") {
-                val hasWrongIndicScript = cleaned.any { it in '\u0900'..'\u097F' || it in '\u0A00'..'\u0DFF' }
+                val hasWrongIndicScript = cleaned.any {
+                    (it in '\u0900'..'\u097F' && it != '\u0964' && it != '\u0965') ||
+                        it in '\u0A00'..'\u0DFF'
+                }
                 val hasBengaliScript = cleaned.any { it in '\u0980'..'\u09FF' }
                 if (cleaned.isNotEmpty() && hasBengaliScript && !hasWrongIndicScript) {
                     return cleaned
