@@ -19,9 +19,8 @@ const NATIVE_CAPACITOR_ORIGINS = new Set([
 ]);
 
 const CHAT_MODEL_CHAIN = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
 ] as const;
 
 const modelCooldownUntil = new Map<string, number>();
@@ -190,20 +189,68 @@ const automationToolDeclarations: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'view_facebook_stories',
+    description:
+      'Autonomously opens Facebook Stories in ONE command via Native Android Accessibility Automation inside the main Facebook app (skips "Create story" / "Add to story", and opens either the requested friend’s story or the first unseen friend’s story). On PC/Web falls back to Facebook Stories in browser.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        username: {
+          type: Type.STRING,
+          description: 'Optional Facebook friend name whose story to open. Omit to open the first unseen friend story.',
+        },
+      },
+    },
+  },
+  {
+    name: 'send_facebook',
+    description:
+      'Replies to or sends a Facebook message/DM using the main Facebook app IN-APP CHAT ONLY on Android (never launches standalone Messenger) or Facebook Web/PC fallback, WITHOUT needing phonebook contacts (`search_contacts` is NOT required). Supports open_chat, notification, and verified 4-Gate lookup with header lock.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        message: {
+          type: Type.STRING,
+          description:
+            'Reply or message text to send on Facebook. If introducing yourself ("who you are"), write only that you are JARVIS, an AI personal assistant — omit Rupam Khan or creator info unless explicitly requested.',
+        },
+        recipient: {
+          type: Type.STRING,
+          description:
+            'Optional Facebook contact display name. Omit when replying to the currently open Facebook chat or incoming Facebook notification.',
+        },
+        mode: {
+          type: Type.STRING,
+          description:
+            'Optional mode: "auto" (default), "open_chat", "notification", or "contact".',
+        },
+        target: {
+          type: Type.STRING,
+          description: 'Optional platform target: "auto" (default), "android", or "pc".',
+        },
+      },
+      required: ['message'],
+    },
+  },
+  {
     name: 'control_story_status',
     description:
-      'Reliably skips or navigates WhatsApp Status and Instagram Stories using precision native tap/swipe gestures. Default "skip"/"next" advances ONE slide (`action: "next"`). Use `action: "next_person"` when the user asks for the next person’s story/status.',
+      'Reliably plays, pauses, likes, mutes/unmutes, skips, or closes WhatsApp Status, Instagram Stories, and Facebook Stories using precision native tap/swipe/hold gestures. Default "skip"/"next" advances ONE slide (`action: "next"`). Use `action: "next_person"` when the user asks for the next person’s story/status.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'One of: "next" (default skip — next slide), "previous" (previous slide), "next_person" (skip to next person), "previous_person" (go to previous person), "close" (exit story/status viewer).',
+            'One of: "next" (default skip — next slide), "previous" (previous slide), "next_person" (skip to next person), "previous_person" (go to previous person), "play", "pause", "like", "mute", "unmute", "close" (exit story/status viewer).',
         },
         count: {
           type: Type.NUMBER,
           description: 'Optional repeat count from 1 to 5 (default 1).',
+        },
+        app: {
+          type: Type.STRING,
+          description: 'Optional target app hint: "auto" (default), "whatsapp", "instagram", or "facebook".',
         },
       },
       required: ['action'],
@@ -944,6 +991,10 @@ const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclar
     t.name === 'set_assistant_language' ||
     t.name === 'save_memory' ||
     t.name === 'recall_memory' ||
+    t.name === 'create_reminder' ||
+    t.name === 'list_reminders' ||
+    t.name === 'update_reminder' ||
+    t.name === 'complete_or_delete_reminder' ||
     t.name === 'get_self_diagnostics' ||
     t.name === 'inspect_own_codebase'
 );

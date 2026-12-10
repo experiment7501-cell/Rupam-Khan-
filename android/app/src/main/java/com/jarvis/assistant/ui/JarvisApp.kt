@@ -506,9 +506,9 @@ fun JarvisApp(
                 ModalBottomSheet(
                     onDismissRequest = viewModel::dismissSheet,
                     sheetState = sheetState,
-                    containerColor = palette.cardTop.copy(alpha = 0.96f),
+                    containerColor = if (palette.isDark) Color(0xFC211C18) else Color(0xFFFAF7F1),
                     contentColor = palette.ink,
-                    scrimColor = if (palette.isDark) Color(0x99080605) else Color(0x52342618),
+                    scrimColor = if (palette.isDark) Color(0x99080605) else Color(0x66261C12),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                 ) {
                     when (activeSheet) {

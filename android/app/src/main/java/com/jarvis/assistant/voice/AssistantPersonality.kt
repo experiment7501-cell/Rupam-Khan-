@@ -15,8 +15,9 @@ import org.json.JSONObject
  */
 object AssistantPersonality {
 
-    const val LIVE_MODEL_ID = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+    const val LIVE_MODEL_ID = "models/gemini-4-live"
     val LIVE_MODEL_CANDIDATES = listOf(
+        "models/gemini-4-live",
         "models/gemini-2.5-flash-native-audio-preview-12-2025",
         "models/gemini-2.5-flash-native-audio-preview-09-2025",
         "models/gemini-live-2.5-flash-preview",
@@ -27,16 +28,20 @@ object AssistantPersonality {
         "Puck", "Charon", "Kore", "Fenrir", "Aoede",
         "Zephyr", "Leda", "Orus", "Autonoe", "Callirrhoe"
     )
-    const val PRIMARY_CHAT_MODEL = "gemini-2.5-flash"
-    const val FALLBACK_CHAT_MODEL = "gemini-2.5-flash-lite"
+    const val PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
+    const val FALLBACK_CHAT_MODEL = "gemini-3.1-flash-lite"
     val CHAT_MODEL_CANDIDATES = listOf(
         PRIMARY_CHAT_MODEL,
         FALLBACK_CHAT_MODEL,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-2.5-pro"
     )
     val WEB_SEARCH_MODEL_CANDIDATES = listOf(
         PRIMARY_CHAT_MODEL,
         FALLBACK_CHAT_MODEL,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-2.5-pro"
     )
     val TTS_MODEL_CANDIDATES = listOf(
@@ -45,7 +50,9 @@ object AssistantPersonality {
     )
     val TRANSCRIBE_MODEL_CANDIDATES = listOf(
         PRIMARY_CHAT_MODEL,
-        FALLBACK_CHAT_MODEL
+        FALLBACK_CHAT_MODEL,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite"
     )
 
     fun sanitizePrebuiltVoiceName(raw: String?): String {

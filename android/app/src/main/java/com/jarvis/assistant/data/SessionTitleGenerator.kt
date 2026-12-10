@@ -27,7 +27,11 @@ import java.util.concurrent.TimeUnit
  */
 object SessionTitleGenerator {
 
-    private const val GEMINI_TITLE_MODEL = "gemini-2.5-flash-lite"
+    private val GEMINI_TITLE_MODEL_CANDIDATES = listOf(
+        com.jarvis.assistant.voice.AssistantPersonality.PRIMARY_CHAT_MODEL,
+        com.jarvis.assistant.voice.AssistantPersonality.FALLBACK_CHAT_MODEL,
+        "gemini-2.5-flash-lite"
+    )
     private const val MAX_TITLE_CHARS = 52
     private const val MAX_PREVIEW_CHARS = 140
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -103,7 +107,7 @@ object SessionTitleGenerator {
 
     /**
      * Optionally refines an auto-generated title into a crisp 3-5 word summary via
-     * Gemini 2.5 Flash Lite. Returns null on offline, invalid key, or any failure.
+     * Gemini 4 Hydrogen (with automatic fallback). Returns null on offline, invalid key, or any failure.
      */
     suspend fun refineTitleWithGemini(
         apiKey: String,
@@ -145,31 +149,35 @@ object SessionTitleGenerator {
             )
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_TITLE_MODEL:generateContent"
-        val req = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", cleanKey)
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        for (modelId in GEMINI_TITLE_MODEL_CANDIDATES) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", cleanKey)
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
 
-        runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) return@use null
-                val root = JSONObject(body)
-                val candidates = root.optJSONArray("candidates") ?: return@use null
-                val first = candidates.optJSONObject(0) ?: return@use null
-                val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return@use null
-                val sb = StringBuilder()
-                for (i in 0 until parts.length()) {
-                    val text = parts.optJSONObject(i)?.optString("text").orEmpty()
-                    if (text.isNotBlank()) sb.append(text)
+            val refined = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@use null
+                    val root = JSONObject(body)
+                    val candidates = root.optJSONArray("candidates") ?: return@use null
+                    val first = candidates.optJSONObject(0) ?: return@use null
+                    val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return@use null
+                    val sb = StringBuilder()
+                    for (i in 0 until parts.length()) {
+                        val text = parts.optJSONObject(i)?.optString("text").orEmpty()
+                        if (text.isNotBlank()) sb.append(text)
+                    }
+                    val candidate = normalizeTitleCandidate(sb.toString())
+                    candidate.takeIf { it.length >= 3 }
                 }
-                val candidate = normalizeTitleCandidate(sb.toString())
-                candidate.takeIf { it.length >= 3 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+            if (!refined.isNullOrBlank()) return@withContext refined
+        }
+        null
     }
 
     /**

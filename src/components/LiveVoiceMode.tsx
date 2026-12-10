@@ -1063,7 +1063,7 @@ export const LiveVoiceMode: React.FC<LiveVoiceModeProps> = ({
         : cleaned;
 
       // PRIMARY PATH: Dispatch background command directly into the active Gemini Live session
-      // (`gemini-3.8-live`) so all background conversation and automations run in true Live Voice mode
+      // (`gemini-4-live`) so all background conversation and automations run in true Live Voice mode
       // with the original Gemini Live Puck voice instead of falling back to the Chat API!
       if (!speechLoopActiveRef.current && sessionReadyRef.current) {
         const directSession = directSessionRef.current;

@@ -133,9 +133,8 @@ export async function POST(request: Request): Promise<Response> {
       .join('\n');
 
     const learnModels = [
-      'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite',
       'gemini-4-hydrogen',
+      'gemini-3.1-flash-lite',
     ] as const;
 
     let response: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>> | null = null;

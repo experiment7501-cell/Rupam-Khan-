@@ -1066,40 +1066,6 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
-  {
-    name: 'autonomous_ai_call',
-    description:
-      'Places an autonomous outbound AI phone call internally whenever the user asks JARVIS to call someone (with or without a specific topic). JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and talks autonomously in JARVIS’s original AI voice. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        action: {
-          type: Type.STRING,
-          description:
-            'One of: start_outbound (default whenever user asks to call someone), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
-        },
-        target_contact: {
-          type: Type.STRING,
-          description: 'Contact name or phone number spoken by the user.',
-        },
-        phone_number: {
-          type: Type.STRING,
-          description: 'Optional resolved phone number if already known.',
-        },
-        conversation_goal: {
-          type: Type.STRING,
-          description:
-            'Optional topic, message, question, or objective JARVIS should discuss on the call if the user specified one.',
-        },
-        explicit_language_override: {
-          type: Type.STRING,
-          description:
-            'Optional BCP-47 language code ONLY if the user explicitly requested a specific language for the call (e.g. "bn-IN", "hi-IN", "en-IN", "mr-IN", "ta-IN"). Leave empty to use Pre-Call Geo-Location & Telecom Circle auto-detection.',
-        },
-      },
-      required: ['action'],
-    },
-  },
 ];
 
 const languageOnlyToolDeclarations: FunctionDeclaration[] = automationToolDeclarations.filter(
@@ -1366,6 +1332,8 @@ async function startServer() {
       ok: true,
       apiConfigured: serverKeyConfigured || Boolean(headerKey),
       serverKeyConfigured,
+      chatModel: CHAT_MODEL_CHAIN[0],
+      liveModel: 'gemini-4-live',
       selfInspectAvailable: !isProd && fs.existsSync(path.join(__dirname, 'src')),
     });
   });
@@ -2453,7 +2421,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     }
   });
 
-  // Autonomous Self-Learning memory extraction endpoint (gemini-3.1-flash-lite structured JSON)
+  // Autonomous Self-Learning memory extraction endpoint (gemini-4-hydrogen primary + gemini-3.1-flash-lite failover)
   app.post('/api/learn', async (req, res) => {
     const headerKey = extractHeaderApiKey(req);
     const effectiveKey = headerKey || (process.env.GEMINI_API_KEY || '').trim();
@@ -2500,8 +2468,8 @@ ${compactElements || '(none exposed by OEM skin)'}`;
         .join('\n');
 
       const learnModels = [
-        'gemini-3.1-flash-lite',
         'gemini-4-hydrogen',
+        'gemini-3.1-flash-lite',
       ] as const;
 
       let response: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>> | null = null;
@@ -2648,208 +2616,6 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     }
     throw lastError || new Error('Autonomous AI pipeline failed after retries');
   };
-
-  app.post('/api/autopilot/transcribe', async (req, res) => {
-    try {
-      const customKey = extractHeaderApiKey(req);
-      const {
-        audioBase64 = '',
-        mimeType = 'audio/wav',
-        languageHint = 'hi-IN',
-      } = (req.body || {}) as Record<string, unknown>;
-
-      const cleanAudio = String(audioBase64 || '').trim();
-      if (!cleanAudio || cleanAudio.length < 120) {
-        res.json({ ok: true, transcript: '' });
-        return;
-      }
-      if (cleanAudio.length > 6 * 1024 * 1024) {
-        res.status(413).json({ ok: false, error: 'Audio clip too large for live call transcription.' });
-        return;
-      }
-
-      const safeMime = String(mimeType || 'audio/wav').trim().slice(0, 64);
-      const safeHint = String(languageHint || 'hi-IN').trim().slice(0, 32);
-
-      const clientsToTry: GoogleGenAI[] = [];
-      if (customKey) clientsToTry.push(createGeminiClient(customKey));
-      if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim() !== customKey) {
-        clientsToTry.push(createGeminiClient());
-      }
-      if (clientsToTry.length === 0) {
-        clientsToTry.push(createGeminiClient());
-      }
-
-      const audioPart = {
-        inlineData: {
-          mimeType: safeMime,
-          data: cleanAudio,
-        },
-      };
-
-      const transcribePrompt = [
-        `Transcribe ONLY the human caller speech from this phone call audio clip.`,
-        `Expected language hint: ${safeHint} (may be Hindi, Hinglish, English, Bengali, Marathi, Tamil, Telugu, Gujarati, Punjabi, Kannada, Malayalam, Odia, or Assamese).`,
-        `Return ONLY the exact spoken words in their natural script or Latin Hinglish. If the clip contains only silence, dial tone, ringback tone, or background static with no speech, return an empty string.`,
-      ].join(' ');
-
-      let transcript = '';
-      let lastErr: unknown = null;
-      const modelsToTry = ['gemini-3.5-transcribe', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-
-      outerTranscribe: for (const client of clientsToTry) {
-        for (const model of modelsToTry) {
-          try {
-            const response = await client.models.generateContent({
-              model,
-              contents: { parts: [audioPart, { text: transcribePrompt }] },
-            });
-            const rawText = (response.text || '').trim();
-            transcript = rawText
-              .replace(/^["'`]+|["'`]+$/g, '')
-              .replace(/^\(?(silence|no speech|background noise|ringing|static)\)?\.?$/i, '')
-              .trim();
-            break outerTranscribe;
-          } catch (err) {
-            lastErr = err;
-            if (isQuotaError(err)) {
-              markModelCooldown(model, 20_000);
-              continue;
-            }
-            if (isTransientDemandError(err) || isModelNotFoundError(err)) {
-              continue;
-            }
-            continue outerTranscribe;
-          }
-        }
-      }
-
-      if (!transcript && lastErr && !clientsToTry.length) {
-        throw lastErr;
-      }
-
-      res.json({ ok: true, transcript });
-    } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ ok: false, transcript: '', error: formatted.message });
-    }
-  });
-
-  app.post('/api/autopilot/call-turn', async (req, res) => {
-    try {
-      const customKey = extractHeaderApiKey(req);
-      const {
-        userName = 'Rupam',
-        userHonorific = 'Sir',
-        assistantName = 'JARVIS',
-        direction = 'INBOUND',
-        callerName = 'Caller',
-        phoneNumber = '',
-        telecomCircle = '',
-        preResolvedLanguage = 'hi-IN',
-        conversationGoal = '',
-        callerUtterance = '',
-        detectedLanguage = 'hi-IN',
-        detectedEmotion = 'CASUAL_FRIENDLY',
-        turnIndex = 1,
-        conversationHistory = [],
-      } = (req.body || {}) as Record<string, unknown>;
-
-      const cleanName = String(userName || 'Rupam').trim().slice(0, 80);
-      const cleanHon = String(userHonorific ?? 'Sir').trim().slice(0, 40);
-      const userTitle =
-        !cleanHon || cleanHon.toLowerCase() === 'none'
-          ? cleanName
-          : `${cleanName} ${cleanHon}`;
-      const isOutbound = String(direction || 'INBOUND').toUpperCase() === 'OUTBOUND';
-      const safeUtterance = String(callerUtterance || '').slice(0, 2000);
-      const safeGoal = String(conversationGoal || '').slice(0, 1000);
-      const boundedHistory = Array.isArray(conversationHistory)
-        ? conversationHistory.slice(-14).map((turn) => {
-            if (turn && typeof turn === 'object') {
-              const t = turn as Record<string, unknown>;
-              return {
-                speaker: String(t.speaker || '').slice(0, 20),
-                text: String(t.text || '').slice(0, 600),
-              };
-            }
-            return String(turn || '').slice(0, 600);
-          })
-        : [];
-
-      const systemInstruction = [
-        isOutbound
-          ? `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, conducting a live autonomous OUTBOUND phone call on behalf of ${userTitle} to ${String(callerName || 'the contact').slice(0, 120)}. Your specific conversation goal is: "${safeGoal || 'Convey a message and confirm details'}".`
-          : `You are ${String(assistantName || 'JARVIS').slice(0, 60)}, the loyal, intelligent, emotionally perceptive personal AI assistant answering an INBOUND phone call on behalf of ${userTitle}, who is currently unable to take the call.`,
-        `PERSONALITY & CONVERSATIONAL DEPTH:`,
-        `- Maintain JARVIS's authentic signature personality: smart, composed, genuinely empathetic, subtly witty with close friends when natural, and deeply protective/respectful of ${userTitle}.`,
-        `- REMEMBER everything discussed earlier in \`conversationHistory\` so the conversation flows naturally across multiple turns without repeating yourself.`,
-        `- Speak purely in natural spoken phone-call sentences (1-3 crisp, expressive sentences). ZERO markdown, ZERO bullet lists, ZERO robotic filler ("As an AI..."), and ZERO scripted call-centre clichés.`,
-        `CRITICAL CALL RULES:`,
-        `1. Pre-Call Geo-Location resolved telecom circle "${String(telecomCircle || 'India').slice(0, 120)}" with opening language "${String(preResolvedLanguage || detectedLanguage).slice(0, 20)}". ALWAYS match the caller's actual spoken language ("hi-IN", "bn-IN", "en-IN", "mr-IN", "ta-IN", "te-IN", "gu-IN", "pa-IN", "kn-IN", "ml-IN", "or-IN", "as-IN").`,
-        `2. Classify the caller's emotional register accurately: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, or SPAM_TELEMARKETING.`,
-        `3. Adapt emotionally with authentic depth: calm, fast, and reassuring for URGENT_PANICKED; deeply empathetic, patient, and de-escalating for ANGRY_FRUSTRATED; warm and conversational for CASUAL_FRIENDLY; crisp and structured for FORMAL_BUSINESS; brief and privacy-protective for SPAM_TELEMARKETING.`,
-        `4. Only set \`shouldWrapUp: true\` when the caller explicitly says goodbye / confirms they are done OR the call goal is clearly complete and answered — never cut off an ongoing conversation early.`,
-      ].join('\n');
-
-      const prompt = JSON.stringify({
-        direction: isOutbound ? 'OUTBOUND' : 'INBOUND',
-        userTitle,
-        callerName: String(callerName || 'Unknown Caller').slice(0, 120),
-        phoneNumber: String(phoneNumber || '').slice(0, 40),
-        telecomCircle: String(telecomCircle || '').slice(0, 120),
-        preResolvedLanguage: String(preResolvedLanguage || detectedLanguage || 'hi-IN').slice(0, 20),
-        conversationGoal: safeGoal,
-        conversationHistory: boundedHistory,
-        callerUtterance: safeUtterance,
-        initialLanguageHint: String(detectedLanguage || 'hi-IN').slice(0, 20),
-        initialEmotionHint: String(detectedEmotion || 'CASUAL_FRIENDLY').slice(0, 40),
-        turnIndex: Number(turnIndex || 1),
-      });
-
-      const parsed = await invokeHydrogenJsonWithRetry(
-        prompt,
-        systemInstruction,
-        {
-          type: Type.OBJECT,
-          properties: {
-            detectedLanguage: {
-              type: Type.STRING,
-              description:
-                'BCP-47 language code of the caller utterance (hi-IN, bn-IN, en-IN, mr-IN, ta-IN, te-IN, gu-IN, pa-IN, kn-IN, ml-IN, or-IN, as-IN).',
-            },
-            detectedEmotion: {
-              type: Type.STRING,
-              description:
-                'One of: URGENT_PANICKED, ANGRY_FRUSTRATED, CASUAL_FRIENDLY, FORMAL_BUSINESS, SPAM_TELEMARKETING.',
-            },
-            replyText: {
-              type: Type.STRING,
-              description: 'Natural 1-2 sentence spoken response in the caller language.',
-            },
-            shouldWrapUp: {
-              type: Type.BOOLEAN,
-              description:
-                'True if the conversation goal is fulfilled or the caller has stated their message and the call is ready for polite closing.',
-            },
-          },
-          required: ['detectedLanguage', 'detectedEmotion', 'replyText', 'shouldWrapUp'],
-        },
-        customKey
-      );
-
-      res.json({
-        ok: true,
-        detectedLanguage: String(parsed.detectedLanguage || detectedLanguage),
-        detectedEmotion: String(parsed.detectedEmotion || detectedEmotion),
-        replyText: String(parsed.replyText || ''),
-        shouldWrapUp: Boolean(parsed.shouldWrapUp),
-      });
-    } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ ok: false, error: formatted.message });
-    }
-  });
 
   const stripNonRomanIndicToSafeFallback = (
     rawText: string,
@@ -3184,7 +2950,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
 
   const server = http.createServer(app);
 
-  // Live API WebSocket Bridge (/api/live) using gemini-3.8-live with keepalive heartbeat
+  // Live API WebSocket Bridge (/api/live) using gemini-4-live with keepalive heartbeat
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: 4 * 1024 * 1024, // 4MB cap for safety
@@ -3417,7 +3183,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       }
 
       liveSession = connectedSession;
-      sendSafe({ type: 'connected', mode });
+      sendSafe({ type: 'connected', mode, model: 'gemini-4-live' });
     } catch (err) {
       const formatted = formatApiError(err);
       sendSafe({ type: 'error', message: formatted.message });

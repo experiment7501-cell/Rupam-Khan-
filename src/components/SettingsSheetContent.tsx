@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Users,
-  PhoneCall,
+  MessageSquare,
   ChevronRight,
   ChevronDown,
   ChevronUp,
@@ -266,14 +266,14 @@ const SettingsSheetContent: React.FC<SettingsSheetContentProps> = ({
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-2xl clay-inset flex items-center justify-center text-[#2C6769] dark:text-[#63BEB9] shrink-0">
-                    <PhoneCall size={17} />
+                    <MessageSquare size={17} />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#1F1B18] dark:text-[#F4EEE6] truncate">
                       Autonomous Communication
                     </p>
                     <p className="text-xs text-[#6B6259] dark:text-[#A89C8E] truncate">
-                      Manage autonomous calls, messaging replies &amp; language rules
+                      Manage message auto-reply, quiet hours &amp; language rules
                     </p>
                   </div>
                 </div>

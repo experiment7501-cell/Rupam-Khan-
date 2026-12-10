@@ -28,6 +28,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
@@ -50,7 +53,11 @@ data class IncomingChatNotification(
     val urgency: String = "normal", // "low" | "normal" | "urgent"
     val relationship: String = "unknown", // "friend" | "family" | "work" | "unknown"
     val language: String = "hinglish", // "hinglish" | "benglish" | "english"
-    val skipReason: String = ""
+    val skipReason: String = "",
+    val decision: String = "AUTO_SEND", // "IGNORE" | "DRAFT_ONLY" | "AUTO_SEND"
+    val confidence: Float = 0.85f,
+    val riskFlags: List<String> = emptyList(),
+    val triageReason: String = ""
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -69,6 +76,10 @@ data class IncomingChatNotification(
             put("relationship", relationship)
             put("language", language)
             put("skipReason", skipReason)
+            put("decision", decision)
+            put("confidence", confidence.toDouble())
+            put("riskFlags", JSONArray(riskFlags))
+            put("triageReason", triageReason)
         }
     }
 }
@@ -139,6 +150,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         var latestTimestampMs: Long,
         var hasDirectRemoteReply: Boolean,
         val messages: MutableList<String> = mutableListOf(),
+        val seenMessageHashes: MutableSet<String> = LinkedHashSet(),
         var historyLines: List<String> = emptyList(),
         var isGroupConversation: Boolean = false,
         var job: Job? = null
@@ -302,10 +314,22 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val appLabel = mapAppLabel(pkg)
 
-        // Append incoming message to rolling per-contact thread memory
+        // Append incoming message to rolling per-contact thread memory & durable SQLite thread turns
         appendContactHistoryLine(convKey, "$senderName: $messageText")
+        runCatching {
+            JarvisAutonomousDatabase.getInstance(applicationContext).appendThreadTurn(
+                convKey = convKey,
+                role = "sender",
+                speaker = senderName,
+                messageText = messageText,
+                timestampMs = now
+            )
+        }
 
-        // Coalesce rapid message bursts from the same sender (2.5s) before analyzing & replying
+        val debounceWindowMs = (cfg.burstDebounceSeconds.coerceIn(2, 12) * 1_000L)
+        val dedupHash = "${normalizeEchoText(messageText)}|${now / 4_000L}"
+
+        // Coalesce rapid message bursts from the same sender using adaptive debounce window before analyzing & replying
         val burst = synchronized(pendingBursts) {
             val existing = pendingBursts[convKey]
             val target = existing ?: PendingConversationBurst(
@@ -321,7 +345,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             target.latestSbnKey = sbnKey
             target.latestTimestampMs = now
             target.hasDirectRemoteReply = target.hasDirectRemoteReply || hasDirectReply
-            if (target.messages.lastOrNull() != messageText) {
+            if (target.seenMessageHashes.add(dedupHash) && target.messages.lastOrNull() != messageText) {
                 target.messages.add(messageText)
             }
             if (historyLines.isNotEmpty()) {
@@ -330,7 +354,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             target.isGroupConversation = target.isGroupConversation || extracted.isGroupConversation
             target.job?.cancel()
             target.job = scope.launch {
-                delay(2_500L)
+                delay(debounceWindowMs)
                 val snapshot = synchronized(pendingBursts) {
                     val cur = pendingBursts[convKey]
                     if (cur === target) {
@@ -353,7 +377,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Jarvis:AutoReplyBurst")?.apply {
                 setReferenceCounted(false)
-                acquire(20_000L)
+                acquire(25_000L)
             }
         }.getOrNull()
         try {
@@ -409,9 +433,31 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (!cfg.effectiveAutoPilotActive) {
             return
         }
-        if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
+
+        // Check per-contact Auto-Pilot rule (BLOCK vs ALWAYS_ALLOW)
+        val contactRule = runCatching {
+            JarvisAutonomousDatabase.getInstance(applicationContext).getRuleForSender(burst.senderName)
+        }.getOrNull()
+        if (contactRule?.mode == ContactAutoPilotRuleMode.BLOCK) {
+            val blockedSkipped = baseEvent.copy(
+                status = "skipped",
+                decision = "IGNORE",
+                confidence = 1.0f,
+                triageReason = "Blocked by per-contact rule (${contactRule.contactName})",
+                skipReason = "Blocked by per-contact Auto-Pilot rule"
+            )
+            upsertRecentMessage(blockedSkipped, applicationContext)
+            emitIncomingEvent(blockedSkipped)
+            return
+        }
+
+        if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) &&
+            contactRule?.mode != ContactAutoPilotRuleMode.ALWAYS_ALLOW
+        ) {
             val quietSkipped = baseEvent.copy(
                 status = "skipped",
+                decision = "IGNORE",
+                triageReason = "Quiet hours active",
                 skipReason = "Quiet hours active"
             )
             upsertRecentMessage(quietSkipped, applicationContext)
@@ -419,8 +465,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Merge notification history + rolling per-contact thread memory + optional foreground open-screen context
+        // Merge persisted multi-turn SQLite history + notification history + rolling per-contact thread memory + optional foreground open-screen context
         val combinedHistory = LinkedHashSet<String>()
+        runCatching {
+            JarvisAutonomousDatabase.getInstance(applicationContext)
+                .getRecentThreadTurns(burst.convKey, limit = 12)
+                .forEach { combinedHistory.add(it) }
+        }
         getContactHistoryLines(burst.convKey).forEach { combinedHistory.add(it) }
         burst.historyLines.forEach { combinedHistory.add(it) }
 
@@ -454,22 +505,56 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             context = applicationContext
         )
 
-        if (analysis.shouldSkip || analysis.replyText.isBlank()) {
+        if (analysis.shouldSkip || analysis.decision == "IGNORE" || analysis.replyText.isBlank()) {
             val skippedEvent = baseEvent.copy(
                 status = "skipped",
                 intent = analysis.intent,
                 urgency = analysis.urgency,
                 relationship = analysis.relationship,
                 language = analysis.detectedLanguage,
-                skipReason = analysis.skipReason.ifEmpty { "Skipped automatically" }
+                skipReason = analysis.skipReason.ifEmpty { analysis.triageReason.ifEmpty { "Skipped automatically" } },
+                decision = "IGNORE",
+                confidence = analysis.confidence,
+                riskFlags = analysis.riskFlags,
+                triageReason = analysis.triageReason
             )
-            upsertRecentMessage(skippedEvent)
+            upsertRecentMessage(skippedEvent, applicationContext)
             emitIncomingEvent(skippedEvent)
             return
         }
 
+        // ZERO-LEAK ERROR GUARD: Never send any reply that fails safety validation
+        if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(analysis.replyText)) {
+            val unsafeSkipped = baseEvent.copy(
+                status = "skipped",
+                intent = analysis.intent,
+                urgency = analysis.urgency,
+                relationship = analysis.relationship,
+                language = analysis.detectedLanguage,
+                skipReason = "Zero-Leak guard blocked invalid reply payload",
+                decision = "IGNORE",
+                confidence = 0.0f,
+                riskFlags = analysis.riskFlags,
+                triageReason = "Zero-Leak guard blocked invalid reply payload"
+            )
+            upsertRecentMessage(unsafeSkipped, applicationContext)
+            emitIncomingEvent(unsafeSkipped)
+            return
+        }
+
         val mode = cfg.effectiveMessagingMode
-        if (mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING) {
+        val shouldQueueAsDraft = mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING ||
+            analysis.decision == "DRAFT_ONLY" ||
+            analysis.riskFlags.isNotEmpty() ||
+            analysis.confidence < cfg.confidenceThreshold
+
+        if (shouldQueueAsDraft) {
+            val draftReason = when {
+                mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying mode active"
+                analysis.riskFlags.isNotEmpty() -> "Risk flags: ${analysis.riskFlags.joinToString(", ")}"
+                analysis.confidence < cfg.confidenceThreshold -> "Confidence ${(analysis.confidence * 100).toInt()}% below ${(cfg.confidenceThreshold * 100).toInt()}% threshold"
+                else -> analysis.triageReason.ifBlank { "Queued for approval" }
+            }
             val draftEvent = baseEvent.copy(
                 autoReplied = false,
                 generatedReply = analysis.replyText,
@@ -477,11 +562,30 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 intent = analysis.intent,
                 urgency = analysis.urgency,
                 relationship = analysis.relationship,
-                language = analysis.detectedLanguage
+                language = analysis.detectedLanguage,
+                skipReason = draftReason,
+                decision = "DRAFT_ONLY",
+                confidence = analysis.confidence,
+                riskFlags = analysis.riskFlags,
+                triageReason = draftReason
             )
-            upsertRecentMessage(draftEvent)
+            upsertRecentMessage(draftEvent, applicationContext)
             emitIncomingEvent(draftEvent)
+            postActionableDraftNotification(applicationContext, draftEvent)
             return
+        }
+
+        // Optional human-paced natural typing delay (1.5s - 4.0s scaled by reply length)
+        if (cfg.naturalDelayEnabled) {
+            val typingDelayMs = (1_500L + (analysis.replyText.length * 18L)).coerceIn(1_500L, 4_000L)
+            delay(typingDelayMs)
+            // If the sender sent another message during our typing delay, yield to the newer burst
+            val newerBurstPending = synchronized(pendingBursts) {
+                pendingBursts.containsKey(burst.convKey)
+            }
+            if (newerBurstPending) {
+                return
+            }
         }
 
         // CRITICAL RACE-CONDITION GUARD:
@@ -507,7 +611,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (sent) {
-            recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText)
+            recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText, applicationContext)
             val sentEvent = baseEvent.copy(
                 autoReplied = true,
                 generatedReply = analysis.replyText,
@@ -515,9 +619,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 intent = analysis.intent,
                 urgency = analysis.urgency,
                 relationship = analysis.relationship,
-                language = analysis.detectedLanguage
+                language = analysis.detectedLanguage,
+                decision = "AUTO_SEND",
+                confidence = analysis.confidence,
+                riskFlags = analysis.riskFlags,
+                triageReason = analysis.triageReason
             )
-            upsertRecentMessage(sentEvent)
+            upsertRecentMessage(sentEvent, applicationContext)
             emitIncomingEvent(sentEvent)
         } else {
             rollbackPreRegisteredReplyEchoGuard(
@@ -535,10 +643,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 urgency = analysis.urgency,
                 relationship = analysis.relationship,
                 language = analysis.detectedLanguage,
-                skipReason = "Background reply unavailable; ready for one-tap send"
+                skipReason = "Background reply unavailable; ready for one-tap send",
+                decision = "DRAFT_ONLY",
+                confidence = analysis.confidence,
+                riskFlags = analysis.riskFlags,
+                triageReason = "Background reply unavailable; ready for one-tap send"
             )
-            upsertRecentMessage(fallbackDraft)
+            upsertRecentMessage(fallbackDraft, applicationContext)
             emitIncomingEvent(fallbackDraft)
+            postActionableDraftNotification(applicationContext, fallbackDraft)
         }
     }
 
@@ -1939,13 +2052,29 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return synchronized(list) { ArrayList(list) }
         }
 
-        private fun recordSentReplyHistory(convKey: String, assistantName: String, replyText: String) {
+        private fun recordSentReplyHistory(
+            convKey: String,
+            assistantName: String,
+            replyText: String,
+            context: Context? = null
+        ) {
             appendContactHistoryLine(convKey, "$assistantName: $replyText")
             val rList = perContactJarvisReplies.getOrPut(convKey) { mutableListOf() }
             synchronized(rList) {
                 rList.add(replyText)
                 while (rList.size > 6) {
                     rList.removeAt(0)
+                }
+            }
+            val persistCtx = context ?: instance?.applicationContext
+            if (persistCtx != null) {
+                runCatching {
+                    JarvisAutonomousDatabase.getInstance(persistCtx).appendThreadTurn(
+                        convKey = convKey,
+                        role = "jarvis",
+                        speaker = assistantName,
+                        messageText = replyText
+                    )
                 }
             }
         }
@@ -2014,7 +2143,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun sendDirectRemoteReply(notificationKey: String, replyText: String): Boolean {
+            if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(replyText)) {
+                return false
+            }
             val svc = instance ?: return false
+            if (cachedReplyActions[notificationKey]?.actionIntent == null &&
+                Looper.myLooper() != Looper.getMainLooper()
+            ) {
+                runCatching { svc.syncActiveNotificationsFromBinder() }
+            }
             val cached = cachedReplyActions[notificationKey] ?: return false
             val actionIntent = cached.actionIntent ?: return false
             val remoteInputs = cached.remoteInputs ?: return false
@@ -2063,6 +2200,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun tryAccessibilityReplyFallback(notificationKey: String, replyText: String): Boolean {
+            if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(replyText)) {
+                return false
+            }
             val svc = instance ?: return false
             val acc = JarvisAccessibilityService.getInstance() ?: return false
             val cached = cachedReplyActions[notificationKey] ?: return false
@@ -2091,6 +2231,79 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        private const val DRAFT_ALERT_CHANNEL_ID = "jarvis_autopilot_draft_alerts"
+
+        private fun draftNotificationIdForKey(notificationKey: String): Int {
+            return 42_000 + (notificationKey.hashCode() and 0x7FFF)
+        }
+
+        private fun postActionableDraftNotification(context: Context, draft: IncomingChatNotification) {
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val channel = NotificationChannel(
+                        DRAFT_ALERT_CHANNEL_ID,
+                        "Auto-Pilot Reply Drafts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Actionable approval alerts for queued JARVIS message drafts"
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+
+                val notifId = draftNotificationIdForKey(draft.key)
+                val approveIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
+                    action = JarvisWatchdogReceiver.ACTION_APPROVE_AUTOPILOT_DRAFT
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
+                    putExtra(JarvisWatchdogReceiver.EXTRA_CUSTOM_REPLY, draft.generatedReply)
+                }
+                val approvePi = PendingIntent.getBroadcast(
+                    context,
+                    notifId,
+                    approveIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val dismissIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
+                    action = JarvisWatchdogReceiver.ACTION_DISMISS_AUTOPILOT_DRAFT
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
+                }
+                val dismissPi = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 1,
+                    dismissIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val riskBadge = if (draft.riskFlags.isNotEmpty()) {
+                    " [${draft.riskFlags.joinToString(", ")}]"
+                } else {
+                    ""
+                }
+                val bodyText = "\"${draft.messageText.take(90)}\"\nDraft: ${draft.generatedReply}"
+
+                val builder = NotificationCompat.Builder(context, DRAFT_ALERT_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setContentTitle("Approve Reply · ${draft.appLabel} (${draft.senderName})$riskBadge")
+                    .setContentText(draft.generatedReply)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .addAction(android.R.drawable.ic_menu_send, "Approve & Send", approvePi)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", dismissPi)
+
+                nm.notify(notifId, builder.build())
+            }
+        }
+
+        private fun cancelActionableDraftNotification(context: Context?, notificationKey: String) {
+            val ctx = context ?: instance?.applicationContext ?: return
+            runCatching {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                nm.cancel(draftNotificationIdForKey(notificationKey))
+            }
+        }
+
         @JvmStatic
         fun approveAndSendDraft(notificationKey: String, customReply: String? = null): Boolean {
             val cleanCustom = customReply?.trim() ?: ""
@@ -2099,7 +2312,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             } ?: return false
 
             val finalReply = if (cleanCustom.isNotEmpty()) cleanCustom else existing.generatedReply.trim()
-            if (finalReply.isEmpty()) return false
+            if (finalReply.isEmpty() || !CallerIntelligencePipeline.isSafeOutgoingReplyText(finalReply)) {
+                return false
+            }
 
             val convKey = "${existing.packageName}|${existing.senderName}"
             val dispatchToken = preRegisterOutgoingReplyEchoGuard(
@@ -2122,14 +2337,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 } else {
                     "JARVIS"
                 }
-                recordSentReplyHistory(convKey, assistantName, finalReply)
+                recordSentReplyHistory(convKey, assistantName, finalReply, ctx)
+                cancelActionableDraftNotification(ctx, notificationKey)
                 val updated = existing.copy(
                     autoReplied = true,
                     generatedReply = finalReply,
                     status = "approved_sent",
                     skipReason = ""
                 )
-                upsertRecentMessage(updated)
+                upsertRecentMessage(updated, ctx)
                 instance?.scope?.launch {
                     emitIncomingEvent(updated)
                 }
@@ -2149,11 +2365,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val existing = synchronized(recentMessages) {
                 recentMessages.firstOrNull { it.key == notificationKey }
             } ?: return false
+            val ctx = instance?.applicationContext
+            cancelActionableDraftNotification(ctx, notificationKey)
             val updated = existing.copy(
                 status = "skipped",
                 skipReason = "Dismissed by user"
             )
-            upsertRecentMessage(updated)
+            upsertRecentMessage(updated, ctx)
             instance?.scope?.launch {
                 emitIncomingEvent(updated)
             }

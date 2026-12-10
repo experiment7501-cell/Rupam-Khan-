@@ -149,23 +149,36 @@ export async function refineSessionTitleWithGemini(
   let timeoutId: number | null = null;
   try {
     const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
-    const titlePromise = ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: prompt,
-      config: {
-        temperature: 0.25,
-        maxOutputTokens: 28,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-      },
-    });
+    const titlePromise = (async () => {
+      const titleModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+      for (const model of titleModels) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              temperature: 0.25,
+              maxOutputTokens: 28,
+              thinkingConfig: {
+                thinkingLevel:
+                  model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+              },
+            },
+          });
+          const refined = sanitizeAiTitle(response.text || '');
+          if (refined) return refined;
+        } catch {
+          continue;
+        }
+      }
+      return null;
+    })();
 
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = window.setTimeout(() => resolve(null), 8000);
     });
 
-    const result = await Promise.race([titlePromise, timeoutPromise]);
-    if (!result || typeof result !== 'object' || !('text' in result)) return null;
-    return sanitizeAiTitle(result.text || '');
+    return await Promise.race([titlePromise, timeoutPromise]);
   } catch {
     return null;
   } finally {

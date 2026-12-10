@@ -36,7 +36,9 @@ class NativeAudioEngine(private val appContext: Context) {
     private val _audioLevelFlow = MutableStateFlow(0f)
     val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
 
-    private val playbackQueue = LinkedBlockingQueue<ByteArray>(96)
+    private val playbackQueue = LinkedBlockingQueue<ByteArray>(160)
+    private val queuedPlaybackBytes = java.util.concurrent.atomic.AtomicInteger(0)
+    private val needsUtterancePreRoll = AtomicBoolean(true)
 
     @Volatile
     private var audioRecord: AudioRecord? = null
@@ -81,6 +83,8 @@ class NativeAudioEngine(private val appContext: Context) {
         }
         pcmCaptureCallback = onPcmChunkCaptured
         playbackQueue.clear()
+        queuedPlaybackBytes.set(0)
+        needsUtterancePreRoll.set(true)
         if (!muted.get()) {
             focusController.acquire(FOCUS_TAG_LIVE_LISTENING)
         }
@@ -120,13 +124,16 @@ class NativeAudioEngine(private val appContext: Context) {
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build()
 
+        // Use a jitter-resistant 4x hardware buffer (~400ms cushion at 24kHz) without
+        // fragile FAST_TRACK underrun starvation when network WebSocket frames arrive in bursts.
+        val playbackBufferBytes = (minPlayBuf * 4).coerceAtLeast(19_200)
         val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(minPlayBuf * 2)
+            .setBufferSizeInBytes(playbackBufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
         }
 
         val track = try {
@@ -169,30 +176,68 @@ class NativeAudioEngine(private val appContext: Context) {
 
         playbackThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            var emptyElapsedMs = 0L
+            var isFirstChunkOfUtterance = true
             try {
                 while (running.get()) {
+                    if (needsUtterancePreRoll.get() && playbackQueue.isNotEmpty()) {
+                        // Adaptive pre-roll jitter buffer (~160ms of 24kHz 16-bit PCM = 7680 bytes, max wait 130ms)
+                        // Prevents micro-stutters when the first WebSocket audio chunk arrives slightly ahead of subsequent chunks.
+                        val waitStart = System.currentTimeMillis()
+                        while (running.get() &&
+                            needsUtterancePreRoll.get() &&
+                            queuedPlaybackBytes.get() < PRE_ROLL_TARGET_BYTES &&
+                            (System.currentTimeMillis() - waitStart) < PRE_ROLL_MAX_WAIT_MS
+                        ) {
+                            Thread.sleep(12L)
+                        }
+                        needsUtterancePreRoll.set(false)
+                        isFirstChunkOfUtterance = true
+                    }
+
                     val pcm = playbackQueue.poll(60L, TimeUnit.MILLISECONDS)
                     if (pcm == null) {
-                        if (aiSpeaking.get() && playbackQueue.isEmpty()) {
+                        emptyElapsedMs += 60L
+                        // Hold speaking state & audio focus across brief inter-packet jitter up to 380ms
+                        // so Android audio ducking and AEC never pump mid-sentence.
+                        if (aiSpeaking.get() && playbackQueue.isEmpty() && emptyElapsedMs >= SPEAKING_RELEASE_HYSTERESIS_MS) {
                             aiSpeaking.set(false)
+                            needsUtterancePreRoll.set(true)
+                            isFirstChunkOfUtterance = true
+                            queuedPlaybackBytes.set(0)
                             focusController.release(FOCUS_TAG_LIVE_SPEAKING)
                         }
                         continue
                     }
+
+                    emptyElapsedMs = 0L
+                    queuedPlaybackBytes.addAndGet(-pcm.size)
+                    if (queuedPlaybackBytes.get() < 0) queuedPlaybackBytes.set(0)
+
                     val activeTrack = audioTrack ?: break
                     if (!aiSpeaking.getAndSet(true)) {
                         focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
                     }
-                    val rms = computeNormalizedRms(pcm)
+
+                    val processedPcm = if (isFirstChunkOfUtterance) {
+                        isFirstChunkOfUtterance = false
+                        applyMicroFadeIn(pcm)
+                    } else {
+                        pcm
+                    }
+
+                    val rms = computeNormalizedRms(processedPcm)
                     _audioLevelFlow.value = (_audioLevelFlow.value * 0.45f + rms * 0.55f).coerceIn(0f, 1f)
                     if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
                         runCatching { activeTrack.play() }
                     }
-                    activeTrack.write(pcm, 0, pcm.size)
+                    activeTrack.write(processedPcm, 0, processedPcm.size)
                 }
             } catch (_: Exception) {
             } finally {
                 aiSpeaking.set(false)
+                queuedPlaybackBytes.set(0)
+                needsUtterancePreRoll.set(true)
                 focusController.release(FOCUS_TAG_LIVE_SPEAKING)
             }
         }, "JarvisPcmPlayback").apply {
@@ -207,8 +252,15 @@ class NativeAudioEngine(private val appContext: Context) {
         if (!running.get() || pcm24kMono.isEmpty()) return
         focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
         if (!playbackQueue.offer(pcm24kMono)) {
-            playbackQueue.poll()
-            playbackQueue.offer(pcm24kMono)
+            val dropped = playbackQueue.poll()
+            if (dropped != null) {
+                queuedPlaybackBytes.addAndGet(-dropped.size)
+            }
+            if (playbackQueue.offer(pcm24kMono)) {
+                queuedPlaybackBytes.addAndGet(pcm24kMono.size)
+            }
+        } else {
+            queuedPlaybackBytes.addAndGet(pcm24kMono.size)
         }
     }
 
@@ -217,6 +269,8 @@ class NativeAudioEngine(private val appContext: Context) {
      */
     fun interruptPlayback() {
         playbackQueue.clear()
+        queuedPlaybackBytes.set(0)
+        needsUtterancePreRoll.set(true)
         aiSpeaking.set(false)
         focusController.release(FOCUS_TAG_LIVE_SPEAKING)
         val track = audioTrack ?: return
@@ -331,8 +385,34 @@ class NativeAudioEngine(private val appContext: Context) {
         const val PLAYBACK_SAMPLE_RATE = 24_000
         // ~40ms frame at 16kHz 16-bit mono = 1280 bytes
         const val CAPTURE_CHUNK_BYTES = 1280
+        // ~160ms of 24kHz 16-bit mono = 7680 bytes pre-roll cushion before utterance start
+        private const val PRE_ROLL_TARGET_BYTES = 7_680
+        private const val PRE_ROLL_MAX_WAIT_MS = 130L
+        // Hold speaking state/audio focus across brief inter-packet network jitter up to 380ms
+        private const val SPEAKING_RELEASE_HYSTERESIS_MS = 380L
         private const val FOCUS_TAG_LIVE_LISTENING = "live_listening"
         private const val FOCUS_TAG_LIVE_SPEAKING = "live_speaking"
+
+        /**
+         * Applies a smooth 6ms (~144 samples at 24kHz) linear fade-in ramp on the first chunk
+         * of a speaking turn to eliminate onset clicks/pops.
+         */
+        fun applyMicroFadeIn(pcm16Le: ByteArray): ByteArray {
+            if (pcm16Le.size < 8) return pcm16Le
+            val out = pcm16Le.copyOf()
+            val rampSamples = minOf(144, out.size / 2)
+            for (s in 0 until rampSamples) {
+                val byteIdx = s * 2
+                val lo = out[byteIdx].toInt() and 0xFF
+                val hi = out[byteIdx + 1].toInt() shl 8
+                val sample = (hi or lo).toShort().toInt()
+                val gain = (s + 1).toFloat() / rampSamples.toFloat()
+                val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out[byteIdx] = (scaled and 0xFF).toByte()
+                out[byteIdx + 1] = ((scaled shr 8) and 0xFF).toByte()
+            }
+            return out
+        }
 
         fun computeNormalizedRms(pcm16Le: ByteArray): Float {
             if (pcm16Le.size < 2) return 0f

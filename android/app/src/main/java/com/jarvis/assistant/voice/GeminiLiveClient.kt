@@ -82,6 +82,7 @@ class GeminiLiveClient(
 
     private val intentionallyClosed = AtomicBoolean(true)
     private val setupComplete = AtomicBoolean(false)
+    private val currentlyInSpeakingState = AtomicBoolean(false)
     private val reconnectAttempts = AtomicInteger(0)
     private val modelCandidateIndex = AtomicInteger(0)
     private val socketGeneration = AtomicLong(0L)
@@ -214,6 +215,7 @@ class GeminiLiveClient(
         intentionallyClosed.set(true)
         socketGeneration.incrementAndGet()
         setupComplete.set(false)
+        currentlyInSpeakingState.set(false)
         reconnectJob?.cancel()
         reconnectJob = null
         clearOutboundQueues()
@@ -526,6 +528,7 @@ class GeminiLiveClient(
 
         if (msg.has("setupComplete")) {
             setupComplete.set(true)
+            currentlyInSpeakingState.set(false)
             reconnectAttempts.set(0)
             callbacks.onStateChanged(LiveConnectionState.LISTENING, "Live connected")
             return
@@ -534,6 +537,7 @@ class GeminiLiveClient(
         val serverContent = msg.optJSONObject("serverContent")
         if (serverContent != null) {
             if (serverContent.optBoolean("interrupted", false)) {
+                currentlyInSpeakingState.set(false)
                 callbacks.onBargeInInterrupted()
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
             }
@@ -564,12 +568,14 @@ class GeminiLiveClient(
                                 null
                             }
                             if (pcm != null && pcm.isNotEmpty()) {
-                                callbacks.onStateChanged(LiveConnectionState.SPEAKING)
+                                if (!currentlyInSpeakingState.getAndSet(true)) {
+                                    callbacks.onStateChanged(LiveConnectionState.SPEAKING)
+                                }
                                 callbacks.onAudioOutput(pcm)
                             }
                         }
                     }
-                    // Skip internal Gemini 2.5 thinking/thought parts so reasoning never pollutes live captions.
+                    // Skip internal Gemini thinking/thought parts so reasoning never pollutes live captions.
                     // Also avoid duplicating text if outputTranscription already emitted text in this frame.
                     if (!part.optBoolean("thought", false) && outputTx.isEmpty()) {
                         val textPart = part.optString("text", "").trim()
@@ -581,6 +587,7 @@ class GeminiLiveClient(
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                currentlyInSpeakingState.set(false)
                 callbacks.onAssistantTranscript("", true)
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
             }
@@ -589,6 +596,7 @@ class GeminiLiveClient(
         val toolCall = msg.optJSONObject("toolCall")
         val fnCalls = toolCall?.optJSONArray("functionCalls")
         if (fnCalls != null && fnCalls.length() > 0) {
+            currentlyInSpeakingState.set(false)
             callbacks.onStateChanged(LiveConnectionState.THINKING, "Running device action...")
             scope.launch {
                 val responses = JSONArray()
@@ -690,13 +698,16 @@ class GeminiLiveClient(
             }
 
             val safeVoice = AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
-            val isLegacy20Live = modelId.contains("gemini-2.0-flash-live", ignoreCase = true)
+            val normalizedModelId = modelId.trim().let {
+                if (it.startsWith("models/")) it else "models/$it"
+            }
+            val isLegacy20Live = normalizedModelId.contains("gemini-2.0-flash-live", ignoreCase = true)
 
             return JSONObject().apply {
                 put(
                     "setup",
                     JSONObject().apply {
-                        put("model", modelId)
+                        put("model", normalizedModelId)
                         put(
                             "generationConfig",
                             JSONObject().apply {

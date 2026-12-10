@@ -144,8 +144,8 @@ fun Modifier.cottonCanvasBackground(palette: JarvisClayPalette): Modifier = this
 fun Modifier.claySurface(
     palette: JarvisClayPalette,
     cornerRadius: Dp = 24.dp,
-    elevationDp: Dp = 5.dp,
-    lipDp: Dp = 2.2.dp
+    elevationDp: Dp = 3.dp,
+    lipDp: Dp = 1.0.dp
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
@@ -155,23 +155,23 @@ fun Modifier.claySurface(
     // 1. Calm diffused warm ambient drop shadow
     drawDiffusedShadow(
         cornerRadiusPx = radiusPx,
-        blurRadiusPx = (elevPx * 2.5f).coerceAtLeast(7.dp.toPx()),
-        offsetY = lipPx + elevPx * 0.78f,
+        blurRadiusPx = (elevPx * 2.2f).coerceAtLeast(5.5.dp.toPx()),
+        offsetY = lipPx + elevPx * 0.65f,
         shadowColor = palette.cardAmbientShadow,
-        insetPx = 2.dp.toPx()
+        insetPx = 1.5.dp.toPx()
     )
 
-    // 2. Crisp 3D ceramic bottom bevel lip (subtle physical ledge)
-    val cardLipColor = if (palette.isDark) Color(0xFF120E0C) else Color(0xFFE0D6C7)
+    // 2. Slim 1dp liquid-glass bottom edge glint (replacing thick heavy clay ledge)
+    val cardLipColor = if (palette.isDark) Color(0xFF120E0C) else Color(0xFFE5DDD0)
     drawSharpBottomBevelLip(
         cornerRadius = cr,
         lipHeightPx = lipPx,
         bevelColor = cardLipColor,
-        rimShadowColor = if (palette.isDark) Color(0x30000000) else Color(0x10523F2D)
+        rimShadowColor = if (palette.isDark) Color(0x28000000) else Color(0x0B523F2D)
     )
 
-    // 3. Subtle warm frosted glass gradient fill across 145deg diagonal
-    val cardMid = if (palette.isDark) Color(0xDF251F1B) else Color(0xE8FBF5EC)
+    // 3. Bright luminous liquid-glass gradient fill across 145deg diagonal
+    val cardMid = if (palette.isDark) Color(0xEB251F1B) else Color(0xF7FCF9F3)
     drawRoundRect(
         brush = Brush.linearGradient(
             colors = listOf(palette.cardTop, cardMid, palette.cardBottom),
@@ -181,20 +181,20 @@ fun Modifier.claySurface(
         cornerRadius = cr
     )
 
-    // 4. Gentle bottom depth glaze
+    // 4. Subtle bottom liquid contour glaze
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                if (palette.isDark) Color(0x28000000) else Color(0x10B29C82)
+                if (palette.isDark) Color(0x20000000) else Color(0x0BB29C82)
             ),
-            startY = size.height * 0.70f,
+            startY = size.height * 0.74f,
             endY = size.height
         ),
         cornerRadius = cr
     )
 
-    // 5. Calm frosted top-edge rim catchlight
+    // 5. Crisp frosted top-edge specular rim catchlight
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(palette.cardHighlightTop, Color.Transparent),
@@ -299,7 +299,7 @@ fun Modifier.clayIconTile(
     palette: JarvisClayPalette,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 13.dp,
-    lipDp: Dp = 3.2.dp
+    lipDp: Dp = 1.5.dp
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
@@ -544,7 +544,7 @@ fun Modifier.clayButton(
     palette: JarvisClayPalette,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 18.dp,
-    lipDp: Dp = 3.5.dp,
+    lipDp: Dp = 1.6.dp,
     enabled: Boolean = true,
     enforceMinTouchTarget: Boolean = true,
     hapticStyle: HapticStyle = HapticStyle.LIGHT,
@@ -574,18 +574,18 @@ fun Modifier.clayButton(
     val colors = resolveClayToneColors(palette, tone, enabled = enabled)
     val shape = RoundedCornerShape(cornerRadius)
     val baseModifier = if (enforceMinTouchTarget) {
-        this.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+        this.defaultMinSize(minWidth = 42.dp, minHeight = 40.dp)
     } else {
         this
     }
 
     baseModifier
         .graphicsLayer {
-            val scale = 1f - (0.032f * pressFraction)
+            val scale = 1f - (0.025f * pressFraction)
             scaleX = scale
             scaleY = scale
-            // Deep mechanical keycap travel sinking cleanly into the full bevel lip well
-            val travelPx = (lipDp.toPx() * 0.94f).coerceAtLeast(3.1.dp.toPx())
+            // Smooth liquid-pill depression travel
+            val travelPx = (lipDp.toPx() * 0.94f).coerceAtLeast(1.5.dp.toPx())
             translationY = travelPx * pressFraction
             alpha = if (enabled) 1f else 0.58f
         }
@@ -682,7 +682,7 @@ fun ClayButtonContainer(
     modifier: Modifier = Modifier,
     tone: ClayTone = ClayTone.SOFT,
     cornerRadius: Dp = 18.dp,
-    lipDp: Dp = 3.5.dp,
+    lipDp: Dp = 1.6.dp,
     enabled: Boolean = true,
     enforceMinTouchTarget: Boolean = true,
     hapticStyle: HapticStyle = HapticStyle.LIGHT,

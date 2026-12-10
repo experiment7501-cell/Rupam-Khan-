@@ -20,7 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeUp
@@ -31,24 +33,33 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.autopilot.AvailabilityStatus
+import com.jarvis.assistant.autopilot.ContactAutoPilotRule
+import com.jarvis.assistant.autopilot.ContactAutoPilotRuleMode
 import com.jarvis.assistant.autopilot.IncomingChatNotification
+import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
 import com.jarvis.assistant.autopilot.MessagingAutoPilotMode
 import com.jarvis.assistant.autopilot.OemCompatibilityReport
+import com.jarvis.assistant.autopilot.UserConfigRepository
 import com.jarvis.assistant.autopilot.UserPersonalizationConfig
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
@@ -61,6 +72,9 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,12 +91,7 @@ private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
 private val GREETING_PREVIEW_LANGUAGES = listOf(
     "hi-IN" to "Hinglish",
     "bn-IN" to "Benglish",
-    "en-IN" to "English",
-    "ta-IN" to "Tamil",
-    "te-IN" to "Telugu",
-    "mr-IN" to "Marathi",
-    "gu-IN" to "Gujarati",
-    "kn-IN" to "Kannada"
+    "en-IN" to "English"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -112,6 +121,8 @@ fun AutonomousCommSheet(
     onSpeakGreetingPreview: (String) -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var activeSubTab by remember { mutableStateOf(AutonomousCommSubTab.RULES) }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
@@ -121,6 +132,21 @@ fun AutonomousCommSheet(
     var assistantDraft by remember(config.assistantName) { mutableStateOf(config.assistantName) }
     var greetingPreviewLang by remember { mutableStateOf("hi-IN") }
     var customBusyDraft by remember(config.customBusyMessage) { mutableStateOf(config.customBusyMessage) }
+    var returnTimeDraft by remember(config.returnTimeNote) { mutableStateOf(config.returnTimeNote) }
+
+    val contactRules = remember { mutableStateListOf<ContactAutoPilotRule>() }
+    var ruleContactNameDraft by remember { mutableStateOf("") }
+    var ruleModeDraft by remember { mutableStateOf(ContactAutoPilotRuleMode.ALWAYS_ALLOW) }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                JarvisAutonomousDatabase.getInstance(context.applicationContext).getContactRules()
+            }.getOrDefault(emptyList())
+        }
+        contactRules.clear()
+        contactRules.addAll(loaded)
+    }
 
     val draftReplyEdits = remember { mutableStateMapOf<String, String>() }
     val timeFormatter = remember { SimpleDateFormat("MMM d, hh:mm a", Locale.US) }
@@ -294,36 +320,34 @@ fun AutonomousCommSheet(
                 val catalog = UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG
                 val activeCount = catalog.count { config.whitelistedPackages.contains(it.packageName) }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ClaySectionLabel(text = "MONITORED MESSAGING APPS")
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (activeCount > 0) palette.tealMid.copy(alpha = 0.16f) else palette.insetTop
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClaySectionLabel(
+                        text = "MONITORED MESSAGING APPS",
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (activeCount > 0) palette.tealMid.copy(alpha = 0.16f) else palette.insetTop
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "$activeCount active",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = if (activeCount > 0) palette.tealAccentText else palette.inkMuted
                                 )
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "$activeCount active",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (activeCount > 0) palette.tealAccentText else palette.inkMuted
-                            )
+                            }
                         }
-                    }
+                    )
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
                             .padding(vertical = 4.dp)
                             .testTag("comm_monitored_apps_list")
                     ) {
@@ -332,7 +356,7 @@ fun AutonomousCommSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -370,15 +394,133 @@ fun AutonomousCommSheet(
                 }
             }
 
-            // 3. Quiet Hours & Custom Busy Persona Card
+            // 3. Availability Status Presets, Quiet Hours & Custom Busy Persona Card
             item(key = "comm_quiet_hours_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "Availability Status & Busy Persona",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = "Grounds JARVIS replies with your current status and expected return time",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AvailabilityStatus.entries.forEach { preset ->
+                            val isSelected = config.availabilityStatus == preset
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("comm_status_preset_${preset.name.lowercase(Locale.ROOT)}"),
+                                tone = if (isSelected) ClayTone.TEAL else ClayTone.SOFT,
+                                cornerRadius = 11.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        UserConfigRepository.getInstance(context.applicationContext)
+                                            .updateAutoReplySettings(availabilityStatus = preset)
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = preset.displayLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSelected) Color.White else palette.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClayTextField(
+                            value = returnTimeDraft,
+                            onValueChange = { returnTimeDraft = it },
+                            placeholder = "Return time (e.g. 6:30 PM, in 30 mins)",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier.height(42.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                val cleanReturn = returnTimeDraft.trim()
+                                val cleanBusy = customBusyDraft.trim()
+                                onUpdateAutoReplySettings(null, null, null, cleanBusy)
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(
+                                            customBusyMessage = cleanBusy,
+                                            returnTimeNote = cleanReturn
+                                        )
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Update",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClayTextField(
+                            value = customBusyDraft,
+                            onValueChange = { customBusyDraft = it },
+                            placeholder = "Custom busy note (e.g. In a client meeting, call only if urgent)",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier.height(42.dp),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                val cleanBusy = customBusyDraft.trim()
+                                onUpdateAutoReplySettings(null, null, null, cleanBusy)
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(
+                                            customBusyMessage = cleanBusy,
+                                            returnTimeNote = returnTimeDraft.trim()
+                                        )
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = palette.divider)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -386,12 +528,12 @@ fun AutonomousCommSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
-                                text = "Quiet Hours & Busy Persona",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Quiet Hours Schedule",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
                             Text(
-                                text = "Pause auto-replies during sleep hours or set a custom busy note",
+                                text = "Pause auto-replies during sleep hours (VIP Always-Allow contacts still work)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted
                             )
@@ -430,6 +572,155 @@ fun AutonomousCommSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // 4. Burst Debounce & Natural Human Typing Pacing Card
+            item(key = "comm_debounce_pacing_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Burst Coalescing & Natural Delay",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Merges rapid multi-message bursts (\"Bhai\", \"sun\", \"kaha hai\") into one smart reply",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.tealMid.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${config.burstDebounceSeconds}s window",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = palette.tealAccentText
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(2, 4, 5, 8, 12).forEach { seconds ->
+                            val selected = config.burstDebounceSeconds == seconds
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp),
+                                tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                                cornerRadius = 11.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        UserConfigRepository.getInstance(context.applicationContext)
+                                            .updateAutoReplySettings(burstDebounceSeconds = seconds)
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "${seconds}s",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = if (selected) Color.White else palette.ink
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = palette.divider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Human-Paced Typing Delay (1.5–4s)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Scales reply pacing by message length so replies never feel robotic",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = config.naturalDelayEnabled,
+                            onCheckedChange = { enabled ->
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(naturalDelayEnabled = enabled)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 5. Per-Contact Auto-Reply Allow / Block Rules Card
+            item(key = "comm_per_contact_rules_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Per-Contact Auto-Reply Rules (${contactRules.size})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = "Mark VIP contacts to Always Allow or Block specific senders from auto-replies",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+
+                    ClaySegmentedBar(
+                        items = listOf(
+                            ContactAutoPilotRuleMode.ALWAYS_ALLOW,
+                            ContactAutoPilotRuleMode.BLOCK
+                        ),
+                        selected = ruleModeDraft,
+                        onSelect = { ruleModeDraft = it },
+                        activeLabelColor = if (ruleModeDraft == ContactAutoPilotRuleMode.BLOCK) {
+                            palette.terracottaAccentText
+                        } else {
+                            palette.tealAccentText
+                        },
+                        labelProvider = { m ->
+                            when (m) {
+                                ContactAutoPilotRuleMode.ALWAYS_ALLOW -> "VIP Always Reply"
+                                ContactAutoPilotRuleMode.BLOCK -> "Block Auto-Reply"
+                            }
+                        }
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -437,26 +728,93 @@ fun AutonomousCommSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ClayTextField(
-                            value = customBusyDraft,
-                            onValueChange = { customBusyDraft = it },
-                            placeholder = "Custom busy message (e.g. In a meeting, will text back at 6 PM)",
+                            value = ruleContactNameDraft,
+                            onValueChange = { ruleContactNameDraft = it },
+                            placeholder = "Sender name or handle (e.g. Abhi Dada, Mom)",
                             modifier = Modifier.weight(1f)
                         )
                         ClayButtonContainer(
-                            modifier = Modifier.height(44.dp),
-                            tone = ClayTone.SOFT,
-                            cornerRadius = 13.dp,
+                            modifier = Modifier.height(42.dp),
+                            tone = if (ruleModeDraft == ContactAutoPilotRuleMode.BLOCK) ClayTone.PRIMARY else ClayTone.TEAL,
+                            cornerRadius = 14.dp,
                             enforceMinTouchTarget = false,
                             onClick = {
-                                onUpdateAutoReplySettings(null, null, null, customBusyDraft.trim())
+                                val targetName = ruleContactNameDraft.trim()
+                                if (targetName.isNotEmpty()) {
+                                    ruleContactNameDraft = ""
+                                    coroutineScope.launch {
+                                        val updated = withContext(Dispatchers.IO) {
+                                            val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                            db.upsertContactRule(targetName, ruleModeDraft)
+                                            db.getContactRules()
+                                        }
+                                        contactRules.clear()
+                                        contactRules.addAll(updated)
+                                    }
+                                }
                             }
                         ) {
-                            Text(
-                                text = "Save",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.ink,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text("Add", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            }
+                        }
+                    }
+
+                    if (contactRules.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            contactRules.forEach { rule ->
+                                val isBlocked = rule.mode == ContactAutoPilotRuleMode.BLOCK
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clayInset(palette, cornerRadius = 14.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rule.contactName,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.ink
+                                        )
+                                        Text(
+                                            text = if (isBlocked) "Blocked from Auto-Reply" else "VIP · Always Allow Auto-Reply",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isBlocked) palette.terracottaAccentText else palette.tealAccentText
+                                        )
+                                    }
+                                    ClayButtonContainer(
+                                        modifier = Modifier.size(30.dp),
+                                        tone = ClayTone.SOFT,
+                                        cornerRadius = 10.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                val updated = withContext(Dispatchers.IO) {
+                                                    val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                                    db.deleteContactRule(rule.normalizedKey)
+                                                    db.getContactRules()
+                                                }
+                                                contactRules.clear()
+                                                contactRules.addAll(updated)
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove rule",
+                                            tint = palette.inkMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -473,10 +831,11 @@ fun AutonomousCommSheet(
                 }
                 items(pendingDrafts, key = { "draft_${it.key}_${it.timestampMs}" }) { draft ->
                     val currentEdit = draftReplyEdits[draft.key] ?: draft.generatedReply
+                    val confPct = (draft.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 4.dp)
+                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 3.dp)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -491,17 +850,56 @@ fun AutonomousCommSheet(
                                 color = palette.ink,
                                 modifier = Modifier.weight(1f)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.terracottaMid.copy(alpha = 0.16f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.insetTop)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "$confPct% conf",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = palette.inkSecondary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.terracottaMid.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Awaiting Approval",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.terracottaAccentText
+                                    )
+                                }
+                            }
+                        }
+                        if (draft.riskFlags.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "Awaiting Approval",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.terracottaAccentText
-                                )
+                                draft.riskFlags.forEach { flag ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.terracottaMid.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = flag,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = palette.terracottaAccentText
+                                        )
+                                    }
+                                }
                             }
                         }
                         Text(
@@ -509,6 +907,13 @@ fun AutonomousCommSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkSecondary
                         )
+                        if (draft.triageReason.isNotBlank()) {
+                            Text(
+                                text = "Triage: ${draft.triageReason}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = palette.inkMuted
+                            )
+                        }
                         ClayTextField(
                             value = currentEdit,
                             onValueChange = { draftReplyEdits[draft.key] = it },
@@ -641,6 +1046,7 @@ fun AutonomousCommSheet(
                         "failed" -> "Failed" to palette.terracottaAccentText
                         else -> "Received" to palette.inkSecondary
                     }
+                    val confPct = (chat.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -662,7 +1068,7 @@ fun AutonomousCommSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = statusBadge.first,
+                                text = "${statusBadge.first} · $confPct%",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = statusBadge.second
                             )
@@ -681,6 +1087,7 @@ fun AutonomousCommSheet(
                         }
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),
+                            chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
                             chat.skipReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
                         ).joinToString(" · ")
                         Text(
@@ -767,10 +1174,10 @@ fun AutonomousCommSheet(
                         }
                     }
 
-                    // 8-Language Greeting Preview Selector (v87 parity)
+                    // 3-Language Greeting Preview Selector (Hinglish, Benglish, English)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Greeting Preview Language (8 Languages)",
+                            text = "Greeting Preview Language (3 Languages)",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.inkMuted
                         )
@@ -1056,10 +1463,5 @@ private fun buildLocalizedGreetingPreview(
 ): String = when (localeCode) {
     "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka personal assistant. Woh abhi busy hain—bataiye main aapki kya madad kar sakta hoon?"
     "bn-IN" -> "Nomoshkar, ami $assistantName bolchi, $addressedOwner-er personal assistant. Uni ekhon busy achen—bolun ami apnake ki bhabe shahajjo korte pari?"
-    "ta-IN" -> "Vanakkam, naan $assistantName pesugiren, $addressedOwner-in personal assistant. Avargal ippo busy-aa irukkanga—epdi udhavi seyyalaam?"
-    "te-IN" -> "Namaskaram, nenu $assistantName matladutunnanu, $addressedOwner personal assistant. Vaaru ipudu busy-ga unnaru—nenu meeku ela sahayam cheyagalanu?"
-    "mr-IN" -> "Namaskar, mi $assistantName boltoy, $addressedOwner cha personal assistant. Te sadhya busy aahet—sanga mi tumchi kay madat karu shakto?"
-    "gu-IN" -> "Namaste, hu $assistantName bolu chhu, $addressedOwner no personal assistant. Te haal busy chhe—kaho hu tamari shu madad kari shaku?"
-    "kn-IN" -> "Namaskara, naanu $assistantName mathadthaidini, $addressedOwner avara personal assistant. Avaru eega busy iddare—naanu hege sahaya madabahudu?"
     else -> "Hello! This is $assistantName, $addressedOwner's personal assistant. They are unavailable right now—how may I help pass along a message?"
 }

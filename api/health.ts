@@ -69,6 +69,8 @@ export async function GET(request: Request): Promise<Response> {
       ok: true,
       apiConfigured: serverKeyConfigured || Boolean(customHeaderKey),
       serverKeyConfigured,
+      chatModel: 'gemini-4-hydrogen',
+      liveModel: 'gemini-4-live',
     }),
     {
       status: 200,

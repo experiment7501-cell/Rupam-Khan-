@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -40,6 +41,27 @@ enum class MessagingAutoPilotMode(val wireValue: String) {
     }
 }
 
+enum class AvailabilityStatus(
+    val wireValue: String,
+    val displayLabel: String,
+    val defaultStatusHint: String
+) {
+    AVAILABLE("available", "Available", "Available and checking messages soon"),
+    BUSY("busy", "Busy", "Currently busy and away from the phone"),
+    DRIVING("driving", "Driving", "Currently driving on the road and unable to text"),
+    SLEEPING("sleeping", "Sleeping", "Currently resting / sleeping and will reply after waking up"),
+    GAMING("gaming", "Gaming", "In the middle of a game right now"),
+    STUDYING("studying", "Studying", "Currently studying / focused on work"),
+    CUSTOM("custom", "Custom", "Away from the phone right now");
+
+    companion object {
+        fun fromWire(raw: String?): AvailabilityStatus {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.wireValue.equals(clean, ignoreCase = true) } ?: BUSY
+        }
+    }
+}
+
 data class MonitoredMessagingAppSpec(
     val packageName: String,
     val displayName: String
@@ -59,7 +81,12 @@ data class UserPersonalizationConfig(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 23,
     val quietHoursEndHour: Int = 7,
-    val customBusyMessage: String = ""
+    val customBusyMessage: String = "",
+    val availabilityStatus: AvailabilityStatus = AvailabilityStatus.BUSY,
+    val returnTimeNote: String = "",
+    val burstDebounceSeconds: Int = 5,
+    val naturalDelayEnabled: Boolean = true,
+    val confidenceThreshold: Float = 0.78f
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -96,6 +123,25 @@ data class UserPersonalizationConfig(
             messagingMode
         }
 
+    /**
+     * Grounded human status summary combining AvailabilityStatus, Custom Busy Note, and Return Time.
+     */
+    val groundedStatusSummary: String
+        get() {
+            val customNote = customBusyMessage.trim()
+            val returnNote = returnTimeNote.trim()
+            val base = if (customNote.isNotEmpty()) {
+                "${availabilityStatus.displayLabel}: $customNote"
+            } else {
+                "${availabilityStatus.displayLabel} (${availabilityStatus.defaultStatusHint})"
+            }
+            return if (returnNote.isNotEmpty()) {
+                "$base | Expected return/free time: $returnNote"
+            } else {
+                base
+            }
+        }
+
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
         val h = hourOfDay24.coerceIn(0, 23)
@@ -126,6 +172,11 @@ data class UserPersonalizationConfig(
             put("quietHoursStartHour", quietHoursStartHour.coerceIn(0, 23))
             put("quietHoursEndHour", quietHoursEndHour.coerceIn(0, 23))
             put("customBusyMessage", customBusyMessage)
+            put("availabilityStatus", availabilityStatus.wireValue)
+            put("returnTimeNote", returnTimeNote)
+            put("burstDebounceSeconds", burstDebounceSeconds.coerceIn(2, 12))
+            put("naturalDelayEnabled", naturalDelayEnabled)
+            put("confidenceThreshold", confidenceThreshold.toDouble())
             put("effectiveAutoPilotActive", effectiveAutoPilotActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -191,6 +242,11 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
         val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
         val CUSTOM_BUSY_MESSAGE = stringPreferencesKey("custom_busy_message")
+        val AVAILABILITY_STATUS = stringPreferencesKey("availability_status")
+        val RETURN_TIME_NOTE = stringPreferencesKey("return_time_note")
+        val BURST_DEBOUNCE_SECONDS = intPreferencesKey("burst_debounce_seconds")
+        val NATURAL_DELAY_ENABLED = booleanPreferencesKey("natural_delay_enabled")
+        val CONFIDENCE_THRESHOLD = floatPreferencesKey("confidence_threshold")
     }
 
     private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
@@ -230,7 +286,17 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR]
                         ?: _configFlow.value.quietHoursEndHour).coerceIn(0, 23),
                     customBusyMessage = prefs[Keys.CUSTOM_BUSY_MESSAGE]
-                        ?: _configFlow.value.customBusyMessage
+                        ?: _configFlow.value.customBusyMessage,
+                    availabilityStatus = prefs[Keys.AVAILABILITY_STATUS]?.let { AvailabilityStatus.fromWire(it) }
+                        ?: _configFlow.value.availabilityStatus,
+                    returnTimeNote = prefs[Keys.RETURN_TIME_NOTE]
+                        ?: _configFlow.value.returnTimeNote,
+                    burstDebounceSeconds = (prefs[Keys.BURST_DEBOUNCE_SECONDS]
+                        ?: _configFlow.value.burstDebounceSeconds).coerceIn(2, 12),
+                    naturalDelayEnabled = prefs[Keys.NATURAL_DELAY_ENABLED]
+                        ?: _configFlow.value.naturalDelayEnabled,
+                    confidenceThreshold = (prefs[Keys.CONFIDENCE_THRESHOLD]
+                        ?: _configFlow.value.confidenceThreshold).coerceIn(0.55f, 0.95f)
                 )
                 _configFlow.value = loaded
                 persistSyncSnapshot(loaded)
@@ -263,7 +329,12 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 quietHoursEnabled = syncPrefs.getBoolean("quiet_hours_enabled", false),
                 quietHoursStartHour = syncPrefs.getInt("quiet_hours_start_hour", 23).coerceIn(0, 23),
                 quietHoursEndHour = syncPrefs.getInt("quiet_hours_end_hour", 7).coerceIn(0, 23),
-                customBusyMessage = syncPrefs.getString("custom_busy_message", "") ?: ""
+                customBusyMessage = syncPrefs.getString("custom_busy_message", "") ?: "",
+                availabilityStatus = AvailabilityStatus.fromWire(syncPrefs.getString("availability_status", "busy")),
+                returnTimeNote = syncPrefs.getString("return_time_note", "") ?: "",
+                burstDebounceSeconds = syncPrefs.getInt("burst_debounce_seconds", 5).coerceIn(2, 12),
+                naturalDelayEnabled = syncPrefs.getBoolean("natural_delay_enabled", true),
+                confidenceThreshold = syncPrefs.getFloat("confidence_threshold", 0.78f).coerceIn(0.55f, 0.95f)
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -287,6 +358,11 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putInt("quiet_hours_start_hour", cfg.quietHoursStartHour.coerceIn(0, 23))
                 .putInt("quiet_hours_end_hour", cfg.quietHoursEndHour.coerceIn(0, 23))
                 .putString("custom_busy_message", cfg.customBusyMessage)
+                .putString("availability_status", cfg.availabilityStatus.wireValue)
+                .putString("return_time_note", cfg.returnTimeNote)
+                .putInt("burst_debounce_seconds", cfg.burstDebounceSeconds.coerceIn(2, 12))
+                .putBoolean("natural_delay_enabled", cfg.naturalDelayEnabled)
+                .putFloat("confidence_threshold", cfg.confidenceThreshold.coerceIn(0.55f, 0.95f))
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -334,18 +410,34 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         quietHoursEnabled: Boolean? = null,
         quietHoursStartHour: Int? = null,
         quietHoursEndHour: Int? = null,
-        customBusyMessage: String? = null
+        customBusyMessage: String? = null,
+        availabilityStatus: AvailabilityStatus? = null,
+        returnTimeNote: String? = null,
+        burstDebounceSeconds: Int? = null,
+        naturalDelayEnabled: Boolean? = null,
+        confidenceThreshold: Float? = null
     ) {
         val cur = _configFlow.value
         val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
         val nextStart = (quietHoursStartHour ?: cur.quietHoursStartHour).coerceIn(0, 23)
         val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
         val nextBusy = customBusyMessage?.trim() ?: cur.customBusyMessage
+        val nextStatus = availabilityStatus ?: cur.availabilityStatus
+        val nextReturn = returnTimeNote?.trim() ?: cur.returnTimeNote
+        val nextDebounce = (burstDebounceSeconds ?: cur.burstDebounceSeconds).coerceIn(2, 12)
+        val nextNaturalDelay = naturalDelayEnabled ?: cur.naturalDelayEnabled
+        val nextThreshold = (confidenceThreshold ?: cur.confidenceThreshold).coerceIn(0.55f, 0.95f)
+
         val nextCfg = cur.copy(
             quietHoursEnabled = nextQuiet,
             quietHoursStartHour = nextStart,
             quietHoursEndHour = nextEnd,
-            customBusyMessage = nextBusy
+            customBusyMessage = nextBusy,
+            availabilityStatus = nextStatus,
+            returnTimeNote = nextReturn,
+            burstDebounceSeconds = nextDebounce,
+            naturalDelayEnabled = nextNaturalDelay,
+            confidenceThreshold = nextThreshold
         )
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
@@ -355,6 +447,11 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 prefs[Keys.QUIET_HOURS_START_HOUR] = nextStart
                 prefs[Keys.QUIET_HOURS_END_HOUR] = nextEnd
                 prefs[Keys.CUSTOM_BUSY_MESSAGE] = nextBusy
+                prefs[Keys.AVAILABILITY_STATUS] = nextStatus.wireValue
+                prefs[Keys.RETURN_TIME_NOTE] = nextReturn
+                prefs[Keys.BURST_DEBOUNCE_SECONDS] = nextDebounce
+                prefs[Keys.NATURAL_DELAY_ENABLED] = nextNaturalDelay
+                prefs[Keys.CONFIDENCE_THRESHOLD] = nextThreshold
             }
         }
     }

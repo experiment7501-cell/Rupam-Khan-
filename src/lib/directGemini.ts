@@ -1037,40 +1037,6 @@ const automationToolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
-  {
-    name: 'autonomous_ai_call',
-    description:
-      'Places an autonomous outbound AI phone call internally whenever the user asks JARVIS to call someone (with or without a specific topic). JARVIS dials the contact, pre-determines the opening language BEFORE the call connects using the phone number’s Indian Telecom Circle / Geo-Location (or explicit user override / learned contact preference), waits for the call to be answered (STATE_ACTIVE), and talks autonomously in JARVIS’s original AI voice. Also supports controlling an active inbound or outbound AI call (let_jarvis_handle, take_over, end_call).',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        action: {
-          type: Type.STRING,
-          description:
-            'One of: start_outbound (default whenever user asks to call someone), let_jarvis_handle (hand incoming call to JARVIS), take_over (silence AI and hand call back to user), end_call.',
-        },
-        target_contact: {
-          type: Type.STRING,
-          description: 'Contact name or phone number spoken by the user.',
-        },
-        phone_number: {
-          type: Type.STRING,
-          description: 'Optional resolved phone number if already known.',
-        },
-        conversation_goal: {
-          type: Type.STRING,
-          description:
-            'Optional topic, message, question, or objective JARVIS should discuss on the call if the user specified one.',
-        },
-        explicit_language_override: {
-          type: Type.STRING,
-          description:
-            'Optional BCP-47 language code ONLY if the user explicitly requested a specific language for the call (e.g. "bn-IN", "hi-IN", "en-IN", "mr-IN", "ta-IN"). Leave empty to use Pre-Call Geo-Location & Telecom Circle auto-detection.',
-        },
-      },
-      required: ['action'],
-    },
-  },
 ];
 
 export const REGISTERED_DIRECT_TOOL_NAMES: readonly string[] = automationToolDeclarations
@@ -1785,7 +1751,7 @@ export async function extractLearnedMemoriesDirect(
 }
 
 /**
- * Direct client-side Gemini Live API session (gemini-3.8-live) used whenever the
+ * Direct client-side Gemini Live API session (gemini-4-live) used whenever the
  * user has saved a custom Gemini API key in Settings — enables Live Voice Call
  * and Live Camera natively on Vercel without a persistent WebSocket backend.
  */

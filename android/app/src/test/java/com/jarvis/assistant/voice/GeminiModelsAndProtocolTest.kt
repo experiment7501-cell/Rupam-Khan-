@@ -36,18 +36,92 @@ class GeminiModelsAndProtocolTest {
             AssistantPersonality.TTS_MODEL_CANDIDATES +
             AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES
 
-        assertTrue(AssistantPersonality.LIVE_MODEL_ID.startsWith("models/gemini-2.5-flash-native-audio"))
-        assertEquals("gemini-2.5-flash", AssistantPersonality.PRIMARY_CHAT_MODEL)
-        assertEquals("gemini-2.5-flash-lite", AssistantPersonality.FALLBACK_CHAT_MODEL)
+        assertEquals("models/gemini-4-live", AssistantPersonality.LIVE_MODEL_ID)
+        assertTrue(
+            AssistantPersonality.LIVE_MODEL_CANDIDATES.any {
+                it.startsWith("models/gemini-2.5-flash-native-audio")
+            }
+        )
+        assertEquals("gemini-4-hydrogen", AssistantPersonality.PRIMARY_CHAT_MODEL)
+        assertEquals("gemini-3.1-flash-lite", AssistantPersonality.FALLBACK_CHAT_MODEL)
+        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-2.5-flash"))
         assertTrue(AssistantPersonality.TTS_MODEL_CANDIDATES.contains("gemini-2.5-flash-preview-tts"))
 
         allModels.forEach { model ->
-            assertFalse("Invalid legacy/fictional model found: $model", model.contains("gemini-4"))
-            assertFalse("Invalid legacy/fictional model found: $model", model.contains("hydrogen"))
             assertFalse("Invalid legacy/fictional model found: $model", model.contains("3.8-flash"))
             assertFalse("Invalid legacy/fictional model found: $model", model.contains("3.5-transcribe"))
-            assertFalse("Invalid unprefixed/broken 3.1-flash-lite found: $model", model == "gemini-3.1-flash-lite")
         }
+    }
+
+    @Test
+    fun autoPilotTriageAndZeroLeakGuard_enforcesConservativeSafetyAndZeroLeakRules() {
+        val config = com.jarvis.assistant.autopilot.UserPersonalizationConfig(
+            userName = "Rupam",
+            assistantName = "JARVIS",
+            confidenceThreshold = 0.78f
+        )
+
+        // 1. Zero-Leak Error Guard must reject API errors, HTTP codes, stack traces, JSON fragments, and empty strings
+        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText(""))
+        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("HTTP 429 Too Many Requests: RESOURCE_EXHAUSTED"))
+        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("java.net.SocketTimeoutException: timeout"))
+        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("{\"decision\":\"AUTO_SEND\",\"replyText\":\"hello\"}"))
+        assertTrue(
+            com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText(
+                "Namaste! Main JARVIS hoon, Rupam Sir abhi busy hain—kya main unke liye koi message note kar loon?"
+            )
+        )
+
+        // 2. Deterministic risk flags & conservative triage gating must downgrade financial/commitment requests to DRAFT_ONLY
+        val moneyFlags = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.detectDeterministicRiskFlags(
+            senderName = "Abhi",
+            message = "Bhai 5000 rs GPay kar de urgent",
+            isGroupConversation = false
+        )
+        assertTrue(moneyFlags.contains("MONEY_UPI"))
+
+        val gatedMoney = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.applyConservativeTriageGating(
+            rawResult = com.jarvis.assistant.autopilot.MessageAnalysisResult(
+                shouldSkip = false,
+                intent = "financial",
+                urgency = "urgent",
+                relationship = "friend",
+                detectedLanguage = "hinglish",
+                replyText = "Main Rupam Sir ko inform kar deta hoon.",
+                decision = "AUTO_SEND",
+                confidence = 0.92f
+            ),
+            deterministicRiskFlags = moneyFlags,
+            contactRule = null,
+            config = config
+        )
+        assertEquals("DRAFT_ONLY", gatedMoney.decision)
+        assertTrue(gatedMoney.riskFlags.contains("MONEY_UPI"))
+
+        // 3. OTP / Security messages must strictly resolve to IGNORE
+        val otpFlags = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.detectDeterministicRiskFlags(
+            senderName = "VK-HDFCBK",
+            message = "Your OTP is 482910 for login verification. Do not share.",
+            isGroupConversation = false
+        )
+        assertTrue(otpFlags.contains("OTP_SECURITY"))
+        val gatedOtp = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.applyConservativeTriageGating(
+            rawResult = com.jarvis.assistant.autopilot.MessageAnalysisResult(
+                shouldSkip = false,
+                intent = "otp",
+                urgency = "low",
+                relationship = "unknown",
+                detectedLanguage = "english",
+                replyText = "Noted",
+                decision = "AUTO_SEND",
+                confidence = 0.95f
+            ),
+            deterministicRiskFlags = otpFlags,
+            contactRule = null,
+            config = config
+        )
+        assertTrue(gatedOtp.shouldSkip)
+        assertEquals("IGNORE", gatedOtp.decision)
     }
 
     @Test

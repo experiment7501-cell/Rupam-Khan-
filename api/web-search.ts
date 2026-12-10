@@ -197,7 +197,7 @@ export default async function handler(request: Request): Promise<Response> {
         title: s.title,
       }));
       const formattedSnippets = formatSnippetsForSynthesis(liveSnippets);
-      const synthModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+      const synthModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
 
       for (const apiKey of keysToTry) {
         const ai = new GoogleGenAI({
@@ -214,6 +214,10 @@ export default async function handler(request: Request): Promise<Response> {
               contents: `User search query: "${query}"\nCurrent local time: ${localTime}\n\nLive Web Search Results:\n${formattedSnippets}`,
               config: {
                 abortSignal: synthAbort.signal,
+                thinkingConfig: {
+                  thinkingLevel:
+                    model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+                },
                 systemInstruction: [
                   'You are a factual web search summarizer for JARVIS.',
                   'Answer the user query concisely (max 5 short sentences) using ONLY the Live Web Search Results provided above.',

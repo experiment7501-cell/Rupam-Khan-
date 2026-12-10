@@ -128,7 +128,7 @@ fun JarvisBrandBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clayIconTile(palette = palette, tone = ClayTone.PRIMARY, cornerRadius = cornerRadius, lipDp = 3.0.dp),
+            .clayIconTile(palette = palette, tone = ClayTone.PRIMARY, cornerRadius = cornerRadius, lipDp = 1.8.dp),
         contentAlignment = Alignment.Center
     ) {
         JarvisMarkIcon(
@@ -139,8 +139,8 @@ fun JarvisBrandBadge(
 }
 
 /**
- * Sculpted Soft Surface modifier (`clay-surface-soft` from `v87` `src/index.css`) with a crisp 2.0dp
- * bottom ceramic bevel ledge and 160deg satin gradient.
+ * Slim Liquid-Glass Soft Surface modifier (`clay-surface-soft` from `v87` `src/index.css`) with a subtle
+ * 0.9dp bottom ceramic glint and luminous 160deg frosted satin gradient.
  */
 fun Modifier.claySoftSurface(
     palette: JarvisClayPalette,
@@ -148,21 +148,21 @@ fun Modifier.claySoftSurface(
 ): Modifier = this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val cr = CornerRadius(radiusPx, radiusPx)
-    val top = if (palette.isDark) Color(0xE02D2620) else Color(0xECFAF5EC)
-    val mid = if (palette.isDark) Color(0xD927201B) else Color(0xE3F4ECE0)
-    val bottom = if (palette.isDark) Color(0xD4201A16) else Color(0xDCECE3D5)
-    val lipColor = if (palette.isDark) Color(0xFF130F0C) else Color(0xFFDFD5C6)
+    val top = if (palette.isDark) Color(0xEB2D2620) else Color(0xFAFFFFFF)
+    val mid = if (palette.isDark) Color(0xE627201B) else Color(0xF5FBF8F2)
+    val bottom = if (palette.isDark) Color(0xE0201A16) else Color(0xF0F4EFE6)
+    val lipColor = if (palette.isDark) Color(0xFF130F0C) else Color(0xFFE4DDD0)
 
     drawDiffusedShadow(
         cornerRadiusPx = radiusPx,
-        blurRadiusPx = 7.dp.toPx(),
-        offsetY = 3.dp.toPx(),
-        shadowColor = palette.cardAmbientShadow.copy(alpha = if (palette.isDark) 0.38f else 0.12f),
+        blurRadiusPx = 5.5.dp.toPx(),
+        offsetY = 2.dp.toPx(),
+        shadowColor = palette.cardAmbientShadow.copy(alpha = if (palette.isDark) 0.34f else 0.09f),
         insetPx = 1.5.dp.toPx()
     )
     drawSharpBottomBevelLip(
         cornerRadius = cr,
-        lipHeightPx = 1.8.dp.toPx(),
+        lipHeightPx = 0.9.dp.toPx(),
         bevelColor = lipColor
     )
     drawRoundRect(
@@ -208,6 +208,7 @@ fun ClaySectionLabel(
     ) {
         Text(
             text = text.uppercase(),
+            modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.15.sp,
@@ -302,8 +303,8 @@ fun ClayTextField(
     inputTestTag: String = "",
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
-    minHeight: Dp = 46.dp,
-    cornerRadius: Dp = 15.dp,
+    minHeight: Dp = 42.dp,
+    cornerRadius: Dp = 18.dp,
     monospace: Boolean = false,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -320,7 +321,7 @@ fun ClayTextField(
             fontSize = 13.5.sp
         )
     } else {
-        MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp)
+        MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp)
     }).copy(color = palette.ink)
 
     val textFieldModifier = if (inputTestTag.isNotBlank()) {
@@ -339,7 +340,7 @@ fun ClayTextField(
             .fillMaxWidth()
             .defaultMinSize(minHeight = minHeight)
             .clayInset(palette = palette, cornerRadius = cornerRadius, focused = isFocused)
-            .padding(horizontal = 14.dp, vertical = if (singleLine) 10.dp else 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (singleLine) 8.dp else 10.dp),
         verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -507,20 +508,20 @@ fun <T> ClaySegmentedBar(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     activeLabelColor: Color = JarvisTheme.clay.tealAccentText,
     labelProvider: (T) -> String,
     leadingIcon: (@Composable (T, Boolean) -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
-    val pillRadius = (cornerRadius.value - 4f).coerceAtLeast(10f).dp
+    val pillRadius = (cornerRadius.value - 3f).coerceAtLeast(12f).dp
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clayInset(palette = palette, cornerRadius = cornerRadius)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(3.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { item ->
@@ -528,14 +529,14 @@ fun <T> ClaySegmentedBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .height(34.dp)
                     .then(
                         if (isActive) {
                             Modifier.clayIconTile(
                                 palette = palette,
                                 tone = ClayTone.SOFT,
                                 cornerRadius = pillRadius,
-                                lipDp = 2.6.dp
+                                lipDp = 1.4.dp
                             )
                         } else {
                             Modifier
@@ -545,8 +546,8 @@ fun <T> ClaySegmentedBar(
                     .clayTactileClickable(
                         role = Role.Tab,
                         hapticStyle = HapticStyle.LIGHT,
-                        pressTravelDp = if (isActive) 2.2.dp else 1.5.dp,
-                        pressScaleDown = 0.968f,
+                        pressTravelDp = if (isActive) 1.5.dp else 1.2.dp,
+                        pressScaleDown = 0.975f,
                         cornerRadius = pillRadius
                     ) {
                         onSelect(item)
@@ -621,24 +622,24 @@ fun ClaySwitch(
 
     Box(
         modifier = taggedModifier
-            .width(52.dp)
-            .height(30.dp)
+            .width(48.dp)
+            .height(27.dp)
             .graphicsLayer {
-                val scale = 1f - (0.045f * pressFraction)
+                val scale = 1f - (0.04f * pressFraction)
                 scaleX = scale
                 scaleY = scale
-                translationY = (1.8.dp.toPx()) * pressFraction
+                translationY = (1.3.dp.toPx()) * pressFraction
                 alpha = if (enabled) 1f else 0.5f
             }
             .drawBehind {
                 val cr = CornerRadius(size.height / 2f, size.height / 2f)
                 if (checked) {
-                    val activeLipPx = (2.4.dp.toPx()) * (1f - pressFraction * 0.85f)
+                    val activeLipPx = (1.5.dp.toPx()) * (1f - pressFraction * 0.85f)
                     drawDiffusedShadow(
                         cornerRadiusPx = size.height / 2f,
-                        blurRadiusPx = (6.dp.toPx()) * (1f - pressFraction * 0.55f),
-                        offsetY = activeLipPx + (1.2.dp.toPx()) * (1f - pressFraction * 0.6f),
-                        shadowColor = palette.tealBevel.copy(alpha = 0.28f),
+                        blurRadiusPx = (5.dp.toPx()) * (1f - pressFraction * 0.55f),
+                        offsetY = activeLipPx + (1.0.dp.toPx()) * (1f - pressFraction * 0.6f),
+                        shadowColor = palette.tealBevel.copy(alpha = 0.24f),
                         insetPx = 1.dp.toPx()
                     )
                     drawSharpBottomBevelLip(
@@ -673,7 +674,7 @@ fun ClaySwitch(
                     val outerCatchlight = if (palette.isDark) Color(0x14FFFFFF) else Color(0x88FFFFFF)
                     drawRoundRect(
                         color = outerCatchlight,
-                        topLeft = Offset(0f, 1.1.dp.toPx()),
+                        topLeft = Offset(0f, 1.0.dp.toPx()),
                         size = Size(size.width, size.height),
                         cornerRadius = cr,
                         style = Stroke(width = 1.0.dp.toPx())
@@ -687,7 +688,7 @@ fun ClaySwitch(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                if (palette.isDark) Color(0x70000000) else Color(0x22523F2D),
+                                if (palette.isDark) Color(0x70000000) else Color(0x20523F2D),
                                 Color.Transparent
                             ),
                             startY = 0f,
@@ -716,19 +717,19 @@ fun ClaySwitch(
                 JarvisHaptics.perform(context, HapticStyle.MEDIUM)
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = 3.5.dp),
+            .padding(horizontal = 3.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    val travelPx = (52.dp - 30.dp).toPx()
+                    val travelPx = (48.dp - 27.dp).toPx()
                     translationX = travelPx * thumbProgress
-                    val kScale = 1f - (0.06f * pressFraction)
+                    val kScale = 1f - (0.05f * pressFraction)
                     scaleX = kScale
                     scaleY = kScale
                 }
-                .size(23.dp)
+                .size(21.dp)
                 .drawBehind {
                     val r = size.minDimension / 2f
                     val center = Offset(size.width / 2f, size.height / 2f)
