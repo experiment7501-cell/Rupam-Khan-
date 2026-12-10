@@ -157,6 +157,10 @@ class JarvisPureNativePhase1Test {
 
     @Test
     fun geminiLiveClient_buildsValidSetupAndRealtimePayloads() {
+        assertEquals("Hindi", AssistantLanguage.HINGLISH.displayLabel)
+        assertEquals("Bengali", AssistantLanguage.BENGLISH.displayLabel)
+        assertEquals("English", AssistantLanguage.ENGLISH.displayLabel)
+
         val prompt = AssistantPersonality.buildSystemInstruction(
             language = AssistantLanguage.HINGLISH,
             userName = "Alex",
@@ -166,8 +170,30 @@ class JarvisPureNativePhase1Test {
             guides = emptyList(),
             isLiveVoice = true
         )
-        assertTrue(prompt.contains("Hinglish"))
+        assertTrue(prompt.contains("HINDI"))
         assertTrue(prompt.contains("Roman script"))
+
+        val bengaliPrompt = AssistantPersonality.buildSystemInstruction(
+            language = AssistantLanguage.BENGLISH,
+            userName = "Alex",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
+            isLiveVoice = true
+        )
+        assertTrue(bengaliPrompt.contains("BENGALI"))
+
+        val englishPrompt = AssistantPersonality.buildSystemInstruction(
+            language = AssistantLanguage.ENGLISH,
+            userName = "Alex",
+            userHonorific = "Sir",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
+            isLiveVoice = true
+        )
+        assertTrue(englishPrompt.contains("ENGLISH"))
 
         val decls = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = true,

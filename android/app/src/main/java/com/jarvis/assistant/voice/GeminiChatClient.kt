@@ -59,7 +59,8 @@ class GeminiChatClient {
         onTokenDelta: (String) -> Unit,
         onToolExecuted: (ToolLogEntry) -> Unit,
         executeTool: suspend (String, JSONObject) -> JSONObject,
-        consumeToolScreenshotBase64: () -> String? = { null }
+        consumeToolScreenshotBase64: () -> String? = { null },
+        activeLanguage: com.jarvis.assistant.data.AssistantLanguage? = null
     ): ChatStreamResult = withContext(Dispatchers.IO) {
         val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
@@ -122,7 +123,16 @@ class GeminiChatClient {
         } else {
             basePrompt.ifBlank { trailingUnansweredUser }
         }
-        currentUserParts.put(JSONObject().put("text", effectivePrompt))
+        val langEnforcementSuffix = when (activeLanguage) {
+            com.jarvis.assistant.data.AssistantLanguage.HINGLISH ->
+                "\n\n[ACTIVE LANGUAGE LOCK: HINDI (Roman script). Regardless of the language of my message or any earlier messages in this chat, you MUST reply 100% in Hindi written in Roman script. Never reply in English or Bengali.]"
+            com.jarvis.assistant.data.AssistantLanguage.BENGLISH ->
+                "\n\n[ACTIVE LANGUAGE LOCK: BENGALI (Roman script). Regardless of the language of my message or any earlier messages in this chat, you MUST reply 100% in Bengali written in Roman script. Never reply in Hindi or English.]"
+            com.jarvis.assistant.data.AssistantLanguage.ENGLISH ->
+                "\n\n[ACTIVE LANGUAGE LOCK: ENGLISH. Regardless of the language of my message or any earlier messages in this chat, you MUST reply 100% in English. Never reply in Hindi or Bengali.]"
+            null -> ""
+        }
+        currentUserParts.put(JSONObject().put("text", effectivePrompt + langEnforcementSuffix))
         contents.put(
             JSONObject().apply {
                 put("role", "user")

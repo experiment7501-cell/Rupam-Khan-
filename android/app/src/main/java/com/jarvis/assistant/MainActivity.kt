@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Pre-warm the Tactile Clay & Quartz PCM synthesis buffer on a worker thread
+        com.jarvis.assistant.audio.JarvisBootSoundEngine.preloadAsync()
+
         // Ensure intro choreography & sound play on every fresh app launch / reopen (skip on rotation)
         BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
 
@@ -105,12 +108,15 @@ class MainActivity : ComponentActivity() {
                 onRequestRuntimePermissions = ::requestCoreRuntimePermissions,
                 onRequestScreenShare = ::requestScreenShareProjection,
                 onLaunchBackupExport = {
+                    BootIntroSessionGuard.suppressNextForegroundReplay()
                     exportBackupLauncher.launch(BackupVaultManager.AUTO_BACKUP_FILENAME)
                 },
                 onLaunchBackupImport = {
+                    BootIntroSessionGuard.suppressNextForegroundReplay()
                     importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
                 onLaunchContactsImport = {
+                    BootIntroSessionGuard.suppressNextForegroundReplay()
                     importContactsLauncher.launch(
                         arrayOf(
                             "text/vcard",
@@ -129,6 +135,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        BootIntroSessionGuard.onActivityStarted()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissionsHealth()
@@ -137,6 +148,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         viewModel.flushPendingDeleteImmediately()
+        BootIntroSessionGuard.onActivityStopped(isConfigurationChange = isChangingConfigurations)
         super.onStop()
     }
 
@@ -146,6 +158,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestCoreRuntimePermissions() {
+        BootIntroSessionGuard.suppressNextForegroundReplay()
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.CAMERA)
@@ -164,6 +177,7 @@ class MainActivity : ComponentActivity() {
             viewModel.showToast("Screen capture is unavailable on this device.")
             return
         }
+        BootIntroSessionGuard.suppressNextForegroundReplay()
         screenShareLauncher.launch(pm.createScreenCaptureIntent())
     }
 }

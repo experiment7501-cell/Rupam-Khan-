@@ -89,8 +89,8 @@ private enum class AutonomousCommSubTab(val label: String) {
 private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
 
 private val GREETING_PREVIEW_LANGUAGES = listOf(
-    "hi-IN" to "Hinglish",
-    "bn-IN" to "Benglish",
+    "hi-IN" to "Hindi",
+    "bn-IN" to "Bengali",
     "en-IN" to "English"
 )
 

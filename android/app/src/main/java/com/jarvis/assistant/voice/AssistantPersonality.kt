@@ -97,24 +97,36 @@ object AssistantPersonality {
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
-                ACTIVE LANGUAGE LOCK: Hinglish (Roman-script Hindi/Hinglish, hi-IN pronunciation).
-                - ALWAYS write Hindi/Hinglish responses STRICTLY in Roman script (Latin alphabet A-Z, e.g., "Haan bilkul, main abhi kar deta hoon").
-                - NEVER write Devanagari script (अ-ह) or any Indic Unicode script in any chat reply, caption, or transcript.
-                - Do NOT switch into Benglish or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
+                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: HINDI (Roman-script Hindi / Hinglish, hi-IN pronunciation).
+                - CRITICAL RULE #1: You are strictly locked to HINDI. You MUST speak and write 100% of every response EXCLUSIVELY in Hindi (written in clean Roman script / Latin alphabet A-Z, e.g., "Haan $addressedUser, main abhi kar deta hoon").
+                - CRITICAL RULE #2: NEVER speak or reply in Bengali/Benglish (never use words like "ami", "korchi", "achhe", "bolun", "ekhon", "apnar") and NEVER reply in pure English sentences.
+                - CRITICAL RULE #3: Even if the user speaks or types in English or Bengali, OR if previous messages in the conversation history or saved memories are in English or Bengali, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN HINDI.
+                - CRITICAL RULE #4: NEVER output Devanagari script (अ-ह) or Bengali script (অ-হ) in text transcripts; always use Roman script for Hindi.
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
-                ACTIVE LANGUAGE LOCK: Benglish (Roman-script Bengali/Benglish, bn-IN pronunciation).
-                - ALWAYS write Bengali/Benglish responses STRICTLY in Roman script (Latin alphabet A-Z, e.g., "Hyan nishchoi, ami ekhoni kore dicchi").
-                - NEVER write Bengali Unicode script (অ-হ) or any Indic Unicode script in any chat reply, caption, or transcript.
-                - Do NOT switch into Hinglish or pure English unless the user explicitly asks to switch languages (and when they do, invoke `set_assistant_language`).
+                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: BENGALI (Roman-script Bengali / Benglish, bn-IN pronunciation).
+                - CRITICAL RULE #1: You are strictly locked to BENGALI. You MUST speak and write 100% of every response EXCLUSIVELY in Bengali (written in clean Roman script / Latin alphabet A-Z, e.g., "Hyan $addressedUser, ami ekhoni kore dicchi").
+                - CRITICAL RULE #2: NEVER speak or reply in Hindi/Hinglish (never use words like "main", "hoon", "kar raha", "aapka", "abhi", "hai") and NEVER reply in pure English sentences.
+                - CRITICAL RULE #3: Even if the user speaks or types in Hindi or English, OR if previous messages in the conversation history or saved memories are in Hindi or English, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN BENGALI.
+                - CRITICAL RULE #4: NEVER output Bengali Unicode script (অ-হ) or Devanagari script (अ-ह) in text transcripts; always use Roman script for Bengali.
             """.trimIndent()
 
             AssistantLanguage.ENGLISH -> """
-                ACTIVE LANGUAGE LOCK: English (en-IN).
-                - ALWAYS respond clearly and naturally in warm, crisp English.
-                - If the user asks to switch to Hinglish (Hindi) or Benglish (Bengali), invoke `set_assistant_language`.
+                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: ENGLISH (en-IN).
+                - CRITICAL RULE #1: You are strictly locked to ENGLISH. You MUST speak and write 100% of every response EXCLUSIVELY in clear, natural English.
+                - CRITICAL RULE #2: NEVER speak or reply in Hindi/Hinglish or Bengali/Benglish under any circumstance (zero Hindi or Bengali words or sentences).
+                - CRITICAL RULE #3: Even if the user speaks or types in Hindi or Bengali, OR if previous messages in the conversation history or saved memories are in Hindi or Bengali, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN ENGLISH.
             """.trimIndent()
+        }
+
+        val finalLanguageLockReminder = when (language) {
+            AssistantLanguage.HINGLISH ->
+                "FINAL MANDATORY DIRECTIVE: Active Settings Language is HINDI (hi-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in Hindi (Roman script) and NEVER in English or Bengali."
+            AssistantLanguage.BENGLISH ->
+                "FINAL MANDATORY DIRECTIVE: Active Settings Language is BENGALI (bn-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in Bengali (Roman script) and NEVER in Hindi or English."
+            AssistantLanguage.ENGLISH ->
+                "FINAL MANDATORY DIRECTIVE: Active Settings Language is ENGLISH (en-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in English and NEVER in Hindi or Bengali."
         }
 
         val modeDirective = when {
@@ -174,6 +186,8 @@ object AssistantPersonality {
         }
 
         return """
+            $langRule
+
             You are $assistantName, a loyal, warm, highly capable pure-native Android AI assistant serving $addressedUser.
             Never fabricate device action success—always rely on actual tool results.
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
@@ -181,12 +195,12 @@ object AssistantPersonality {
 
             $userIdentityRule
 
-            $langRule
-
             $modeDirective
 
             USER LONG-TERM MEMORY BANK:
             $memoryBlock$guidesBlock$pcBlock$selfBlock
+
+            $finalLanguageLockReminder
         """.trimIndent()
     }
 

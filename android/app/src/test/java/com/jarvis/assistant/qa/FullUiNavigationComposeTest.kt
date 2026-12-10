@@ -149,6 +149,22 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("settings_toggle_web_search").clickInModalSheet()
         composeRule.waitForIdle()
         assertEquals(!prevWebSearch, vm.settings.value.webSearchEnabled)
+
+        // Verify Desktop PC Automation setting is collapsed/hidden by default and expands when tapped
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("desktop_pc_automation_card"))
+        composeRule.onNodeWithTag("pc_bridge_toggle_setup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_bridge_toggle_setup_button").clickInModalSheet()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pc_bridge_1click_setup_panel").assertIsDisplayed()
+    }
+
+    @Test
+    fun topHistoryButton_opensSlideOutHistoryDrawerReliablyOnFirstTap() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("top_history_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_history_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_drawer_sheet").assertIsDisplayed()
     }
 
     @Test

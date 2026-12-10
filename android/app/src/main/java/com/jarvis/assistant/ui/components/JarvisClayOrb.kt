@@ -136,21 +136,32 @@ fun JarvisClayOrb(
         )
 
     // Cold-launch entrance & calibration choreography animatables
-    val startedInBoot = remember { bootIntroPhase == BootIntroPhase.BOOT }
-    val cradleScale = remember { Animatable(if (startedInBoot) 0.86f else 1f) }
-    val cradleAlpha = remember { Animatable(if (startedInBoot) 0f else 1f) }
-    val sphereIntroScale = remember { Animatable(if (startedInBoot) 0.76f else 1f) }
-    val sphereIntroOffsetY = remember { Animatable(if (startedInBoot) 4f else 0f) }
+    val startedInBoot = bootIntroPhase != BootIntroPhase.DONE
+    val cradleScale = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 0.86f else 1f) }
+    val cradleAlpha = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 0f else 1f) }
+    val sphereIntroScale = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 0.76f else 1f) }
+    val sphereIntroOffsetY = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 4f else 0f) }
     val calibrationSweep = remember { Animatable(0f) }
-    val calibrationAlpha = remember { Animatable(if (startedInBoot) 0.85f else 0f) }
+    val calibrationAlpha = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 0.85f else 0f) }
     val specularSweep = remember { Animatable(-1.4f) }
     val specularAlpha = remember { Animatable(0f) }
     val sonarRipple1 = remember { Animatable(0f) }
     val sonarRipple2 = remember { Animatable(0f) }
 
     // Stage 1: Boot wake-up entrance, teal calibration arc sweep, and diagonal specular sheen pass
-    LaunchedEffect(startedInBoot) {
-        if (!startedInBoot) return@LaunchedEffect
+    LaunchedEffect(bootIntroPhase == BootIntroPhase.BOOT) {
+        if (bootIntroPhase != BootIntroPhase.BOOT) return@LaunchedEffect
+        cradleScale.snapTo(0.86f)
+        cradleAlpha.snapTo(0f)
+        sphereIntroScale.snapTo(0.76f)
+        sphereIntroOffsetY.snapTo(4f)
+        calibrationSweep.snapTo(0f)
+        calibrationAlpha.snapTo(0.85f)
+        specularSweep.snapTo(-1.4f)
+        specularAlpha.snapTo(0f)
+        sonarRipple1.snapTo(0f)
+        sonarRipple2.snapTo(0f)
+
         launch {
             cradleAlpha.animateTo(1f, tween(durationMillis = 420, easing = EaseOutExpo))
         }
@@ -192,7 +203,7 @@ fun JarvisClayOrb(
 
     // Stage 2 (LOCK): Fire dual staggered coral/terracotta concentric sonar ripples
     LaunchedEffect(bootIntroPhase) {
-        if (bootIntroPhase == BootIntroPhase.LOCK && startedInBoot) {
+        if (bootIntroPhase == BootIntroPhase.LOCK) {
             launch {
                 sonarRipple1.snapTo(0.001f)
                 sonarRipple1.animateTo(1f, tween(durationMillis = 880, easing = EaseOutExpo))
@@ -202,6 +213,11 @@ fun JarvisClayOrb(
                 sonarRipple2.snapTo(0.001f)
                 sonarRipple2.animateTo(1f, tween(durationMillis = 880, easing = EaseOutExpo))
             }
+        } else if (bootIntroPhase == BootIntroPhase.DONE) {
+            cradleScale.snapTo(1f)
+            cradleAlpha.snapTo(1f)
+            sphereIntroScale.snapTo(1f)
+            sphereIntroOffsetY.snapTo(0f)
         }
     }
 

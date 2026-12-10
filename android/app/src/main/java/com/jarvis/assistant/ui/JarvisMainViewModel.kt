@@ -526,6 +526,70 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        // Reactively enforce active language lock across Live Voice, Offline STT/TTS & All-Time Background Voice
+        viewModelScope.launch {
+            var previousLang: AssistantLanguage = settingsStore.current.language
+            settings.collect { s ->
+                val newLang = s.language
+                if (newLang != previousLang) {
+                    previousLang = newLang
+                    if (bgVoiceStandbyRequested || JarvisVoiceService.isServiceRunning()) {
+                        JarvisVoiceService.rememberRequestedConfig(
+                            true,
+                            newLang.bcp47,
+                            "All-Time Voice Standby — listening (${newLang.displayLabel})"
+                        )
+                    }
+                    if (_liveState.value.isActive) {
+                        if (_liveState.value.isOfflineFallback) {
+                            _liveState.update { it.copy(offlineLocaleTag = newLang.bcp47) }
+                            offlineSpeechFallback.startOfflineLoop(newLang, announceSwitch = false)
+                        } else {
+                            // Reconnect Live WebSocket immediately with the new language's strict systemInstruction
+                            val autoCfg = autoPilotConfig.value
+                            val pc = companionStatus.value
+                            val withCamera = _liveState.value.cameraVisionActive
+                            val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
+                                appContext = appContext,
+                                settingsStore = settingsStore,
+                                vault = vault,
+                                deviceController = deviceController,
+                                pcCompanionClient = pcCompanionClient,
+                                isLiveActive = true,
+                                cameraVisionActive = withCamera,
+                                screenVisionActive = _liveState.value.screenVisionActive
+                            )
+                            val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
+                                language = newLang,
+                                userName = autoCfg.userName,
+                                userHonorific = autoCfg.userHonorific,
+                                assistantName = autoCfg.assistantName,
+                                memories = if (s.memoryEnabled) memories.value else emptyList(),
+                                guides = navigationGuides.value,
+                                isLiveVoice = true,
+                                isCameraVision = withCamera,
+                                pcCompanionConnected = pc.connected,
+                                pcTools = pc.tools,
+                                selfAwarenessSnapshot = selfSnapshot
+                            )
+                            val declarations = AssistantPersonality.buildFunctionDeclarations(
+                                hardwareToolsEnabled = s.hardwareToolsEnabled,
+                                memoryEnabled = s.memoryEnabled,
+                                pcTools = if (pc.connected) pc.tools else emptyList(),
+                                webSearchEnabled = s.webSearchEnabled
+                            )
+                            liveClient.connect(
+                                apiKey = s.geminiApiKey,
+                                systemInstruction = updatedSystemPrompt,
+                                functionDeclarations = declarations,
+                                webSearchEnabled = s.webSearchEnabled
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         screenVisionController.attachListeners(
             onScreenFrameBase64 = { base64Jpeg ->
                 if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
@@ -1182,7 +1246,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 },
                 consumeToolScreenshotBase64 = {
                     pendingPcScreenshotForChat.getAndSet(null)
-                }
+                },
+                activeLanguage = currentSettings.language
             )
 
             val replyText = when {

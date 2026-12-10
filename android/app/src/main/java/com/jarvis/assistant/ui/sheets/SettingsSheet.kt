@@ -203,7 +203,8 @@ fun SettingsSheet(
     var bridgeUrlDraft by remember(settings.pcBridgeUrl) { mutableStateOf(settings.pcBridgeUrl) }
     var bridgeTokenDraft by remember(settings.pcBridgeToken) { mutableStateOf(settings.pcBridgeToken) }
     var showBridgeTokenPlain by remember { mutableStateOf(false) }
-    var pcSetupExpanded by remember { mutableStateOf(!companionStatus.connected) }
+    var pcAutomationExpanded by remember { mutableStateOf(false) }
+    var pcSetupExpanded by remember { mutableStateOf(false) }
     var pcLocalOnlyMode by remember { mutableStateOf(false) }
     var pcCommandCopied by remember { mutableStateOf(false) }
     var pcUniversalCopied by remember { mutableStateOf(false) }
@@ -372,8 +373,8 @@ fun SettingsSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val langButtons = listOf(
-                        AssistantLanguage.HINGLISH to "Hinglish",
-                        AssistantLanguage.BENGLISH to "Benglish",
+                        AssistantLanguage.HINGLISH to "Hindi",
+                        AssistantLanguage.BENGLISH to "Bengali",
                         AssistantLanguage.ENGLISH to "English"
                     )
                     langButtons.forEach { (lang, shortLabel) ->
@@ -2300,9 +2301,17 @@ fun SettingsSheet(
                     .testTag("desktop_pc_automation_card"),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header Row matching v87 screenshots: >_ badge, Title/Subtitle, 1-Click Setup / Hide Setup pill
+                // Header Row: Collapsed by default — tapping the header or button unhides all PC Automation settings
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayTactileClickable(
+                            role = Role.Button,
+                            hapticStyle = HapticStyle.LIGHT,
+                            cornerRadius = 16.dp
+                        ) {
+                            pcAutomationExpanded = !pcAutomationExpanded
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2338,8 +2347,10 @@ fun SettingsSheet(
                             Text(
                                 text = if (companionStatus.connected) {
                                     "Connected · v${companionStatus.version.ifBlank { "4.2" }} (${companionStatus.hostname.ifBlank { companionStatus.platform.ifBlank { "PC" } }})"
-                                } else {
+                                } else if (pcAutomationExpanded) {
                                     "One address works on both PC Website & Android APK"
+                                } else {
+                                    "Tap to expand PC Bridge & 1-Click Setup"
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                 color = if (companionStatus.connected) palette.tealAccentText else palette.inkMuted,
@@ -2356,7 +2367,14 @@ fun SettingsSheet(
                         tone = ClayTone.SOFT,
                         cornerRadius = 14.dp,
                         enforceMinTouchTarget = false,
-                        onClick = { pcSetupExpanded = !pcSetupExpanded }
+                        onClick = {
+                            if (!pcAutomationExpanded) {
+                                pcAutomationExpanded = true
+                                pcSetupExpanded = true
+                            } else {
+                                pcAutomationExpanded = false
+                            }
+                        }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp),
@@ -2364,12 +2382,12 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (pcSetupExpanded) "Hide Setup" else "1-Click Setup",
+                                text = if (pcAutomationExpanded) "Hide" else "Configure",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
                             Icon(
-                                imageVector = if (pcSetupExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.ExpandMore,
+                                imageVector = if (pcAutomationExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.ExpandMore,
                                 contentDescription = null,
                                 tint = palette.inkSecondary,
                                 modifier = Modifier.size(16.dp)
@@ -2378,8 +2396,46 @@ fun SettingsSheet(
                     }
                 }
 
-                // Collapsible Inset: Windows PowerShell 1-Command Setup (matches both screenshots 1:1)
-                AnimatedVisibility(visible = pcSetupExpanded) {
+                // Entire Desktop PC Automation body stays hidden until tapped by user
+                AnimatedVisibility(visible = pcAutomationExpanded) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Optional 1-Click Setup toggle row inside expanded PC Automation card
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier.height(34.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 12.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { pcSetupExpanded = !pcSetupExpanded }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (pcSetupExpanded) "Hide 1-Click Setup" else "1-Click Setup",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.tealAccentText
+                                    )
+                                    Icon(
+                                        imageVector = if (pcSetupExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = palette.tealAccentText,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Collapsible Inset: Windows PowerShell 1-Command Setup
+                        AnimatedVisibility(visible = pcSetupExpanded) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2937,6 +2993,8 @@ fun SettingsSheet(
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }

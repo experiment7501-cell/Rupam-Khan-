@@ -78,15 +78,17 @@ fun JarvisTopHeaderBar(
     onToggleTheme: () -> Unit,
     onOpenSheet: (ActiveModalSheet) -> Unit,
     modifier: Modifier = Modifier,
-    bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE
+    bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
+    onOpenHistoryDrawer: (() -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
     var showNotificationsPopover by remember { mutableStateOf(false) }
 
-    val startedInBoot = remember { bootIntroPhase == BootIntroPhase.BOOT }
+    val startedInBoot = bootIntroPhase == BootIntroPhase.BOOT
     val headerAlpha = remember { Animatable(if (startedInBoot) 0f else 1f) }
     LaunchedEffect(startedInBoot) {
         if (startedInBoot) {
+            headerAlpha.snapTo(0f)
             headerAlpha.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
@@ -94,6 +96,8 @@ fun JarvisTopHeaderBar(
                     easing = EaseOutExpo
                 )
             )
+        } else {
+            headerAlpha.snapTo(1f)
         }
     }
 
@@ -228,7 +232,11 @@ fun JarvisTopHeaderBar(
                         enforceMinTouchTarget = false,
                         onClick = {
                             showNotificationsPopover = false
-                            onOpenSheet(ActiveModalSheet.HISTORY)
+                            if (onOpenHistoryDrawer != null) {
+                                onOpenHistoryDrawer()
+                            } else {
+                                onOpenSheet(ActiveModalSheet.HISTORY)
+                            }
                         }
                     ) {
                         Icon(

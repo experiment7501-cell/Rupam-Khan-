@@ -148,15 +148,21 @@ fun HomeHubScreen(
     val showSecondaryUi = bootIntroPhase.isSecondaryUiVisible
 
     // Greeting gentle reveal on cold launch (delay 120ms, 420ms, y +8dp -> 0dp)
-    val startedInIntro = remember { bootIntroPhase == BootIntroPhase.BOOT }
-    val greetingAlpha = remember { Animatable(if (startedInIntro) 0f else 1f) }
-    val greetingOffsetY = remember { Animatable(if (startedInIntro) 8f else 0f) }
+    val startedInIntro = bootIntroPhase != BootIntroPhase.DONE
+    val greetingAlpha = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 0f else 1f) }
+    val greetingOffsetY = remember { Animatable(if (bootIntroPhase == BootIntroPhase.BOOT) 8f else 0f) }
 
-    LaunchedEffect(startedInIntro) {
-        if (!startedInIntro) return@LaunchedEffect
-        delay(120L)
-        launch { greetingAlpha.animateTo(1f, tween(420, easing = EaseOutExpo)) }
-        launch { greetingOffsetY.animateTo(0f, tween(420, easing = EaseOutExpo)) }
+    LaunchedEffect(bootIntroPhase == BootIntroPhase.BOOT) {
+        if (bootIntroPhase == BootIntroPhase.BOOT) {
+            greetingAlpha.snapTo(0f)
+            greetingOffsetY.snapTo(8f)
+            delay(120L)
+            launch { greetingAlpha.animateTo(1f, tween(420, easing = EaseOutExpo)) }
+            launch { greetingOffsetY.animateTo(0f, tween(420, easing = EaseOutExpo)) }
+        } else if (bootIntroPhase == BootIntroPhase.DONE) {
+            greetingAlpha.snapTo(1f)
+            greetingOffsetY.snapTo(0f)
+        }
     }
 
     // Center-stage vertical offset during Stage 1/2 -> smoothly glides to 0dp in Stage 3
@@ -506,37 +512,6 @@ fun HomeHubScreen(
                     bootIntroPhase = bootIntroPhase
                 )
 
-                if (showSecondaryUi &&
-                    (liveState.liveUserTranscript.isNotBlank() || liveState.liveAssistantTranscript.isNotBlank())
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .claySurface(palette, cornerRadius = 22.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (liveState.liveUserTranscript.isNotBlank()) {
-                            Text(
-                                text = "“${liveState.liveUserTranscript}”",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (liveState.liveAssistantTranscript.isNotBlank()) {
-                            Text(
-                                text = liveState.liveAssistantTranscript,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = palette.ink,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
                 Text(
                     text = "Swipe left for keyboard chat, or launch a live session below",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
@@ -550,18 +525,52 @@ fun HomeHubScreen(
             }
         }
 
-        // 3b. Dynamic "Latest reply" sculpted clay card from the most recent session
-        if (showSecondaryUi && latestReplySession != null) {
+        // 3b. Single Unified Conversation / Live CC Card:
+        // Shows real-time streaming Live Voice CC when a live voice turn is actively running,
+        // or the most recent conversation turn (Chat / Voice / Call / Camera) when idle — never two separate cards.
+        val isLiveCcStreaming = liveState.isActive &&
+            (liveState.liveUserTranscript.isNotBlank() || liveState.liveAssistantTranscript.isNotBlank())
+        val hasUnifiedCard = showSecondaryUi && (isLiveCcStreaming || latestReplySession != null)
+
+        if (hasUnifiedCard) {
             item(key = "home_latest_reply_card") {
-                val modeIcon = when (latestReplySession.mode) {
-                    ChatSessionMode.VOICE -> Icons.Filled.Mic
-                    ChatSessionMode.LIVE_CALL -> Icons.Outlined.Call
-                    ChatSessionMode.LIVE_VISION -> Icons.Outlined.PhotoCamera
-                    ChatSessionMode.CHAT -> Icons.Outlined.ChatBubbleOutline
+                val modeIcon = when {
+                    isLiveCcStreaming && liveState.cameraVisionActive -> Icons.Outlined.PhotoCamera
+                    isLiveCcStreaming -> Icons.Filled.Mic
+                    latestReplySession != null -> when (latestReplySession.mode) {
+                        ChatSessionMode.VOICE -> Icons.Filled.Mic
+                        ChatSessionMode.LIVE_CALL -> Icons.Outlined.Call
+                        ChatSessionMode.LIVE_VISION -> Icons.Outlined.PhotoCamera
+                        ChatSessionMode.CHAT -> Icons.Outlined.ChatBubbleOutline
+                    }
+                    else -> Icons.Filled.Mic
                 }
-                val relativeTime = remember(latestReplySession.updatedAtMs) {
-                    SessionTitleGenerator.formatRelativeTimestamp(latestReplySession.updatedAtMs)
+                val badgeLabel = if (isLiveCcStreaming) "LIVE CONVERSATION" else "LATEST REPLY"
+                val badgeTint = if (isLiveCcStreaming) palette.tealAccentText else palette.terracottaAccentText
+                val relativeTime = if (isLiveCcStreaming) {
+                    "Live now"
+                } else {
+                    remember(latestReplySession?.updatedAtMs) {
+                        latestReplySession?.let {
+                            SessionTitleGenerator.formatRelativeTimestamp(it.updatedAtMs)
+                        }.orEmpty()
+                    }
                 }
+                val primaryHeading = if (isLiveCcStreaming) {
+                    liveState.liveUserTranscript.ifBlank {
+                        latestReplySession?.title ?: "Listening..."
+                    }
+                } else {
+                    latestReplySession?.title.orEmpty()
+                }
+                val secondaryPreview = if (isLiveCcStreaming) {
+                    liveState.liveAssistantTranscript.ifBlank {
+                        latestReplySession?.lastMessagePreview.orEmpty()
+                    }
+                } else {
+                    latestReplySession?.lastMessagePreview.orEmpty()
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -570,7 +579,11 @@ fun HomeHubScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .testTag("home_latest_reply_card")
                         .clayTactileClickable(cornerRadius = 22.dp) {
-                            onOpenSession(latestReplySession.id)
+                            if (latestReplySession != null) {
+                                onOpenSession(latestReplySession.id)
+                            } else if (isLiveCcStreaming) {
+                                onSelectTab(if (liveState.cameraVisionActive) MainTab.CAMERA else MainTab.CALL)
+                            }
                         }
                         .padding(horizontal = 15.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -584,8 +597,8 @@ fun HomeHubScreen(
                     ) {
                         Icon(
                             imageVector = modeIcon,
-                            contentDescription = latestReplySession.mode.label,
-                            tint = palette.terracottaAccentText,
+                            contentDescription = latestReplySession?.mode?.label ?: "Live conversation",
+                            tint = badgeTint,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -599,35 +612,37 @@ fun HomeHubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "LATEST REPLY",
+                                text = badgeLabel,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.8.sp,
-                                color = palette.terracottaAccentText
+                                color = badgeTint
                             )
                             if (relativeTime.isNotBlank()) {
                                 Text(
                                     text = relativeTime,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp,
-                                    color = palette.inkMuted
+                                    color = if (isLiveCcStreaming) palette.tealAccentText else palette.inkMuted
                                 )
                             }
                         }
-                        Text(
-                            text = latestReplySession.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (latestReplySession.lastMessagePreview.isNotBlank()) {
+                        if (primaryHeading.isNotBlank()) {
                             Text(
-                                text = latestReplySession.lastMessagePreview,
+                                text = primaryHeading,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (secondaryPreview.isNotBlank()) {
+                            Text(
+                                text = secondaryPreview,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkSecondary,
-                                maxLines = 2,
+                                maxLines = if (isLiveCcStreaming) 3 else 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

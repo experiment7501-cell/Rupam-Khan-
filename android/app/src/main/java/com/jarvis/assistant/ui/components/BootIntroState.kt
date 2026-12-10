@@ -51,15 +51,49 @@ object BootIntroSessionGuard {
     @Volatile
     var hasCompletedColdBootIntro: Boolean = false
 
+    @Volatile
+    private var wasBackgrounded: Boolean = false
+
+    @Volatile
+    private var suppressNextResumeIntro: Boolean = false
+
+    var launchToken by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
     fun onActivityCreated(isFreshLaunch: Boolean) {
         if (isFreshLaunch) {
             hasCompletedColdBootIntro = false
+            wasBackgrounded = false
+            launchToken++
+        }
+    }
+
+    fun suppressNextForegroundReplay() {
+        suppressNextResumeIntro = true
+    }
+
+    fun onActivityStarted() {
+        if (wasBackgrounded) {
+            wasBackgrounded = false
+            if (suppressNextResumeIntro) {
+                suppressNextResumeIntro = false
+            } else {
+                hasCompletedColdBootIntro = false
+                launchToken++
+            }
+        }
+    }
+
+    fun onActivityStopped(isConfigurationChange: Boolean) {
+        if (!isConfigurationChange) {
+            wasBackgrounded = true
         }
     }
 
     fun onActivityDestroyed(isConfigurationChange: Boolean) {
         if (!isConfigurationChange) {
             hasCompletedColdBootIntro = false
+            wasBackgrounded = false
         }
     }
 
@@ -69,6 +103,8 @@ object BootIntroSessionGuard {
 
     fun resetForTesting() {
         hasCompletedColdBootIntro = false
+        wasBackgrounded = false
+        suppressNextResumeIntro = false
     }
 }
 
@@ -97,14 +133,15 @@ fun isReducedMotionEnabled(context: Context): Boolean {
 @Composable
 fun rememberBootIntroPhase(): BootIntroPhase {
     val context = LocalContext.current
-    val skipImmediately = remember(context) {
+    val token = BootIntroSessionGuard.launchToken
+    val skipImmediately = remember(context, token) {
         BootIntroSessionGuard.hasCompletedColdBootIntro || isReducedMotionEnabled(context)
     }
-    var phase by remember {
+    var phase by remember(token) {
         mutableStateOf(if (skipImmediately) BootIntroPhase.DONE else BootIntroPhase.BOOT)
     }
 
-    LaunchedEffect(skipImmediately) {
+    LaunchedEffect(skipImmediately, token) {
         if (skipImmediately) {
             BootIntroSessionGuard.markCompleted()
             phase = BootIntroPhase.DONE
@@ -140,7 +177,7 @@ fun rememberBootIntroPhase(): BootIntroPhase {
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(token) {
         onDispose {
             if (phase != BootIntroPhase.DONE) {
                 JarvisBootSoundEngine.stopActivePlayback()

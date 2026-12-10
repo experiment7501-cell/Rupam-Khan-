@@ -8,8 +8,8 @@ enum class AssistantLanguage(
     val nativeLabel: String,
     val bcp47: String
 ) {
-    HINGLISH("hinglish", "Hinglish", "Hinglish", "hi-IN"),
-    BENGLISH("benglish", "Benglish", "Benglish", "bn-IN"),
+    HINGLISH("hinglish", "Hindi", "Hindi", "hi-IN"),
+    BENGLISH("benglish", "Bengali", "Bengali", "bn-IN"),
     ENGLISH("english", "English", "English", "en-IN");
 
     companion object {
@@ -18,6 +18,7 @@ enum class AssistantLanguage(
             return when {
                 clean.startsWith("bn") || clean.contains("beng") || clean.contains("bangla") -> BENGLISH
                 clean.startsWith("en") -> ENGLISH
+                clean.startsWith("hi") || clean.contains("hind") || clean.contains("hing") -> HINGLISH
                 else -> HINGLISH
             }
         }

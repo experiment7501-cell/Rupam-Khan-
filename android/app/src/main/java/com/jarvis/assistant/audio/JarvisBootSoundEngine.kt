@@ -52,9 +52,30 @@ object JarvisBootSoundEngine {
     @Volatile
     private var activeTrack: AudioTrack? = null
 
+    private val cachedLaunchIntroPcm: ShortArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        synthesizeLaunchIntroStereoPcm()
+    }
+
+    private val cachedWakeChimePcm: ShortArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        synthesizeWakeChimeStereoPcm()
+    }
+
+    private val cachedTimerAlarmPcm: ShortArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        synthesizeTimerAlarmStereoPcm()
+    }
+
     /**
-     * Plays the 2.16s Tactile Clay & Quartz cold-launch signature on Dispatchers.Default.
-     * Automatically skips playback when ringer mode is Silent/Vibrate or volume is muted.
+     * Warm up the cached PCM buffer on a background worker thread so t = 0ms playback is instantaneous.
+     */
+    fun preloadAsync() {
+        audioScope.launch {
+            runCatching { cachedLaunchIntroPcm }
+        }
+    }
+
+    /**
+     * Plays the 2.20s Tactile Clay & Quartz cold-launch signature on Dispatchers.Default.
+     * Plays over USAGE_MEDIA whenever media volume is audible (even if phone ringer is on Vibrate).
      */
     fun playLaunchIntroSignature(context: Context) {
         if (!shouldPlaySonification(context)) return
@@ -62,7 +83,7 @@ object JarvisBootSoundEngine {
 
         activeJob = audioScope.launch {
             runCatching {
-                val pcm = synthesizeLaunchIntroStereoPcm()
+                val pcm = cachedLaunchIntroPcm
                 if (!isActive) return@runCatching
                 playStereoPcmBlocking(pcm)
             }
@@ -76,8 +97,7 @@ object JarvisBootSoundEngine {
         if (!shouldPlaySonification(context)) return
         audioScope.launch {
             runCatching {
-                val pcm = synthesizeWakeChimeStereoPcm()
-                playStereoPcmBlocking(pcm)
+                playStereoPcmBlocking(cachedWakeChimePcm)
             }
         }
     }
@@ -89,8 +109,7 @@ object JarvisBootSoundEngine {
         if (!shouldPlaySonification(context)) return
         audioScope.launch {
             runCatching {
-                val pcm = synthesizeTimerAlarmStereoPcm()
-                playStereoPcmBlocking(pcm)
+                playStereoPcmBlocking(cachedTimerAlarmPcm)
             }
         }
     }
@@ -115,20 +134,17 @@ object JarvisBootSoundEngine {
     private fun shouldPlaySonification(context: Context): Boolean {
         return runCatching {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return false
-            if (am.ringerMode == AudioManager.RINGER_MODE_SILENT ||
-                am.ringerMode == AudioManager.RINGER_MODE_VIBRATE
-            ) {
-                return false
-            }
+                ?: return true
+            // Intro and app chimes play over STREAM_MUSIC (USAGE_MEDIA).
+            // Never block media sound just because the phone's call ringer is on Vibrate/Silent!
             val musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             val systemVol = am.getStreamVolume(AudioManager.STREAM_SYSTEM)
-            musicVol > 0 || systemVol > 0
-        }.getOrDefault(false)
+            val notificationVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+            musicVol > 0 || systemVol > 0 || notificationVol > 0
+        }.getOrDefault(true)
     }
 
     private fun playStereoPcmBlocking(pcm: ShortArray) {
-        val byteLen = pcm.size * 2
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
@@ -147,11 +163,12 @@ object JarvisBootSoundEngine {
             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
             .build()
 
+        val streamBufBytes = max(minBuf * 2, 16_384)
         val track = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(max(byteLen, minBuf))
-            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(streamBufBytes)
+            .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
         if (track.state != AudioTrack.STATE_INITIALIZED) {
@@ -161,14 +178,22 @@ object JarvisBootSoundEngine {
 
         activeTrack = track
         try {
-            val written = track.write(pcm, 0, pcm.size)
-            if (written <= 0) return
+            runCatching { track.setVolume(1.0f) }
             track.play()
 
-            val durationMs = ((pcm.size / 2L) * 1000L / SAMPLE_RATE) + 60L
-            val endAt = System.currentTimeMillis() + durationMs
-            while (System.currentTimeMillis() < endAt && activeTrack === track) {
-                Thread.sleep(25L)
+            val chunkShorts = 4096
+            var offset = 0
+            while (offset < pcm.size && activeTrack === track) {
+                val toWrite = min(chunkShorts, pcm.size - offset)
+                val written = track.write(pcm, offset, toWrite)
+                if (written <= 0) break
+                offset += written
+            }
+
+            // Allow hardware buffer tail (~180ms) to finish draining before stopping track
+            val drainEndAt = System.currentTimeMillis() + 200L
+            while (System.currentTimeMillis() < drainEndAt && activeTrack === track) {
+                Thread.sleep(20L)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

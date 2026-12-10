@@ -425,7 +425,7 @@ fun ChatScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Ask anything in Hinglish, Benglish, or English, attach photos or videos, or swipe right to use Voice Hub.",
+                            text = "Ask anything in Hindi, Bengali, or English, attach photos or videos, or swipe right to use Voice Hub.",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp

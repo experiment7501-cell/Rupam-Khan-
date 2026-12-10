@@ -10,23 +10,36 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -39,7 +52,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.data.MainTab
@@ -60,8 +76,11 @@ import com.jarvis.assistant.ui.sheets.MemoryAndGuidesSheet
 import com.jarvis.assistant.ui.sheets.RemindersSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.sheets.UndoDeleteSessionBanner
+import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import com.jarvis.assistant.ui.theme.JarvisTheme
+import com.jarvis.assistant.ui.theme.clayIconTile
+import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.cottonCanvasBackground
 import kotlinx.coroutines.launch
 
@@ -135,10 +154,11 @@ fun JarvisApp(
     val unpinnedSessionsCount = (visibleSessionsCount - pinnedSessionsCount).coerceAtLeast(0)
 
     // Route ActiveModalSheet.HISTORY directly to the smooth Left Slide-Out History Drawer
+    // Launch drawerState.open() on drawerScope so viewModel.dismissSheet() never cancels the open animation
     LaunchedEffect(activeSheet) {
         if (activeSheet == ActiveModalSheet.HISTORY) {
+            drawerScope.launch { drawerState.open() }
             viewModel.dismissSheet()
-            drawerState.open()
         }
     }
 
@@ -259,7 +279,11 @@ fun JarvisApp(
                                 onNavigateHome = { viewModel.selectTab(MainTab.HOME) },
                                 onToggleTheme = viewModel::toggleLightDarkTheme,
                                 onOpenSheet = viewModel::openSheet,
-                                bootIntroPhase = bootIntroPhase
+                                bootIntroPhase = bootIntroPhase,
+                                onOpenHistoryDrawer = {
+                                    viewModel.dismissSheet()
+                                    drawerScope.launch { drawerState.open() }
+                                }
                             )
 
                             ActiveTimersBar(
@@ -488,14 +512,64 @@ fun JarvisApp(
                     .padding(bottom = if (selectedTab == MainTab.CAMERA) 24.dp else 108.dp)
             )
 
-            // Snackbar feedback anchored below top headers so it never blocks bottom call/chat/camera controls
+            // Sculpted 3D Clay Status Banner matching the Home Hub theme (replaces generic dark Material 3 Snackbar)
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 68.dp, start = 16.dp, end = 16.dp)
-            )
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+            ) { snackbarData ->
+                val msgText = snackbarData.visuals.message
+                val isErrorOrWarning = msgText.contains("fail", ignoreCase = true) ||
+                    msgText.contains("unable", ignoreCase = true) ||
+                    msgText.contains("invalid", ignoreCase = true) ||
+                    msgText.contains("error", ignoreCase = true) ||
+                    msgText.contains("could not", ignoreCase = true) ||
+                    msgText.contains("canceled", ignoreCase = true) ||
+                    msgText.contains("OFF", ignoreCase = false)
+                val accentColor = if (isErrorOrWarning) palette.terracottaAccentText else palette.tealAccentText
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 460.dp)
+                        .claySurface(palette, cornerRadius = 20.dp, elevationDp = 5.dp)
+                        .border(
+                            width = 1.dp,
+                            color = accentColor.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .testTag("jarvis_clay_status_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isErrorOrWarning) Icons.Filled.Info else Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = msgText,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 18.sp
+                        ),
+                        color = palette.ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
             // Sculpted Modal Bottom Sheets (all sheets except History Drawer & dedicated full-screen Reminders)
             if (activeSheet != ActiveModalSheet.NONE &&

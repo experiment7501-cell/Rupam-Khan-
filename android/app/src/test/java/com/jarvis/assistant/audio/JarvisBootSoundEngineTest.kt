@@ -49,6 +49,18 @@ class JarvisBootSoundEngineTest {
         assertTrue(BootIntroPhase.READY.isSecondaryUiVisible)
         assertTrue(BootIntroPhase.DONE.isSecondaryUiVisible)
 
+        // Verify reopen after backgrounding resets guard and increments launchToken (except on rotation)
+        val initialToken = BootIntroSessionGuard.launchToken
+        BootIntroSessionGuard.onActivityStopped(isConfigurationChange = false)
+        BootIntroSessionGuard.onActivityStarted()
+        assertFalse(BootIntroSessionGuard.hasCompletedColdBootIntro)
+        assertEquals(initialToken + 1, BootIntroSessionGuard.launchToken)
+
+        BootIntroSessionGuard.markCompleted()
+        BootIntroSessionGuard.onActivityStopped(isConfigurationChange = true)
+        BootIntroSessionGuard.onActivityStarted()
+        assertTrue(BootIntroSessionGuard.hasCompletedColdBootIntro)
+
         BootIntroSessionGuard.resetForTesting()
     }
 }
