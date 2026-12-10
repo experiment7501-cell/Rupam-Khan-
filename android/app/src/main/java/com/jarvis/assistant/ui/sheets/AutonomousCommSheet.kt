@@ -131,16 +131,10 @@ fun AutonomousCommSheet(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var activeSubTab by remember {
+    var activeSubTab by remember(initialSubTabIndex) {
         mutableStateOf(
             AutonomousCommSubTab.entries.getOrElse(initialSubTabIndex) { AutonomousCommSubTab.RULES }
         )
-    }
-    LaunchedEffect(initialSubTabIndex) {
-        val target = AutonomousCommSubTab.entries.getOrElse(initialSubTabIndex) { AutonomousCommSubTab.RULES }
-        if (target != activeSubTab) {
-            activeSubTab = target
-        }
     }
     LaunchedEffect(activeSubTab) {
         if (activeSubTab == AutonomousCommSubTab.MSGS) {

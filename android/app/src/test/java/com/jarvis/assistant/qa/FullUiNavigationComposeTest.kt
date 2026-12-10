@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -216,8 +217,7 @@ class FullUiNavigationComposeTest {
         val vm = viewModel()
 
         // 1. Memory & Guides Sheet: save a persistent fact
-        vm.openSheet(ActiveModalSheet.MEMORY_AND_GUIDES)
-        composeRule.waitForIdle()
+        openSheetAndAwaitTag(vm, ActiveModalSheet.MEMORY_AND_GUIDES, "memory_lazy_list")
         composeRule.onNodeWithTag("memory_lazy_list").performScrollToNode(hasTestTag("memory_draft_input"))
         composeRule.onNodeWithTag("memory_draft_input")
             .performTextInput("Primary QA environment verifies Warm Cotton UI")
@@ -230,8 +230,7 @@ class FullUiNavigationComposeTest {
         assertTrue(vm.memories.value.any { it.fact.contains("Warm Cotton UI") })
 
         // 2. Contacts Sheet: add spoken nickname alias & verify persistence
-        vm.openSheet(ActiveModalSheet.CONTACTS)
-        composeRule.waitForIdle()
+        openSheetAndAwaitTag(vm, ActiveModalSheet.CONTACTS, "contacts_sync_button")
         composeRule.onNodeWithTag("contacts_sync_button").assertIsDisplayed()
         vm.addSpokenAlias("Didi", "Ananya Sen", "+919800112233")
         composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -240,8 +239,7 @@ class FullUiNavigationComposeTest {
         assertTrue(vm.contactAliases.value.any { it.alias == "Didi" && it.targetName == "Ananya Sen" })
 
         // 3. Reminders Sheet: verify add button & reminder state
-        vm.openSheet(ActiveModalSheet.REMINDERS)
-        composeRule.waitForIdle()
+        openSheetAndAwaitTag(vm, ActiveModalSheet.REMINDERS, "reminder_add_button")
         composeRule.onNodeWithTag("reminder_add_button").assertIsDisplayed()
         vm.addReminder("Check CI Gatekeeper scorecard", "GitHub Actions")
         composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -250,8 +248,7 @@ class FullUiNavigationComposeTest {
         assertTrue(vm.reminders.value.any { it.title.contains("CI Gatekeeper") })
 
         // 4. Autonomous Comm Sheet: Message Auto-Pilot switches sync check
-        vm.openSheet(ActiveModalSheet.AUTONOMOUS_COMM)
-        composeRule.waitForIdle()
+        openSheetAndAwaitTag(vm, ActiveModalSheet.AUTONOMOUS_COMM, "autonomous_comm_lazy_list")
         val prevVoiceOverride = vm.autoPilotConfig.value.voiceOverrideActive
         composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_voice_override_switch"))
         composeRule.onNodeWithTag("comm_voice_override_switch").clickInModalSheet()
@@ -267,5 +264,23 @@ class FullUiNavigationComposeTest {
             vm.autoPilotConfig.value.autoPilotEnabled == !prevAutoPilot
         }
         assertEquals(!prevAutoPilot, vm.autoPilotConfig.value.autoPilotEnabled)
+    }
+
+    private fun openSheetAndAwaitTag(
+        vm: JarvisMainViewModel,
+        sheet: ActiveModalSheet,
+        rootTag: String
+    ) {
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            vm.openSheet(sheet)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            if (vm.activeSheet.value != sheet) {
+                vm.openSheet(sheet)
+            }
+            composeRule.onAllNodesWithTag(rootTag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 }
