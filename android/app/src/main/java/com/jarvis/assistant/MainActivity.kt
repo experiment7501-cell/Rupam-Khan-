@@ -18,6 +18,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.jarvis.assistant.autopilot.AutoPilotBriefingCoordinator
 import com.jarvis.assistant.autopilot.JarvisAutoPilotService
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.ui.JarvisApp
@@ -133,6 +134,21 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+
+        handleDeepLinkIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(targetIntent: Intent?) {
+        if (targetIntent?.getBooleanExtra(AutoPilotBriefingCoordinator.EXTRA_OPEN_AUTOPILOT_MSGS, false) == true) {
+            targetIntent.removeExtra(AutoPilotBriefingCoordinator.EXTRA_OPEN_AUTOPILOT_MSGS)
+            viewModel.openAutonomousCommMsgs()
+        }
     }
 
     override fun onStart() {
@@ -144,6 +160,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.refreshPermissionsHealth()
         viewModel.refreshOemCompatibilityReport()
+        viewModel.refreshUnbriefedAutoPilotSummary()
     }
 
     override fun onStop() {

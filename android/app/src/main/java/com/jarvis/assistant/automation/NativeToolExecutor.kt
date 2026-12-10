@@ -1,6 +1,7 @@
 package com.jarvis.assistant.automation
 
 import android.content.Context
+import com.jarvis.assistant.autopilot.AutoPilotBriefingCoordinator
 import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
@@ -34,7 +35,9 @@ class NativeToolExecutor(
     private val deviceController: NativeDeviceController,
     private val torchController: HardwareTorchController,
     private val pcCompanionClient: PcCompanionClient,
-    private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> }
+    private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> },
+    private val getLatestBriefingBatchIds: () -> List<String> = { emptyList() },
+    private val onBriefingMarked: () -> Unit = {}
 ) {
     private val webSearchClient = GeminiChatClient()
     private val automationExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -68,6 +71,8 @@ class NativeToolExecutor(
             "search_contacts", "list_contacts" -> "resolve_contact"
             "android_inspect_screen", "android_ui_automation" -> "screen_action"
             "android_system_control" -> "control_device"
+            "autopilot_activity_report", "get_autopilot_report", "check_autopilot_replies" -> "get_autopilot_activity_report"
+            "mark_briefing_seen", "clear_autopilot_briefing" -> "mark_autopilot_briefed"
             "inspect_jarvis_status", "self_diagnostics", "jarvis_status" -> "get_jarvis_self_status"
             "discover_apps", "installed_apps" -> "list_installed_apps"
             else -> lowerName
@@ -693,6 +698,32 @@ class NativeToolExecutor(
                     .put("ok", true)
                     .put("guides", arr)
                     .put("message", "Found ${arr.length()} navigation guide(s).")
+            }
+
+            "get_autopilot_activity_report" -> {
+                val scope = args.optString("scope", "recent").trim()
+                val filter = args.optString("contact_or_app_filter", args.optString("filter", "")).trim()
+                withContext(Dispatchers.IO) {
+                    AutoPilotBriefingCoordinator.executeActivityReportTool(
+                        context = appContext,
+                        scope = scope,
+                        contactOrAppFilter = filter
+                    )
+                }
+            }
+
+            "mark_autopilot_briefed" -> {
+                val scope = args.optString("scope", "all_unbriefed").trim()
+                val batchIds = getLatestBriefingBatchIds()
+                val res = withContext(Dispatchers.IO) {
+                    AutoPilotBriefingCoordinator.executeMarkBriefedTool(
+                        context = appContext,
+                        scope = scope,
+                        latestBatchIds = batchIds
+                    )
+                }
+                onBriefingMarked()
+                res
             }
 
             "pc_companion_execute" -> {

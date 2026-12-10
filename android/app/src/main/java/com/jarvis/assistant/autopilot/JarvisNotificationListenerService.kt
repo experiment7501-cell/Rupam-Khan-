@@ -200,7 +200,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notificationSbn = sbn ?: return
         val pkg = notificationSbn.packageName ?: return
-        if (pkg == packageName) return
+        // CRITICAL INFINITE-LOOP GUARD: Reject JARVIS's own summary/draft notifications immediately before any parsing
+        if (pkg == packageName || pkg == applicationContext.packageName) return
 
         val notification = notificationSbn.notification ?: return
         val sbnKey = notificationSbn.key ?: return
@@ -571,6 +572,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(draftEvent, applicationContext)
             emitIncomingEvent(draftEvent)
+            AutoPilotBriefingCoordinator.recordPersistedDraftPending(
+                context = applicationContext,
+                id = draftEvent.key,
+                appPackage = draftEvent.packageName,
+                appLabel = draftEvent.appLabel,
+                senderName = draftEvent.senderName,
+                threadKey = burst.convKey,
+                incomingSnippet = mergedIncoming,
+                proposedReplyText = analysis.replyText,
+                timestampMs = draftEvent.timestampMs
+            )
             postActionableDraftNotification(applicationContext, draftEvent)
             return
         }
@@ -627,6 +639,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(sentEvent, applicationContext)
             emitIncomingEvent(sentEvent)
+            AutoPilotBriefingCoordinator.recordConfirmedAutoSent(
+                context = applicationContext,
+                id = sentEvent.key,
+                appPackage = sentEvent.packageName,
+                appLabel = sentEvent.appLabel,
+                senderName = sentEvent.senderName,
+                threadKey = burst.convKey,
+                incomingSnippet = mergedIncoming,
+                sentReplyText = analysis.replyText,
+                timestampMs = sentEvent.timestampMs
+            )
         } else {
             rollbackPreRegisteredReplyEchoGuard(
                 sbnKey = burst.latestSbnKey,
@@ -651,6 +674,17 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(fallbackDraft, applicationContext)
             emitIncomingEvent(fallbackDraft)
+            AutoPilotBriefingCoordinator.recordPersistedDraftPending(
+                context = applicationContext,
+                id = fallbackDraft.key,
+                appPackage = fallbackDraft.packageName,
+                appLabel = fallbackDraft.appLabel,
+                senderName = fallbackDraft.senderName,
+                threadKey = burst.convKey,
+                incomingSnippet = mergedIncoming,
+                proposedReplyText = analysis.replyText,
+                timestampMs = fallbackDraft.timestampMs
+            )
             postActionableDraftNotification(applicationContext, fallbackDraft)
         }
     }
@@ -693,7 +727,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val pkg = sbn.packageName ?: return
         val sbnKey = sbn.key ?: return
         val notification = sbn.notification ?: return
-        if (pkg == packageName) return
+        if (pkg == packageName || pkg == applicationContext.packageName) return
         if (isSystemOrServiceNotification(applicationContext, pkg, notification)) return
 
         val extras = notification.extras
@@ -2132,6 +2166,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             runCatching {
                 JarvisAutonomousDatabase.getInstance(context.applicationContext).clearAutoReplyHistory()
             }
+            AutoPilotBriefingCoordinator.onHistoryCleared(context.applicationContext)
         }
 
         @JvmStatic
@@ -2348,6 +2383,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     skipReason = ""
                 )
                 upsertRecentMessage(updated, ctx)
+                if (ctx != null) {
+                    AutoPilotBriefingCoordinator.onDraftApprovedOrDismissed(
+                        context = ctx,
+                        idOrThreadKey = notificationKey,
+                        approvedReply = finalReply
+                    )
+                }
                 instance?.scope?.launch {
                     emitIncomingEvent(updated)
                 }
@@ -2374,6 +2416,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 skipReason = "Dismissed by user"
             )
             upsertRecentMessage(updated, ctx)
+            if (ctx != null) {
+                AutoPilotBriefingCoordinator.onDraftApprovedOrDismissed(
+                    context = ctx,
+                    idOrThreadKey = notificationKey,
+                    approvedReply = null
+                )
+            }
             instance?.scope?.launch {
                 emitIncomingEvent(updated)
             }

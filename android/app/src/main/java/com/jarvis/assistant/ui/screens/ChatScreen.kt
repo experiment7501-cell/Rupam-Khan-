@@ -68,7 +68,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
@@ -684,7 +683,7 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(palette.softClay),
+                            .background(palette.softTop),
                         contentAlignment = Alignment.Center
                     ) {
                         val thumb = pendingThumbBitmap

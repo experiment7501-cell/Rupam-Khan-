@@ -46,6 +46,11 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
             return
         }
 
+        if (action == ACTION_MARK_AUTOPILOT_BRIEFING_SEEN) {
+            AutoPilotBriefingCoordinator.markSeenFromNotificationOrUi(appCtx)
+            return
+        }
+
         val isBootOrReplace = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ServiceHealthMonitor.schedulePeriodicWatchdog(
@@ -57,6 +62,7 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_APPROVE_AUTOPILOT_DRAFT = "com.jarvis.assistant.autopilot.ACTION_APPROVE_DRAFT"
         const val ACTION_DISMISS_AUTOPILOT_DRAFT = "com.jarvis.assistant.autopilot.ACTION_DISMISS_DRAFT"
+        const val ACTION_MARK_AUTOPILOT_BRIEFING_SEEN = "com.jarvis.assistant.autopilot.ACTION_MARK_BRIEFING_SEEN"
         const val EXTRA_DRAFT_KEY = "extra_draft_key"
         const val EXTRA_NOTIFICATION_KEY = EXTRA_DRAFT_KEY
         const val EXTRA_CUSTOM_REPLY = "extra_custom_reply"

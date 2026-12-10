@@ -173,6 +173,46 @@ class GeminiModelsAndProtocolTest {
         assertTrue(sawEmptyMcpTool)
     }
 
+    @Test
+    fun autoPilotBriefingTools_haveValidNonEmptyOpenApiSchemas() {
+        val decls = AssistantPersonality.buildFunctionDeclarations(
+            hardwareToolsEnabled = true,
+            memoryEnabled = true,
+            pcTools = emptyList(),
+            webSearchEnabled = true
+        )
+        val byName = mutableMapOf<String, JSONObject>()
+        for (i in 0 until decls.length()) {
+            val fn = decls.getJSONObject(i)
+            byName[fn.getString("name")] = fn
+        }
+
+        val reportTool = byName["get_autopilot_activity_report"]
+        assertTrue("get_autopilot_activity_report must be declared", reportTool != null)
+        val reportParams = reportTool!!.getJSONObject("parameters")
+        assertNoEmptyObjectNodes("get_autopilot_activity_report", reportParams)
+        assertEquals("OBJECT", reportParams.getString("type"))
+        val reportProps = reportParams.getJSONObject("properties")
+        assertTrue(reportProps.has("scope"))
+        assertTrue(reportProps.has("contact_or_app_filter"))
+        val reportEnum = reportProps.getJSONObject("scope").getJSONArray("enum")
+        val reportEnumValues = (0 until reportEnum.length()).map { reportEnum.getString(it) }
+        assertEquals(listOf("unbriefed", "today", "recent"), reportEnumValues)
+        assertEquals("scope", reportParams.getJSONArray("required").getString(0))
+
+        val markTool = byName["mark_autopilot_briefed"]
+        assertTrue("mark_autopilot_briefed must be declared", markTool != null)
+        val markParams = markTool!!.getJSONObject("parameters")
+        assertNoEmptyObjectNodes("mark_autopilot_briefed", markParams)
+        assertEquals("OBJECT", markParams.getString("type"))
+        val markProps = markParams.getJSONObject("properties")
+        assertTrue(markProps.has("scope"))
+        val markEnum = markProps.getJSONObject("scope").getJSONArray("enum")
+        val markEnumValues = (0 until markEnum.length()).map { markEnum.getString(it) }
+        assertEquals(listOf("all_unbriefed", "latest_batch"), markEnumValues)
+        assertEquals("scope", markParams.getJSONArray("required").getString(0))
+    }
+
     private fun assertNoEmptyObjectNodes(toolName: String, schemaNode: JSONObject) {
         val type = schemaNode.optString("type", "")
         if (type == "OBJECT") {

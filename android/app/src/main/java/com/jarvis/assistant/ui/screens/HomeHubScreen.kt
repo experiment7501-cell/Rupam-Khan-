@@ -1,6 +1,7 @@
 package com.jarvis.assistant.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.autopilot.UnbriefedActivitySummary
 import com.jarvis.assistant.data.ChatSessionMode
 import com.jarvis.assistant.data.ChatSessionRecord
 import com.jarvis.assistant.data.CompanionStatus
@@ -137,7 +139,9 @@ fun HomeHubScreen(
     onQuickTimer: (Int, String) -> Unit = { _, _ -> },
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
     latestReplySession: ChatSessionRecord? = null,
-    onOpenSession: (String) -> Unit = {}
+    onOpenSession: (String) -> Unit = {},
+    unbriefedAutoPilotSummary: UnbriefedActivitySummary = UnbriefedActivitySummary(),
+    onOpenAutoPilotMsgs: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -885,6 +889,69 @@ fun HomeHubScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+                }
+
+                // Slim Frosted Liquid-Glass Auto-Pilot Briefing Pill (appears only when unbriefed outcomes exist)
+                AnimatedVisibility(
+                    visible = showSecondaryUi && !unbriefedAutoPilotSummary.isEmpty,
+                    enter = fadeIn(tween(260, easing = EaseOutExpo)) +
+                        slideInVertically(tween(260, easing = EaseOutExpo)) { it / 3 },
+                    exit = fadeOut(tween(180)) +
+                        slideOutVertically(tween(180)) { -it / 3 }
+                ) {
+                    val autoSent = unbriefedAutoPilotSummary.autoSentCount
+                    val drafts = unbriefedAutoPilotSummary.draftPendingCount
+                    val summaryParts = buildList {
+                        if (autoSent > 0) add(if (autoSent == 1) "1 reply sent" else "$autoSent replies sent")
+                        if (drafts > 0) add(if (drafts == 1) "1 draft pending" else "$drafts drafts pending")
+                    }
+                    val pillText = if (summaryParts.isNotEmpty()) {
+                        "Auto-Pilot: ${summaryParts.joinToString(" · ")}"
+                    } else {
+                        "Auto-Pilot: ${unbriefedAutoPilotSummary.totalCount} handled"
+                    }
+                    val indicatorColor = if (autoSent > 0) palette.tealAccentText else palette.terracottaAccentText
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .claySurface(palette, cornerRadius = 18.dp, elevationDp = 3.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .testTag("home_autopilot_briefing_pill")
+                            .clayTactileClickable(
+                                enabled = showSecondaryUi,
+                                cornerRadius = 18.dp,
+                                onClick = onOpenAutoPilotMsgs
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(indicatorColor)
+                        )
+                        Text(
+                            text = pillText,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "View Auto-Pilot activity log",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

@@ -72,7 +72,8 @@ object AssistantPersonality {
         pcCompanionConnected: Boolean = false,
         pcTools: List<CompanionToolSchema> = emptyList(),
         recallQuery: String = "",
-        selfAwarenessSnapshot: String = ""
+        selfAwarenessSnapshot: String = "",
+        autoPilotBriefingBlock: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -185,6 +186,12 @@ object AssistantPersonality {
             ""
         }
 
+        val briefingBlock = if (autoPilotBriefingBlock.isNotBlank()) {
+            "\n\n$autoPilotBriefingBlock"
+        } else {
+            ""
+        }
+
         return """
             $langRule
 
@@ -192,13 +199,14 @@ object AssistantPersonality {
             Never fabricate device action success—always rely on actual tool results.
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
             When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
+            When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autopilot_activity_report` to retrieve the exact encrypted activity log.
 
             $userIdentityRule
 
             $modeDirective
 
             USER LONG-TERM MEMORY BANK:
-            $memoryBlock$guidesBlock$pcBlock$selfBlock
+            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock
 
             $finalLanguageLockReminder
         """.trimIndent()
@@ -621,6 +629,40 @@ object AssistantPersonality {
             )
         }
 
+        // Always expose Auto-Pilot Transparent Activity & Briefing tools (Gate-3 non-empty OBJECT schemas)
+        arr.put(
+            fn(
+                name = "get_autopilot_activity_report",
+                description = "Retrieve exact Auto-Pilot message replies sent or pending drafts created while the user was away. Use whenever the user asks who messaged them, what JARVIS replied, or asks for details about a specific sender or app.",
+                properties = mapOf(
+                    "scope" to prop(
+                        type = "string",
+                        description = "Which activity window to inspect: unbriefed, today, or recent",
+                        enumValues = listOf("unbriefed", "today", "recent")
+                    ),
+                    "contact_or_app_filter" to prop(
+                        type = "string",
+                        description = "Optional sender name or app name filter (e.g. 'Arnab', 'WhatsApp', 'Instagram')"
+                    )
+                ),
+                required = listOf("scope")
+            )
+        )
+        arr.put(
+            fn(
+                name = "mark_autopilot_briefed",
+                description = "Mark Auto-Pilot activity items as briefed after delivering the summary to the user so they are not repeated.",
+                properties = mapOf(
+                    "scope" to prop(
+                        type = "string",
+                        description = "Mark either all_unbriefed items or only the latest_batch that was just summarized",
+                        enumValues = listOf("all_unbriefed", "latest_batch")
+                    )
+                ),
+                required = listOf("scope")
+            )
+        )
+
         // Expose up to 20 discovered PC Companion MCP tools directly with Gemini-safe schemas
         pcTools.take(20).forEach { tool ->
             val safeName = "pc_${tool.name.replace(Regex("[^a-zA-Z0-9_]"), "_")}"
@@ -745,10 +787,17 @@ object AssistantPersonality {
         }
     }
 
-    private fun prop(type: String, description: String): JSONObject {
+    private fun prop(
+        type: String,
+        description: String,
+        enumValues: List<String>? = null
+    ): JSONObject {
         return JSONObject().apply {
             put("type", type.uppercase())
             put("description", description)
+            if (!enumValues.isNullOrEmpty()) {
+                put("enum", JSONArray(enumValues))
+            }
         }
     }
 }

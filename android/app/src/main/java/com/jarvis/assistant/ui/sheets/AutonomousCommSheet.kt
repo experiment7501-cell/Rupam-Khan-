@@ -118,13 +118,35 @@ fun AutonomousCommSheet(
     onClearAutoReplyHistory: () -> Unit = {},
     onRefreshOemReport: () -> Unit = {},
     onOpenOemPermissionScreen: (String) -> Unit = {},
-    onSpeakGreetingPreview: (String) -> Unit = {}
+    onSpeakGreetingPreview: (String) -> Unit = {},
+    initialSubTabIndex: Int = 0,
+    onMsgsTabViewed: () -> Unit = {},
+    onUpdateBriefingPrefs: (
+        proactiveTalkBriefing: Boolean?,
+        postReplyNotification: Boolean?,
+        hideReplyTextOnLockscreen: Boolean?
+    ) -> Unit = { _, _, _ -> }
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var activeSubTab by remember { mutableStateOf(AutonomousCommSubTab.RULES) }
+    var activeSubTab by remember {
+        mutableStateOf(
+            AutonomousCommSubTab.entries.getOrElse(initialSubTabIndex) { AutonomousCommSubTab.RULES }
+        )
+    }
+    LaunchedEffect(initialSubTabIndex) {
+        val target = AutonomousCommSubTab.entries.getOrElse(initialSubTabIndex) { AutonomousCommSubTab.RULES }
+        if (target != activeSubTab) {
+            activeSubTab = target
+        }
+    }
+    LaunchedEffect(activeSubTab) {
+        if (activeSubTab == AutonomousCommSubTab.MSGS) {
+            onMsgsTabViewed()
+        }
+    }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
     var honorificDraft by remember(config.userHonorific) {
         mutableStateOf(config.userHonorific.ifBlank { "Sir" })
@@ -311,6 +333,121 @@ fun AutonomousCommSheet(
                                 }
                             }
                         )
+                    }
+                }
+            }
+
+            // 1b. Liquid-Glass Briefing & Activity Alerts Card
+            item(key = "comm_briefing_activity_alerts_card") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClaySectionLabel(text = "BRIEFING & ACTIVITY ALERTS")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                            .padding(14.dp)
+                            .testTag("comm_briefing_alerts_card"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Proactive Talk Briefing",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "JARVIS automatically briefs you about sent auto-replies when you start talking",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClaySwitch(
+                                checked = config.proactiveTalkBriefingEnabled,
+                                onCheckedChange = { enabled ->
+                                    onUpdateBriefingPrefs(enabled, null, null)
+                                },
+                                modifier = Modifier.testTag("switch_proactive_talk_briefing")
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Post-Reply Notification Alert",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "Show a silent grouped notification summary after auto-replies are sent",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClaySwitch(
+                                checked = config.postReplyNotificationEnabled,
+                                onCheckedChange = { enabled ->
+                                    onUpdateBriefingPrefs(null, enabled, null)
+                                },
+                                modifier = Modifier.testTag("switch_post_reply_notification")
+                            )
+                        }
+
+                        AnimatedVisibility(visible = config.postReplyNotificationEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clayInset(palette, cornerRadius = 14.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Hide Reply Text on Lockscreen",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.ink
+                                    )
+                                    Text(
+                                        text = "Mask reply snippets on locked screens",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.inkMuted
+                                    )
+                                }
+                                ClaySwitch(
+                                    checked = config.hideReplyTextOnLockscreen,
+                                    onCheckedChange = { enabled ->
+                                        onUpdateBriefingPrefs(null, null, enabled)
+                                    },
+                                    modifier = Modifier.testTag("switch_hide_reply_lockscreen")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1038,13 +1175,40 @@ fun AutonomousCommSheet(
                 }
             } else {
                 items(incomingChats.take(40), key = { "${it.key}_${it.timestampMs}" }) { chat ->
-                    val statusBadge = when (chat.status) {
-                        "auto_sent" -> "Auto-Sent" to palette.tealAccentText
-                        "approved_sent" -> "Sent" to palette.tealAccentText
-                        "queued_draft" -> "Draft" to palette.terracottaAccentText
-                        "skipped" -> "Skipped" to palette.inkMuted
-                        "failed" -> "Failed" to palette.terracottaAccentText
-                        else -> "Received" to palette.inkSecondary
+                    val statusLabel: String
+                    val statusTextColor: Color
+                    val statusBgColor: Color
+                    when (chat.status) {
+                        "auto_sent" -> {
+                            statusLabel = "Auto-Sent"
+                            statusTextColor = palette.tealAccentText
+                            statusBgColor = palette.tealMid.copy(alpha = 0.16f)
+                        }
+                        "approved_sent" -> {
+                            statusLabel = "Sent"
+                            statusTextColor = palette.tealAccentText
+                            statusBgColor = palette.tealMid.copy(alpha = 0.16f)
+                        }
+                        "queued_draft" -> {
+                            statusLabel = "Pending Draft"
+                            statusTextColor = palette.terracottaAccentText
+                            statusBgColor = palette.terracottaMid.copy(alpha = 0.16f)
+                        }
+                        "skipped" -> {
+                            statusLabel = "Skipped"
+                            statusTextColor = palette.inkMuted
+                            statusBgColor = palette.insetTop
+                        }
+                        "failed" -> {
+                            statusLabel = "Failed"
+                            statusTextColor = palette.terracottaAccentText
+                            statusBgColor = palette.terracottaMid.copy(alpha = 0.14f)
+                        }
+                        else -> {
+                            statusLabel = "Received"
+                            statusTextColor = palette.inkSecondary
+                            statusBgColor = palette.insetTop
+                        }
                     }
                     val confPct = (chat.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
@@ -1052,26 +1216,63 @@ fun AutonomousCommSheet(
                             .fillMaxWidth()
                             .claySurface(palette, cornerRadius = 18.dp)
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${chat.appLabel} · ${chat.senderName}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                                color = palette.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${statusBadge.first} · $confPct%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = statusBadge.second
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.insetTop)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = chat.appLabel.ifBlank { "Messaging" },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = palette.inkSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = chat.senderName,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(statusBgColor)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = statusTextColor
+                                )
+                            }
                         }
                         Text(
                             text = chat.messageText,
@@ -1087,6 +1288,7 @@ fun AutonomousCommSheet(
                         }
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),
+                            if (confPct > 0) "$confPct% conf" else null,
                             chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
                             chat.skipReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
                         ).joinToString(" · ")

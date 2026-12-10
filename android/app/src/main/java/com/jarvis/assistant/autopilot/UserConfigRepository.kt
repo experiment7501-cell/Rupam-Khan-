@@ -86,7 +86,10 @@ data class UserPersonalizationConfig(
     val returnTimeNote: String = "",
     val burstDebounceSeconds: Int = 5,
     val naturalDelayEnabled: Boolean = true,
-    val confidenceThreshold: Float = 0.78f
+    val confidenceThreshold: Float = 0.78f,
+    val proactiveTalkBriefingEnabled: Boolean = true,
+    val postReplyNotificationEnabled: Boolean = true,
+    val hideReplyTextOnLockscreen: Boolean = true
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -177,6 +180,9 @@ data class UserPersonalizationConfig(
             put("burstDebounceSeconds", burstDebounceSeconds.coerceIn(2, 12))
             put("naturalDelayEnabled", naturalDelayEnabled)
             put("confidenceThreshold", confidenceThreshold.toDouble())
+            put("proactiveTalkBriefingEnabled", proactiveTalkBriefingEnabled)
+            put("postReplyNotificationEnabled", postReplyNotificationEnabled)
+            put("hideReplyTextOnLockscreen", hideReplyTextOnLockscreen)
             put("effectiveAutoPilotActive", effectiveAutoPilotActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -247,6 +253,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val BURST_DEBOUNCE_SECONDS = intPreferencesKey("burst_debounce_seconds")
         val NATURAL_DELAY_ENABLED = booleanPreferencesKey("natural_delay_enabled")
         val CONFIDENCE_THRESHOLD = floatPreferencesKey("confidence_threshold")
+        val PROACTIVE_TALK_BRIEFING_ENABLED = booleanPreferencesKey("proactive_talk_briefing_enabled")
+        val POST_REPLY_NOTIFICATION_ENABLED = booleanPreferencesKey("post_reply_notification_enabled")
+        val HIDE_REPLY_TEXT_ON_LOCKSCREEN = booleanPreferencesKey("hide_reply_text_on_lockscreen")
     }
 
     private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
@@ -296,7 +305,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     naturalDelayEnabled = prefs[Keys.NATURAL_DELAY_ENABLED]
                         ?: _configFlow.value.naturalDelayEnabled,
                     confidenceThreshold = (prefs[Keys.CONFIDENCE_THRESHOLD]
-                        ?: _configFlow.value.confidenceThreshold).coerceIn(0.55f, 0.95f)
+                        ?: _configFlow.value.confidenceThreshold).coerceIn(0.55f, 0.95f),
+                    proactiveTalkBriefingEnabled = prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED]
+                        ?: _configFlow.value.proactiveTalkBriefingEnabled,
+                    postReplyNotificationEnabled = prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED]
+                        ?: _configFlow.value.postReplyNotificationEnabled,
+                    hideReplyTextOnLockscreen = prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN]
+                        ?: _configFlow.value.hideReplyTextOnLockscreen
                 )
                 _configFlow.value = loaded
                 persistSyncSnapshot(loaded)
@@ -334,7 +349,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 returnTimeNote = syncPrefs.getString("return_time_note", "") ?: "",
                 burstDebounceSeconds = syncPrefs.getInt("burst_debounce_seconds", 5).coerceIn(2, 12),
                 naturalDelayEnabled = syncPrefs.getBoolean("natural_delay_enabled", true),
-                confidenceThreshold = syncPrefs.getFloat("confidence_threshold", 0.78f).coerceIn(0.55f, 0.95f)
+                confidenceThreshold = syncPrefs.getFloat("confidence_threshold", 0.78f).coerceIn(0.55f, 0.95f),
+                proactiveTalkBriefingEnabled = syncPrefs.getBoolean("proactive_talk_briefing_enabled", true),
+                postReplyNotificationEnabled = syncPrefs.getBoolean("post_reply_notification_enabled", true),
+                hideReplyTextOnLockscreen = syncPrefs.getBoolean("hide_reply_text_on_lockscreen", true)
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -363,6 +381,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putInt("burst_debounce_seconds", cfg.burstDebounceSeconds.coerceIn(2, 12))
                 .putBoolean("natural_delay_enabled", cfg.naturalDelayEnabled)
                 .putFloat("confidence_threshold", cfg.confidenceThreshold.coerceIn(0.55f, 0.95f))
+                .putBoolean("proactive_talk_briefing_enabled", cfg.proactiveTalkBriefingEnabled)
+                .putBoolean("post_reply_notification_enabled", cfg.postReplyNotificationEnabled)
+                .putBoolean("hide_reply_text_on_lockscreen", cfg.hideReplyTextOnLockscreen)
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -415,7 +436,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         returnTimeNote: String? = null,
         burstDebounceSeconds: Int? = null,
         naturalDelayEnabled: Boolean? = null,
-        confidenceThreshold: Float? = null
+        confidenceThreshold: Float? = null,
+        proactiveTalkBriefingEnabled: Boolean? = null,
+        postReplyNotificationEnabled: Boolean? = null,
+        hideReplyTextOnLockscreen: Boolean? = null
     ) {
         val cur = _configFlow.value
         val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
@@ -427,6 +451,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val nextDebounce = (burstDebounceSeconds ?: cur.burstDebounceSeconds).coerceIn(2, 12)
         val nextNaturalDelay = naturalDelayEnabled ?: cur.naturalDelayEnabled
         val nextThreshold = (confidenceThreshold ?: cur.confidenceThreshold).coerceIn(0.55f, 0.95f)
+        val nextProactiveBriefing = proactiveTalkBriefingEnabled ?: cur.proactiveTalkBriefingEnabled
+        val nextPostReplyNotif = postReplyNotificationEnabled ?: cur.postReplyNotificationEnabled
+        val nextHideLockscreen = hideReplyTextOnLockscreen ?: cur.hideReplyTextOnLockscreen
 
         val nextCfg = cur.copy(
             quietHoursEnabled = nextQuiet,
@@ -437,7 +464,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             returnTimeNote = nextReturn,
             burstDebounceSeconds = nextDebounce,
             naturalDelayEnabled = nextNaturalDelay,
-            confidenceThreshold = nextThreshold
+            confidenceThreshold = nextThreshold,
+            proactiveTalkBriefingEnabled = nextProactiveBriefing,
+            postReplyNotificationEnabled = nextPostReplyNotif,
+            hideReplyTextOnLockscreen = nextHideLockscreen
         )
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
@@ -452,6 +482,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 prefs[Keys.BURST_DEBOUNCE_SECONDS] = nextDebounce
                 prefs[Keys.NATURAL_DELAY_ENABLED] = nextNaturalDelay
                 prefs[Keys.CONFIDENCE_THRESHOLD] = nextThreshold
+                prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED] = nextProactiveBriefing
+                prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED] = nextPostReplyNotif
+                prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN] = nextHideLockscreen
             }
         }
     }

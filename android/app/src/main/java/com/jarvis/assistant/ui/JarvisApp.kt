@@ -131,6 +131,8 @@ fun JarvisApp(
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
     val autoPilotConfig by viewModel.autoPilotConfig.collectAsStateWithLifecycle()
     val incomingChats by viewModel.recentIncomingChats.collectAsStateWithLifecycle()
+    val unbriefedAutoPilotSummary by viewModel.unbriefedAutoPilotSummary.collectAsStateWithLifecycle()
+    val autonomousCommInitialTab by viewModel.autonomousCommInitialTab.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
     val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
@@ -351,7 +353,9 @@ fun JarvisApp(
                                     onQuickTimer = viewModel::scheduleActiveTimer,
                                     bootIntroPhase = bootIntroPhase,
                                     latestReplySession = latestReplySession,
-                                    onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) }
+                                    onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
+                                    unbriefedAutoPilotSummary = unbriefedAutoPilotSummary,
+                                    onOpenAutoPilotMsgs = viewModel::openAutonomousCommMsgs
                                 )
                             } else {
                                 ChatScreen(
@@ -713,7 +717,16 @@ fun JarvisApp(
                             onClearAutoReplyHistory = viewModel::clearAutoReplyHistory,
                             onRefreshOemReport = viewModel::refreshOemCompatibilityReport,
                             onOpenOemPermissionScreen = viewModel::openOemPermissionScreen,
-                            onSpeakGreetingPreview = viewModel::speakReply
+                            onSpeakGreetingPreview = viewModel::speakReply,
+                            initialSubTabIndex = autonomousCommInitialTab,
+                            onMsgsTabViewed = viewModel::markAutoPilotBriefingSeen,
+                            onUpdateBriefingPrefs = { talk, notif, mask ->
+                                viewModel.updateAutoPilotBriefingPreferences(
+                                    proactiveTalkBriefingEnabled = talk,
+                                    postReplyNotificationEnabled = notif,
+                                    hideReplyTextOnLockscreen = mask
+                                )
+                            }
                         )
 
                         ActiveModalSheet.HISTORY,
