@@ -18,18 +18,18 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
-  loadAutoPilotState,
-  saveAutoPilotConfig,
+  loadAutoReplyState,
+  saveAutoReplyConfig,
   evaluateVoiceOverrideCommand,
   openOemPermissionScreen,
-  openNativeAutoPilotSettingsScreen,
+  openNativeAutoReplySettingsScreen,
   buildPersonalizedMessageGreeting,
   getAutonomousMessagesFeed,
   sendAutonomousMessageDraft,
   dismissAutonomousMessageDraft,
   clearAutoReplyHistory,
   subscribeAutonomousMessages,
-  type AutoPilotConfigState,
+  type AutoReplyConfigState,
   type AutonomousMessageEventItem,
 } from '../lib/automationBridge';
 import { isNativeApp } from '../lib/apiConfig';
@@ -178,7 +178,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
   onBackToSettings,
   onSpeakText,
 }) => {
-  const [state, setState] = useState<AutoPilotConfigState | null>(null);
+  const [state, setState] = useState<AutoReplyConfigState | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [honorificInput, setHonorificInput] = useState('Sir');
   const [assistantInput, setAssistantInput] = useState('JARVIS');
@@ -199,7 +199,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
   const refreshState = useCallback(async () => {
     const [loaded, feedRes] = await Promise.all([
-      loadAutoPilotState(),
+      loadAutoReplyState(),
       getAutonomousMessagesFeed(),
     ]);
     setState(loaded);
@@ -263,7 +263,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     nextAssistant: string
   ) => {
     const cleanHon = nextHon === 'None' ? '' : nextHon;
-    const updated = await saveAutoPilotConfig({
+    const updated = await saveAutoReplyConfig({
       userName: nextName.trim(),
       userHonorific: cleanHon,
       assistantName: nextAssistant.trim() || 'JARVIS',
@@ -287,7 +287,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
         nextList.push(entry);
       }
     }
-    const updated = await saveAutoPilotConfig({ selfAliases: nextList });
+    const updated = await saveAutoReplyConfig({ selfAliases: nextList });
     setState(updated);
     setSelfAliasInput('');
   };
@@ -296,19 +296,19 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     if (!state) return;
     haptics.light();
     const nextList = (state.selfAliases || []).filter((item) => item !== alias);
-    const updated = await saveAutoPilotConfig({ selfAliases: nextList });
+    const updated = await saveAutoReplyConfig({ selfAliases: nextList });
     setState(updated);
   };
 
   const handleToggleMessaging = async (enabled: boolean) => {
-    const updated = await saveAutoPilotConfig({ autoPilotEnabled: enabled });
+    const updated = await saveAutoReplyConfig({ autoReplyEnabled: enabled });
     setState(updated);
   };
 
   const handleMessagingModeChange = async (
     mode: 'ask_before_replying' | 'full_autonomous'
   ) => {
-    const updated = await saveAutoPilotConfig({ messagingMode: mode });
+    const updated = await saveAutoReplyConfig({ messagingMode: mode });
     setState(updated);
   };
 
@@ -318,17 +318,17 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
     const nextList = exists
       ? state.whitelistedPackages.filter((item) => item !== pkg)
       : [...state.whitelistedPackages, pkg];
-    const updated = await saveAutoPilotConfig({ whitelistedPackages: nextList });
+    const updated = await saveAutoReplyConfig({ whitelistedPackages: nextList });
     setState(updated);
   };
 
   const handleToggleQuietHours = async (enabled: boolean) => {
-    const updated = await saveAutoPilotConfig({ quietHoursEnabled: enabled });
+    const updated = await saveAutoReplyConfig({ quietHoursEnabled: enabled });
     setState(updated);
   };
 
   const handleQuietHourChange = async (field: 'start' | 'end', hour: number) => {
-    const updated = await saveAutoPilotConfig(
+    const updated = await saveAutoReplyConfig(
       field === 'start' ? { quietHoursStartHour: hour } : { quietHoursEndHour: hour }
     );
     setState(updated);
@@ -336,7 +336,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
 
   const handleSaveCustomBusyNote = async () => {
     haptics.light();
-    const updated = await saveAutoPilotConfig({ customBusyMessage: customBusyInput.trim() });
+    const updated = await saveAutoReplyConfig({ customBusyMessage: customBusyInput.trim() });
     setState(updated);
     setBusyNoteSaved(true);
     window.setTimeout(() => setBusyNoteSaved(false), 1800);
@@ -443,7 +443,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
       isOpen={isOpen}
       onClose={onClose}
       title="Autonomous Communication"
-      subtitle="Message Auto-Pilot, Quiet Hours & regional identity"
+      subtitle="Message Auto-Reply, Quiet Hours & regional identity"
       headerAction={headerBackButton}
       maxHeightClass="max-h-[88dvh]"
     >
@@ -508,7 +508,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                   <ClayToggleRow
                     title="Autonomous Messaging"
                     description="Monitor incoming chat notifications and compose context-aware replies (story likes & emoji reactions silently dropped)"
-                    checked={Boolean(state?.autoPilotEnabled)}
+                    checked={Boolean(state?.autoReplyEnabled)}
                     onChange={(val) => void handleToggleMessaging(val)}
                   />
                   <div className="px-4 pb-3.5 pt-0.5">
@@ -1107,7 +1107,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
                   type="button"
                   onClick={() => {
                     haptics.light();
-                    void openNativeAutoPilotSettingsScreen();
+                    void openNativeAutoReplySettingsScreen();
                   }}
                   className="w-full min-h-[46px] px-4 rounded-2xl clay-btn-soft text-xs font-semibold text-[#1F1B18] dark:text-[#F4EEE6] inline-flex items-center justify-center gap-2"
                 >
@@ -1120,7 +1120,7 @@ export const AutonomousCommunicationSheet: React.FC<AutonomousCommunicationSheet
               <ClayEmptyState
                 icon={<Smartphone size={20} />}
                 title="Managed on the Android App"
-                description="Notification Access, Battery Optimization exemptions, and background Message Auto-Pilot dispatch run natively on the JARVIS Android app, while your rules, quiet hours, and profile sync here."
+                description="Notification Access, Battery Optimization exemptions, and background Message Auto-Reply dispatch run natively on the JARVIS Android app, while your rules, quiet hours, and profile sync here."
                 accent="teal"
               />
             )}

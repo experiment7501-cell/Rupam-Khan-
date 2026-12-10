@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -27,15 +27,15 @@ data class BriefingInjectionPayload(
 )
 
 /**
- * Coordinates transparent Auto-Pilot activity tracking, silent grouped post-reply Android
+ * Coordinates transparent Auto-Reply activity tracking, silent grouped post-reply Android
  * notifications, proactive conversational briefing injection (Live Voice, Live Vision & Text Chat),
  * and on-demand activity report tool execution.
  */
-object AutoPilotBriefingCoordinator {
+object AutoReplyBriefingCoordinator {
 
-    const val ACTIVITY_SUMMARY_CHANNEL_ID = "jarvis_autopilot_activity_summary"
+    const val ACTIVITY_SUMMARY_CHANNEL_ID = "jarvis_autoreply_activity_summary"
     const val ACTIVITY_SUMMARY_NOTIFICATION_ID = 42_900
-    const val EXTRA_OPEN_AUTOPILOT_MSGS = "extra_open_autopilot_msgs"
+    const val EXTRA_OPEN_AUTOREPLY_MSGS = "extra_open_autoreply_msgs"
 
     private const val MARK_SEEN_REQUEST_CODE = 42_901
     private const val OPEN_MSGS_REQUEST_CODE = 42_902
@@ -69,10 +69,10 @@ object AutoPilotBriefingCoordinator {
         incomingSnippet: String,
         sentReplyText: String,
         timestampMs: Long = System.currentTimeMillis()
-    ): AutoPilotActivityRecord {
+    ): AutoReplyActivityRecord {
         val appCtx = context.applicationContext
         val db = JarvisAutonomousDatabase.getInstance(appCtx)
-        val record = db.recordAutoPilotOutcome(
+        val record = db.recordAutoReplyOutcome(
             id = id,
             appPackage = appPackage,
             appLabel = appLabel,
@@ -80,7 +80,7 @@ object AutoPilotBriefingCoordinator {
             threadKey = threadKey,
             incomingSnippet = incomingSnippet,
             sentReplyText = sentReplyText,
-            actionType = AutoPilotActivityActionType.AUTO_SENT,
+            actionType = AutoReplyActivityActionType.AUTO_SENT,
             timestampMs = timestampMs
         )
         val summary = refreshUnbriefedSummary(appCtx)
@@ -102,10 +102,10 @@ object AutoPilotBriefingCoordinator {
         incomingSnippet: String,
         proposedReplyText: String,
         timestampMs: Long = System.currentTimeMillis()
-    ): AutoPilotActivityRecord {
+    ): AutoReplyActivityRecord {
         val appCtx = context.applicationContext
         val db = JarvisAutonomousDatabase.getInstance(appCtx)
-        val record = db.recordAutoPilotOutcome(
+        val record = db.recordAutoReplyOutcome(
             id = id,
             appPackage = appPackage,
             appLabel = appLabel,
@@ -113,7 +113,7 @@ object AutoPilotBriefingCoordinator {
             threadKey = threadKey,
             incomingSnippet = incomingSnippet,
             sentReplyText = proposedReplyText,
-            actionType = AutoPilotActivityActionType.DRAFT_PENDING,
+            actionType = AutoReplyActivityActionType.DRAFT_PENDING,
             timestampMs = timestampMs
         )
         refreshUnbriefedSummary(appCtx)
@@ -198,7 +198,7 @@ object AutoPilotBriefingCoordinator {
             return
         }
         val summary = preloadedSummary ?: refreshUnbriefedSummary(appCtx)
-        val autoSentItems = summary.items.filter { it.actionType == AutoPilotActivityActionType.AUTO_SENT }
+        val autoSentItems = summary.items.filter { it.actionType == AutoReplyActivityActionType.AUTO_SENT }
         if (autoSentItems.isEmpty()) {
             cancelSummaryNotification(appCtx)
             return
@@ -212,7 +212,7 @@ object AutoPilotBriefingCoordinator {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_OPEN_AUTOPILOT_MSGS, true)
+                putExtra(EXTRA_OPEN_AUTOREPLY_MSGS, true)
             }
             val openPi = PendingIntent.getActivity(
                 appCtx,
@@ -222,7 +222,7 @@ object AutoPilotBriefingCoordinator {
             )
 
             val markSeenIntent = Intent(appCtx, JarvisWatchdogReceiver::class.java).apply {
-                action = JarvisWatchdogReceiver.ACTION_MARK_AUTOPILOT_BRIEFING_SEEN
+                action = JarvisWatchdogReceiver.ACTION_MARK_AUTOREPLY_BRIEFING_SEEN
             }
             val markSeenPi = PendingIntent.getBroadcast(
                 appCtx,
@@ -312,7 +312,7 @@ object AutoPilotBriefingCoordinator {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 ACTIVITY_SUMMARY_CHANNEL_ID,
-                "Auto-Pilot Reply Alerts",
+                "Auto-Reply Reply Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Silent grouped summary of messages JARVIS auto-replied to while you were away"
@@ -326,7 +326,7 @@ object AutoPilotBriefingCoordinator {
     }
 
     /**
-     * Prepares the compact factual `[UNBRIEFED_AUTOPILOT_BRIEFING]` system instruction block
+     * Prepares the compact factual `[UNBRIEFED_AUTOREPLY_BRIEFING]` system instruction block
      * and immediate Live connect kickoff prompt when Proactive Talk Briefing is enabled and
      * unbriefed outcomes exist. Returns `null` if disabled or nothing is unbriefed.
      */
@@ -347,8 +347,8 @@ object AutoPilotBriefingCoordinator {
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
 
         val sb = StringBuilder()
-        sb.appendLine("[UNBRIEFED_AUTOPILOT_BRIEFING]")
-        sb.appendLine("Unbriefed Auto-Pilot outcomes while $safeUser was away:")
+        sb.appendLine("[UNBRIEFED_AUTOREPLY_BRIEFING]")
+        sb.appendLine("Unbriefed Auto-Reply outcomes while $safeUser was away:")
         sb.appendLine("- Auto-replied count: ${summary.autoSentCount}")
         sb.appendLine("- Pending approval drafts count: ${summary.draftPendingCount}")
         if (summary.sendersByApp.isNotEmpty()) {
@@ -360,7 +360,7 @@ object AutoPilotBriefingCoordinator {
         sb.appendLine("- Exact verified activity records (newest first):")
         summary.items.take(10).forEachIndexed { idx, rec ->
             val timeStr = timeFmt.format(Date(rec.timestampMs))
-            val tag = if (rec.actionType == AutoPilotActivityActionType.AUTO_SENT) "AUTO_SENT" else "DRAFT_PENDING"
+            val tag = if (rec.actionType == AutoReplyActivityActionType.AUTO_SENT) "AUTO_SENT" else "DRAFT_PENDING"
             val incoming = rec.incomingSnippet.replace("\n", " ").trim().take(100)
             val reply = rec.sentReplyText.replace("\n", " ").trim().take(120)
             sb.appendLine("  ${idx + 1}. [$tag | $timeStr | ${rec.appLabel} | ${rec.senderName}] Incoming: \"$incoming\" | Reply: \"$reply\"")
@@ -369,17 +369,17 @@ object AutoPilotBriefingCoordinator {
         sb.appendLine("1. CASUAL GREETING / SESSION START: Deliver a crisp 1-2 sentence executive summary FIRST mentioning the exact counts, apps, and key senders (do NOT read every reply verbatim unless asked), then ask if $safeUser wants the full details.")
         sb.appendLine("2. DIRECT COMMAND OR URGENT REQUEST: Complete $safeUser's requested task FIRST, then append a concise 1-sentence postscript about these handled messages.")
         sb.appendLine("3. ZERO HALLUCINATION: Mention ONLY the exact apps, senders, counts, and replies listed above. NEVER invent or extrapolate messages.")
-        sb.appendLine("4. SINGLE DELIVERY: Deliver this summary ONCE in this opening turn. If $safeUser asks for deeper details or specific contacts/apps, call `get_autopilot_activity_report`.")
+        sb.appendLine("4. SINGLE DELIVERY: Deliver this summary ONCE in this opening turn. If $safeUser asks for deeper details or specific contacts/apps, call `get_autoreply_activity_report`.")
         sb.appendLine("5. STRICT LANGUAGE LOCK: Speak/write the briefing strictly in ${language.displayLabel} following the active language lock rules.")
-        sb.append("[/UNBRIEFED_AUTOPILOT_BRIEFING]")
+        sb.append("[/UNBRIEFED_AUTOREPLY_BRIEFING]")
 
         val kickoffPrompt = when (language) {
             AssistantLanguage.HINGLISH ->
-                "Session connected. Briefly greet $safeUser in natural Hinglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOPILOT_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Session connected. Briefly greet $safeUser in natural Hinglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
             AssistantLanguage.BENGLISH ->
-                "Session connected. Briefly greet $safeUser in natural Benglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOPILOT_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Session connected. Briefly greet $safeUser in natural Benglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
             AssistantLanguage.ENGLISH ->
-                "Session connected. Briefly greet $safeUser in natural English and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOPILOT_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Session connected. Briefly greet $safeUser in natural English and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
         }
 
         return BriefingInjectionPayload(
@@ -391,7 +391,7 @@ object AutoPilotBriefingCoordinator {
     }
 
     /**
-     * Executes the `get_autopilot_activity_report` Gemini tool on demand for deep recall.
+     * Executes the `get_autoreply_activity_report` Gemini tool on demand for deep recall.
      */
     @JvmStatic
     fun executeActivityReportTool(
@@ -404,7 +404,7 @@ object AutoPilotBriefingCoordinator {
         val cleanScope = scope.trim().lowercase(Locale.ROOT).ifEmpty { "recent" }
         val cleanFilter = contactOrAppFilter.trim()
 
-        val records: List<AutoPilotActivityRecord> = when (cleanScope) {
+        val records: List<AutoReplyActivityRecord> = when (cleanScope) {
             "unbriefed" -> {
                 val unbriefed = db.getUnbriefedActivity(limit = 20).items
                 if (cleanFilter.isEmpty()) {
@@ -420,12 +420,12 @@ object AutoPilotBriefingCoordinator {
                     }
                 }
             }
-            "today" -> db.getRecentAutoPilotLog(
+            "today" -> db.getRecentAutoReplyLog(
                 limit = 50,
                 contactOrAppFilter = cleanFilter.ifEmpty { null },
                 todayOnly = true
             )
-            else -> db.getRecentAutoPilotLog(
+            else -> db.getRecentAutoReplyLog(
                 limit = 50,
                 contactOrAppFilter = cleanFilter.ifEmpty { null },
                 todayOnly = false
@@ -437,7 +437,7 @@ object AutoPilotBriefingCoordinator {
         var autoSent = 0
         var draftPending = 0
         for (rec in records) {
-            if (rec.actionType == AutoPilotActivityActionType.AUTO_SENT) autoSent++ else draftPending++
+            if (rec.actionType == AutoReplyActivityActionType.AUTO_SENT) autoSent++ else draftPending++
             itemsArr.put(
                 JSONObject().apply {
                     put("id", rec.id)
@@ -457,12 +457,12 @@ object AutoPilotBriefingCoordinator {
 
         val message = if (records.isEmpty()) {
             if (cleanFilter.isNotEmpty()) {
-                "No Auto-Pilot activity found for \"$cleanFilter\" in scope \"$cleanScope\"."
+                "No Auto-Reply activity found for \"$cleanFilter\" in scope \"$cleanScope\"."
             } else {
-                "No Auto-Pilot activity found in scope \"$cleanScope\"."
+                "No Auto-Reply activity found in scope \"$cleanScope\"."
             }
         } else {
-            "Found ${records.size} Auto-Pilot item(s) ($autoSent auto-sent, $draftPending pending draft(s)) for scope \"$cleanScope\"."
+            "Found ${records.size} Auto-Reply item(s) ($autoSent auto-sent, $draftPending pending draft(s)) for scope \"$cleanScope\"."
         }
 
         return JSONObject().apply {
@@ -478,7 +478,7 @@ object AutoPilotBriefingCoordinator {
     }
 
     /**
-     * Executes the `mark_autopilot_briefed` Gemini tool to acknowledge briefed activity.
+     * Executes the `mark_autoreply_briefed` Gemini tool to acknowledge briefed activity.
      */
     @JvmStatic
     fun executeMarkBriefedTool(
@@ -501,7 +501,7 @@ object AutoPilotBriefingCoordinator {
             put("scope", cleanScope)
             put("marked_count", updatedCount)
             put("remaining_unbriefed", summary.totalCount)
-            put("message", "Marked $updatedCount Auto-Pilot activity item(s) as briefed.")
+            put("message", "Marked $updatedCount Auto-Reply activity item(s) as briefed.")
         }
     }
 }

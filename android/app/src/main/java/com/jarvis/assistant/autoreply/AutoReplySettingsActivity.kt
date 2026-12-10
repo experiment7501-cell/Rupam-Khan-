@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -47,7 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-class AutoPilotSettingsActivity : ComponentActivity() {
+class AutoReplySettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = UserConfigRepository.getInstance(applicationContext)
@@ -63,7 +63,7 @@ class AutoPilotSettingsActivity : ComponentActivity() {
                 onSurface = Color(0xFFF4EEE6)
             )
             MaterialTheme(colorScheme = jarvisWarmScheme) {
-                AutoPilotSettingsScreen(
+                AutoReplySettingsScreen(
                     repository = repo,
                     voiceOverrideController = voiceOverride,
                     onClose = { finish() }
@@ -75,7 +75,7 @@ class AutoPilotSettingsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AutoPilotSettingsScreen(
+fun AutoReplySettingsScreen(
     repository: UserConfigRepository,
     voiceOverrideController: VoiceOverrideController,
     onClose: () -> Unit
@@ -370,7 +370,7 @@ fun AutoPilotSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "MESSAGE AUTO-PILOT CONTROLS",
+                        text = "MESSAGE AUTO-REPLY CONTROLS",
                         color = Color(0xFF63BEB9),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
@@ -390,9 +390,9 @@ fun AutoPilotSettingsScreen(
                             )
                         }
                         ClaySwitch(
-                            checked = config.autoPilotEnabled,
+                            checked = config.autoReplyEnabled,
                             onCheckedChange = {
-                                repository.updateAutoPilotControls(autoPilotEnabled = it)
+                                repository.updateAutoReplyControls(autoReplyEnabled = it)
                             }
                         )
                     }
@@ -401,11 +401,11 @@ fun AutoPilotSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val isFull = config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS
+                        val isFull = config.messagingMode == MessagingAutoReplyMode.FULL_AUTONOMOUS
                         Button(
                             onClick = {
-                                repository.updateAutoPilotControls(
-                                    messagingMode = MessagingAutoPilotMode.FULL_AUTONOMOUS
+                                repository.updateAutoReplyControls(
+                                    messagingMode = MessagingAutoReplyMode.FULL_AUTONOMOUS
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -417,8 +417,8 @@ fun AutoPilotSettingsScreen(
                         }
                         Button(
                             onClick = {
-                                repository.updateAutoPilotControls(
-                                    messagingMode = MessagingAutoPilotMode.ASK_BEFORE_REPLYING
+                                repository.updateAutoReplyControls(
+                                    messagingMode = MessagingAutoReplyMode.ASK_BEFORE_REPLYING
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -457,7 +457,7 @@ fun AutoPilotSettingsScreen(
                                 .clickable {
                                     val next = config.whitelistedPackages.toMutableSet()
                                     if (checked) next.remove(pkg) else next.add(pkg)
-                                    repository.updateAutoPilotControls(whitelistedPackages = next)
+                                    repository.updateAutoReplyControls(whitelistedPackages = next)
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -467,7 +467,7 @@ fun AutoPilotSettingsScreen(
                                 onCheckedChange = { isChecked ->
                                     val next = config.whitelistedPackages.toMutableSet()
                                     if (isChecked) next.add(pkg) else next.remove(pkg)
-                                    repository.updateAutoPilotControls(whitelistedPackages = next)
+                                    repository.updateAutoReplyControls(whitelistedPackages = next)
                                 }
                             )
                             Text(label, color = Color(0xFFF4EEE6), fontSize = 13.sp)

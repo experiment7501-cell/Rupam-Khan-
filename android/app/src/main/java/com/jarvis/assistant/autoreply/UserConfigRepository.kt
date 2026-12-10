@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -22,16 +22,16 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Context.jarvisAutoPilotDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "jarvis_autopilot_user_config_v1"
+private val Context.jarvisAutoReplyDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "jarvis_autoreply_user_config_v1"
 )
 
-enum class MessagingAutoPilotMode(val wireValue: String) {
+enum class MessagingAutoReplyMode(val wireValue: String) {
     ASK_BEFORE_REPLYING("ask_before_replying"),
     FULL_AUTONOMOUS("full_autonomous");
 
     companion object {
-        fun fromWire(raw: String?): MessagingAutoPilotMode {
+        fun fromWire(raw: String?): MessagingAutoReplyMode {
             return if (raw.equals("ask_before_replying", ignoreCase = true)) {
                 ASK_BEFORE_REPLYING
             } else {
@@ -72,8 +72,8 @@ data class UserPersonalizationConfig(
     val userHonorific: String = "Sir",
     val assistantName: String = "JARVIS",
     val selfAliases: Set<String> = emptySet(),
-    val autoPilotEnabled: Boolean = false,
-    val messagingMode: MessagingAutoPilotMode = MessagingAutoPilotMode.FULL_AUTONOMOUS,
+    val autoReplyEnabled: Boolean = false,
+    val messagingMode: MessagingAutoReplyMode = MessagingAutoReplyMode.FULL_AUTONOMOUS,
     val whitelistedPackages: Set<String> = emptySet(),
     val voiceOverrideActive: Boolean = false,
     val voiceOverrideReason: String = "",
@@ -116,12 +116,12 @@ data class UserPersonalizationConfig(
     val formattedHindiUserTitle: String
         get() = formattedUserTitle
 
-    val effectiveAutoPilotActive: Boolean
-        get() = voiceOverrideActive || autoPilotEnabled
+    val effectiveAutoReplyActive: Boolean
+        get() = voiceOverrideActive || autoReplyEnabled
 
-    val effectiveMessagingMode: MessagingAutoPilotMode
+    val effectiveMessagingMode: MessagingAutoReplyMode
         get() = if (voiceOverrideActive) {
-            MessagingAutoPilotMode.FULL_AUTONOMOUS
+            MessagingAutoReplyMode.FULL_AUTONOMOUS
         } else {
             messagingMode
         }
@@ -165,7 +165,7 @@ data class UserPersonalizationConfig(
             put("assistantName", assistantName)
             put("selfAliases", JSONArray(selfAliases.toList()))
             put("formattedUserTitle", formattedUserTitle)
-            put("autoPilotEnabled", autoPilotEnabled)
+            put("autoReplyEnabled", autoReplyEnabled)
             put("messagingMode", messagingMode.wireValue)
             put("whitelistedPackages", JSONArray(whitelistedPackages.toList()))
             put("voiceOverrideActive", voiceOverrideActive)
@@ -183,7 +183,7 @@ data class UserPersonalizationConfig(
             put("proactiveTalkBriefingEnabled", proactiveTalkBriefingEnabled)
             put("postReplyNotificationEnabled", postReplyNotificationEnabled)
             put("hideReplyTextOnLockscreen", hideReplyTextOnLockscreen)
-            put("effectiveAutoPilotActive", effectiveAutoPilotActive)
+            put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
     }
@@ -238,7 +238,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val USER_HONORIFIC = stringPreferencesKey("user_honorific")
         val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
         val SELF_ALIASES = stringSetPreferencesKey("self_aliases")
-        val AUTO_PILOT_ENABLED = booleanPreferencesKey("auto_pilot_enabled")
+        val AUTO_REPLY_ENABLED = booleanPreferencesKey("auto_reply_enabled")
         val MESSAGING_MODE = stringPreferencesKey("messaging_mode")
         val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_packages")
         val VOICE_OVERRIDE_ACTIVE = booleanPreferencesKey("voice_override_active")
@@ -268,7 +268,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
     init {
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.data.collectLatest { prefs ->
+            appContext.jarvisAutoReplyDataStore.data.collectLatest { prefs ->
                 val hasDataStoreValues = prefs.asMap().isNotEmpty()
                 if (!hasDataStoreValues) {
                     return@collectLatest
@@ -280,8 +280,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
                     assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName,
                     selfAliases = prefs[Keys.SELF_ALIASES] ?: _configFlow.value.selfAliases,
-                    autoPilotEnabled = prefs[Keys.AUTO_PILOT_ENABLED] ?: _configFlow.value.autoPilotEnabled,
-                    messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoPilotMode.fromWire(it) }
+                    autoReplyEnabled = prefs[Keys.AUTO_REPLY_ENABLED] ?: _configFlow.value.autoReplyEnabled,
+                    messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoReplyMode.fromWire(it) }
                         ?: _configFlow.value.messagingMode,
                     whitelistedPackages = loadedWhitelist,
                     voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
@@ -335,8 +335,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
                 assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
                 selfAliases = if (savedAliases != null) HashSet(savedAliases) else emptySet(),
-                autoPilotEnabled = syncPrefs.getBoolean("auto_pilot_enabled", false),
-                messagingMode = MessagingAutoPilotMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
+                autoReplyEnabled = syncPrefs.getBoolean("auto_reply_enabled", false),
+                messagingMode = MessagingAutoReplyMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
                 whitelistedPackages = resolvedPackages,
                 voiceOverrideActive = syncPrefs.getBoolean("voice_override_active", false),
                 voiceOverrideReason = syncPrefs.getString("voice_override_reason", "") ?: "",
@@ -366,7 +366,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putString("user_honorific", cfg.userHonorific)
                 .putString("assistant_name", cfg.assistantName)
                 .putStringSet("self_aliases", HashSet(cfg.selfAliases))
-                .putBoolean("auto_pilot_enabled", cfg.autoPilotEnabled)
+                .putBoolean("auto_reply_enabled", cfg.autoReplyEnabled)
                 .putString("messaging_mode", cfg.messagingMode.wireValue)
                 .putStringSet("whitelisted_packages", HashSet(cfg.whitelistedPackages))
                 .putBoolean("voice_override_active", cfg.voiceOverrideActive)
@@ -404,7 +404,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+            appContext.jarvisAutoReplyDataStore.edit { prefs ->
                 prefs[Keys.USER_NAME] = nextName
                 prefs[Keys.USER_HONORIFIC] = nextHon
                 prefs[Keys.ASSISTANT_NAME] = nextAssistant
@@ -421,7 +421,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+            appContext.jarvisAutoReplyDataStore.edit { prefs ->
                 prefs[Keys.SELF_ALIASES] = cleaned
             }
         }
@@ -472,7 +472,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+            appContext.jarvisAutoReplyDataStore.edit { prefs ->
                 prefs[Keys.QUIET_HOURS_ENABLED] = nextQuiet
                 prefs[Keys.QUIET_HOURS_START_HOUR] = nextStart
                 prefs[Keys.QUIET_HOURS_END_HOUR] = nextEnd
@@ -489,22 +489,22 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
     }
 
-    fun updateAutoPilotControls(
-        autoPilotEnabled: Boolean? = null,
-        messagingMode: MessagingAutoPilotMode? = null,
+    fun updateAutoReplyControls(
+        autoReplyEnabled: Boolean? = null,
+        messagingMode: MessagingAutoReplyMode? = null,
         whitelistedPackages: Set<String>? = null
     ) {
         val cur = _configFlow.value
-        val nextAutoPilot = autoPilotEnabled ?: cur.autoPilotEnabled
+        val nextAutoReply = autoReplyEnabled ?: cur.autoReplyEnabled
         val nextMode = messagingMode ?: cur.messagingMode
         val nextWhitelist = whitelistedPackages ?: cur.whitelistedPackages
 
-        // If user explicitly toggles Message Auto-Pilot OFF manually in UI, also clear active voice override
-        val shouldClearOverride = (autoPilotEnabled == false)
+        // If user explicitly toggles Message Auto-Reply OFF manually in UI, also clear active voice override
+        val shouldClearOverride = (autoReplyEnabled == false)
         val nextOverride = if (shouldClearOverride) false else cur.voiceOverrideActive
 
         val nextCfg = cur.copy(
-            autoPilotEnabled = nextAutoPilot,
+            autoReplyEnabled = nextAutoReply,
             messagingMode = nextMode,
             whitelistedPackages = nextWhitelist,
             voiceOverrideActive = nextOverride
@@ -513,8 +513,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         persistSyncSnapshot(nextCfg, markWhitelistExplicit = whitelistedPackages != null)
 
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.edit { prefs ->
-                prefs[Keys.AUTO_PILOT_ENABLED] = nextAutoPilot
+            appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                prefs[Keys.AUTO_REPLY_ENABLED] = nextAutoReply
                 prefs[Keys.MESSAGING_MODE] = nextMode.wireValue
                 prefs[Keys.WHITELISTED_PACKAGES] = nextWhitelist
                 if (shouldClearOverride) {
@@ -536,7 +536,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         _configFlow.value = nextCfg
         persistSyncSnapshot(nextCfg)
         scope.launch {
-            appContext.jarvisAutoPilotDataStore.edit { prefs ->
+            appContext.jarvisAutoReplyDataStore.edit { prefs ->
                 prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
                 prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
                 prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
@@ -552,13 +552,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         } catch (_: Exception) {
         }
         try {
-            appContext.jarvisAutoPilotDataStore.edit { it.clear() }
+            appContext.jarvisAutoReplyDataStore.edit { it.clear() }
         } catch (_: Exception) {
         }
     }
 
     companion object {
-        private const val SYNC_PREFS_NAME = "jarvis_autopilot_sync_prefs_v1"
+        private const val SYNC_PREFS_NAME = "jarvis_autoreply_sync_prefs_v1"
         @Volatile
         private var INSTANCE: UserConfigRepository? = null
 

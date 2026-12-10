@@ -4,8 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.automation.AccessibilityTreePruner
 import com.jarvis.assistant.automation.RawUiNode
-import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
-import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager

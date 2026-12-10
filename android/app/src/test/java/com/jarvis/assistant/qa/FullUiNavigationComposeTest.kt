@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 /**
  * Layer 1 Robolectric + Compose UI Traversal Suite:
  * Exercises every main tab, modal sheet, interactive toggle, input field,
- * Message Auto-Pilot switch, and 1-tap Diagnostics trigger via MainActivity
+ * Message Auto-Reply switch, and 1-tap Diagnostics trigger via MainActivity
  * without requiring a physical Android device or emulator.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -247,23 +247,23 @@ class FullUiNavigationComposeTest {
         }
         assertTrue(vm.reminders.value.any { it.title.contains("CI Gatekeeper") })
 
-        // 4. Autonomous Comm Sheet: Message Auto-Pilot switches sync check
+        // 4. Autonomous Comm Sheet: Message Auto-Reply switches sync check
         openSheetAndAwaitTag(vm, ActiveModalSheet.AUTONOMOUS_COMM, "autonomous_comm_lazy_list")
-        val prevVoiceOverride = vm.autoPilotConfig.value.voiceOverrideActive
+        val prevVoiceOverride = vm.autoReplyConfig.value.voiceOverrideActive
         composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_voice_override_switch"))
         composeRule.onNodeWithTag("comm_voice_override_switch").clickInModalSheet()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
-            vm.autoPilotConfig.value.voiceOverrideActive == !prevVoiceOverride
+            vm.autoReplyConfig.value.voiceOverrideActive == !prevVoiceOverride
         }
-        assertEquals(!prevVoiceOverride, vm.autoPilotConfig.value.voiceOverrideActive)
+        assertEquals(!prevVoiceOverride, vm.autoReplyConfig.value.voiceOverrideActive)
 
-        val prevAutoPilot = vm.autoPilotConfig.value.autoPilotEnabled
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_autopilot_messaging_switch"))
-        composeRule.onNodeWithTag("comm_autopilot_messaging_switch").clickInModalSheet()
+        val prevAutoReply = vm.autoReplyConfig.value.autoReplyEnabled
+        composeRule.onNodeWithTag("autonomous_comm_lazy_list").performScrollToNode(hasTestTag("comm_autoreply_messaging_switch"))
+        composeRule.onNodeWithTag("comm_autoreply_messaging_switch").clickInModalSheet()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
-            vm.autoPilotConfig.value.autoPilotEnabled == !prevAutoPilot
+            vm.autoReplyConfig.value.autoReplyEnabled == !prevAutoReply
         }
-        assertEquals(!prevAutoPilot, vm.autoPilotConfig.value.autoPilotEnabled)
+        assertEquals(!prevAutoReply, vm.autoReplyConfig.value.autoReplyEnabled)
     }
 
     private fun openSheetAndAwaitTag(

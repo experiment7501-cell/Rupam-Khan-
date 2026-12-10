@@ -2,7 +2,7 @@ package com.jarvis.assistant.data
 
 import android.content.Context
 import android.net.Uri
-import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

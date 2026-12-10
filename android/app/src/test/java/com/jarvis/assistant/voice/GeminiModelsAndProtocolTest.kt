@@ -54,34 +54,34 @@ class GeminiModelsAndProtocolTest {
     }
 
     @Test
-    fun autoPilotTriageAndZeroLeakGuard_enforcesConservativeSafetyAndZeroLeakRules() {
-        val config = com.jarvis.assistant.autopilot.UserPersonalizationConfig(
+    fun autoReplyTriageAndZeroLeakGuard_enforcesConservativeSafetyAndZeroLeakRules() {
+        val config = com.jarvis.assistant.autoreply.UserPersonalizationConfig(
             userName = "Rupam",
             assistantName = "JARVIS",
             confidenceThreshold = 0.78f
         )
 
         // 1. Zero-Leak Error Guard must reject API errors, HTTP codes, stack traces, JSON fragments, and empty strings
-        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText(""))
-        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("HTTP 429 Too Many Requests: RESOURCE_EXHAUSTED"))
-        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("java.net.SocketTimeoutException: timeout"))
-        assertFalse(com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText("{\"decision\":\"AUTO_SEND\",\"replyText\":\"hello\"}"))
+        assertFalse(com.jarvis.assistant.autoreply.CallerIntelligencePipeline.isSafeOutgoingReplyText(""))
+        assertFalse(com.jarvis.assistant.autoreply.CallerIntelligencePipeline.isSafeOutgoingReplyText("HTTP 429 Too Many Requests: RESOURCE_EXHAUSTED"))
+        assertFalse(com.jarvis.assistant.autoreply.CallerIntelligencePipeline.isSafeOutgoingReplyText("java.net.SocketTimeoutException: timeout"))
+        assertFalse(com.jarvis.assistant.autoreply.CallerIntelligencePipeline.isSafeOutgoingReplyText("{\"decision\":\"AUTO_SEND\",\"replyText\":\"hello\"}"))
         assertTrue(
-            com.jarvis.assistant.autopilot.CallerIntelligencePipeline.isSafeOutgoingReplyText(
+            com.jarvis.assistant.autoreply.CallerIntelligencePipeline.isSafeOutgoingReplyText(
                 "Namaste! Main JARVIS hoon, Rupam Sir abhi busy hain—kya main unke liye koi message note kar loon?"
             )
         )
 
         // 2. Deterministic risk flags & conservative triage gating must downgrade financial/commitment requests to DRAFT_ONLY
-        val moneyFlags = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.detectDeterministicRiskFlags(
+        val moneyFlags = com.jarvis.assistant.autoreply.CallerIntelligencePipeline.detectDeterministicRiskFlags(
             senderName = "Abhi",
             message = "Bhai 5000 rs GPay kar de urgent",
             isGroupConversation = false
         )
         assertTrue(moneyFlags.contains("MONEY_UPI"))
 
-        val gatedMoney = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.applyConservativeTriageGating(
-            rawResult = com.jarvis.assistant.autopilot.MessageAnalysisResult(
+        val gatedMoney = com.jarvis.assistant.autoreply.CallerIntelligencePipeline.applyConservativeTriageGating(
+            rawResult = com.jarvis.assistant.autoreply.MessageAnalysisResult(
                 shouldSkip = false,
                 intent = "financial",
                 urgency = "urgent",
@@ -99,14 +99,14 @@ class GeminiModelsAndProtocolTest {
         assertTrue(gatedMoney.riskFlags.contains("MONEY_UPI"))
 
         // 3. OTP / Security messages must strictly resolve to IGNORE
-        val otpFlags = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.detectDeterministicRiskFlags(
+        val otpFlags = com.jarvis.assistant.autoreply.CallerIntelligencePipeline.detectDeterministicRiskFlags(
             senderName = "VK-HDFCBK",
             message = "Your OTP is 482910 for login verification. Do not share.",
             isGroupConversation = false
         )
         assertTrue(otpFlags.contains("OTP_SECURITY"))
-        val gatedOtp = com.jarvis.assistant.autopilot.CallerIntelligencePipeline.applyConservativeTriageGating(
-            rawResult = com.jarvis.assistant.autopilot.MessageAnalysisResult(
+        val gatedOtp = com.jarvis.assistant.autoreply.CallerIntelligencePipeline.applyConservativeTriageGating(
+            rawResult = com.jarvis.assistant.autoreply.MessageAnalysisResult(
                 shouldSkip = false,
                 intent = "otp",
                 urgency = "low",
@@ -174,7 +174,7 @@ class GeminiModelsAndProtocolTest {
     }
 
     @Test
-    fun autoPilotBriefingTools_haveValidNonEmptyOpenApiSchemas() {
+    fun autoReplyBriefingTools_haveValidNonEmptyOpenApiSchemas() {
         val decls = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = true,
             memoryEnabled = true,
@@ -187,10 +187,10 @@ class GeminiModelsAndProtocolTest {
             byName[fn.getString("name")] = fn
         }
 
-        val reportTool = byName["get_autopilot_activity_report"]
-        assertTrue("get_autopilot_activity_report must be declared", reportTool != null)
+        val reportTool = byName["get_autoreply_activity_report"]
+        assertTrue("get_autoreply_activity_report must be declared", reportTool != null)
         val reportParams = reportTool!!.getJSONObject("parameters")
-        assertNoEmptyObjectNodes("get_autopilot_activity_report", reportParams)
+        assertNoEmptyObjectNodes("get_autoreply_activity_report", reportParams)
         assertEquals("OBJECT", reportParams.getString("type"))
         val reportProps = reportParams.getJSONObject("properties")
         assertTrue(reportProps.has("scope"))
@@ -200,10 +200,10 @@ class GeminiModelsAndProtocolTest {
         assertEquals(listOf("unbriefed", "today", "recent"), reportEnumValues)
         assertEquals("scope", reportParams.getJSONArray("required").getString(0))
 
-        val markTool = byName["mark_autopilot_briefed"]
-        assertTrue("mark_autopilot_briefed must be declared", markTool != null)
+        val markTool = byName["mark_autoreply_briefed"]
+        assertTrue("mark_autoreply_briefed must be declared", markTool != null)
         val markParams = markTool!!.getJSONObject("parameters")
-        assertNoEmptyObjectNodes("mark_autopilot_briefed", markParams)
+        assertNoEmptyObjectNodes("mark_autoreply_briefed", markParams)
         assertEquals("OBJECT", markParams.getString("type"))
         val markProps = markParams.getJSONObject("properties")
         assertTrue(markProps.has("scope"))

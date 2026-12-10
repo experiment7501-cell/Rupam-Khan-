@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -21,33 +21,33 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class AutoPilotHyperContextAndTriageTest {
+class AutoReplyHyperContextAndTriageTest {
 
     private fun fullAutoConfig(): UserPersonalizationConfig = UserPersonalizationConfig(
         userName = "Abhishek",
         userHonorific = "Sir",
         assistantName = "JARVIS",
-        autoPilotEnabled = true,
-        messagingMode = MessagingAutoPilotMode.FULL_AUTONOMOUS,
+        autoReplyEnabled = true,
+        messagingMode = MessagingAutoReplyMode.FULL_AUTONOMOUS,
         availabilityStatus = AvailabilityStatus.BUSY,
         returnTimeNote = "back in 20 mins"
     )
 
     @Test
     fun pureEmojiAndEmojiOnlyReplyFilter_matchesOnlyPureEmojiTurns(): Unit {
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("😂😂"))
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("👍"))
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("❤️🔥"))
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("Replied to your message: 😂"))
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("\"hi\" 👍"))
-        assertTrue(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("😂\n🙏"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("😂😂"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("👍"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("❤️🔥"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("Replied to your message: 😂"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("\"hi\" 👍"))
+        assertTrue(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("😂\n🙏"))
 
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("ok 👍"))
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("kaha hai?"))
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("haan 😂"))
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("5 baje"))
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(""))
-        assertFalse(AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply("   "))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("ok 👍"))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("kaha hai?"))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("haan 😂"))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("5 baje"))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(""))
+        assertFalse(AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply("   "))
     }
 
     @Test
@@ -178,7 +178,7 @@ class AutoPilotHyperContextAndTriageTest {
         )
 
         // A. Unknown sender -> Privacy Firewall MUST block reminders, directives, and private memories
-        val unknownCtx = AutoPilotHyperContextEngine.assemble(
+        val unknownCtx = AutoReplyHyperContextEngine.assemble(
             context = context,
             senderName = "Unknown Courier 999",
             incomingMessage = "Hello are you free?",
@@ -211,7 +211,7 @@ class AutoPilotHyperContextAndTriageTest {
                 timestampMs = now - 3L * 60_000L
             )
         )
-        val friendCtx = AutoPilotHyperContextEngine.assemble(
+        val friendCtx = AutoReplyHyperContextEngine.assemble(
             context = context,
             senderName = "Rahul",
             incomingMessage = "Bhai aaj shaam ko 7 baje milte hain?",
@@ -232,7 +232,7 @@ class AutoPilotHyperContextAndTriageTest {
     @Test
     fun hyperAwareLocalReply_isIntentSpecificSkipsIntroOnFollowUpAndAvoidsRepetition(): Unit {
         val cfg = fullAutoConfig()
-        val firstTurnCtx = AutoPilotHyperContext(
+        val firstTurnCtx = AutoReplyHyperContext(
             contactProfile = ContactAndStyleProfile(
                 relationshipTier = RelationshipTier.CLOSE_FRIEND,
                 pronounRegister = PronounRegister.INFORMAL_TU_TUI
@@ -244,7 +244,7 @@ class AutoPilotHyperContextAndTriageTest {
             )
         )
 
-        val (callReply, callIntent) = AutoPilotHyperContextEngine.buildHyperAwareLocalReply(
+        val (callReply, callIntent) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
             config = cfg,
             senderName = "Rahul",
             incomingMessage = "Bhai urgent call kar mujhe",
@@ -255,7 +255,7 @@ class AutoPilotHyperContextAndTriageTest {
         assertTrue(callReply.contains("JARVIS"))
         assertTrue(callReply.lowercase().contains("call"))
 
-        val (planReply, planIntent) = AutoPilotHyperContextEngine.buildHyperAwareLocalReply(
+        val (planReply, planIntent) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
             config = cfg,
             senderName = "Rahul",
             incomingMessage = "Aaj shaam ko dinner plan rakhein?",
@@ -273,7 +273,7 @@ class AutoPilotHyperContextAndTriageTest {
                 shouldSkipAssistantIntro = true
             )
         )
-        val (followUp1, _) = AutoPilotHyperContextEngine.buildHyperAwareLocalReply(
+        val (followUp1, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
             config = cfg,
             senderName = "Rahul",
             incomingMessage = "Aaj shaam ko dinner plan rakhein?",
@@ -282,7 +282,7 @@ class AutoPilotHyperContextAndTriageTest {
         )
         assertFalse(followUp1.startsWith("Main JARVIS bol raha hoon"))
 
-        val (followUp2, _) = AutoPilotHyperContextEngine.buildHyperAwareLocalReply(
+        val (followUp2, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
             config = cfg,
             senderName = "Rahul",
             incomingMessage = "Aaj shaam ko dinner plan rakhein?",

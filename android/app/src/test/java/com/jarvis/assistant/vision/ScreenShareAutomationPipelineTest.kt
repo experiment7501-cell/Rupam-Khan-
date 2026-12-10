@@ -1,8 +1,8 @@
 package com.jarvis.assistant.vision
 
 import com.jarvis.assistant.JarvisVoiceService
-import com.jarvis.assistant.autopilot.ActiveNotificationEntry
-import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.ActiveNotificationEntry
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient

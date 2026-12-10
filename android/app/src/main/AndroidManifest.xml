@@ -24,7 +24,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Android Native Device Automation & Message Auto-Pilot Permissions -->
+    <!-- Android Native Device Automation & Message Auto-Reply Permissions -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -163,10 +163,10 @@
 
         </activity>
 
-        <!-- Native Jetpack Compose Auto-Pilot Settings Activity -->
+        <!-- Native Jetpack Compose Auto-Reply Settings Activity -->
         <activity
-            android:name=".autopilot.AutoPilotSettingsActivity"
-            android:label="JARVIS Message Auto-Pilot"
+            android:name=".autoreply.AutoReplySettingsActivity"
+            android:label="JARVIS Message Auto-Reply"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:exported="false" />
 
@@ -191,21 +191,21 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Android 14/15/16 Compliant Background Message Auto-Pilot Foreground Service -->
+        <!-- Android 14/15/16 Compliant Background Message Auto-Reply Foreground Service -->
         <service
-            android:name=".autopilot.JarvisAutoPilotService"
+            android:name=".autoreply.JarvisAutoReplyService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Background Message Auto-Pilot notification monitoring and smart reply orchestration." />
+                android:value="Background Message Auto-Reply notification monitoring and smart reply orchestration." />
         </service>
 
-        <!-- Native NotificationListenerService for Continuous Message Auto-Pilot & RemoteInput Replies -->
+        <!-- Native NotificationListenerService for Continuous Message Auto-Reply & RemoteInput Replies -->
         <service
-            android:name=".autopilot.JarvisNotificationListenerService"
-            android:label="JARVIS Auto-Pilot Message Monitor"
+            android:name=".autoreply.JarvisNotificationListenerService"
+            android:label="JARVIS Auto-Reply Message Monitor"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -229,7 +229,7 @@
 
         <!-- Boot & Self-Healing Watchdog BroadcastReceiver -->
         <receiver
-            android:name=".autopilot.JarvisWatchdogReceiver"
+            android:name=".autoreply.JarvisWatchdogReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

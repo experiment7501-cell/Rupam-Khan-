@@ -7,7 +7,7 @@
 -keep class net.sqlcipher.** { *; }
 -keep class net.zetetic.** { *; }
 -keep class com.jarvis.assistant.data.** { *; }
--keep class com.jarvis.assistant.autopilot.** { *; }
+-keep class com.jarvis.assistant.autoreply.** { *; }
 -keep class com.jarvis.assistant.companion.** { *; }
 
 # OkHttp & Okio

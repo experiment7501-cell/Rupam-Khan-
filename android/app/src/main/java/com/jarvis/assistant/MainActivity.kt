@@ -19,8 +19,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.jarvis.assistant.autopilot.AutoPilotBriefingCoordinator
-import com.jarvis.assistant.autopilot.JarvisAutoPilotService
+import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
+import com.jarvis.assistant.autoreply.JarvisAutoReplyService
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
@@ -89,8 +89,8 @@ class MainActivity : ComponentActivity() {
         // Ensure intro choreography & sound play on every fresh app launch / reopen (skip on rotation)
         BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
 
-        // Keep Message Auto-Pilot service alive when configured
-        runCatching { JarvisAutoPilotService.ensureRunning(applicationContext) }
+        // Keep Message Auto-Reply service alive when configured
+        runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -146,8 +146,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLinkIntent(targetIntent: Intent?) {
-        if (targetIntent?.getBooleanExtra(AutoPilotBriefingCoordinator.EXTRA_OPEN_AUTOPILOT_MSGS, false) == true) {
-            targetIntent.removeExtra(AutoPilotBriefingCoordinator.EXTRA_OPEN_AUTOPILOT_MSGS)
+        if (targetIntent?.getBooleanExtra(AutoReplyBriefingCoordinator.EXTRA_OPEN_AUTOREPLY_MSGS, false) == true) {
+            targetIntent.removeExtra(AutoReplyBriefingCoordinator.EXTRA_OPEN_AUTOREPLY_MSGS)
             viewModel.openAutonomousCommMsgs()
         }
     }
@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.refreshPermissionsHealth()
         viewModel.refreshOemCompatibilityReport()
-        viewModel.refreshUnbriefedAutoPilotSummary()
+        viewModel.refreshUnbriefedAutoReplySummary()
     }
 
     override fun onStop() {

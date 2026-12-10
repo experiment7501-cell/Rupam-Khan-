@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.Manifest
 import android.app.Activity
@@ -133,7 +133,7 @@ object OemCompatibilityWizard {
             ),
             OemPermissionCheckItem(
                 key = "notification_listener",
-                title = "Notification Listener (Messaging Auto-Pilot)",
+                title = "Notification Listener (Messaging Auto-Reply)",
                 granted = notificationListenerEnabled,
                 description = "Monitors incoming chat messages and filters out story likes/emoji reactions"
             ),
@@ -141,13 +141,13 @@ object OemCompatibilityWizard {
                 key = "battery_unrestricted",
                 title = "Unrestricted Battery & OEM Auto-Start",
                 granted = batteryUnrestricted,
-                description = "Prevents OEM battery killers from interrupting background Message Auto-Pilot"
+                description = "Prevents OEM battery killers from interrupting background Message Auto-Reply"
             ),
             OemPermissionCheckItem(
                 key = "overlay_and_notifications",
                 title = "HUD Overlay & Foreground Notifications",
                 granted = overlayGranted && notificationsGranted,
-                description = "Displays live Voice Override & Auto-Pilot notification status"
+                description = "Displays live Voice Override & Auto-Reply notification status"
             )
         )
 

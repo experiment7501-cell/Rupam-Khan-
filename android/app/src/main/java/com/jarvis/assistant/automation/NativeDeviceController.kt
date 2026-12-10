@@ -29,7 +29,7 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
-import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
 import com.jarvis.assistant.vision.ScreenVisionGate

@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.app.ActivityOptions
 import android.app.Notification
@@ -32,6 +32,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
@@ -52,15 +53,19 @@ data class IncomingChatNotification(
     val intent: String = "",
     val urgency: String = "normal", // "low" | "normal" | "urgent"
     val relationship: String = "unknown", // "friend" | "family" | "work" | "unknown"
-    val language: String = "hinglish", // "hinglish" | "benglish" | "english"
+    val language: String = "hinglish", // "bangla" | "benglish" | "hinglish" | "english"
     val skipReason: String = "",
     val decision: String = "AUTO_SEND", // "IGNORE" | "DRAFT_ONLY" | "AUTO_SEND"
     val confidence: Float = 0.85f,
     val riskFlags: List<String> = emptyList(),
-    val triageReason: String = ""
+    val triageReason: String = "",
+    val id: String = UUID.randomUUID().toString(),
+    val messageFingerprint: String = ""
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
+            put("id", id)
+            put("messageFingerprint", messageFingerprint)
             put("key", key)
             put("packageName", packageName)
             put("appLabel", appLabel)
@@ -210,13 +215,20 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
 
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        // HARD SYSTEM & PROGRESS GATE: Strictly reject ongoing, foreground-service, group-summary,
+        // and progress notifications (e.g. "Story uploading... 68%..88%") before any registry/AI work.
+        if (isOngoingOrProgressSystemNotification(notification)) return
 
         indexSbnIntoRegistryIfEligible(notificationSbn, cfg, now)
 
         if (!cfg.whitelistedPackages.contains(pkg)) return
         val extras = notification.extras
         val remoteInputHistory = extractRemoteInputHistory(extras)
+
+        val replyAction = findRemoteInputAction(notification)
+        val remoteInputs = replyAction?.remoteInputs
+        val actionIntent = replyAction?.actionIntent
+        val hasDirectReply = remoteInputs != null && remoteInputs.isNotEmpty() && actionIntent != null
 
         // SAFEGUARD 2: Strict MessagingStyle & fallback self-sender extraction (returns null on self-sent messages)
         val extracted = extractMessagingStyleOrFallback(notification, cfg) ?: return
@@ -226,6 +238,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         if (senderName.isEmpty() || messageText.isEmpty()) return
         if (isIgnoredSystemOrOngoingBanner(senderName, messageText)) return
+        if (isBlockedSystemOrProgressNotification(notification, senderName, messageText, hasDirectReply)) return
 
         val convKey = "$pkg|$senderName"
 
@@ -258,8 +271,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // SAFEGUARD 4: 5-Second Post-Reply Cooldown per sbn.key (ignores duplicate updates unless a genuinely new
-        // message from a different non-self sender arrives)
+        // SAFEGUARD 4: 5-Second Post-Reply Echo Guard per sbn.key (ignores immediate Android RemoteInput re-post echo;
+        // NO timed per-sender cooldown — follow-up messages from the same contact are always handled normally)
         if (shouldDropDueToPostReplyCooldown(
                 sbnKey = sbnKey,
                 senderName = senderName,
@@ -270,12 +283,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Smart skip groups, promos, bots, OTPs, pure emojis/emoji-only replies, and story/status likes
-        // BEFORE thread history, inbox feed, or AI invocation (preserves real text replies to stories/statuses)
-        if (extracted.isGroupConversation ||
+        // Smart skip unmentioned group chatter, promos, bots, OTPs, pure emojis, short low-signal acks,
+        // stickers/reactions/media-only alerts, and story/status likes BEFORE thread history or AI invocation.
+        if ((extracted.isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(messageText, cfg)) ||
             notification.category == Notification.CATEGORY_PROMO ||
             isAutomatedBotOrOtpNotification(senderName, messageText) ||
-            AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(messageText) ||
+            AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(messageText) ||
+            AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(messageText) ||
+            AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(messageText) ||
             isStoryLikeOrMessageReactionNotification(
                 sender = senderName,
                 message = messageText,
@@ -283,6 +298,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 summaryText = extracted.summaryText
             )
         ) {
+            return
+        }
+
+        // Persistent anti-requeue fingerprint gate: never re-queue an already dismissed or already sent message
+        val msgFingerprint = computeMessageFingerprint(pkg, senderName, messageText)
+        if (isFingerprintHandled(msgFingerprint, applicationContext)) {
             return
         }
 
@@ -295,11 +316,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val cutoff = now - 60_000L
             recentSignatures.entries.removeIf { it.value < cutoff }
         }
-
-        val replyAction = findRemoteInputAction(notification)
-        val remoteInputs = replyAction?.remoteInputs
-        val actionIntent = replyAction?.actionIntent
-        val hasDirectReply = remoteInputs != null && remoteInputs.isNotEmpty() && actionIntent != null
 
         cachedReplyActions[sbnKey] = CachedRemoteReplyAction(
             actionIntent = if (hasDirectReply) actionIntent else null,
@@ -395,12 +411,19 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     private suspend fun processCoalescedConversationBurst(burst: PendingConversationBurst) {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
-        val mergedIncoming = burst.messages.joinToString("\n").trim()
+        val filteredLines = coalesceMeaningfulBurstLines(burst.messages)
+        val mergedIncoming = filteredLines.joinToString("\n").trim()
         if (mergedIncoming.isEmpty()) return
 
         val now = System.currentTimeMillis()
+        val burstFingerprint = computeMessageFingerprint(burst.packageName, burst.senderName, mergedIncoming)
+
         // Defense-in-depth re-check before generating any reply or logging to inbox
-        if (AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(mergedIncoming) ||
+        if (isFingerprintHandled(burstFingerprint, applicationContext) ||
+            AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(mergedIncoming) ||
+            AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(mergedIncoming) ||
+            AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(mergedIncoming) ||
+            (burst.isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(mergedIncoming, cfg)) ||
             isSelfSender(
                 senderName = burst.senderName,
                 senderKey = null,
@@ -428,26 +451,28 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             messageText = mergedIncoming,
             timestampMs = burst.latestTimestampMs,
             hasDirectRemoteReply = burst.hasDirectRemoteReply,
-            status = "received"
+            status = "received",
+            id = UUID.randomUUID().toString(),
+            messageFingerprint = burstFingerprint
         )
         upsertRecentMessage(baseEvent, applicationContext)
         emitIncomingEvent(baseEvent)
 
-        if (!cfg.effectiveAutoPilotActive) {
+        if (!cfg.effectiveAutoReplyActive) {
             return
         }
 
-        // Check per-contact Auto-Pilot rule (BLOCK vs ALWAYS_ALLOW)
+        // Check per-contact Auto-Reply rule (BLOCK vs ALWAYS_ALLOW)
         val contactRule = runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext).getRuleForSender(burst.senderName)
         }.getOrNull()
-        if (contactRule?.ruleMode == ContactAutoPilotRuleMode.BLOCK) {
+        if (contactRule?.ruleMode == ContactAutoReplyRuleMode.BLOCK) {
             val blockedSkipped = baseEvent.copy(
                 status = "skipped",
                 decision = "IGNORE",
                 confidence = 1.0f,
                 triageReason = "Blocked by per-contact rule (${contactRule.displayName})",
-                skipReason = "Blocked by per-contact Auto-Pilot rule"
+                skipReason = "Blocked by per-contact Auto-Reply rule"
             )
             upsertRecentMessage(blockedSkipped, applicationContext)
             emitIncomingEvent(blockedSkipped)
@@ -455,7 +480,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) &&
-            contactRule?.ruleMode != ContactAutoPilotRuleMode.ALWAYS_ALLOW
+            contactRule?.ruleMode != ContactAutoReplyRuleMode.ALWAYS_ALLOW
         ) {
             val quietSkipped = baseEvent.copy(
                 status = "skipped",
@@ -548,11 +573,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val mode = cfg.effectiveMessagingMode
         val hasFinancialHold = analysis.riskFlags.contains("MONEY_UPI")
-        val shouldQueueAsDraft = mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING || hasFinancialHold
+        val shouldQueueAsDraft = mode == MessagingAutoReplyMode.ASK_BEFORE_REPLYING || hasFinancialHold
 
         if (shouldQueueAsDraft) {
             val draftReason = when {
-                mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying mode active"
+                mode == MessagingAutoReplyMode.ASK_BEFORE_REPLYING -> "Ask Before Replying mode active"
                 hasFinancialHold -> "Financial / UPI request held for approval"
                 else -> analysis.triageReason.ifBlank { "Queued for approval" }
             }
@@ -572,9 +597,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(draftEvent, applicationContext)
             emitIncomingEvent(draftEvent)
-            AutoPilotBriefingCoordinator.recordPersistedDraftPending(
+            AutoReplyBriefingCoordinator.recordPersistedDraftPending(
                 context = applicationContext,
-                id = draftEvent.key,
+                id = draftEvent.id,
                 appPackage = draftEvent.packageName,
                 appLabel = draftEvent.appLabel,
                 senderName = draftEvent.senderName,
@@ -630,6 +655,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         if (sent) {
             recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText, applicationContext)
+            recordSentFingerprint(burstFingerprint, applicationContext, now)
+            prunePendingDraftsForSentMessage(
+                fingerprint = burstFingerprint,
+                sbnKey = burst.latestSbnKey,
+                context = applicationContext
+            )
             val sentEvent = baseEvent.copy(
                 autoReplied = true,
                 generatedReply = analysis.replyText,
@@ -645,9 +676,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(sentEvent, applicationContext)
             emitIncomingEvent(sentEvent)
-            AutoPilotBriefingCoordinator.recordConfirmedAutoSent(
+            AutoReplyBriefingCoordinator.recordConfirmedAutoSent(
                 context = applicationContext,
-                id = sentEvent.key,
+                id = sentEvent.id,
                 appPackage = sentEvent.packageName,
                 appLabel = sentEvent.appLabel,
                 senderName = sentEvent.senderName,
@@ -680,9 +711,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(fallbackDraft, applicationContext)
             emitIncomingEvent(fallbackDraft)
-            AutoPilotBriefingCoordinator.recordPersistedDraftPending(
+            AutoReplyBriefingCoordinator.recordPersistedDraftPending(
                 context = applicationContext,
-                id = fallbackDraft.key,
+                id = fallbackDraft.id,
                 appPackage = fallbackDraft.packageName,
                 appLabel = fallbackDraft.appLabel,
                 senderName = fallbackDraft.senderName,
@@ -987,6 +1018,19 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     private fun isIgnoredSystemOrOngoingBanner(title: String, text: String): Boolean {
         val lowerTitle = title.lowercase(Locale.ROOT)
         val lowerText = text.lowercase(Locale.ROOT)
+        val combined = "$lowerTitle $lowerText"
+        if (Regex("\\b(?:story|reel|video|photo|media|file)?\\s*(?:uploading|downloading|posting|processing|preparing\\s+upload|finishing\\s+up)\\b")
+                .containsMatchIn(combined)
+        ) {
+            return true
+        }
+        if (Regex("^\\s*\\d{1,3}\\s*%(\\s*\\.{1,3}\\s*\\d{1,3}\\s*%)?\\s*$").matches(text.trim()) ||
+            (Regex("\\b\\d{1,3}\\s*%").containsMatchIn(combined) &&
+                Regex("\\b(upload|download|post|process|send|load|sync|backup|story|reel|video|photo|media|progress)\\b")
+                    .containsMatchIn(combined))
+        ) {
+            return true
+        }
         return lowerText.contains("checking for new messages") ||
             lowerText.contains("whatsapp web is currently active") ||
             lowerText.contains("backup in progress") ||
@@ -995,7 +1039,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             lowerText.contains("typing...") ||
             lowerText.contains("is typing") ||
             lowerText.contains("sending ") ||
-            lowerText.contains("uploading ") ||
+            lowerText.contains("uploading") ||
+            lowerText.contains("downloading") ||
             lowerText.contains("chat heads active") ||
             lowerText.contains("bubbles active") ||
             (lowerTitle == "whatsapp" && lowerText.contains("new messages")) ||
@@ -1093,12 +1138,210 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         private val cachedReplyActions = ConcurrentHashMap<String, CachedRemoteReplyAction>()
         private val activeNotificationRegistry = ConcurrentHashMap<String, ActiveNotificationEntry>()
         private val recentSignatures = ConcurrentHashMap<String, Long>()
+        private val dismissedFingerprints = ConcurrentHashMap<String, Long>()
+        private val sentFingerprints = ConcurrentHashMap<String, Long>()
         private val sentReplyEchoCache = ConcurrentHashMap<String, CopyOnWriteArrayList<SentReplyEchoEntry>>()
         private val postReplyCooldownBySbnKey = ConcurrentHashMap<String, PostReplyCooldownRecord>()
         private val perContactHistory = ConcurrentHashMap<String, MutableList<String>>()
         private val perContactJarvisReplies = ConcurrentHashMap<String, MutableList<String>>()
         private val pendingBursts = HashMap<String, PendingConversationBurst>()
         private val recentMessages = java.util.Collections.synchronizedList(mutableListOf<IncomingChatNotification>())
+
+        /**
+         * Stable SHA-256 message fingerprint (package + normalized sender + normalized text)
+         * used to prevent dismissed or already-sent messages from ever re-queuing as pending drafts.
+         */
+        @JvmStatic
+        fun computeMessageFingerprint(packageName: String, senderName: String, messageText: String): String {
+            val normPkg = packageName.trim().lowercase(Locale.ROOT)
+            val normSender = normalizeIdentityToken(senderName)
+            val normMsg = normalizeEchoText(messageText)
+            val canonical = "$normPkg|$normSender|$normMsg"
+            return try {
+                val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+                val sb = StringBuilder(digest.size * 2)
+                for (b in digest) {
+                    sb.append(String.format(Locale.US, "%02x", b))
+                }
+                sb.toString()
+            } catch (_: Exception) {
+                canonical.hashCode().toString(16)
+            }
+        }
+
+        /**
+         * Strict hard filter for ongoing, foreground-service, group-summary, and system progress
+         * notifications (e.g., Instagram/WhatsApp "Story uploading... 68%..88%").
+         */
+        @JvmStatic
+        fun isOngoingOrProgressSystemNotification(notification: Notification): Boolean {
+            val blockedFlags = Notification.FLAG_ONGOING_EVENT or
+                Notification.FLAG_FOREGROUND_SERVICE or
+                Notification.FLAG_GROUP_SUMMARY
+            if ((notification.flags and blockedFlags) != 0) {
+                return true
+            }
+            val category = notification.category
+            if (category == Notification.CATEGORY_PROGRESS ||
+                category == Notification.CATEGORY_STATUS ||
+                category == Notification.CATEGORY_SERVICE
+            ) {
+                return true
+            }
+            val extras = notification.extras
+            if (extras != null) {
+                if (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0) return true
+                if (extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)) return true
+            }
+            return false
+        }
+
+        /**
+         * Full chat-notification eligibility gate: rejects ongoing/progress/status/service alerts,
+         * upload/download/% progress banners, and notifications lacking a RemoteInput reply action.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun isBlockedSystemOrProgressNotification(
+            notification: Notification,
+            title: String = "",
+            text: String = "",
+            hasDirectReply: Boolean = true
+        ): Boolean {
+            if (isOngoingOrProgressSystemNotification(notification)) return true
+            if (!hasDirectReply) return true
+
+            val trimmedText = text.trim()
+            val combined = "${title.trim()} $trimmedText".lowercase(Locale.ROOT)
+            if (Regex("\\b(uploading|downloading|posting\\s+story|posting\\s+reel|processing\\s+video|preparing\\s+upload|sending\\s+(?:photo|video|media|file)|finishing\\s+up|backup\\s+in\\s+progress|backing\\s+up)\\b")
+                    .containsMatchIn(combined)
+            ) {
+                return true
+            }
+            if (Regex("^\\s*\\d{1,3}\\s*%(\\s*\\.{1,3}\\s*\\d{1,3}\\s*%)?\\s*$").matches(trimmedText)) {
+                return true
+            }
+            if (Regex("\\b\\d{1,3}\\s*%").containsMatchIn(combined) &&
+                Regex("\\b(upload|download|post|process|send|load|sync|backup|story|reel|video|photo|media|progress)\\b")
+                    .containsMatchIn(combined)
+            ) {
+                return true
+            }
+            return false
+        }
+
+        /**
+         * Coalesces rapid back-to-back burst lines while stripping trailing pure-emoji, media-only,
+         * or low-signal short-ack noise lines so JARVIS sends ONE crisp contextual reply.
+         */
+        @JvmStatic
+        fun coalesceMeaningfulBurstLines(rawLines: List<String>): List<String> {
+            val cleaned = rawLines.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (cleaned.isEmpty()) return emptyList()
+            return cleaned.filter { line ->
+                !AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(line) &&
+                    !AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(line) &&
+                    !AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(line)
+            }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun isFingerprintHandled(fingerprint: String, context: Context? = null): Boolean {
+            val cleanFp = fingerprint.trim()
+            if (cleanFp.isEmpty()) return false
+            if (dismissedFingerprints.containsKey(cleanFp) || sentFingerprints.containsKey(cleanFp)) {
+                return true
+            }
+            val ctx = context?.applicationContext ?: instance?.applicationContext ?: return false
+            val dbState = runCatching {
+                JarvisAutonomousDatabase.getInstance(ctx).getMessageFingerprintState(cleanFp)
+            }.getOrNull() ?: return false
+            val now = System.currentTimeMillis()
+            if (dbState == "DISMISSED") {
+                dismissedFingerprints[cleanFp] = now
+                return true
+            }
+            if (dbState == "SENT") {
+                sentFingerprints[cleanFp] = now
+                return true
+            }
+            return false
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun recordDismissedFingerprint(
+            fingerprint: String,
+            context: Context? = null,
+            nowMs: Long = System.currentTimeMillis()
+        ) {
+            val cleanFp = fingerprint.trim()
+            if (cleanFp.isEmpty()) return
+            dismissedFingerprints[cleanFp] = nowMs
+            val ctx = context?.applicationContext ?: instance?.applicationContext ?: return
+            runCatching {
+                JarvisAutonomousDatabase.getInstance(ctx).markMessageFingerprintState(cleanFp, "DISMISSED", nowMs)
+            }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun recordSentFingerprint(
+            fingerprint: String,
+            context: Context? = null,
+            nowMs: Long = System.currentTimeMillis()
+        ) {
+            val cleanFp = fingerprint.trim()
+            if (cleanFp.isEmpty()) return
+            sentFingerprints[cleanFp] = nowMs
+            val ctx = context?.applicationContext ?: instance?.applicationContext ?: return
+            runCatching {
+                JarvisAutonomousDatabase.getInstance(ctx).markMessageFingerprintState(cleanFp, "SENT", nowMs)
+            }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun prunePendingDraftsForSentMessage(
+            fingerprint: String,
+            sbnKey: String = "",
+            context: Context? = null
+        ): Int {
+            val cleanFp = fingerprint.trim()
+            val cleanSbn = sbnKey.trim()
+            var removedCount = 0
+            val ctx = context?.applicationContext ?: instance?.applicationContext
+            synchronized(recentMessages) {
+                for (i in recentMessages.indices) {
+                    val item = recentMessages[i]
+                    if (item.status != "queued_draft") continue
+                    val itemFp = item.messageFingerprint.ifBlank {
+                        computeMessageFingerprint(item.packageName, item.senderName, item.messageText)
+                    }
+                    val fpMatch = cleanFp.isNotEmpty() && itemFp == cleanFp
+                    val keyMatch = cleanSbn.isNotEmpty() && item.key == cleanSbn
+                    if (fpMatch || keyMatch) {
+                        recentMessages[i] = item.copy(
+                            status = "skipped",
+                            skipReason = "Auto-cleared after reply sent"
+                        )
+                        cancelActionableDraftNotification(ctx, item.id)
+                        cancelActionableDraftNotification(ctx, item.key)
+                        removedCount++
+                    }
+                }
+            }
+            if (ctx != null) {
+                runCatching {
+                    JarvisAutonomousDatabase.getInstance(ctx).removePendingDraftsMatchingSent(
+                        fingerprint = cleanFp,
+                        sbnKey = cleanSbn
+                    )
+                }
+            }
+            return removedCount
+        }
 
         private val SYSTEM_NOISE_PACKAGES: Set<String> = setOf(
             "android",
@@ -2119,39 +2362,70 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        @JvmStatic
+        fun seedRecentNotificationForTesting(item: IncomingChatNotification, context: Context? = null) {
+            upsertRecentMessage(item, context)
+        }
+
         private fun upsertRecentMessage(item: IncomingChatNotification, context: Context? = null) {
+            val normalizedItem = if (item.messageFingerprint.isBlank()) {
+                item.copy(
+                    messageFingerprint = computeMessageFingerprint(
+                        item.packageName,
+                        item.senderName,
+                        item.messageText
+                    )
+                )
+            } else {
+                item
+            }
             synchronized(recentMessages) {
-                val idx = recentMessages.indexOfFirst { it.key == item.key && it.timestampMs == item.timestampMs }
+                val idx = recentMessages.indexOfFirst {
+                    it.id == normalizedItem.id ||
+                        (it.key == normalizedItem.key && it.timestampMs == normalizedItem.timestampMs)
+                }
                 if (idx >= 0) {
-                    recentMessages[idx] = item
+                    recentMessages[idx] = normalizedItem
                 } else {
-                    recentMessages.removeAll { it.key == item.key && it.messageText == item.messageText }
-                    recentMessages.add(0, item)
+                    recentMessages.removeAll {
+                        it.key == normalizedItem.key &&
+                            it.messageText == normalizedItem.messageText &&
+                            it.status == normalizedItem.status
+                    }
+                    recentMessages.add(0, normalizedItem)
                 }
                 while (recentMessages.size > 40) {
                     recentMessages.removeAt(recentMessages.lastIndex)
                 }
             }
-            val persistCtx = context ?: instance?.applicationContext
-            if (persistCtx != null && item.status != "received") {
+            val persistCtx = context?.applicationContext ?: instance?.applicationContext
+            if (persistCtx != null && normalizedItem.status != "received") {
                 runCatching {
-                    JarvisAutonomousDatabase.getInstance(persistCtx).upsertAutoReplyHistory(item)
+                    JarvisAutonomousDatabase.getInstance(persistCtx).upsertAutoReplyHistory(normalizedItem)
                 }
             }
         }
 
         @JvmStatic
         fun loadPersistedNotifications(context: Context): List<IncomingChatNotification> {
-            val fromDb = runCatching {
-                JarvisAutonomousDatabase.getInstance(context.applicationContext).getRecentAutoReplyHistory(40)
-            }.getOrDefault(emptyList())
+            val appCtx = context.applicationContext
+            val db = JarvisAutonomousDatabase.getInstance(appCtx)
+            // Hydrate persistent DISMISSED & SENT fingerprints so restarts never re-queue handled drafts
+            val persistedFingerprints = runCatching { db.getAllHandledFingerprints() }.getOrDefault(emptyMap())
+            val now = System.currentTimeMillis()
+            for ((fp, st) in persistedFingerprints) {
+                if (st == "DISMISSED") dismissedFingerprints[fp] = now
+                else if (st == "SENT") sentFingerprints[fp] = now
+            }
+
+            val fromDb = runCatching { db.getRecentAutoReplyHistory(40) }.getOrDefault(emptyList())
             synchronized(recentMessages) {
                 if (recentMessages.isEmpty() && fromDb.isNotEmpty()) {
                     recentMessages.addAll(fromDb)
                 } else if (fromDb.isNotEmpty()) {
-                    val existingKeys = recentMessages.map { "${it.key}|${it.timestampMs}" }.toHashSet()
+                    val existingIds = recentMessages.map { it.id }.toHashSet()
                     for (item in fromDb) {
-                        if (existingKeys.add("${item.key}|${item.timestampMs}")) {
+                        if (existingIds.add(item.id)) {
                             recentMessages.add(item)
                         }
                     }
@@ -2160,7 +2434,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         recentMessages.removeAt(recentMessages.lastIndex)
                     }
                 }
-                return ArrayList(recentMessages)
+                return recentMessages.toList()
             }
         }
 
@@ -2172,7 +2446,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             runCatching {
                 JarvisAutonomousDatabase.getInstance(context.applicationContext).clearAutoReplyHistory()
             }
-            AutoPilotBriefingCoordinator.onHistoryCleared(context.applicationContext)
+            AutoReplyBriefingCoordinator.onHistoryCleared(context.applicationContext)
         }
 
         @JvmStatic
@@ -2180,7 +2454,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @JvmStatic
         fun getRecentNotifications(): List<IncomingChatNotification> =
-            synchronized(recentMessages) { ArrayList(recentMessages) }
+            synchronized(recentMessages) { recentMessages.toList() }
 
         @JvmStatic
         fun sendDirectRemoteReply(notificationKey: String, replyText: String): Boolean {
@@ -2272,7 +2546,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        private const val DRAFT_ALERT_CHANNEL_ID = "jarvis_autopilot_draft_alerts"
+        private const val DRAFT_ALERT_CHANNEL_ID = "jarvis_autoreply_draft_alerts"
 
         private fun draftNotificationIdForKey(notificationKey: String): Int {
             return 42_000 + (notificationKey.hashCode() and 0x7FFF)
@@ -2284,7 +2558,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val channel = NotificationChannel(
                         DRAFT_ALERT_CHANNEL_ID,
-                        "Auto-Pilot Reply Drafts",
+                        "Auto-Reply Reply Drafts",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
                         description = "Actionable approval alerts for queued JARVIS message drafts"
@@ -2292,10 +2566,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     nm.createNotificationChannel(channel)
                 }
 
-                val notifId = draftNotificationIdForKey(draft.key)
+                val notifId = draftNotificationIdForKey(draft.id)
                 val approveIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
-                    action = JarvisWatchdogReceiver.ACTION_APPROVE_AUTOPILOT_DRAFT
-                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
+                    action = JarvisWatchdogReceiver.ACTION_APPROVE_AUTOREPLY_DRAFT
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.id)
                     putExtra(JarvisWatchdogReceiver.EXTRA_CUSTOM_REPLY, draft.generatedReply)
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, notifId)
                 }
@@ -2307,8 +2581,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 )
 
                 val dismissIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
-                    action = JarvisWatchdogReceiver.ACTION_DISMISS_AUTOPILOT_DRAFT
-                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
+                    action = JarvisWatchdogReceiver.ACTION_DISMISS_AUTOREPLY_DRAFT
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.id)
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, notifId)
                 }
                 val dismissPi = PendingIntent.getBroadcast(
@@ -2340,7 +2614,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         private fun cancelActionableDraftNotification(context: Context?, notificationKey: String) {
-            val ctx = context ?: instance?.applicationContext ?: return
+            val ctx = context?.applicationContext ?: instance?.applicationContext ?: return
+            if (notificationKey.isBlank()) return
             runCatching {
                 val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
                 nm.cancel(draftNotificationIdForKey(notificationKey))
@@ -2348,51 +2623,75 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         @JvmStatic
-        fun approveAndSendDraft(notificationKey: String, customReply: String? = null): Boolean {
+        @JvmOverloads
+        fun approveAndSendDraft(
+            draftIdOrKey: String,
+            customReply: String? = null,
+            context: Context? = null
+        ): Boolean {
+            val ctx = context?.applicationContext ?: instance?.applicationContext
             val cleanCustom = customReply?.trim() ?: ""
-            val existing = synchronized(recentMessages) {
-                recentMessages.firstOrNull { it.key == notificationKey }
-            } ?: return false
+            var existing = synchronized(recentMessages) {
+                recentMessages.firstOrNull { it.id == draftIdOrKey }
+                    ?: recentMessages.firstOrNull { it.key == draftIdOrKey && it.status == "queued_draft" }
+                    ?: recentMessages.firstOrNull { it.key == draftIdOrKey }
+            }
+            if (existing == null && ctx != null) {
+                loadPersistedNotifications(ctx)
+                existing = synchronized(recentMessages) {
+                    recentMessages.firstOrNull { it.id == draftIdOrKey }
+                        ?: recentMessages.firstOrNull { it.key == draftIdOrKey && it.status == "queued_draft" }
+                        ?: recentMessages.firstOrNull { it.key == draftIdOrKey }
+                }
+            }
+            val target = existing ?: return false
 
-            val finalReply = if (cleanCustom.isNotEmpty()) cleanCustom else existing.generatedReply.trim()
+            val finalReply = if (cleanCustom.isNotEmpty()) cleanCustom else target.generatedReply.trim()
             if (finalReply.isEmpty() || !CallerIntelligencePipeline.isSafeOutgoingReplyText(finalReply)) {
                 return false
             }
 
-            val convKey = "${existing.packageName}|${existing.senderName}"
+            val sbnKey = target.key
+            val convKey = "${target.packageName}|${target.senderName}"
+            val fp = target.messageFingerprint.ifBlank {
+                computeMessageFingerprint(target.packageName, target.senderName, target.messageText)
+            }
             val dispatchToken = preRegisterOutgoingReplyEchoGuard(
-                sbnKey = notificationKey,
+                sbnKey = sbnKey,
                 convKey = convKey,
-                packageName = existing.packageName,
-                senderName = existing.senderName,
-                repliedToMessage = existing.messageText,
+                packageName = target.packageName,
+                senderName = target.senderName,
+                repliedToMessage = target.messageText,
                 replyText = finalReply
             )
 
-            var sent = sendDirectRemoteReply(notificationKey, finalReply)
+            var sent = sendDirectRemoteReply(sbnKey, finalReply)
             if (!sent) {
-                sent = tryAccessibilityReplyFallback(notificationKey, finalReply)
+                sent = tryAccessibilityReplyFallback(sbnKey, finalReply)
             }
             if (sent) {
-                val ctx = instance?.applicationContext
                 val assistantName = if (ctx != null) {
                     UserConfigRepository.getInstance(ctx).currentConfig.assistantName
                 } else {
                     "JARVIS"
                 }
                 recordSentReplyHistory(convKey, assistantName, finalReply, ctx)
-                cancelActionableDraftNotification(ctx, notificationKey)
-                val updated = existing.copy(
+                recordSentFingerprint(fp, ctx)
+                prunePendingDraftsForSentMessage(fp, sbnKey, ctx)
+                cancelActionableDraftNotification(ctx, target.id)
+                cancelActionableDraftNotification(ctx, target.key)
+                val updated = target.copy(
                     autoReplied = true,
                     generatedReply = finalReply,
                     status = "approved_sent",
-                    skipReason = ""
+                    skipReason = "",
+                    messageFingerprint = fp
                 )
                 upsertRecentMessage(updated, ctx)
                 if (ctx != null) {
-                    AutoPilotBriefingCoordinator.onDraftApprovedOrDismissed(
+                    AutoReplyBriefingCoordinator.onDraftApprovedOrDismissed(
                         context = ctx,
-                        idOrThreadKey = notificationKey,
+                        idOrThreadKey = target.id,
                         approvedReply = finalReply
                     )
                 }
@@ -2401,9 +2700,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
             } else {
                 rollbackPreRegisteredReplyEchoGuard(
-                    sbnKey = notificationKey,
+                    sbnKey = sbnKey,
                     convKey = convKey,
-                    packageName = existing.packageName,
+                    packageName = target.packageName,
                     token = dispatchToken
                 )
             }
@@ -2411,21 +2710,75 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         @JvmStatic
-        fun dismissDraft(notificationKey: String): Boolean {
-            val existing = synchronized(recentMessages) {
-                recentMessages.firstOrNull { it.key == notificationKey }
-            } ?: return false
-            val ctx = instance?.applicationContext
-            cancelActionableDraftNotification(ctx, notificationKey)
-            val updated = existing.copy(
+        @JvmOverloads
+        fun dismissDraft(draftIdOrKey: String, context: Context? = null): Boolean {
+            val cleanLookup = draftIdOrKey.trim()
+            if (cleanLookup.isEmpty()) return false
+            val ctx = context?.applicationContext ?: instance?.applicationContext
+
+            var target = synchronized(recentMessages) {
+                recentMessages.firstOrNull { it.id == cleanLookup }
+                    ?: recentMessages.firstOrNull { it.key == cleanLookup && it.status == "queued_draft" }
+                    ?: recentMessages.firstOrNull { it.key == cleanLookup }
+            }
+            if (target == null && ctx != null) {
+                loadPersistedNotifications(ctx)
+                target = synchronized(recentMessages) {
+                    recentMessages.firstOrNull { it.id == cleanLookup }
+                        ?: recentMessages.firstOrNull { it.key == cleanLookup && it.status == "queued_draft" }
+                        ?: recentMessages.firstOrNull { it.key == cleanLookup }
+                }
+            }
+
+            if (target == null) {
+                if (ctx != null) {
+                    val dbRows = runCatching {
+                        JarvisAutonomousDatabase.getInstance(ctx).markDraftDismissed(cleanLookup)
+                    }.getOrDefault(0)
+                    return dbRows > 0
+                }
+                return false
+            }
+
+            val fp = target.messageFingerprint.ifBlank {
+                computeMessageFingerprint(target.packageName, target.senderName, target.messageText)
+            }
+            recordDismissedFingerprint(fp, ctx)
+            cancelActionableDraftNotification(ctx, target.id)
+            cancelActionableDraftNotification(ctx, target.key)
+
+            val updated = target.copy(
                 status = "skipped",
-                skipReason = "Dismissed by user"
+                skipReason = "Dismissed by user",
+                messageFingerprint = fp
             )
-            upsertRecentMessage(updated, ctx)
+
+            // Update this draft AND any duplicate pending draft sharing the exact same fingerprint in memory
+            synchronized(recentMessages) {
+                for (i in recentMessages.indices) {
+                    val item = recentMessages[i]
+                    val itemFp = item.messageFingerprint.ifBlank {
+                        computeMessageFingerprint(item.packageName, item.senderName, item.messageText)
+                    }
+                    if (item.id == target.id || (item.status == "queued_draft" && itemFp == fp)) {
+                        recentMessages[i] = item.copy(
+                            status = "skipped",
+                            skipReason = "Dismissed by user",
+                            messageFingerprint = itemFp
+                        )
+                    }
+                }
+            }
+
             if (ctx != null) {
-                AutoPilotBriefingCoordinator.onDraftApprovedOrDismissed(
+                runCatching {
+                    val db = JarvisAutonomousDatabase.getInstance(ctx)
+                    db.markDraftDismissed(target.id, fp)
+                    db.upsertAutoReplyHistory(updated)
+                }
+                AutoReplyBriefingCoordinator.onDraftApprovedOrDismissed(
                     context = ctx,
-                    idOrThreadKey = notificationKey,
+                    idOrThreadKey = target.id,
                     approvedReply = null
                 )
             }
@@ -2436,10 +2789,71 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         @JvmStatic
+        @JvmOverloads
+        fun dismissAllPendingDrafts(context: Context? = null): Int {
+            val ctx = context?.applicationContext ?: instance?.applicationContext
+            if (ctx != null && recentMessages.isEmpty()) {
+                loadPersistedNotifications(ctx)
+            }
+
+            val dismissedNow = mutableListOf<IncomingChatNotification>()
+            synchronized(recentMessages) {
+                for (i in recentMessages.indices) {
+                    val item = recentMessages[i]
+                    if (item.status == "queued_draft") {
+                        val fp = item.messageFingerprint.ifBlank {
+                            computeMessageFingerprint(item.packageName, item.senderName, item.messageText)
+                        }
+                        val updated = item.copy(
+                            status = "skipped",
+                            skipReason = "Dismissed by user",
+                            messageFingerprint = fp
+                        )
+                        recentMessages[i] = updated
+                        dismissedNow.add(updated)
+                    }
+                }
+            }
+
+            for (draft in dismissedNow) {
+                recordDismissedFingerprint(draft.messageFingerprint, ctx)
+                cancelActionableDraftNotification(ctx, draft.id)
+                cancelActionableDraftNotification(ctx, draft.key)
+                if (ctx != null) {
+                    AutoReplyBriefingCoordinator.onDraftApprovedOrDismissed(
+                        context = ctx,
+                        idOrThreadKey = draft.id,
+                        approvedReply = null
+                    )
+                }
+            }
+
+            var dbCount = 0
+            if (ctx != null) {
+                val dbDismissed = runCatching {
+                    JarvisAutonomousDatabase.getInstance(ctx).markAllPendingDraftsDismissed()
+                }.getOrDefault(emptyList())
+                dbCount = dbDismissed.size
+                for (d in dbDismissed) {
+                    val fp = d.messageFingerprint.ifBlank {
+                        computeMessageFingerprint(d.packageName, d.senderName, d.messageText)
+                    }
+                    dismissedFingerprints[fp] = System.currentTimeMillis()
+                    cancelActionableDraftNotification(ctx, d.id)
+                    cancelActionableDraftNotification(ctx, d.key)
+                }
+            }
+
+            return maxOf(dismissedNow.size, dbCount)
+        }
+
+        @JvmStatic
         fun clearAllCaches() {
             cachedReplyActions.clear()
             activeNotificationRegistry.clear()
             recentSignatures.clear()
+            dismissedFingerprints.clear()
+            sentFingerprints.clear()
             sentReplyEchoCache.clear()
             postReplyCooldownBySbnKey.clear()
             perContactHistory.clear()

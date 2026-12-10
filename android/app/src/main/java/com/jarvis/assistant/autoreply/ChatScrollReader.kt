@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo

@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -20,11 +20,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Persistent Android 10–16+ Foreground Service for JARVIS Message Auto-Pilot Engine.
+ * Persistent Android 10–16+ Foreground Service for JARVIS Message Auto-Reply Engine.
  * Keeps background message monitoring and NotificationListenerService resilience active
  * using FOREGROUND_SERVICE_TYPE_SPECIAL_USE without telephony/phone-call service types.
  */
-class JarvisAutoPilotService : Service() {
+class JarvisAutoReplyService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -95,7 +95,7 @@ class JarvisAutoPilotService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val settingsIntent = Intent(this, AutoPilotSettingsActivity::class.java)
+        val settingsIntent = Intent(this, AutoReplySettingsActivity::class.java)
         val settingsPending = PendingIntent.getActivity(
             this,
             102,
@@ -108,10 +108,10 @@ class JarvisAutoPilotService : Service() {
         } else {
             ""
         }
-        val title = "${badgePrefix}${cfg.assistantName} Message Auto-Pilot (${cfg.formattedUserTitle})"
+        val title = "${badgePrefix}${cfg.assistantName} Message Auto-Reply (${cfg.formattedUserTitle})"
         val body = buildString {
             append("Messages: ")
-            append(if (cfg.effectiveAutoPilotActive) "ON (${cfg.effectiveMessagingMode.wireValue})" else "Standby")
+            append(if (cfg.effectiveAutoReplyActive) "ON (${cfg.effectiveMessagingMode.wireValue})" else "Standby")
             append(" • Apps: ")
             append(cfg.whitelistedPackages.size)
         }
@@ -127,7 +127,7 @@ class JarvisAutoPilotService : Service() {
             .setContentIntent(contentPending)
             .addAction(
                 android.R.drawable.ic_menu_preferences,
-                "Auto-Pilot Settings",
+                "Auto-Reply Settings",
                 settingsPending
             )
             .build()
@@ -138,10 +138,10 @@ class JarvisAutoPilotService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Message Auto-Pilot Engine",
+                "JARVIS Message Auto-Reply Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Monitors incoming chat notifications for JARVIS Message Auto-Pilot"
+                description = "Monitors incoming chat notifications for JARVIS Message Auto-Reply"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -160,7 +160,7 @@ class JarvisAutoPilotService : Service() {
         fun ensureRunning(context: Context) {
             try {
                 val appCtx = context.applicationContext
-                val intent = Intent(appCtx, JarvisAutoPilotService::class.java)
+                val intent = Intent(appCtx, JarvisAutoReplyService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appCtx.startForegroundService(intent)
                 } else {

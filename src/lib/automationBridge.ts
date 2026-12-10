@@ -623,8 +623,8 @@ export interface AndroidAutomationPluginInterface {
     eventName: 'jarvisIncomingChatMessage',
     listenerFunc: (event: Record<string, unknown>) => void
   ): Promise<{ remove: () => Promise<void> }>;
-  getAutoPilotConfig(): Promise<Record<string, unknown>>;
-  updateAutoPilotConfig(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+  getAutoReplyConfig(): Promise<Record<string, unknown>>;
+  updateAutoReplyConfig(options: Record<string, unknown>): Promise<Record<string, unknown>>;
   evaluateVoiceOverride(options: {
     utterance?: string;
     active?: boolean;
@@ -632,7 +632,7 @@ export interface AndroidAutomationPluginInterface {
   }): Promise<Record<string, unknown>>;
   getOemCompatibilityStatus(): Promise<Record<string, unknown>>;
   openOemPermissionScreen(options: { screenKey: string }): Promise<NativeAndroidResult>;
-  openNativeAutoPilotSettings(): Promise<NativeAndroidResult>;
+  openNativeAutoReplySettings(): Promise<NativeAndroidResult>;
   readScrolledChatContext(options?: { maxPasses?: number }): Promise<Record<string, unknown>>;
   syncRuntimeCloudConfig(options: {
     serverBaseUrl?: string;
@@ -664,7 +664,7 @@ export async function syncNativeCloudRuntimeConfig(voiceName?: string): Promise<
     let identity: { userName?: string; userHonorific?: string; assistantName?: string } = {};
     if (typeof localStorage !== 'undefined') {
       try {
-        const raw = localStorage.getItem('jarvis_autopilot_config_v1');
+        const raw = localStorage.getItem('jarvis_autoreply_config_v1');
         if (raw) {
           const parsed = JSON.parse(raw) as Record<string, unknown>;
           if (typeof parsed.userName === 'string' && parsed.userName.trim()) {
@@ -7924,7 +7924,7 @@ async function executeAutomationActionInternal(
       };
     }
 
-    case 'configure_autopilot': {
+    case 'configure_autoreply': {
       const action = String(args.action || 'status').trim().toLowerCase();
       if (action === 'voice_override_on' || action === 'enable_override') {
         const res = await evaluateVoiceOverrideCommand({
@@ -7961,12 +7961,12 @@ async function executeAutomationActionInternal(
           },
         };
       }
-      const updated = await saveAutoPilotConfig({
+      const updated = await saveAutoReplyConfig({
         userName: typeof args.user_name === 'string' ? args.user_name : undefined,
         userHonorific: typeof args.user_honorific === 'string' ? args.user_honorific : undefined,
         assistantName: typeof args.assistant_name === 'string' ? args.assistant_name : undefined,
-        autoPilotEnabled:
-          typeof args.auto_pilot_enabled === 'boolean' ? args.auto_pilot_enabled : undefined,
+        autoReplyEnabled:
+          typeof args.auto_reply_enabled === 'boolean' ? args.auto_reply_enabled : undefined,
         messagingMode:
           typeof args.messaging_mode === 'string'
             ? (args.messaging_mode as 'ask_before_replying' | 'full_autonomous')
@@ -8026,7 +8026,7 @@ registerReminderBridgeTransport(async (action, params) => {
 });
 
 // =============================================================================
-// JARVIS Message Auto-Pilot Engine — Cross-Platform Bridge API
+// JARVIS Message Auto-Reply Engine — Cross-Platform Bridge API
 // =============================================================================
 
 export interface OemPermissionCheck {
@@ -8047,13 +8047,13 @@ export interface OemCompatibilityStatus {
   checks: OemPermissionCheck[];
 }
 
-export interface AutoPilotConfigState {
+export interface AutoReplyConfigState {
   userName: string;
   userHonorific: string;
   assistantName: string;
   selfAliases: string[];
   formattedUserTitle: string;
-  autoPilotEnabled: boolean;
+  autoReplyEnabled: boolean;
   messagingMode: 'ask_before_replying' | 'full_autonomous';
   quietHoursEnabled: boolean;
   quietHoursStartHour: number;
@@ -8063,16 +8063,16 @@ export interface AutoPilotConfigState {
   voiceOverrideActive: boolean;
   voiceOverrideReason: string;
   voiceOverrideUpdatedAtMs: number;
-  effectiveAutoPilotActive: boolean;
+  effectiveAutoReplyActive: boolean;
   effectiveMessagingMode: 'ask_before_replying' | 'full_autonomous';
   sampleMessageGreeting: string;
   oem?: OemCompatibilityStatus;
 }
 
-const STORAGE_AUTOPILOT_CONFIG_KEY = 'jarvis_autopilot_config_v1';
+const STORAGE_AUTOREPLY_CONFIG_KEY = 'jarvis_autoreply_config_v1';
 const STORAGE_AUTONOMOUS_MESSAGES_KEY = 'jarvis_autonomous_messages_feed_v1';
 
-export const DEFAULT_AUTOPILOT_WHITELIST = [
+export const DEFAULT_AUTOREPLY_WHITELIST = [
   'com.whatsapp',
   'com.whatsapp.w4b',
   'com.instagram.android',
@@ -8180,7 +8180,7 @@ function clampHour24(rawValue: unknown, fallback: number): number {
   return ((Math.round(num) % 24) + 24) % 24;
 }
 
-function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotConfigState {
+function hydrateAutoReplyConfigObject(raw: Record<string, unknown>): AutoReplyConfigState {
   const userName = typeof raw.userName === 'string' ? raw.userName.trim() : '';
   const hasHonorificField = typeof raw.userHonorific === 'string';
   const userHonorific = hasHonorificField
@@ -8199,7 +8199,7 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
         )
       )
     : [];
-  const autoPilotEnabled = Boolean(raw.autoPilotEnabled);
+  const autoReplyEnabled = Boolean(raw.autoReplyEnabled);
   const messagingMode =
     raw.messagingMode === 'ask_before_replying' ? 'ask_before_replying' : 'full_autonomous';
   const quietHoursEnabled = Boolean(raw.quietHoursEnabled);
@@ -8209,14 +8209,14 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
     typeof raw.customBusyMessage === 'string' ? raw.customBusyMessage.trim() : '';
   const whitelistedPackages = Array.isArray(raw.whitelistedPackages)
     ? (raw.whitelistedPackages as string[])
-    : DEFAULT_AUTOPILOT_WHITELIST;
+    : DEFAULT_AUTOREPLY_WHITELIST;
   const voiceOverrideActive = Boolean(raw.voiceOverrideActive);
   const voiceOverrideReason =
     typeof raw.voiceOverrideReason === 'string' ? raw.voiceOverrideReason : '';
   const voiceOverrideUpdatedAtMs = Number(raw.voiceOverrideUpdatedAtMs || 0);
 
   const formattedUserTitle = formatEnglishUserTitle(userName, userHonorific);
-  const effectiveAutoPilotActive = voiceOverrideActive || autoPilotEnabled;
+  const effectiveAutoReplyActive = voiceOverrideActive || autoReplyEnabled;
   const effectiveMessagingMode: 'ask_before_replying' | 'full_autonomous' = voiceOverrideActive
     ? 'full_autonomous'
     : messagingMode;
@@ -8227,7 +8227,7 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
     assistantName,
     selfAliases,
     formattedUserTitle,
-    autoPilotEnabled,
+    autoReplyEnabled,
     messagingMode,
     quietHoursEnabled,
     quietHoursStartHour,
@@ -8237,7 +8237,7 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
     voiceOverrideActive,
     voiceOverrideReason,
     voiceOverrideUpdatedAtMs,
-    effectiveAutoPilotActive,
+    effectiveAutoReplyActive,
     effectiveMessagingMode,
     sampleMessageGreeting: buildPersonalizedMessageGreeting(
       userName,
@@ -8249,13 +8249,13 @@ function hydrateAutoPilotConfigObject(raw: Record<string, unknown>): AutoPilotCo
   };
 }
 
-export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
+export async function loadAutoReplyState(): Promise<AutoReplyConfigState> {
   if (isNativeApp()) {
     void syncNativeCloudRuntimeConfig();
     try {
-      const nativeRes = await AndroidAutomation.getAutoPilotConfig();
+      const nativeRes = await AndroidAutomation.getAutoReplyConfig();
       if (nativeRes && nativeRes.success !== false) {
-        return hydrateAutoPilotConfigObject(nativeRes);
+        return hydrateAutoReplyConfigObject(nativeRes);
       }
     } catch {
       // fall through to local persistence
@@ -8265,17 +8265,17 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
   let stored: Record<string, unknown> = {};
   if (typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem(STORAGE_AUTOPILOT_CONFIG_KEY);
+      const raw = localStorage.getItem(STORAGE_AUTOREPLY_CONFIG_KEY);
       if (raw) stored = JSON.parse(raw) as Record<string, unknown>;
-      const migratedFlagKey = 'jarvis_autopilot_whitelist_v2';
+      const migratedFlagKey = 'jarvis_autoreply_whitelist_v2';
       if (!localStorage.getItem(migratedFlagKey)) {
         const existingList = Array.isArray(stored.whitelistedPackages)
           ? (stored.whitelistedPackages as string[])
           : null;
         if (existingList && existingList.length > 0) {
-          const merged = Array.from(new Set([...existingList, ...DEFAULT_AUTOPILOT_WHITELIST]));
+          const merged = Array.from(new Set([...existingList, ...DEFAULT_AUTOREPLY_WHITELIST]));
           stored.whitelistedPackages = merged;
-          localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(stored));
+          localStorage.setItem(STORAGE_AUTOREPLY_CONFIG_KEY, JSON.stringify(stored));
         }
         localStorage.setItem(migratedFlagKey, '1');
       }
@@ -8284,7 +8284,7 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
     }
   }
 
-  const base = hydrateAutoPilotConfigObject(stored);
+  const base = hydrateAutoReplyConfigObject(stored);
   base.oem = {
     manufacturer: 'Web Browser',
     brand: 'Web',
@@ -8292,7 +8292,7 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
     sdkInt: 0,
     oemFamily: 'WEB',
     guidanceSummary:
-      'Notification access and background Message Auto-Pilot dispatch run on the JARVIS Android app.',
+      'Notification access and background Message Auto-Reply dispatch run on the JARVIS Android app.',
     allCriticalReady: false,
     checks: [],
   };
@@ -8300,13 +8300,13 @@ export async function loadAutoPilotState(): Promise<AutoPilotConfigState> {
   return base;
 }
 
-export async function saveAutoPilotConfig(
+export async function saveAutoReplyConfig(
   updates: Partial<{
     userName: string;
     userHonorific: string;
     assistantName: string;
     selfAliases: string[];
-    autoPilotEnabled: boolean;
+    autoReplyEnabled: boolean;
     messagingMode: 'ask_before_replying' | 'full_autonomous';
     quietHoursEnabled: boolean;
     quietHoursStartHour: number;
@@ -8314,7 +8314,7 @@ export async function saveAutoPilotConfig(
     customBusyMessage: string;
     whitelistedPackages: string[];
   }>
-): Promise<AutoPilotConfigState> {
+): Promise<AutoReplyConfigState> {
   if (isNativeApp()) {
     void syncNativeCloudRuntimeConfig();
     try {
@@ -8323,8 +8323,8 @@ export async function saveAutoPilotConfig(
       if (updates.userHonorific !== undefined) payload.userHonorific = updates.userHonorific;
       if (updates.assistantName !== undefined) payload.assistantName = updates.assistantName;
       if (updates.selfAliases !== undefined) payload.selfAliases = updates.selfAliases;
-      if (updates.autoPilotEnabled !== undefined)
-        payload.autoPilotEnabled = updates.autoPilotEnabled;
+      if (updates.autoReplyEnabled !== undefined)
+        payload.autoReplyEnabled = updates.autoReplyEnabled;
       if (updates.messagingMode !== undefined) payload.messagingMode = updates.messagingMode;
       if (updates.quietHoursEnabled !== undefined)
         payload.quietHoursEnabled = updates.quietHoursEnabled;
@@ -8337,17 +8337,17 @@ export async function saveAutoPilotConfig(
       if (updates.whitelistedPackages !== undefined)
         payload.whitelistedPackages = updates.whitelistedPackages;
 
-      const res = await AndroidAutomation.updateAutoPilotConfig(payload);
+      const res = await AndroidAutomation.updateAutoReplyConfig(payload);
       if (res && res.success !== false) {
-        return loadAutoPilotState();
+        return loadAutoReplyState();
       }
     } catch {
       // fall through to local persistence
     }
   }
 
-  const current = await loadAutoPilotState();
-  const shouldClearOverride = updates.autoPilotEnabled === false;
+  const current = await loadAutoReplyState();
+  const shouldClearOverride = updates.autoReplyEnabled === false;
 
   const merged: Record<string, unknown> = {
     ...current,
@@ -8357,15 +8357,15 @@ export async function saveAutoPilotConfig(
   };
   if (typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+      localStorage.setItem(STORAGE_AUTOREPLY_CONFIG_KEY, JSON.stringify(merged));
     } catch {
       // ignore
     }
   }
-  return loadAutoPilotState();
+  return loadAutoReplyState();
 }
 
-export function detectAutoPilotVoiceOverrideIntent(
+export function detectAutoReplyVoiceOverrideIntent(
   rawUtterance: string
 ): { matched: boolean; activate: boolean; reason: string } | null {
   const text = (rawUtterance || '').trim();
@@ -8373,19 +8373,18 @@ export function detectAutoPilotVoiceOverrideIntent(
   const lower = text.toLowerCase();
 
   const stopPhrases = [
-    'stop auto-pilot',
-    'stop autopilot',
-    'deactivate auto-pilot',
-    'deactivate autopilot',
-    'turn off auto-pilot',
-    'turn off autopilot',
-    'disable auto-pilot',
-    'disable autopilot',
-    'autopilot off',
-    'auto-pilot off',
-    'ऑटो पायलट बंद',
-    'ऑटो-पायलट बंद',
+    'stop auto-reply',
+    'stop autoreply',
+    'deactivate auto-reply',
+    'deactivate autoreply',
+    'turn off auto-reply',
+    'turn off autoreply',
+    'disable auto-reply',
+    'disable autoreply',
+    'autoreply off',
+    'auto-reply off',
     'ऑटो रिप्लाई बंद',
+    'ऑटो-रिप्लाई बंद',
     'खुद रिप्लाई मत करना',
     'khud reply mat karna',
   ];
@@ -8394,18 +8393,18 @@ export function detectAutoPilotVoiceOverrideIntent(
   }
 
   const activatePhrases = [
-    'activate auto-pilot',
-    'activate autopilot',
-    'turn on auto-pilot',
-    'turn on autopilot',
-    'enable auto-pilot',
-    'enable autopilot',
-    'start auto-pilot',
-    'start autopilot',
-    'auto pilot on',
-    'autopilot on',
-    'ऑटो पायलट चालू',
-    'ऑटो-पायलट चालू',
+    'activate auto-reply',
+    'activate autoreply',
+    'turn on auto-reply',
+    'turn on autoreply',
+    'enable auto-reply',
+    'enable autoreply',
+    'start auto-reply',
+    'start autoreply',
+    'auto reply on',
+    'autoreply on',
+    'ऑटो रिप्लाई चालू',
+    'ऑटो-रिप्लाई चालू',
     'खुद देख के रिप्लाई',
     'खुद देखकर रिप्लाई',
     'तुम खुद रिप्लाई कर देना',
@@ -8445,14 +8444,14 @@ export async function evaluateVoiceOverrideCommand(options: {
   matched: boolean;
   active: boolean;
   spokenConfirmation: string;
-  config: AutoPilotConfigState;
+  config: AutoReplyConfigState;
 }> {
   if (isNativeApp()) {
     try {
       const res = await AndroidAutomation.evaluateVoiceOverride(options);
       if (res && res.success !== false) {
         const overrideState = (res.overrideState || {}) as Record<string, unknown>;
-        const cfg = await loadAutoPilotState();
+        const cfg = await loadAutoReplyState();
         return {
           matched: Boolean(res.matched),
           active: cfg.voiceOverrideActive,
@@ -8465,13 +8464,13 @@ export async function evaluateVoiceOverrideCommand(options: {
     }
   }
 
-  const current = await loadAutoPilotState();
+  const current = await loadAutoReplyState();
   let targetActive: boolean | null =
     typeof options.active === 'boolean' ? options.active : null;
   let targetReason = options.reason || 'Voice Command Override';
 
   if (targetActive === null && options.utterance) {
-    const intent = detectAutoPilotVoiceOverrideIntent(options.utterance);
+    const intent = detectAutoReplyVoiceOverrideIntent(options.utterance);
     if (intent) {
       targetActive = intent.activate;
       targetReason = intent.reason;
@@ -8496,17 +8495,17 @@ export async function evaluateVoiceOverrideCommand(options: {
 
   if (typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(STORAGE_AUTOPILOT_CONFIG_KEY, JSON.stringify(merged));
+      localStorage.setItem(STORAGE_AUTOREPLY_CONFIG_KEY, JSON.stringify(merged));
     } catch {
       // ignore
     }
   }
 
-  const updated = await loadAutoPilotState();
+  const updated = await loadAutoReplyState();
   const hiTitle = formatHindiUserTitle(updated.userName, updated.userHonorific);
   const confirmation = targetActive
-    ? `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड एक्टिवेट हो गया है। अब जो भी मैसेज आएगा, मैं खुद देख कर संभाल लूँगा।`
-    : `जी ${hiTitle}, ऑटो-पायलट वॉयस ओवरराइड बंद कर दिया गया है।`;
+    ? `जी ${hiTitle}, ऑटो-रिप्लाई वॉयस ओवरराइड एक्टिवेट हो गया है। अब जो भी मैसेज आएगा, मैं खुद देख कर संभाल लूँगा।`
+    : `जी ${hiTitle}, ऑटो-रिप्लाई वॉयस ओवरराइड बंद कर दिया गया है।`;
 
   return {
     matched: true,
@@ -8526,10 +8525,10 @@ export async function openOemPermissionScreen(screenKey: string): Promise<boolea
   }
 }
 
-export async function openNativeAutoPilotSettingsScreen(): Promise<boolean> {
+export async function openNativeAutoReplySettingsScreen(): Promise<boolean> {
   if (!isNativeApp()) return false;
   try {
-    const res = await AndroidAutomation.openNativeAutoPilotSettings();
+    const res = await AndroidAutomation.openNativeAutoReplySettings();
     return Boolean(res?.success);
   } catch {
     return false;

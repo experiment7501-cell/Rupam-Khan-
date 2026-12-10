@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -43,10 +43,10 @@ data class MessageAnalysisResult(
 )
 
 /**
- * Multilingual Message Auto-Pilot Brain & In-App Gemini AI Voice Playback Pipeline.
+ * Multilingual Message Auto-Reply Brain & In-App Gemini AI Voice Playback Pipeline.
  *
  * - Analyzes incoming messaging notifications and generates Roman-script (Hinglish, Benglish, English)
- *   style-matched replies for Message Auto-Pilot.
+ *   style-matched replies for Message Auto-Reply.
  * - Speaks in-app JARVIS replies via Gemini TTS (AudioTrack over `USAGE_ASSISTANT`) with offline
  *   Android `TextToSpeech` fallback strictly when disconnected from the internet.
  */
@@ -869,43 +869,48 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
-        private fun normalizeChatLanguageTag(raw: String, incomingMessage: String): String {
-            val lower = raw.trim().lowercase(Locale.ROOT)
-            if (lower.contains("beng") || lower.startsWith("bn")) return "benglish"
-            if (lower.contains("eng") || lower.startsWith("en")) return "english"
-            if (lower.contains("hing") || lower.startsWith("hi")) return "hinglish"
-
-            val msgLower = incomingMessage.lowercase(Locale.ROOT)
-            val hasBengaliScript = incomingMessage.any { it in '\u0980'..'\u09FF' }
-            val hasDevanagariScript = incomingMessage.any { it in '\u0900'..'\u097F' }
-            if (hasBengaliScript || Regex("\\b(kemon|achis|acho|korcho|korchi|kothay|bhalo|tumi|tui|amar|tomar|dada|didi|hyang|ekhon|ektu|bolchi|korbo)\\b").containsMatchIn(msgLower)) {
-                return "benglish"
-            }
-            if (hasDevanagariScript || Regex("\\b(kya|kahan|kaise|kaisa|bhai|yaar|haan|nahi|theek|abhi|batao|bolo|kab|kar|raha|rahe|hoon|hain)\\b").containsMatchIn(msgLower)) {
-                return "hinglish"
-            }
-            return "english"
+        @JvmStatic
+        fun normalizeChatLanguageTag(raw: String, incomingMessage: String): String {
+            return AutoReplyHyperContextEngine.detectLanguageAndScript(incomingMessage, raw)
         }
 
-        private fun enforceRomanizedChatReply(
+        @JvmStatic
+        fun enforceScriptMatchedChatReply(
             rawReply: String,
             lang: String,
             senderName: String,
             config: UserPersonalizationConfig
         ): String {
             val cleaned = rawReply.replace(Regex("\\s+"), " ").trim()
+            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+            val romanAddr = senderIdentity.preferredAddressRoman
+            val banglaAddr = senderIdentity.preferredAddressBangla
+            val romanLead = if (romanAddr.isNotBlank()) "$romanAddr, " else ""
+            val banglaLead = if (banglaAddr.isNotBlank()) "$banglaAddr, " else ""
+
+            if (lang == "bangla") {
+                val hasWrongIndicScript = cleaned.any { it in '\u0900'..'\u097F' || it in '\u0A00'..'\u0DFF' }
+                val hasBengaliScript = cleaned.any { it in '\u0980'..'\u09FF' }
+                if (cleaned.isNotEmpty() && hasBengaliScript && !hasWrongIndicScript) {
+                    return cleaned
+                }
+                val banglaUser = if (config.userHonorific.equals("Ma'am", ignoreCase = true) ||
+                    config.userHonorific.equals("Madam", ignoreCase = true)
+                ) "ম্যাম" else "স্যার"
+                return "${banglaLead}আমি ${config.assistantName} বলছি — আপনার মেসেজটা দেখেছি। $banglaUser এখন ফোন থেকে একটু দূরে আছেন, ফ্রি হলেই নিজে রিপ্লাই দেবেন।"
+            }
+
             val hasNonRomanIndic = cleaned.any { it in '\u0900'..'\u0DFF' }
             if (cleaned.isNotEmpty() && !hasNonRomanIndic) {
                 return cleaned
             }
-            val cleanSender = senderName.trim().ifEmpty { "friend" }
             return when (lang) {
                 "benglish" ->
-                    "Hi $cleanSender, ${config.formattedUserTitle} ekhon ektu busy achen. Ami onar assistant ${config.assistantName} bolchi—apnar message ta dekhe nilam, uni free holei apnake reply korben."
+                    "${romanLead}Ami ${config.assistantName} bolchi — tomar message ta dekhechi. ${config.formattedUserTitle} ekhon phone theke ektu dure achen, free holei nije reply deben."
                 "english" ->
-                    "Hi $cleanSender, ${config.formattedUserTitle} is away from the phone right now. I'm ${config.assistantName}, their assistant—I've seen your message and they'll reply shortly."
+                    "${romanLead}This is ${config.assistantName} — I saw your message. ${config.formattedUserTitle} is away from the phone right now and will reply personally once free."
                 else ->
-                    "Hi $cleanSender, ${config.formattedUserTitle} abhi thoda busy hain. Main unka assistant ${config.assistantName} bol raha hoon—aapka message dekh liya hai, woh free hote hi aapko reply kar denge."
+                    "${romanLead}Main ${config.assistantName} bol raha hoon — aapka message dekh liya hai. ${config.formattedUserTitle} abhi phone se thoda door hain, free hote hi khud reply karenge."
             }
         }
 
@@ -916,6 +921,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             "COMMITMENT_PROMISE",
             "SENSITIVE_EMOTIONAL",
             "MEDIA_AMBIGUOUS",
+            "MEDIA_ONLY",
+            "LOW_SIGNAL_ACK",
             "BOT_SPAM",
             "EMOJI_ONLY"
         )
@@ -1013,7 +1020,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val combined = "$sLower $mLower"
 
             // 0. Pure emoji messages & emoji-only replies -> strictly IGNORE (zero reply, zero draft)
-            if (AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(message)) {
+            if (AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(message)) {
                 flags.add("EMOJI_ONLY")
             }
 
@@ -1058,7 +1065,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             deterministicRiskFlags: List<String>,
             replyText: String,
             @Suppress("UNUSED_PARAMETER") config: UserPersonalizationConfig,
-            contactRuleMode: ContactAutoPilotRuleMode? = null
+            contactRuleMode: ContactAutoReplyRuleMode? = null
         ): Triple<String, Float, List<String>> {
             val mergedFlags = LinkedHashSet<String>()
             modelRiskFlags.map { it.trim().uppercase(Locale.ROOT) }
@@ -1071,11 +1078,13 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val clampedConf = rawConfidence.coerceIn(0f, 1f)
             val upperDecision = rawDecision.trim().uppercase(Locale.ROOT)
 
-            // 1. Per-contact BLOCK rule or hard spam/OTP/pure-emoji flags -> always IGNORE
-            if (contactRuleMode == ContactAutoPilotRuleMode.BLOCK ||
+            // 1. Per-contact BLOCK rule or hard spam/OTP/pure-emoji/low-signal-ack/media-only flags -> always IGNORE
+            if (contactRuleMode == ContactAutoReplyRuleMode.BLOCK ||
                 mergedFlags.contains("OTP_SECURITY") ||
                 mergedFlags.contains("BOT_SPAM") ||
                 mergedFlags.contains("EMOJI_ONLY") ||
+                mergedFlags.contains("LOW_SIGNAL_ACK") ||
+                mergedFlags.contains("MEDIA_ONLY") ||
                 upperDecision == "IGNORE"
             ) {
                 return Triple("IGNORE", clampedConf, mergedFlags.toList())
@@ -1104,7 +1113,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         fun applyConservativeTriageGating(
             rawResult: MessageAnalysisResult,
             deterministicRiskFlags: List<String>,
-            contactRule: ContactAutoPilotRule? = null,
+            contactRule: ContactAutoReplyRule? = null,
             config: UserPersonalizationConfig
         ): MessageAnalysisResult {
             val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
@@ -1142,13 +1151,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 put("key_question_or_request", JSONObject().put("type", "STRING").put("description", "Exact core question, plan, or request the sender needs addressed."))
                 put("decision", JSONObject().put("type", "STRING").put("enum", JSONArray().put("IGNORE").put("DRAFT_ONLY").put("AUTO_SEND")))
                 put("confidence", JSONObject().put("type", "NUMBER"))
-                put("detected_language", JSONObject().put("type", "STRING").put("enum", JSONArray().put("hinglish").put("benglish").put("english")))
+                put("detected_language", JSONObject().put("type", "STRING").put("enum", JSONArray().put("bangla").put("benglish").put("hinglish").put("english")))
+                put("sender_gender_confidence", JSONObject().put("type", "STRING").put("enum", JSONArray().put("male").put("female").put("unknown_or_unisex")))
+                put("preferred_sender_address", JSONObject().put("type", "STRING").put("description", "Clean respectful sender address using NFKC-sanitized first name + Sir/Ma'am (or স্যার/ম্যাম in native Bangla), bare first name if unisex/ambiguous, or empty string if handle/empty."))
                 put("urgency", JSONObject().put("type", "STRING").put("enum", JSONArray().put("LOW").put("MEDIUM").put("HIGH")))
                 put("risk_flags", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
                 put("reason", JSONObject().put("type", "STRING"))
                 put("intent", JSONObject().put("type", "STRING"))
                 put("relationship", JSONObject().put("type", "STRING").put("enum", JSONArray().put("friend").put("family").put("work").put("unknown")))
-                put("reply_text", JSONObject().put("type", "STRING").put("description", "Fresh, specific, natural Roman-script assistant reply directly answering the sender."))
+                put("reply_text", JSONObject().put("type", "STRING").put("description", "Fresh, specific, natural script-matched assistant reply directly answering the sender."))
             }
             return JSONObject().apply {
                 put("type", "OBJECT")
@@ -1162,6 +1173,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         .put("decision")
                         .put("confidence")
                         .put("detected_language")
+                        .put("sender_gender_confidence")
+                        .put("preferred_sender_address")
                         .put("urgency")
                         .put("risk_flags")
                         .put("reason")
@@ -1181,7 +1194,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             conversationHistory: List<String>,
             previousJarvisReplies: List<String>,
             screenContext: List<String>,
-            hyperContext: AutoPilotHyperContext,
+            hyperContext: AutoReplyHyperContext,
             deterministicFlags: List<String>,
             apiKey: String
         ): MessageAnalysisResult? {
@@ -1201,6 +1214,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
 
             val privacyScopedDossier = hyperContext.buildPrivacyScopedPromptDossier(config)
+            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+            val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageAndScript(incomingMessage)
+            val sanitizedNameDisplay = senderIdentity.cleanFirstName.ifEmpty { "(none — omit sender name cleanly)" }
+            val honorificHintRoman = senderIdentity.preferredAddressRoman.ifEmpty { "(omit name)" }
+            val honorificHintBangla = senderIdentity.preferredAddressBangla.ifEmpty { "(omit name)" }
 
             val sysPrompt = buildString {
                 append("You are ${config.assistantName}, the hyper-aware, deeply intelligent autonomous messaging assistant for ${config.formattedUserTitle}.\n\n")
@@ -1208,32 +1226,41 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 append("\n\nCOGNITIVE REASONING & REPLY RULES (FOLLOW STRICTLY):\n")
                 append("1. THINK DEEPLY BEFORE WRITING (`context_summary`, `sender_emotion`, `key_question_or_request`):\n")
                 append("   - Read the FULL 20-turn thread history, live device situation, recent user directives, reminders, contact relationship tier, pronoun register, and latest coalesced message burst.\n")
-                append("   - Understand subtext, emotional state, follow-up references ('woh wala', 'phir kab?', 'ok done'), and multi-message bursts as ONE cohesive human thought.\n")
+                append("   - Understand subtext, emotional state, follow-up references ('woh wala', 'phir kab?', 'kal bikal'), and multi-message bursts as ONE cohesive human thought.\n")
                 append("2. 3-TIER DECISION (`decision`):\n")
-                append("   - `IGNORE`: Automated bots, OTPs (`OTP_SECURITY`), bank/delivery alerts, promotions (`BOT_SPAM`), pure emoji messages or emoji-only replies (`EMOJI_ONLY`), or reactions.\n")
+                append("   - `IGNORE`: Automated bots, OTPs (`OTP_SECURITY`), bank/delivery alerts, promotions (`BOT_SPAM`), pure emoji messages or emoji-only replies (`EMOJI_ONLY`), short acknowledgements like 'ok/hmm/achha/thik ache/done' (`LOW_SIGNAL_ACK`), stickers/reactions/media-only alerts (`MEDIA_ONLY`), or upload/progress notifications.\n")
                 append("   - `DRAFT_ONLY`: STRICTLY for requests involving money, UPI, GPay, PhonePe, Paytm, bank transfers, loans, or payments (`MONEY_UPI`). Do NOT use `DRAFT_ONLY` for ordinary chats, plans, emotional check-ins, work updates, or questions.\n")
                 append("   - `AUTO_SEND`: ALL genuine personal, family, friend, and work conversations where you can reply helpfully and accurately as ${config.assistantName}.\n")
-                append("3. HYPER-SPECIFIC HUMAN ASSISTANT REPLIES (NEVER GENERIC BOILERPLATE):\n")
+                append("3. STRICT 4-WAY LANGUAGE & SCRIPT MIRRORING (`detected_language`):\n")
+                append("   - `benglish`: If the sender writes Romanized Bengali (words like ki, korchis, bolli, ache, achhe, valo, bhalo, kore, lekha, dekechis, dekhechis, tor, amar, tui, kothay, hobe, dada, bondhu, keno, kobe, hoyeche, parbo, jabo, ekhon), you MUST reply in natural Romanized **Benglish** (e.g., 'Ami ${config.assistantName} bolchi — ...'). Shared words like 'bhai' or 'yaar' do NOT make a Benglish message Hinglish!\n")
+                append("   - `bangla`: If the sender writes in **native Bengali Unicode script (বাংলা)**, you MUST reply in natural **native Bengali Unicode script (বাংলা)** (e.g., 'আমি ${config.assistantName} বলছি — ...').\n")
+                append("   - `hinglish`: If the sender writes Romanized Hindi, reply in natural **Hinglish** (Roman script only, never Devanagari).\n")
+                append("   - `english`: If the sender writes English, reply in natural **English**.\n")
+                append("4. SENDER NAME SANITIZATION & GENDER-AWARE RESPECTFUL HONORIFICS (ZERO MISGENDERING):\n")
+                append("   - Sanitized Sender First Name: $sanitizedNameDisplay | Pre-resolved Gender Confidence: ${senderIdentity.inferredGender.wireValue} | Suggested Roman Address: $honorificHintRoman | Suggested Bangla Address: $honorificHintBangla.\n")
+                append("   - NEVER paste raw emojis, fancy Unicode math fonts, borders, or handle symbols from the sender's display name.\n")
+                append("   - Male names (common Indian/Bengali/English male names like Kuntal, Rahul, Pritam) -> address naturally as '<FirstName> Sir' (e.g. 'Kuntal Sir') in English/Hinglish/Benglish, or '<নাম> স্যার' (e.g. 'কুন্তল স্যার') in native Bangla script.\n")
+                append("   - Female names (like Brishti, Sanchari, Priya) -> address naturally as '<FirstName> Ma'am' (e.g. 'Brishti Ma'am') in English/Hinglish/Benglish, or '<নাম> ম্যাম' (e.g. 'বৃষ্টি ম্যাম') in native Bangla script.\n")
+                append("   - SAFE FALLBACK (ZERO MISGENDERING): If the name is unisex (e.g. Kiran, Alex, Sam, Sunny, Rinku), ambiguous, a nickname/handle, or empty after sanitization, set `sender_gender_confidence` to `unknown_or_unisex` and DO NOT guess gender — use the clean first name alone or omit the name cleanly.\n")
+                append("   - NATURAL JARVIS TONE: Use the respectful honorific naturally at most ONCE (like an intelligent AI assistant). Do NOT sound robotic or repeat the name/honorific in every sentence.\n")
+                append("5. HYPER-SPECIFIC HUMAN ASSISTANT REPLIES (NEVER GENERIC BOILERPLATE):\n")
                 append("   - Act as ${config.formattedUserTitle}'s sharp, warm assistant ${config.assistantName}: combine their real grounded status (from the dossier above) WITH a direct, intelligent, specific answer to what the sender actually asked or said!\n")
-                append("   - BANNED ROBOTIC REPETITION: NEVER send a blind generic 'abhi busy hain, message note kar liya' if the sender asked a specific question, proposed a time/plan, reacted to a previous turn, or shared news — engage directly with their actual topic!\n")
-                append("   - RESPECT CONTINUITY RULE: If `Conversation Stage` shows you already introduced yourself earlier in this active chat, DO NOT say 'Main unka assistant JARVIS bol raha hoon' again; continue smoothly!\n")
-                append("   - MIRROR REGISTER & LANGUAGE: Match the sender's language (`hinglish`, `benglish`, or `english`) and pronoun formality (`tu`/`tui`, `tum`/`tumi`, or `aap`/`apni`).\n")
-                append("   - STRICT ROMAN SCRIPT ONLY (Latin alphabet A-Z). NEVER output Devanagari or Bengali Unicode script.\n")
+                append("   - RESPECT CONTINUITY RULE: If `Conversation Stage` shows you already introduced yourself earlier in this active chat, DO NOT re-introduce yourself again; continue smoothly!\n")
                 append("   - Keep `reply_text` crisp, natural, and human (1–2 sentences, max 240 chars).\n")
-                append("4. PRIVACY & ANTI-HALLUCINATION FIREWALL:\n")
+                append("6. PRIVACY & ANTI-HALLUCINATION FIREWALL:\n")
                 append("   - NEVER invent arrival times, locations, prices, or commitments not explicitly present in the Hyper-Awareness Context Dossier.\n")
                 append("   - If Relationship Tier is `unknown`, share ONLY safe general availability — never reveal private reminders, specific apps, or personal memories.\n")
             }
 
             val userPrompt = buildString {
-                append("App: $appLabel ($appPackage) | Sender: $senderName\n")
+                append("App: $appLabel ($appPackage) | Sanitized First Name: $sanitizedNameDisplay | Pre-detected Language/Script: $preDetectedLang\n")
                 append("Rolling thread history (oldest to newest, up to 20 turns):\n$historyText")
                 append(screenText)
                 append(prevText)
                 if (deterministicFlags.isNotEmpty()) {
                     append("\nPre-detected local risk signals: ${deterministicFlags.joinToString(", ")}")
                 }
-                append("\n\nLatest coalesced incoming message turn from $senderName:\n$incomingMessage")
+                append("\n\nLatest coalesced incoming message turn:\n$incomingMessage")
             }
 
             val responseSchema = buildAutoReplyResponseSchema()
@@ -1301,7 +1328,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val safeReply = if (rawDecision.equals("IGNORE", ignoreCase = true) || rawReply.isEmpty()) {
                     ""
                 } else {
-                    enforceRomanizedChatReply(rawReply, lang, senderName, config)
+                    enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
                 }
 
                 val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
@@ -1369,7 +1396,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 )
             }
 
-            if (AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(incomingMessage)) {
+            if (AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(incomingMessage)) {
                 return MessageAnalysisResult(
                     replyText = "",
                     detectedLanguage = "english",
@@ -1385,8 +1412,56 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 )
             }
 
+            if (AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(incomingMessage)) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    intent = "low_signal_ack",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Short low-signal acknowledgement ignored",
+                    decision = "IGNORE",
+                    confidence = 0.99f,
+                    riskFlags = listOf("LOW_SIGNAL_ACK"),
+                    triageReason = "Low-signal acknowledgement ignored"
+                )
+            }
+
+            if (AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(incomingMessage)) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = "english",
+                    intent = "media_or_sticker_alert",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Sticker, reaction, or media-only alert ignored",
+                    decision = "IGNORE",
+                    confidence = 0.99f,
+                    riskFlags = listOf("MEDIA_ONLY"),
+                    triageReason = "Media/sticker/reaction alert ignored"
+                )
+            }
+
+            if (isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(incomingMessage, config)) {
+                return MessageAnalysisResult(
+                    replyText = "",
+                    detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
+                    intent = "unmentioned_group_chatter",
+                    urgency = "low",
+                    relationship = "unknown",
+                    shouldSkip = true,
+                    skipReason = "Group chat message did not mention user or assistant",
+                    decision = "IGNORE",
+                    confidence = 0.99f,
+                    riskFlags = emptyList(),
+                    triageReason = "Group chat mention filter skipped unmentioned message"
+                )
+            }
+
             val ctx = context ?: INSTANCE?.appContext
-            val hyperContext = AutoPilotHyperContextEngine.assemble(
+            val hyperContext = AutoReplyHyperContextEngine.assemble(
                 context = ctx,
                 senderName = senderName,
                 incomingMessage = incomingMessage,
@@ -1396,7 +1471,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 threadTurns = threadTurns
             )
 
-            if (hyperContext.contactProfile.contactRuleMode == ContactAutoPilotRuleMode.BLOCK) {
+            if (hyperContext.contactProfile.contactRuleMode == ContactAutoReplyRuleMode.BLOCK) {
                 return MessageAnalysisResult(
                     replyText = "",
                     detectedLanguage = normalizeChatLanguageTag("", incomingMessage),
@@ -1404,11 +1479,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     urgency = "low",
                     relationship = hyperContext.contactProfile.legacyRelationship,
                     shouldSkip = true,
-                    skipReason = "Blocked by per-contact Auto-Pilot rule",
+                    skipReason = "Blocked by per-contact Auto-Reply rule",
                     decision = "IGNORE",
                     confidence = 1.0f,
                     riskFlags = emptyList(),
-                    triageReason = "Blocked by per-contact Auto-Pilot rule"
+                    triageReason = "Blocked by per-contact Auto-Reply rule"
                 )
             }
 
@@ -1462,13 +1537,18 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val screenArr = JSONArray()
             screenContext.takeLast(12).forEach { screenArr.put(it) }
 
+            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
             val payload = JSONObject().apply {
                 put("userName", config.userName)
                 put("userHonorific", config.userHonorific)
                 put("assistantName", config.assistantName)
                 put("appPackage", appPackage)
                 put("appLabel", appLabel)
-                put("senderName", senderName)
+                put("senderName", senderIdentity.cleanFirstName.ifEmpty { senderName })
+                put("sanitizedSenderFirstName", senderIdentity.cleanFirstName)
+                put("preferredSenderAddress", senderIdentity.preferredAddressRoman)
+                put("preferredSenderAddressBangla", senderIdentity.preferredAddressBangla)
+                put("senderGenderConfidence", senderIdentity.inferredGender.wireValue)
                 put("incomingMessage", incomingMessage)
                 put("conversationHistory", historyArr)
                 put("previousJarvisReplies", prevRepliesArr)
@@ -1481,7 +1561,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            val cloud = postJsonWithRetry("/api/autopilot/chat-reply", payload, ctx, readTimeoutMs = 8_500)
+            val cloud = postJsonWithRetry("/api/autoreply/chat-reply", payload, ctx, readTimeoutMs = 8_500)
             if (cloud != null && cloud.optBoolean("ok", false)) {
                 val shouldSkipCloud = cloud.optBoolean("shouldSkip", false)
                 val skipReason = cloud.optString("skipReason", "").trim()
@@ -1508,7 +1588,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
                 val rawReply = cloud.optString("replyText", "").trim()
                 if (rawReply.isNotEmpty() && isSafeOutgoingReplyText(rawReply)) {
-                    val safeReply = enforceRomanizedChatReply(rawReply, lang, senderName, config)
+                    val safeReply = enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
                     val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
                         rawDecision = cloud.optString("decision", "AUTO_SEND"),
                         rawConfidence = cloud.optDouble("confidence", 0.88).toFloat(),
@@ -1542,7 +1622,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             // When cloud AI is momentarily slow or offline, NEVER leak error text and NEVER hold an
             // unnecessary generic draft in Full Auto-Reply mode (only MONEY_UPI holds for approval).
             val fallbackLang = normalizeChatLanguageTag("", incomingMessage)
-            val (localReplyRaw, localIntent) = AutoPilotHyperContextEngine.buildHyperAwareLocalReply(
+            val (localReplyRaw, localIntent) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
                 config = config,
                 senderName = senderName,
                 incomingMessage = incomingMessage,
@@ -1550,7 +1630,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 hyperContext = hyperContext,
                 previousJarvisReplies = previousJarvisReplies
             )
-            val safeLocalReply = enforceRomanizedChatReply(localReplyRaw, fallbackLang, senderName, config)
+            val safeLocalReply = enforceScriptMatchedChatReply(localReplyRaw, fallbackLang, senderName, config)
             val isFinancialHold = deterministicFlags.contains("MONEY_UPI")
             val finalLocalDecision = if (isFinancialHold) "DRAFT_ONLY" else "AUTO_SEND"
             val isUrgent = localIntent == "urgent_ping" || hyperContext.contactProfile.senderEmotion == "stressed_urgent"

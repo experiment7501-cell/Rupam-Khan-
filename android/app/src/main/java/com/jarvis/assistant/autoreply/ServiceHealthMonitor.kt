@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.ComponentName
 import android.content.Context
@@ -12,8 +12,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Self-Healing WorkManager Watchdog for Android 10–16 OEM Background Resilience.
- * Periodically verifies that JarvisAutoPilotService and JarvisNotificationListenerService
- * remain bound and active whenever Message Auto-Pilot or Voice Override is enabled.
+ * Periodically verifies that JarvisAutoReplyService and JarvisNotificationListenerService
+ * remain bound and active whenever Message Auto-Reply or Voice Override is enabled.
  */
 class ServiceHealthWorker(
     appContext: Context,
@@ -56,9 +56,9 @@ object ServiceHealthMonitor {
         try {
             val appCtx = context.applicationContext
             val cfg = UserConfigRepository.getInstance(appCtx).currentConfig
-            if (cfg.effectiveAutoPilotActive) {
-                if (!JarvisAutoPilotService.isRunning) {
-                    JarvisAutoPilotService.ensureRunning(appCtx)
+            if (cfg.effectiveAutoReplyActive) {
+                if (!JarvisAutoReplyService.isRunning) {
+                    JarvisAutoReplyService.ensureRunning(appCtx)
                 }
             }
             if (!JarvisNotificationListenerService.isConnected()) {

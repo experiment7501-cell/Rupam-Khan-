@@ -1,8 +1,8 @@
 package com.jarvis.assistant.automation
 
 import android.content.Context
-import com.jarvis.assistant.autopilot.AutoPilotBriefingCoordinator
-import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
@@ -71,8 +71,8 @@ class NativeToolExecutor(
             "search_contacts", "list_contacts" -> "resolve_contact"
             "android_inspect_screen", "android_ui_automation" -> "screen_action"
             "android_system_control" -> "control_device"
-            "autopilot_activity_report", "get_autopilot_report", "check_autopilot_replies" -> "get_autopilot_activity_report"
-            "mark_briefing_seen", "clear_autopilot_briefing" -> "mark_autopilot_briefed"
+            "autoreply_activity_report", "get_autoreply_report", "check_autoreply_replies" -> "get_autoreply_activity_report"
+            "mark_briefing_seen", "clear_autoreply_briefing" -> "mark_autoreply_briefed"
             "inspect_jarvis_status", "self_diagnostics", "jarvis_status" -> "get_jarvis_self_status"
             "discover_apps", "installed_apps" -> "list_installed_apps"
             else -> lowerName
@@ -593,7 +593,7 @@ class NativeToolExecutor(
                     rawHon.equals("none", ignoreCase = true) -> ""
                     else -> rawHon
                 }
-                val cfgRepo = com.jarvis.assistant.autopilot.UserConfigRepository.getInstance(appContext)
+                val cfgRepo = com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(appContext)
                 cfgRepo.updateIdentity(
                     userName = rawName,
                     userHonorific = updatedHon,
@@ -700,11 +700,11 @@ class NativeToolExecutor(
                     .put("message", "Found ${arr.length()} navigation guide(s).")
             }
 
-            "get_autopilot_activity_report" -> {
+            "get_autoreply_activity_report" -> {
                 val scope = args.optString("scope", "recent").trim()
                 val filter = args.optString("contact_or_app_filter", args.optString("filter", "")).trim()
                 withContext(Dispatchers.IO) {
-                    AutoPilotBriefingCoordinator.executeActivityReportTool(
+                    AutoReplyBriefingCoordinator.executeActivityReportTool(
                         context = appContext,
                         scope = scope,
                         contactOrAppFilter = filter
@@ -712,11 +712,11 @@ class NativeToolExecutor(
                 }
             }
 
-            "mark_autopilot_briefed" -> {
+            "mark_autoreply_briefed" -> {
                 val scope = args.optString("scope", "all_unbriefed").trim()
                 val batchIds = getLatestBriefingBatchIds()
                 val res = withContext(Dispatchers.IO) {
-                    AutoPilotBriefingCoordinator.executeMarkBriefedTool(
+                    AutoReplyBriefingCoordinator.executeMarkBriefedTool(
                         context = appContext,
                         scope = scope,
                         latestBatchIds = batchIds

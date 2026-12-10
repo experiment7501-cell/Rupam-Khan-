@@ -52,15 +52,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jarvis.assistant.autopilot.AvailabilityStatus
-import com.jarvis.assistant.autopilot.ContactAutoPilotRule
-import com.jarvis.assistant.autopilot.ContactAutoPilotRuleMode
-import com.jarvis.assistant.autopilot.IncomingChatNotification
-import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
-import com.jarvis.assistant.autopilot.MessagingAutoPilotMode
-import com.jarvis.assistant.autopilot.OemCompatibilityReport
-import com.jarvis.assistant.autopilot.UserConfigRepository
-import com.jarvis.assistant.autopilot.UserPersonalizationConfig
+import com.jarvis.assistant.autoreply.AvailabilityStatus
+import com.jarvis.assistant.autoreply.ContactAutoReplyRule
+import com.jarvis.assistant.autoreply.ContactAutoReplyRuleMode
+import com.jarvis.assistant.autoreply.IncomingChatNotification
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.MessagingAutoReplyMode
+import com.jarvis.assistant.autoreply.OemCompatibilityReport
+import com.jarvis.assistant.autoreply.UserConfigRepository
+import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
 import com.jarvis.assistant.ui.theme.ClaySegmentedBar
@@ -104,8 +104,8 @@ fun AutonomousCommSheet(
     onBackToSettings: () -> Unit = onDismiss,
     onUpdateIdentity: (String, String, String) -> Unit,
     onToggleVoiceOverride: (Boolean) -> Unit = {},
-    onToggleAutoPilot: (Boolean) -> Unit,
-    onSetMessagingMode: (MessagingAutoPilotMode) -> Unit,
+    onToggleAutoReply: (Boolean) -> Unit,
+    onSetMessagingMode: (MessagingAutoReplyMode) -> Unit,
     onUpdateWhitelistedPackages: (Set<String>) -> Unit = {},
     onUpdateAutoReplySettings: (
         quietHoursEnabled: Boolean?,
@@ -115,6 +115,7 @@ fun AutonomousCommSheet(
     ) -> Unit = { _, _, _, _ -> },
     onApproveDraft: (String, String) -> Unit = { _, _ -> },
     onDismissDraft: (String) -> Unit = {},
+    onDismissAllDrafts: () -> Unit = {},
     onClearAutoReplyHistory: () -> Unit = {},
     onRefreshOemReport: () -> Unit = {},
     onOpenOemPermissionScreen: (String) -> Unit = {},
@@ -150,9 +151,9 @@ fun AutonomousCommSheet(
     var customBusyDraft by remember(config.customBusyMessage) { mutableStateOf(config.customBusyMessage) }
     var returnTimeDraft by remember(config.returnTimeNote) { mutableStateOf(config.returnTimeNote) }
 
-    val contactRules = remember { mutableStateListOf<ContactAutoPilotRule>() }
+    val contactRules = remember { mutableStateListOf<ContactAutoReplyRule>() }
     var ruleContactNameDraft by remember { mutableStateOf("") }
-    var ruleModeDraft by remember { mutableStateOf(ContactAutoPilotRuleMode.ALWAYS_ALLOW) }
+    var ruleModeDraft by remember { mutableStateOf(ContactAutoReplyRuleMode.ALWAYS_ALLOW) }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -182,7 +183,7 @@ fun AutonomousCommSheet(
         item {
             ClaySheetHeader(
                 title = "Autonomous Communication",
-                subtitle = "Background Message Auto-Pilot, Quiet Hours & Identity",
+                subtitle = "Background Message Auto-Reply, Quiet Hours & Identity",
                 onDismiss = onDismiss,
                 trailingAction = {
                     ClayButtonContainer(
@@ -302,34 +303,34 @@ fun AutonomousCommSheet(
                                 )
                             }
                             ClaySwitch(
-                                checked = config.autoPilotEnabled,
-                                onCheckedChange = onToggleAutoPilot,
-                                modifier = Modifier.testTag("comm_autopilot_messaging_switch")
+                                checked = config.autoReplyEnabled,
+                                onCheckedChange = onToggleAutoReply,
+                                modifier = Modifier.testTag("comm_autoreply_messaging_switch")
                             )
                         }
 
                         ClaySegmentedBar(
                             items = listOf(
-                                MessagingAutoPilotMode.ASK_BEFORE_REPLYING,
-                                MessagingAutoPilotMode.FULL_AUTONOMOUS
+                                MessagingAutoReplyMode.ASK_BEFORE_REPLYING,
+                                MessagingAutoReplyMode.FULL_AUTONOMOUS
                             ),
                             selected = config.messagingMode,
                             onSelect = onSetMessagingMode,
-                            activeLabelColor = if (config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS) {
+                            activeLabelColor = if (config.messagingMode == MessagingAutoReplyMode.FULL_AUTONOMOUS) {
                                 palette.terracottaAccentText
                             } else {
                                 palette.tealAccentText
                             },
                             labelProvider = { mode ->
                                 when (mode) {
-                                    MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying"
-                                    MessagingAutoPilotMode.FULL_AUTONOMOUS -> "Full Auto-Reply"
+                                    MessagingAutoReplyMode.ASK_BEFORE_REPLYING -> "Ask Before Replying"
+                                    MessagingAutoReplyMode.FULL_AUTONOMOUS -> "Full Auto-Reply"
                                 }
                             }
                         )
 
                         Text(
-                            text = if (config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS) {
+                            text = if (config.messagingMode == MessagingAutoReplyMode.FULL_AUTONOMOUS) {
                                 "Auto-sends hyper-aware replies · Holds only Money/UPI drafts · Ignores emojis & OTPs"
                             } else {
                                 "Holds every generated reply as an approval draft before sending"
@@ -846,20 +847,20 @@ fun AutonomousCommSheet(
 
                     ClaySegmentedBar(
                         items = listOf(
-                            ContactAutoPilotRuleMode.ALWAYS_ALLOW,
-                            ContactAutoPilotRuleMode.BLOCK
+                            ContactAutoReplyRuleMode.ALWAYS_ALLOW,
+                            ContactAutoReplyRuleMode.BLOCK
                         ),
                         selected = ruleModeDraft,
                         onSelect = { ruleModeDraft = it },
-                        activeLabelColor = if (ruleModeDraft == ContactAutoPilotRuleMode.BLOCK) {
+                        activeLabelColor = if (ruleModeDraft == ContactAutoReplyRuleMode.BLOCK) {
                             palette.terracottaAccentText
                         } else {
                             palette.tealAccentText
                         },
                         labelProvider = { m ->
                             when (m) {
-                                ContactAutoPilotRuleMode.ALWAYS_ALLOW -> "VIP Always Reply"
-                                ContactAutoPilotRuleMode.BLOCK -> "Block Auto-Reply"
+                                ContactAutoReplyRuleMode.ALWAYS_ALLOW -> "VIP Always Reply"
+                                ContactAutoReplyRuleMode.BLOCK -> "Block Auto-Reply"
                             }
                         }
                     )
@@ -877,7 +878,7 @@ fun AutonomousCommSheet(
                         )
                         ClayButtonContainer(
                             modifier = Modifier.height(42.dp),
-                            tone = if (ruleModeDraft == ContactAutoPilotRuleMode.BLOCK) ClayTone.PRIMARY else ClayTone.TEAL,
+                            tone = if (ruleModeDraft == ContactAutoReplyRuleMode.BLOCK) ClayTone.PRIMARY else ClayTone.TEAL,
                             cornerRadius = 14.dp,
                             enforceMinTouchTarget = false,
                             onClick = {
@@ -910,7 +911,7 @@ fun AutonomousCommSheet(
                     if (contactRules.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             contactRules.forEach { rule ->
-                                val isBlocked = rule.ruleMode == ContactAutoPilotRuleMode.BLOCK
+                                val isBlocked = rule.ruleMode == ContactAutoReplyRuleMode.BLOCK
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -969,10 +970,49 @@ fun AutonomousCommSheet(
         if (activeSubTab == AutonomousCommSubTab.MSGS) {
             if (pendingDrafts.isNotEmpty()) {
                 item(key = "comm_pending_drafts_header") {
-                    ClaySectionLabel(text = "Pending Approval Drafts (${pendingDrafts.size})")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClaySectionLabel(
+                            text = "Pending Approval Drafts (${pendingDrafts.size})",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("comm_clear_all_drafts_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 10.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                draftReplyEdits.clear()
+                                onDismissAllDrafts()
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteSweep,
+                                    contentDescription = "Clear all pending drafts",
+                                    tint = palette.terracottaAccentText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Clear All",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.terracottaAccentText
+                                )
+                            }
+                        }
+                    }
                 }
-                items(pendingDrafts, key = { "draft_${it.key}_${it.timestampMs}" }) { draft ->
-                    val currentEdit = draftReplyEdits[draft.key] ?: draft.generatedReply
+                items(pendingDrafts, key = { "draft_${it.id}" }) { draft ->
+                    val currentEdit = draftReplyEdits[draft.id] ?: draft.generatedReply
                     val confPct = (draft.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
                         modifier = Modifier
@@ -1058,7 +1098,7 @@ fun AutonomousCommSheet(
                         }
                         ClayTextField(
                             value = currentEdit,
-                            onValueChange = { draftReplyEdits[draft.key] = it },
+                            onValueChange = { draftReplyEdits[draft.id] = it },
                             placeholder = "Edit JARVIS reply before sending...",
                             singleLine = false,
                             maxLines = 3
@@ -1070,13 +1110,14 @@ fun AutonomousCommSheet(
                             ClayButtonContainer(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp),
+                                    .height(40.dp)
+                                    .testTag("comm_draft_dismiss_${draft.id}"),
                                 tone = ClayTone.SOFT,
                                 cornerRadius = 12.dp,
                                 enforceMinTouchTarget = false,
                                 onClick = {
-                                    draftReplyEdits.remove(draft.key)
-                                    onDismissDraft(draft.key)
+                                    draftReplyEdits.remove(draft.id)
+                                    onDismissDraft(draft.id)
                                 }
                             ) {
                                 Text("Dismiss", style = MaterialTheme.typography.labelLarge, color = palette.ink)
@@ -1084,15 +1125,16 @@ fun AutonomousCommSheet(
                             ClayButtonContainer(
                                 modifier = Modifier
                                     .weight(1.3f)
-                                    .height(40.dp),
+                                    .height(40.dp)
+                                    .testTag("comm_draft_approve_${draft.id}"),
                                 tone = ClayTone.TEAL,
                                 cornerRadius = 12.dp,
                                 enforceMinTouchTarget = false,
                                 onClick = {
                                     val finalReply = currentEdit.trim()
                                     if (finalReply.isNotEmpty()) {
-                                        draftReplyEdits.remove(draft.key)
-                                        onApproveDraft(draft.key, finalReply)
+                                        draftReplyEdits.remove(draft.id)
+                                        onApproveDraft(draft.id, finalReply)
                                     }
                                 }
                             ) {
@@ -1179,7 +1221,7 @@ fun AutonomousCommSheet(
                     }
                 }
             } else {
-                items(incomingChats.take(40), key = { "${it.key}_${it.timestampMs}" }) { chat ->
+                items(incomingChats.take(40), key = { "hist_${it.id}" }) { chat ->
                     val statusLabel: String
                     val statusTextColor: Color
                     val statusBgColor: Color

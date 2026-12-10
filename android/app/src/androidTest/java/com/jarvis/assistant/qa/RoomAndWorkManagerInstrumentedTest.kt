@@ -5,8 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.jarvis.assistant.autopilot.IncomingChatNotification
-import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.IncomingChatNotification
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
 import com.jarvis.assistant.data.JarvisVaultDatabase
@@ -40,7 +40,7 @@ class RoomAndWorkManagerInstrumentedTest {
         )
         assertTrue(vault.queryMemories().any { it.id == memId })
 
-        // 2. Verify JarvisAutonomousDatabase AES-256-GCM encrypted Message Auto-Pilot v7 persistence
+        // 2. Verify JarvisAutonomousDatabase AES-256-GCM encrypted Message Auto-Reply v7 persistence
         val autoDb = JarvisAutonomousDatabase.getInstance(ctx)
         val eventKey = "instr_msg_${System.currentTimeMillis()}"
         autoDb.upsertAutoReplyHistory(

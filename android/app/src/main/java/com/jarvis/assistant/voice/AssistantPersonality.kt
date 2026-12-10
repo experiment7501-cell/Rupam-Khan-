@@ -73,7 +73,7 @@ object AssistantPersonality {
         pcTools: List<CompanionToolSchema> = emptyList(),
         recallQuery: String = "",
         selfAwarenessSnapshot: String = "",
-        autoPilotBriefingBlock: String = ""
+        autoReplyBriefingBlock: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -186,8 +186,8 @@ object AssistantPersonality {
             ""
         }
 
-        val briefingBlock = if (autoPilotBriefingBlock.isNotBlank()) {
-            "\n\n$autoPilotBriefingBlock"
+        val briefingBlock = if (autoReplyBriefingBlock.isNotBlank()) {
+            "\n\n$autoReplyBriefingBlock"
         } else {
             ""
         }
@@ -199,7 +199,7 @@ object AssistantPersonality {
             Never fabricate device action success—always rely on actual tool results.
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
             When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
-            When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autopilot_activity_report` to retrieve the exact encrypted activity log.
+            When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autoreply_activity_report` to retrieve the exact encrypted activity log.
 
             $userIdentityRule
 
@@ -629,11 +629,11 @@ object AssistantPersonality {
             )
         }
 
-        // Always expose Auto-Pilot Transparent Activity & Briefing tools (Gate-3 non-empty OBJECT schemas)
+        // Always expose Auto-Reply Transparent Activity & Briefing tools (Gate-3 non-empty OBJECT schemas)
         arr.put(
             fn(
-                name = "get_autopilot_activity_report",
-                description = "Retrieve exact Auto-Pilot message replies sent or pending drafts created while the user was away. Use whenever the user asks who messaged them, what JARVIS replied, or asks for details about a specific sender or app.",
+                name = "get_autoreply_activity_report",
+                description = "Retrieve exact Auto-Reply message replies sent or pending drafts created while the user was away. Use whenever the user asks who messaged them, what JARVIS replied, or asks for details about a specific sender or app.",
                 properties = mapOf(
                     "scope" to prop(
                         type = "string",
@@ -650,8 +650,8 @@ object AssistantPersonality {
         )
         arr.put(
             fn(
-                name = "mark_autopilot_briefed",
-                description = "Mark Auto-Pilot activity items as briefed after delivering the summary to the user so they are not repeated.",
+                name = "mark_autoreply_briefed",
+                description = "Mark Auto-Reply activity items as briefed after delivering the summary to the user so they are not repeated.",
                 properties = mapOf(
                     "scope" to prop(
                         type = "string",

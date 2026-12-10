@@ -9,7 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.ui.theme.JarvisHaptics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

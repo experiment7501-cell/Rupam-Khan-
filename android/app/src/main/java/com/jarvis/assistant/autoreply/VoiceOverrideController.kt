@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,14 +13,14 @@ import java.util.Locale
  *   [SETTINGS_CONTROLLED (Toggles OFF or ON)]
  *             │
  *             ├── Spoken Command: "जो भी मैसेज आए, तुम खुद देख के रिप्लाई कर देना"
- *             │   or "Activate Auto-Pilot" / "Handle my messages"
+ *             │   or "Activate Auto-Reply" / "Handle my messages"
  *             ▼
  *   [VOICE_OVERRIDE_ACTIVE (Full Autonomous Messaging Forced ON)]
  *     - Overrides Settings OFF toggles immediately
- *     - Activates Message Auto-Pilot (FULL_AUTONOMOUS)
+ *     - Activates Message Auto-Reply (FULL_AUTONOMOUS)
  *     - Emits visual "Voice Override Active" badge to HUD & persistent notification
  *             │
- *             ├── Spoken Command: "Stop Auto-Pilot" / "ऑटो पायलट बंद करो"
+ *             ├── Spoken Command: "Stop Auto-Reply" / "ऑटो रिप्लाई बंद करो"
  *             │   or Manual Settings Reset
  *             ▼
  *   [SETTINGS_CONTROLLED]
@@ -54,7 +54,7 @@ class VoiceOverrideController private constructor(private val appContext: Contex
     val overrideState: StateFlow<VoiceOverrideState> = _overrideState.asStateFlow()
 
     /**
-     * Evaluates any user voice/chat transcript for an Auto-Pilot override intent.
+     * Evaluates any user voice/chat transcript for an Auto-Reply override intent.
      * If matched, immediately activates or deactivates the override state regardless of UI toggles.
      */
     fun evaluateAndApplyVoiceCommand(rawUtterance: String?): VoiceOverrideState? {
@@ -74,10 +74,10 @@ class VoiceOverrideController private constructor(private val appContext: Contex
     fun activateOverride(reason: String = "Voice Command Override"): VoiceOverrideState {
         val cfg = configRepo.currentConfig
         configRepo.setVoiceOverride(true, reason)
-        JarvisAutoPilotService.ensureRunning(appContext)
+        JarvisAutoReplyService.ensureRunning(appContext)
 
         val confirmation =
-            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override activate ho gaya hai. Ab jo bhi message aayega, main khud dekh kar reply sambhal loonga."
+            "Ji ${cfg.formattedUserTitle}, Auto-Reply voice override activate ho gaya hai. Ab jo bhi message aayega, main khud dekh kar reply sambhal loonga."
         val next = VoiceOverrideState(
             active = true,
             triggerUtterance = reason,
@@ -92,7 +92,7 @@ class VoiceOverrideController private constructor(private val appContext: Contex
         val cfg = configRepo.currentConfig
         configRepo.setVoiceOverride(false, "")
         val confirmation =
-            "Ji ${cfg.formattedUserTitle}, Auto-Pilot voice override band kar diya gaya hai."
+            "Ji ${cfg.formattedUserTitle}, Auto-Reply voice override band kar diya gaya hai."
         val next = VoiceOverrideState(
             active = false,
             triggerUtterance = reason,
@@ -105,18 +105,18 @@ class VoiceOverrideController private constructor(private val appContext: Contex
 
     private fun isActivationCommand(lower: String): Boolean {
         val directPhrases = listOf(
-            "activate auto-pilot",
-            "activate autopilot",
-            "turn on auto-pilot",
-            "turn on autopilot",
-            "enable auto-pilot",
-            "enable autopilot",
-            "start auto-pilot",
-            "start autopilot",
-            "auto pilot on",
-            "autopilot on",
-            "ऑटो पायलट चालू",
-            "ऑटो-पायलट चालू",
+            "activate auto-reply",
+            "activate autoreply",
+            "turn on auto-reply",
+            "turn on autoreply",
+            "enable auto-reply",
+            "enable autoreply",
+            "start auto-reply",
+            "start autoreply",
+            "auto reply on",
+            "autoreply on",
+            "ऑटो रिप्लाई चालू",
+            "ऑटो-रिप्लाई चालू",
             "खुद देख के रिप्लाई",
             "खुद देखकर रिप्लाई",
             "तुम खुद रिप्लाई कर देना",
@@ -139,19 +139,18 @@ class VoiceOverrideController private constructor(private val appContext: Contex
 
     private fun isDeactivationCommand(lower: String): Boolean {
         val stopPhrases = listOf(
-            "stop auto-pilot",
-            "stop autopilot",
-            "deactivate auto-pilot",
-            "deactivate autopilot",
-            "turn off auto-pilot",
-            "turn off autopilot",
-            "disable auto-pilot",
-            "disable autopilot",
-            "autopilot off",
-            "auto-pilot off",
-            "ऑटो पायलट बंद",
-            "ऑटो-पायलट बंद",
+            "stop auto-reply",
+            "stop autoreply",
+            "deactivate auto-reply",
+            "deactivate autoreply",
+            "turn off auto-reply",
+            "turn off autoreply",
+            "disable auto-reply",
+            "disable autoreply",
+            "autoreply off",
+            "auto-reply off",
             "ऑटो रिप्लाई बंद",
+            "ऑटो-रिप्लाई बंद",
             "खुद रिप्लाई मत करना",
             "khud reply mat karna"
         )

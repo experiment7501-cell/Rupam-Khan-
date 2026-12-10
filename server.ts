@@ -2764,7 +2764,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     return { shouldSkip: false, skipReason: '' };
   };
 
-  app.post('/api/autopilot/chat-reply', async (req, res) => {
+  app.post('/api/autoreply/chat-reply', async (req, res) => {
     try {
       const customKey = extractHeaderApiKey(req);
       const {

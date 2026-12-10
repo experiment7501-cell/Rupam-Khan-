@@ -3,8 +3,8 @@ package com.jarvis.assistant.automation
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
-import com.jarvis.assistant.autopilot.NotificationListenerHealth
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.NotificationListenerHealth
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
@@ -109,7 +109,7 @@ object JarvisSelfAwareness {
             appendLine(
                 "Core Capabilities: Gemini Live Voice/Camera/Screen Vision (kept internal to live HUD, never pollutes Chat), " +
                     "Screen-Share Redaction-Safe Notification Registry & Direct RemoteInput Reply, " +
-                    "Streaming Chat with separate History archive, Autonomous Message Auto-Pilot, " +
+                    "Streaming Chat with separate History archive, Autonomous Message Auto-Reply, " +
                     "Smart Fuzzy App Discovery & Launcher, Direct Outbound Dialing, Hardware Controls (Torch/Volume/Brightness/DND/Alarms/Timers), " +
                     "Offline Speech/TTS Fallback, Local PC Companion MCP."
             )
@@ -229,7 +229,7 @@ object JarvisSelfAwareness {
             tips += "Do Not Disturb / silent ringer requires DND Policy access: grant it in Settings -> System & API -> Permissions -> DND Policy."
         }
         if (!perms.batteryOptimizationIgnored) {
-            tips += "Background auto-pilot and voice standby may sleep on ${perms.oemSkin}: disable Battery Optimization and enable OEM Autostart in Settings -> System & API -> Permissions."
+            tips += "Background auto-reply and voice standby may sleep on ${perms.oemSkin}: disable Battery Optimization and enable OEM Autostart in Settings -> System & API -> Permissions."
         }
         return tips
     }

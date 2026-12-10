@@ -145,10 +145,10 @@ dependencies {
     implementation "androidx.camera:camera-video:$cameraxVersion"
     implementation "androidx.camera:camera-view:$cameraxVersion"
 
-    // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Pilot Config)
+    // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Reply Config)
     implementation "androidx.datastore:datastore-preferences:1.1.1"
 
-    // Room + SQLCipher Local Encryption (Vault & Auto-Pilot History DB)
+    // Room + SQLCipher Local Encryption (Vault & Auto-Reply History DB)
     implementation "androidx.room:room-runtime:2.6.1"
     implementation "androidx.room:room-ktx:2.6.1"
     implementation "net.zetetic:sqlcipher-android:4.6.1@aar"

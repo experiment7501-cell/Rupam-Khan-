@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.voice.AssistantPersonality
@@ -429,7 +429,7 @@ class JarvisNotificationEchoGuardTest {
     }
 
     // =========================================================================
-    // Preserved Identity & Message Auto-Pilot Configuration Rules
+    // Preserved Identity & Message Auto-Reply Configuration Rules
     // =========================================================================
 
     @Test

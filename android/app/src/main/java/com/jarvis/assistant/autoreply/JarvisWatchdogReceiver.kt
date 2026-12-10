@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,7 +7,7 @@ import androidx.core.app.NotificationManagerCompat
 
 /**
  * Boot, Watchdog & Actionable Draft Notification Receiver registered in AndroidManifest.xml.
- * - Ensures JARVIS Message Auto-Pilot Engine resumes after device reboot or app update.
+ * - Ensures JARVIS Message Auto-Reply Engine resumes after device reboot or app update.
  * - Handles one-tap "Approve & Send" and "Dismiss" actions directly from queued draft notifications.
  */
 class JarvisWatchdogReceiver : BroadcastReceiver() {
@@ -17,14 +17,14 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         val safeIntent = intent ?: return
         val action = safeIntent.action ?: ""
 
-        if (action == ACTION_APPROVE_AUTOPILOT_DRAFT) {
+        if (action == ACTION_APPROVE_AUTOREPLY_DRAFT) {
             val draftKey = safeIntent.getStringExtra(EXTRA_NOTIFICATION_KEY)
                 ?.takeIf { it.isNotBlank() }
                 ?: safeIntent.getStringExtra(EXTRA_DRAFT_KEY).orEmpty()
             val customReply = safeIntent.getStringExtra(EXTRA_CUSTOM_REPLY)
             val notifId = safeIntent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
             if (draftKey.isNotBlank()) {
-                JarvisNotificationListenerService.approveAndSendDraft(draftKey, customReply)
+                JarvisNotificationListenerService.approveAndSendDraft(draftKey, customReply, appCtx)
             }
             if (notifId != 0) {
                 runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
@@ -32,13 +32,13 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
             return
         }
 
-        if (action == ACTION_DISMISS_AUTOPILOT_DRAFT) {
+        if (action == ACTION_DISMISS_AUTOREPLY_DRAFT) {
             val draftKey = safeIntent.getStringExtra(EXTRA_NOTIFICATION_KEY)
                 ?.takeIf { it.isNotBlank() }
                 ?: safeIntent.getStringExtra(EXTRA_DRAFT_KEY).orEmpty()
             val notifId = safeIntent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
             if (draftKey.isNotBlank()) {
-                JarvisNotificationListenerService.dismissDraft(draftKey)
+                JarvisNotificationListenerService.dismissDraft(draftKey, appCtx)
             }
             if (notifId != 0) {
                 runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
@@ -46,8 +46,8 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
             return
         }
 
-        if (action == ACTION_MARK_AUTOPILOT_BRIEFING_SEEN) {
-            AutoPilotBriefingCoordinator.markSeenFromNotificationOrUi(appCtx)
+        if (action == ACTION_MARK_AUTOREPLY_BRIEFING_SEEN) {
+            AutoReplyBriefingCoordinator.markSeenFromNotificationOrUi(appCtx)
             return
         }
 
@@ -60,9 +60,9 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_APPROVE_AUTOPILOT_DRAFT = "com.jarvis.assistant.autopilot.ACTION_APPROVE_DRAFT"
-        const val ACTION_DISMISS_AUTOPILOT_DRAFT = "com.jarvis.assistant.autopilot.ACTION_DISMISS_DRAFT"
-        const val ACTION_MARK_AUTOPILOT_BRIEFING_SEEN = "com.jarvis.assistant.autopilot.ACTION_MARK_BRIEFING_SEEN"
+        const val ACTION_APPROVE_AUTOREPLY_DRAFT = "com.jarvis.assistant.autoreply.ACTION_APPROVE_DRAFT"
+        const val ACTION_DISMISS_AUTOREPLY_DRAFT = "com.jarvis.assistant.autoreply.ACTION_DISMISS_DRAFT"
+        const val ACTION_MARK_AUTOREPLY_BRIEFING_SEEN = "com.jarvis.assistant.autoreply.ACTION_MARK_BRIEFING_SEEN"
         const val EXTRA_DRAFT_KEY = "extra_draft_key"
         const val EXTRA_NOTIFICATION_KEY = EXTRA_DRAFT_KEY
         const val EXTRA_CUSTOM_REPLY = "extra_custom_reply"

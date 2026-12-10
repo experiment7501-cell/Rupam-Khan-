@@ -12,16 +12,16 @@ import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
-import com.jarvis.assistant.autopilot.AutoPilotBriefingCoordinator
-import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
-import com.jarvis.assistant.autopilot.IncomingChatNotification
-import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
-import com.jarvis.assistant.autopilot.JarvisNotificationListenerService
-import com.jarvis.assistant.autopilot.OemCompatibilityReport
-import com.jarvis.assistant.autopilot.OemCompatibilityWizard
-import com.jarvis.assistant.autopilot.UnbriefedActivitySummary
-import com.jarvis.assistant.autopilot.UserConfigRepository
-import com.jarvis.assistant.autopilot.UserPersonalizationConfig
+import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.IncomingChatNotification
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.OemCompatibilityReport
+import com.jarvis.assistant.autoreply.OemCompatibilityWizard
+import com.jarvis.assistant.autoreply.UnbriefedActivitySummary
+import com.jarvis.assistant.autoreply.UserConfigRepository
+import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.companion.PcCompanionClient
@@ -103,7 +103,7 @@ enum class ActiveModalSheet {
 /**
  * Central Pure-Native MVVM ViewModel coordinating Settings, Local Vault, Direct Gemini Live
  * WebSocket Voice/Vision, Streaming Chat SSE, CameraX Vision, Native Hardware Tools,
- * PC Companion MCP Bridge, and Autonomous Message Auto-Pilot.
+ * PC Companion MCP Bridge, and Autonomous Message Auto-Reply.
  */
 class JarvisMainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -111,7 +111,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     val settingsStore = JarvisSettingsStore.getInstance(appContext)
     val vault = JarvisVaultDatabase.getInstance(appContext)
-    val autoPilotConfigRepo = UserConfigRepository.getInstance(appContext)
+    val autoReplyConfigRepo = UserConfigRepository.getInstance(appContext)
     val autonomousDb = JarvisAutonomousDatabase.getInstance(appContext)
 
     val deviceController = NativeDeviceController(appContext)
@@ -216,8 +216,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             .filter { it.id != pending?.session?.id && (it.messageCount > 0 || it.lastMessagePreview.isNotBlank()) }
             .maxByOrNull { it.updatedAtMs }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val autoPilotConfig: StateFlow<UserPersonalizationConfig> = autoPilotConfigRepo.configFlow
-    val unbriefedAutoPilotSummary: StateFlow<UnbriefedActivitySummary> = AutoPilotBriefingCoordinator.unbriefedSummaryFlow
+    val autoReplyConfig: StateFlow<UserPersonalizationConfig> = autoReplyConfigRepo.configFlow
+    val unbriefedAutoReplySummary: StateFlow<UnbriefedActivitySummary> = AutoReplyBriefingCoordinator.unbriefedSummaryFlow
     val companionStatus: StateFlow<CompanionStatus> = pcCompanionClient.status
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
     val screenVisionGateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
@@ -517,7 +517,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         if (deliveredBriefingIds.isNotEmpty()) {
                             pendingLiveKickoffPrompt.set(null)
                             viewModelScope.launch(Dispatchers.IO) {
-                                AutoPilotBriefingCoordinator.markBatchBriefedByVoiceOrChat(
+                                AutoReplyBriefingCoordinator.markBatchBriefedByVoiceOrChat(
                                     appContext,
                                     deliveredBriefingIds
                                 )
@@ -593,7 +593,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             offlineSpeechFallback.startOfflineLoop(newLang, announceSwitch = false)
                         } else {
                             // Reconnect Live WebSocket immediately with the new language's strict systemInstruction
-                            val autoCfg = autoPilotConfig.value
+                            val autoCfg = autoReplyConfig.value
                             val pc = companionStatus.value
                             val withCamera = _liveState.value.cameraVisionActive
                             val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
@@ -919,9 +919,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        val autoCfg = autoPilotConfig.value
+        val autoCfg = autoReplyConfig.value
         val pc = companionStatus.value
-        val briefingPayload = AutoPilotBriefingCoordinator.prepareBriefingInjection(
+        val briefingPayload = AutoReplyBriefingCoordinator.prepareBriefingInjection(
             context = appContext,
             language = currentSettings.language,
             addressedUser = autoCfg.formattedUserTitle
@@ -952,7 +952,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             pcCompanionConnected = pc.connected,
             pcTools = pc.tools,
             selfAwarenessSnapshot = selfSnapshot,
-            autoPilotBriefingBlock = briefingPayload?.systemContextBlock.orEmpty()
+            autoReplyBriefingBlock = briefingPayload?.systemContextBlock.orEmpty()
         )
         val declarations = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -1316,9 +1316,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 _streamingAssistantDraft.value = ""
             }
 
-            val autoCfg = autoPilotConfig.value
+            val autoCfg = autoReplyConfig.value
             val pc = companionStatus.value
-            val chatBriefingPayload = AutoPilotBriefingCoordinator.prepareBriefingInjection(
+            val chatBriefingPayload = AutoReplyBriefingCoordinator.prepareBriefingInjection(
                 context = appContext,
                 language = currentSettings.language,
                 addressedUser = autoCfg.formattedUserTitle
@@ -1347,7 +1347,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 pcTools = pc.tools,
                 recallQuery = effectivePrompt,
                 selfAwarenessSnapshot = selfSnapshot,
-                autoPilotBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty()
+                autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty()
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -1419,7 +1419,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             if (result.error == null && result.finalText.isNotBlank() && chatBriefingPayload != null && chatBriefingPayload.itemIds.isNotEmpty()) {
-                AutoPilotBriefingCoordinator.markBatchBriefedByVoiceOrChat(appContext, chatBriefingPayload.itemIds)
+                AutoReplyBriefingCoordinator.markBatchBriefedByVoiceOrChat(appContext, chatBriefingPayload.itemIds)
                 latestChatBriefingIds.set(emptyList())
             }
 
@@ -1724,7 +1724,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
         stopAnySpokenReply()
         val lang = settings.value.language
-        val honorific = autoPilotConfig.value.userName.ifBlank { autoPilotConfig.value.userHonorific.ifBlank { "Sir" } }
+        val honorific = autoReplyConfig.value.userName.ifBlank { autoReplyConfig.value.userHonorific.ifBlank { "Sir" } }
         val sample = when (lang) {
             AssistantLanguage.ENGLISH -> "Good day, $honorific. I am JARVIS, at your service."
             AssistantLanguage.BENGLISH -> "Nomoshkar $honorific. Ami JARVIS, aapnar shebay prostut."
@@ -2338,56 +2338,56 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             vault.clearAllVaultData()
             autonomousDb.clearAllData()
             JarvisNotificationListenerService.clearAllCaches()
-            AutoPilotBriefingCoordinator.onHistoryCleared(appContext)
+            AutoReplyBriefingCoordinator.onHistoryCleared(appContext)
             BackupVaultManager.clearAllBackups(appContext)
             settingsStore.resetToDefaults()
-            autoPilotConfigRepo.resetToDefaults()
+            autoReplyConfigRepo.resetToDefaults()
             _recentIncomingChats.value = emptyList()
             refreshPermissionsHealth()
             showToast("All local app data reset.")
         }
     }
 
-    // ── Autonomous Message Auto-Pilot & Background Permissions ──────────────
+    // ── Autonomous Message Auto-Reply & Background Permissions ──────────────
 
     fun refreshAutonomousCommData() {
         viewModelScope.launch(Dispatchers.IO) {
             _recentIncomingChats.value = JarvisNotificationListenerService.loadPersistedNotifications(appContext)
             _oemCompatibilityReport.value = OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
-            AutoPilotBriefingCoordinator.refreshUnbriefedSummary(appContext)
+            AutoReplyBriefingCoordinator.refreshUnbriefedSummary(appContext)
         }
     }
 
-    fun refreshUnbriefedAutoPilotSummary() {
+    fun refreshUnbriefedAutoReplySummary() {
         viewModelScope.launch(Dispatchers.IO) {
-            AutoPilotBriefingCoordinator.refreshUnbriefedSummary(appContext)
+            AutoReplyBriefingCoordinator.refreshUnbriefedSummary(appContext)
         }
     }
 
-    fun markAutoPilotBriefingSeen() {
+    fun markAutoReplyBriefingSeen() {
         viewModelScope.launch(Dispatchers.IO) {
-            AutoPilotBriefingCoordinator.markSeenFromNotificationOrUi(appContext)
+            AutoReplyBriefingCoordinator.markSeenFromNotificationOrUi(appContext)
         }
     }
 
-    fun updateAutoPilotBriefingPreferences(
+    fun updateAutoReplyBriefingPreferences(
         proactiveTalkBriefingEnabled: Boolean? = null,
         postReplyNotificationEnabled: Boolean? = null,
         hideReplyTextOnLockscreen: Boolean? = null
     ) {
-        autoPilotConfigRepo.updateAutoReplySettings(
+        autoReplyConfigRepo.updateAutoReplySettings(
             proactiveTalkBriefingEnabled = proactiveTalkBriefingEnabled,
             postReplyNotificationEnabled = postReplyNotificationEnabled,
             hideReplyTextOnLockscreen = hideReplyTextOnLockscreen
         )
         viewModelScope.launch(Dispatchers.IO) {
-            AutoPilotBriefingCoordinator.syncGroupedPostReplyNotification(appContext)
+            AutoReplyBriefingCoordinator.syncGroupedPostReplyNotification(appContext)
         }
     }
 
     fun toggleVoiceOverride(active: Boolean, reason: String = "Manual toggle") {
-        autoPilotConfigRepo.setVoiceOverride(active, if (active) reason else "")
-        showToast(if (active) "Voice Override Mode ON — full auto-pilot active." else "Voice Override Mode OFF.")
+        autoReplyConfigRepo.setVoiceOverride(active, if (active) reason else "")
+        showToast(if (active) "Voice Override Mode ON — full auto-reply active." else "Voice Override Mode OFF.")
     }
 
     fun updateAutoReplySettings(
@@ -2396,7 +2396,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         quietHoursEndHour: Int? = null,
         customBusyMessage: String? = null
     ) {
-        autoPilotConfigRepo.updateAutoReplySettings(
+        autoReplyConfigRepo.updateAutoReplySettings(
             quietHoursEnabled = quietHoursEnabled,
             quietHoursStartHour = quietHoursStartHour,
             quietHoursEndHour = quietHoursEndHour,
@@ -2404,20 +2404,70 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    fun approvePendingChatDraft(notificationKey: String, customReply: String) {
+    fun approvePendingChatDraft(draftIdOrKey: String, customReply: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val sent = JarvisNotificationListenerService.approveAndSendDraft(notificationKey, customReply)
-            _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+            val sent = JarvisNotificationListenerService.approveAndSendDraft(
+                draftIdOrKey = draftIdOrKey,
+                customReply = customReply,
+                context = appContext
+            )
+            _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications().toList()
             withContext(Dispatchers.Main) {
                 showToast(if (sent) "Reply sent silently." else "Reply could not be dispatched — notification may have expired.")
             }
         }
     }
 
-    fun dismissPendingChatDraft(notificationKey: String) {
+    fun dismissPendingChatDraft(draftIdOrKey: String) {
+        val currentList = _recentIncomingChats.value
+        val target = currentList.firstOrNull {
+            it.id == draftIdOrKey || (it.key == draftIdOrKey && it.status == "queued_draft")
+        } ?: currentList.firstOrNull { it.key == draftIdOrKey }
+        val targetFp = target?.messageFingerprint.orEmpty()
+
+        // Emit a brand-new immutable list immediately so Jetpack Compose removes the draft instantaneously
+        _recentIncomingChats.value = currentList.map { item ->
+            val matches = item.id == draftIdOrKey ||
+                (target != null && item.id == target.id) ||
+                (item.status == "queued_draft" && (item.key == draftIdOrKey || (targetFp.isNotEmpty() && item.messageFingerprint == targetFp)))
+            if (matches) {
+                item.copy(status = "skipped", skipReason = "Dismissed by user")
+            } else {
+                item
+            }
+        }.toList()
+
         viewModelScope.launch(Dispatchers.IO) {
-            JarvisNotificationListenerService.dismissDraft(notificationKey)
-            _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+            JarvisNotificationListenerService.dismissDraft(draftIdOrKey, appContext)
+            val persisted = JarvisNotificationListenerService.getRecentNotifications()
+            if (persisted.isNotEmpty()) {
+                _recentIncomingChats.value = persisted.toList()
+            }
+        }
+    }
+
+    fun dismissAllPendingChatDrafts() {
+        val currentList = _recentIncomingChats.value
+        val hadPending = currentList.any { it.status == "queued_draft" }
+        _recentIncomingChats.value = currentList.map { item ->
+            if (item.status == "queued_draft") {
+                item.copy(status = "skipped", skipReason = "Dismissed by user")
+            } else {
+                item
+            }
+        }.toList()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val clearedCount = JarvisNotificationListenerService.dismissAllPendingDrafts(appContext)
+            val persisted = JarvisNotificationListenerService.getRecentNotifications()
+            if (persisted.isNotEmpty()) {
+                _recentIncomingChats.value = persisted.toList()
+            }
+            if (hadPending || clearedCount > 0) {
+                withContext(Dispatchers.Main) {
+                    showToast("All pending drafts cleared.")
+                }
+            }
         }
     }
 

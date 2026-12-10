@@ -1,4 +1,4 @@
-package com.jarvis.assistant.autopilot
+package com.jarvis.assistant.autoreply
 
 import android.content.ContentValues
 import android.content.Context
@@ -9,31 +9,32 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Locale
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-enum class ContactAutoPilotRuleMode(val wireValue: String, val displayLabel: String) {
+enum class ContactAutoReplyRuleMode(val wireValue: String, val displayLabel: String) {
     ALWAYS_ALLOW("ALWAYS_ALLOW", "VIP Always Reply"),
     BLOCK("BLOCK", "Block Auto-Reply");
 
     companion object {
-        fun fromWire(raw: String?): ContactAutoPilotRuleMode {
+        fun fromWire(raw: String?): ContactAutoReplyRuleMode {
             return if (raw.equals("BLOCK", ignoreCase = true)) BLOCK else ALWAYS_ALLOW
         }
     }
 }
 
-data class ContactAutoPilotRule(
+data class ContactAutoReplyRule(
     val contactKey: String,
     val displayName: String,
-    val ruleMode: ContactAutoPilotRuleMode,
+    val ruleMode: ContactAutoReplyRuleMode,
     val updatedAtMs: Long
 ) {
     val normalizedKey: String get() = contactKey
     val contactName: String get() = displayName
-    val mode: ContactAutoPilotRuleMode get() = ruleMode
+    val mode: ContactAutoReplyRuleMode get() = ruleMode
 }
 
 data class ThreadConversationTurn(
@@ -47,18 +48,18 @@ data class ThreadConversationTurn(
     fun toFormattedTurn(): String = "$senderName: $messageText"
 }
 
-enum class AutoPilotActivityActionType(val wireValue: String) {
+enum class AutoReplyActivityActionType(val wireValue: String) {
     AUTO_SENT("AUTO_SENT"),
     DRAFT_PENDING("DRAFT_PENDING");
 
     companion object {
-        fun fromWire(raw: String?): AutoPilotActivityActionType {
+        fun fromWire(raw: String?): AutoReplyActivityActionType {
             return if (raw.equals("DRAFT_PENDING", ignoreCase = true)) DRAFT_PENDING else AUTO_SENT
         }
     }
 }
 
-data class AutoPilotActivityRecord(
+data class AutoReplyActivityRecord(
     val id: String,
     val appPackage: String,
     val appLabel: String,
@@ -66,14 +67,14 @@ data class AutoPilotActivityRecord(
     val threadKey: String,
     val incomingSnippet: String,
     val sentReplyText: String,
-    val actionType: AutoPilotActivityActionType,
+    val actionType: AutoReplyActivityActionType,
     val timestampMs: Long,
     val isBriefedVoice: Boolean = false,
     val isSeenUi: Boolean = false
 )
 
 data class UnbriefedActivitySummary(
-    val items: List<AutoPilotActivityRecord> = emptyList(),
+    val items: List<AutoReplyActivityRecord> = emptyList(),
     val autoSentCount: Int = 0,
     val draftPendingCount: Int = 0,
     val countsByApp: Map<String, Int> = emptyMap(),
@@ -84,13 +85,13 @@ data class UnbriefedActivitySummary(
 }
 
 /**
- * Local-First AES-256-GCM Encrypted Message Auto-Pilot Database (v9).
+ * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v9).
  * - Stores encrypted incoming/auto-replied chat notification logs with 3-tier triage metadata
  *   (decision, confidence, risk_flags, triage_reason).
  * - Stores rolling per-thread 12-turn conversation memory (`thread_conversation_turns`) with
  *   automatic 72-hour TTL & per-thread cap pruning.
- * - Stores per-contact auto-reply allow/block rules (`contact_autopilot_rules`).
- * - Stores encrypted proactive briefing outcomes (`autopilot_activity_briefing`) with
+ * - Stores per-contact auto-reply allow/block rules (`contact_autoreply_rules`).
+ * - Stores encrypted proactive briefing outcomes (`autoreply_activity_briefing`) with
  *   7-day / 200-row TTL pruning and single-delivery voice/UI seen tracking.
  */
 class JarvisAutonomousDatabase private constructor(private val appContext: Context) :
@@ -103,6 +104,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_AUTO_REPLY_HISTORY (
                 event_key TEXT PRIMARY KEY,
+                draft_id TEXT NOT NULL DEFAULT '',
+                sbn_key TEXT NOT NULL DEFAULT '',
+                message_fingerprint TEXT NOT NULL DEFAULT '',
                 package_name TEXT NOT NULL,
                 app_label TEXT NOT NULL,
                 sender_name_enc TEXT NOT NULL,
@@ -125,6 +129,18 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_ts ON $TABLE_AUTO_REPLY_HISTORY(timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_fp ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_MESSAGE_FINGERPRINTS (
+                fingerprint TEXT PRIMARY KEY,
+                state TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_msg_fingerprints_ts ON $TABLE_MESSAGE_FINGERPRINTS(updated_at_ms DESC)")
 
         db.execSQL(
             """
@@ -199,6 +215,21 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN triage_reason TEXT NOT NULL DEFAULT ''")
             }
         }
+        if (oldVersion < 10) {
+            // Safe non-destructive schema migration for v10 draft UUIDs, sbn_key separation, and fingerprints
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN draft_id TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN sbn_key TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN message_fingerprint TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_fp ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
+            }
+        }
     }
 
     @Synchronized
@@ -209,6 +240,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_THREAD_TURNS, null, null)
             writableDatabase.delete(TABLE_CONTACT_RULES, null, null)
             writableDatabase.delete(TABLE_ACTIVITY_BRIEFING, null, null)
+            writableDatabase.delete(TABLE_MESSAGE_FINGERPRINTS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -217,12 +249,23 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun upsertAutoReplyHistory(event: IncomingChatNotification) {
-        val cleanKey = event.key.trim().ifEmpty {
+        val cleanSbnKey = event.key.trim().ifEmpty {
             "${event.packageName}|${event.senderName}|${event.timestampMs}"
+        }
+        val cleanDraftId = event.id.trim().ifEmpty { UUID.randomUUID().toString() }
+        val cleanFingerprint = event.messageFingerprint.trim().ifEmpty {
+            JarvisNotificationListenerService.computeMessageFingerprint(
+                packageName = event.packageName,
+                senderName = event.senderName,
+                messageText = event.messageText
+            )
         }
         val riskFlagsWire = event.riskFlags.filter { it.isNotBlank() }.joinToString(",").ifEmpty { "NONE" }
         val values = ContentValues().apply {
-            put("event_key", cleanKey)
+            put("event_key", cleanDraftId)
+            put("draft_id", cleanDraftId)
+            put("sbn_key", cleanSbnKey)
+            put("message_fingerprint", cleanFingerprint)
             put("package_name", event.packageName)
             put("app_label", event.appLabel)
             put("sender_name_enc", encryptField(event.senderName))
@@ -275,22 +318,32 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             limit.coerceIn(1, 120).toString()
         )
         cursor.use { c ->
+            val draftIdIdx = c.getColumnIndex("draft_id")
+            val sbnKeyIdx = c.getColumnIndex("sbn_key")
+            val fpIdx = c.getColumnIndex("message_fingerprint")
             val decisionIdx = c.getColumnIndex("decision")
             val confidenceIdx = c.getColumnIndex("confidence")
             val riskFlagsIdx = c.getColumnIndex("risk_flags")
             val triageReasonIdx = c.getColumnIndex("triage_reason")
             while (c.moveToNext()) {
+                val storedEventKey = c.getString(c.getColumnIndexOrThrow("event_key"))
+                val storedDraftId = if (draftIdIdx >= 0) c.getString(draftIdIdx).orEmpty().trim() else ""
+                val storedSbnKey = if (sbnKeyIdx >= 0) c.getString(sbnKeyIdx).orEmpty().trim() else ""
+                val storedFp = if (fpIdx >= 0) c.getString(fpIdx).orEmpty().trim() else ""
+                val pkg = c.getString(c.getColumnIndexOrThrow("package_name"))
+                val sender = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc")))
+                val msg = decryptField(c.getString(c.getColumnIndexOrThrow("message_text_enc")))
                 val rawFlags = if (riskFlagsIdx >= 0) c.getString(riskFlagsIdx).orEmpty() else "NONE"
                 val parsedFlags = rawFlags.split(',')
                     .map { it.trim() }
                     .filter { it.isNotEmpty() && !it.equals("NONE", ignoreCase = true) }
                 list.add(
                     IncomingChatNotification(
-                        key = c.getString(c.getColumnIndexOrThrow("event_key")),
-                        packageName = c.getString(c.getColumnIndexOrThrow("package_name")),
+                        key = storedSbnKey.ifEmpty { storedEventKey },
+                        packageName = pkg,
                         appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
-                        senderName = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc"))),
-                        messageText = decryptField(c.getString(c.getColumnIndexOrThrow("message_text_enc"))),
+                        senderName = sender,
+                        messageText = msg,
                         timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
                         hasDirectRemoteReply = c.getInt(c.getColumnIndexOrThrow("has_direct_reply")) != 0,
                         autoReplied = c.getInt(c.getColumnIndexOrThrow("auto_replied")) != 0,
@@ -304,12 +357,218 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                         decision = if (decisionIdx >= 0) c.getString(decisionIdx) ?: "AUTO_SEND" else "AUTO_SEND",
                         confidence = if (confidenceIdx >= 0) c.getFloat(confidenceIdx) else 0.85f,
                         riskFlags = parsedFlags,
-                        triageReason = if (triageReasonIdx >= 0) c.getString(triageReasonIdx) ?: "" else ""
+                        triageReason = if (triageReasonIdx >= 0) c.getString(triageReasonIdx) ?: "" else "",
+                        id = storedDraftId.ifEmpty { storedEventKey },
+                        messageFingerprint = storedFp.ifEmpty {
+                            JarvisNotificationListenerService.computeMessageFingerprint(pkg, sender, msg)
+                        }
                     )
                 )
             }
         }
         return list
+    }
+
+    @Synchronized
+    fun markMessageFingerprintState(
+        fingerprint: String,
+        state: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanFp = fingerprint.trim()
+        if (cleanFp.isEmpty()) return
+        val values = ContentValues().apply {
+            put("fingerprint", cleanFp)
+            put("state", state.trim().uppercase(Locale.ROOT))
+            put("updated_at_ms", nowMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_MESSAGE_FINGERPRINTS,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        runCatching {
+            val cutoff = nowMs - FINGERPRINT_TTL_MS
+            writableDatabase.delete(
+                TABLE_MESSAGE_FINGERPRINTS,
+                "updated_at_ms < ?",
+                arrayOf(cutoff.toString())
+            )
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_MESSAGE_FINGERPRINTS
+                WHERE fingerprint NOT IN (
+                    SELECT fingerprint FROM $TABLE_MESSAGE_FINGERPRINTS
+                    ORDER BY updated_at_ms DESC LIMIT $MAX_FINGERPRINT_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun getMessageFingerprintState(fingerprint: String): String? {
+        val cleanFp = fingerprint.trim()
+        if (cleanFp.isEmpty()) return null
+        val cursor = readableDatabase.query(
+            TABLE_MESSAGE_FINGERPRINTS,
+            arrayOf("state"),
+            "fingerprint = ?",
+            arrayOf(cleanFp),
+            null,
+            null,
+            null,
+            "1"
+        )
+        cursor.use { c ->
+            return if (c.moveToFirst()) c.getString(0)?.trim()?.uppercase(Locale.ROOT) else null
+        }
+    }
+
+    @Synchronized
+    fun isMessageFingerprintHandled(fingerprint: String): Boolean {
+        val st = getMessageFingerprintState(fingerprint) ?: return false
+        return st == "DISMISSED" || st == "SENT"
+    }
+
+    @Synchronized
+    fun getAllHandledFingerprints(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val cursor = readableDatabase.query(
+            TABLE_MESSAGE_FINGERPRINTS,
+            arrayOf("fingerprint", "state"),
+            null,
+            null,
+            null,
+            null,
+            "updated_at_ms DESC",
+            MAX_FINGERPRINT_ROWS.toString()
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val fp = c.getString(0)?.trim().orEmpty()
+                val st = c.getString(1)?.trim()?.uppercase(Locale.ROOT).orEmpty()
+                if (fp.isNotEmpty() && (st == "DISMISSED" || st == "SENT")) {
+                    out[fp] = st
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markDraftDismissed(
+        draftIdOrKey: String,
+        fingerprint: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        val cleanId = draftIdOrKey.trim()
+        val cleanFp = fingerprint.trim()
+        if (cleanId.isEmpty() && cleanFp.isEmpty()) return 0
+        val values = ContentValues().apply {
+            put("status", "skipped")
+            put("skip_reason", "Dismissed by user")
+        }
+        val updatedRows = if (cleanFp.isNotEmpty() && cleanId.isNotEmpty()) {
+            writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "(draft_id = ? OR event_key = ? OR sbn_key = ? OR message_fingerprint = ?) AND status = 'queued_draft'",
+                arrayOf(cleanId, cleanId, cleanId, cleanFp)
+            )
+        } else if (cleanId.isNotEmpty()) {
+            writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "(draft_id = ? OR event_key = ? OR sbn_key = ?) AND status = 'queued_draft'",
+                arrayOf(cleanId, cleanId, cleanId)
+            )
+        } else {
+            writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "message_fingerprint = ? AND status = 'queued_draft'",
+                arrayOf(cleanFp)
+            )
+        }
+        if (cleanFp.isNotEmpty()) {
+            markMessageFingerprintState(cleanFp, "DISMISSED", nowMs)
+        }
+        return updatedRows
+    }
+
+    @Synchronized
+    fun markAllPendingDraftsDismissed(nowMs: Long = System.currentTimeMillis()): List<IncomingChatNotification> {
+        val pending = getRecentAutoReplyHistory(120).filter { it.status == "queued_draft" }
+        val values = ContentValues().apply {
+            put("status", "skipped")
+            put("skip_reason", "Dismissed by user")
+        }
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "status = 'queued_draft'",
+                null
+            )
+            for (draft in pending) {
+                val fp = draft.messageFingerprint.trim().ifEmpty {
+                    JarvisNotificationListenerService.computeMessageFingerprint(
+                        draft.packageName,
+                        draft.senderName,
+                        draft.messageText
+                    )
+                }
+                if (fp.isNotEmpty()) {
+                    markMessageFingerprintState(fp, "DISMISSED", nowMs)
+                }
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+        return pending
+    }
+
+    @Synchronized
+    fun removePendingDraftsMatchingSent(
+        fingerprint: String,
+        sbnKey: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        val cleanFp = fingerprint.trim()
+        val cleanSbn = sbnKey.trim()
+        if (cleanFp.isEmpty() && cleanSbn.isEmpty()) return 0
+        val values = ContentValues().apply {
+            put("status", "skipped")
+            put("skip_reason", "Auto-cleared after reply sent")
+        }
+        val rows = when {
+            cleanFp.isNotEmpty() && cleanSbn.isNotEmpty() -> writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "(message_fingerprint = ? OR sbn_key = ?) AND status = 'queued_draft'",
+                arrayOf(cleanFp, cleanSbn)
+            )
+            cleanFp.isNotEmpty() -> writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "message_fingerprint = ? AND status = 'queued_draft'",
+                arrayOf(cleanFp)
+            )
+            else -> writableDatabase.update(
+                TABLE_AUTO_REPLY_HISTORY,
+                values,
+                "sbn_key = ? AND status = 'queued_draft'",
+                arrayOf(cleanSbn)
+            )
+        }
+        if (cleanFp.isNotEmpty()) {
+            markMessageFingerprintState(cleanFp, "SENT", nowMs)
+        }
+        return rows
     }
 
     @Synchronized
@@ -325,11 +584,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     // =========================================================================
-    // Proactive Auto-Pilot Activity & Briefing Store (AES-256-GCM + 7d/200 TTL)
+    // Proactive Auto-Reply Activity & Briefing Store (AES-256-GCM + 7d/200 TTL)
     // =========================================================================
 
     @Synchronized
-    fun recordAutoPilotOutcome(
+    fun recordAutoReplyOutcome(
         id: String,
         appPackage: String,
         appLabel: String,
@@ -337,9 +596,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         threadKey: String,
         incomingSnippet: String,
         sentReplyText: String,
-        actionType: AutoPilotActivityActionType,
+        actionType: AutoReplyActivityActionType,
         timestampMs: Long = System.currentTimeMillis()
-    ): AutoPilotActivityRecord {
+    ): AutoReplyActivityRecord {
         val cleanId = id.trim().ifEmpty {
             "${actionType.wireValue.lowercase(Locale.ROOT)}_${appPackage}_${timestampMs}"
         }
@@ -370,7 +629,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             SQLiteDatabase.CONFLICT_REPLACE
         )
         pruneActivityBriefingTable(nowMs = timestampMs)
-        return AutoPilotActivityRecord(
+        return AutoReplyActivityRecord(
             id = cleanId,
             appPackage = cleanPkg,
             appLabel = cleanLabel,
@@ -395,7 +654,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         if (cleanKey.isEmpty()) return
         if (approvedReply != null) {
             val values = ContentValues().apply {
-                put("action_type", AutoPilotActivityActionType.AUTO_SENT.wireValue)
+                put("action_type", AutoReplyActivityActionType.AUTO_SENT.wireValue)
                 put("sent_reply_text_enc", encryptField(approvedReply.trim().take(360)))
                 put("timestamp_ms", timestampMs)
                 put("is_briefed_voice", 1)
@@ -412,20 +671,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                     TABLE_ACTIVITY_BRIEFING,
                     values,
                     "thread_key = ? AND action_type = ?",
-                    arrayOf(cleanKey, AutoPilotActivityActionType.DRAFT_PENDING.wireValue)
+                    arrayOf(cleanKey, AutoReplyActivityActionType.DRAFT_PENDING.wireValue)
                 )
             }
         } else {
             val deletedById = writableDatabase.delete(
                 TABLE_ACTIVITY_BRIEFING,
                 "id = ? AND action_type = ?",
-                arrayOf(cleanKey, AutoPilotActivityActionType.DRAFT_PENDING.wireValue)
+                arrayOf(cleanKey, AutoReplyActivityActionType.DRAFT_PENDING.wireValue)
             )
             if (deletedById == 0) {
                 writableDatabase.delete(
                     TABLE_ACTIVITY_BRIEFING,
                     "thread_key = ? AND action_type = ?",
-                    arrayOf(cleanKey, AutoPilotActivityActionType.DRAFT_PENDING.wireValue)
+                    arrayOf(cleanKey, AutoReplyActivityActionType.DRAFT_PENDING.wireValue)
                 )
             }
         }
@@ -434,7 +693,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun getUnbriefedActivity(limit: Int = 15): UnbriefedActivitySummary {
         val safeLimit = limit.coerceIn(1, 50)
-        val allUnbriefed = mutableListOf<AutoPilotActivityRecord>()
+        val allUnbriefed = mutableListOf<AutoReplyActivityRecord>()
         val cursor = readableDatabase.query(
             TABLE_ACTIVITY_BRIEFING,
             null,
@@ -457,7 +716,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val countsByApp = LinkedHashMap<String, Int>()
         val sendersByApp = LinkedHashMap<String, MutableList<String>>()
         for (rec in allUnbriefed) {
-            if (rec.actionType == AutoPilotActivityActionType.AUTO_SENT) {
+            if (rec.actionType == AutoReplyActivityActionType.AUTO_SENT) {
                 autoSentCount++
             } else {
                 draftPendingCount++
@@ -478,12 +737,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
-    fun getRecentAutoPilotLog(
+    fun getRecentAutoReplyLog(
         limit: Int = 50,
         appFilter: String? = null,
         contactOrAppFilter: String? = null,
         todayOnly: Boolean = false
-    ): List<AutoPilotActivityRecord> {
+    ): List<AutoReplyActivityRecord> {
         val safeLimit = limit.coerceIn(1, MAX_BRIEFING_ROWS)
         val cleanApp = appFilter?.trim().orEmpty()
         val cleanQuery = contactOrAppFilter?.trim().orEmpty()
@@ -511,7 +770,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             selectionArgs.add(like)
         }
 
-        val results = mutableListOf<AutoPilotActivityRecord>()
+        val results = mutableListOf<AutoReplyActivityRecord>()
         val queryLimit = if (cleanQuery.isNotEmpty()) MAX_BRIEFING_ROWS else safeLimit
         val cursor = readableDatabase.query(
             TABLE_ACTIVITY_BRIEFING,
@@ -581,8 +840,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun markAllSeenAndBriefed(): Int = markAllBriefed(markSeenUi = true)
 
-    private fun readBriefingRow(c: android.database.Cursor): AutoPilotActivityRecord {
-        return AutoPilotActivityRecord(
+    private fun readBriefingRow(c: android.database.Cursor): AutoReplyActivityRecord {
+        return AutoReplyActivityRecord(
             id = c.getString(c.getColumnIndexOrThrow("id")),
             appPackage = c.getString(c.getColumnIndexOrThrow("app_package")),
             appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
@@ -590,7 +849,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             threadKey = c.getString(c.getColumnIndexOrThrow("thread_key")),
             incomingSnippet = decryptField(c.getString(c.getColumnIndexOrThrow("incoming_snippet_enc"))),
             sentReplyText = decryptField(c.getString(c.getColumnIndexOrThrow("sent_reply_text_enc"))),
-            actionType = AutoPilotActivityActionType.fromWire(c.getString(c.getColumnIndexOrThrow("action_type"))),
+            actionType = AutoReplyActivityActionType.fromWire(c.getString(c.getColumnIndexOrThrow("action_type"))),
             timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
             isBriefedVoice = c.getInt(c.getColumnIndexOrThrow("is_briefed_voice")) != 0,
             isSeenUi = c.getInt(c.getColumnIndexOrThrow("is_seen_ui")) != 0
@@ -714,7 +973,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     // =========================================================================
 
     @Synchronized
-    fun upsertContactRule(displayName: String, ruleMode: ContactAutoPilotRuleMode): ContactAutoPilotRule? {
+    fun upsertContactRule(displayName: String, ruleMode: ContactAutoReplyRuleMode): ContactAutoReplyRule? {
         val cleanName = displayName.trim()
         val key = normalizeContactRuleKey(cleanName)
         if (key.isEmpty()) return null
@@ -731,7 +990,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             values,
             SQLiteDatabase.CONFLICT_REPLACE
         )
-        return ContactAutoPilotRule(
+        return ContactAutoReplyRule(
             contactKey = key,
             displayName = cleanName,
             ruleMode = ruleMode,
@@ -747,8 +1006,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
-    fun getContactRules(): List<ContactAutoPilotRule> {
-        val list = mutableListOf<ContactAutoPilotRule>()
+    fun getContactRules(): List<ContactAutoReplyRule> {
+        val list = mutableListOf<ContactAutoReplyRule>()
         val cursor = readableDatabase.query(
             TABLE_CONTACT_RULES,
             null,
@@ -762,10 +1021,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             while (c.moveToNext()) {
                 val key = c.getString(c.getColumnIndexOrThrow("contact_key"))
                 val name = decryptField(c.getString(c.getColumnIndexOrThrow("display_name_enc")))
-                val mode = ContactAutoPilotRuleMode.fromWire(c.getString(c.getColumnIndexOrThrow("rule_mode")))
+                val mode = ContactAutoReplyRuleMode.fromWire(c.getString(c.getColumnIndexOrThrow("rule_mode")))
                 val ts = c.getLong(c.getColumnIndexOrThrow("updated_at_ms"))
                 list.add(
-                    ContactAutoPilotRule(
+                    ContactAutoReplyRule(
                         contactKey = key,
                         displayName = name.ifBlank { key },
                         ruleMode = mode,
@@ -778,7 +1037,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
-    fun getRuleForSender(senderName: String): ContactAutoPilotRule? {
+    fun getRuleForSender(senderName: String): ContactAutoReplyRule? {
         val key = normalizeContactRuleKey(senderName)
         if (key.isEmpty()) return null
         val all = getContactRules()
@@ -837,18 +1096,21 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     companion object {
         private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 9
+        const val DB_VERSION = 11
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
         private const val LEGACY_TABLE_CONTACT_LANGUAGE = "contact_language_memory"
         private const val TABLE_AUTO_REPLY_HISTORY = "autonomous_reply_history"
         private const val TABLE_THREAD_TURNS = "thread_conversation_turns"
-        private const val TABLE_CONTACT_RULES = "contact_autopilot_rules"
-        private const val TABLE_ACTIVITY_BRIEFING = "autopilot_activity_briefing"
+        private const val TABLE_CONTACT_RULES = "contact_autoreply_rules"
+        private const val TABLE_ACTIVITY_BRIEFING = "autoreply_activity_briefing"
+        private const val TABLE_MESSAGE_FINGERPRINTS = "autoreply_message_fingerprints"
 
         private const val MAX_TURNS_PER_THREAD = 20
         private const val THREAD_TURN_TTL_MS = 72L * 3600_000L // 72 hours
         private const val MAX_BRIEFING_ROWS = 200
         private const val BRIEFING_TTL_MS = 7L * 24L * 3600_000L // 7 days
+        private const val MAX_FINGERPRINT_ROWS = 1500
+        private const val FINGERPRINT_TTL_MS = 14L * 24L * 3600_000L // 14 days
 
         @Volatile
         private var INSTANCE: JarvisAutonomousDatabase? = null

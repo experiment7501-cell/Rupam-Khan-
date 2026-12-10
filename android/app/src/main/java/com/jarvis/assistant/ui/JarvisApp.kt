@@ -137,9 +137,9 @@ fun JarvisApp(
     val screenVisionState by viewModel.screenVisionState.collectAsStateWithLifecycle()
     val screenVisionGateState by viewModel.screenVisionGateState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
-    val autoPilotConfig by viewModel.autoPilotConfig.collectAsStateWithLifecycle()
+    val autoReplyConfig by viewModel.autoReplyConfig.collectAsStateWithLifecycle()
     val incomingChats by viewModel.recentIncomingChats.collectAsStateWithLifecycle()
-    val unbriefedAutoPilotSummary by viewModel.unbriefedAutoPilotSummary.collectAsStateWithLifecycle()
+    val unbriefedAutoReplySummary by viewModel.unbriefedAutoReplySummary.collectAsStateWithLifecycle()
     val autonomousCommInitialTab by viewModel.autonomousCommInitialTab.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
     val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
@@ -331,7 +331,7 @@ fun JarvisApp(
                                     }
                                     HomeHubScreen(
                                         settings = settings,
-                                        userName = autoPilotConfig.userName.trim().ifBlank { "Sir" },
+                                        userName = autoReplyConfig.userName.trim().ifBlank { "Sir" },
                                     permissions = permissions,
                                     liveState = liveState,
                                     audioLevelState = audioLevelState,
@@ -376,8 +376,8 @@ fun JarvisApp(
                                     bootIntroPhase = bootIntroPhase,
                                     latestReplySession = latestReplySession,
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
-                                    unbriefedAutoPilotSummary = unbriefedAutoPilotSummary,
-                                    onOpenAutoPilotMsgs = viewModel::openAutonomousCommMsgs,
+                                    unbriefedAutoReplySummary = unbriefedAutoReplySummary,
+                                    onOpenAutoReplyMsgs = viewModel::openAutonomousCommMsgs,
                                     onToggleLiveMute = viewModel::toggleLiveMute
                                 )
                             } else {
@@ -754,36 +754,37 @@ fun JarvisApp(
                         )
 
                         ActiveModalSheet.AUTONOMOUS_COMM -> AutonomousCommSheet(
-                            config = autoPilotConfig,
+                            config = autoReplyConfig,
                             incomingChats = incomingChats,
                             oemReport = oemCompatibilityReport,
                             onDismiss = viewModel::dismissSheet,
                             onBackToSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                             onUpdateIdentity = { name, hon, aiName ->
-                                viewModel.autoPilotConfigRepo.updateIdentity(name, hon, aiName)
+                                viewModel.autoReplyConfigRepo.updateIdentity(name, hon, aiName)
                                 viewModel.showToast("Identity updated.")
                             },
                             onToggleVoiceOverride = viewModel::toggleVoiceOverride,
-                            onToggleAutoPilot = { enabled ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(autoPilotEnabled = enabled)
+                            onToggleAutoReply = { enabled ->
+                                viewModel.autoReplyConfigRepo.updateAutoReplyControls(autoReplyEnabled = enabled)
                             },
                             onSetMessagingMode = { mode ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(messagingMode = mode)
+                                viewModel.autoReplyConfigRepo.updateAutoReplyControls(messagingMode = mode)
                             },
                             onUpdateWhitelistedPackages = { pkgs ->
-                                viewModel.autoPilotConfigRepo.updateAutoPilotControls(whitelistedPackages = pkgs)
+                                viewModel.autoReplyConfigRepo.updateAutoReplyControls(whitelistedPackages = pkgs)
                             },
                             onUpdateAutoReplySettings = viewModel::updateAutoReplySettings,
                             onApproveDraft = viewModel::approvePendingChatDraft,
                             onDismissDraft = viewModel::dismissPendingChatDraft,
+                            onDismissAllDrafts = viewModel::dismissAllPendingChatDrafts,
                             onClearAutoReplyHistory = viewModel::clearAutoReplyHistory,
                             onRefreshOemReport = viewModel::refreshOemCompatibilityReport,
                             onOpenOemPermissionScreen = viewModel::openOemPermissionScreen,
                             onSpeakGreetingPreview = viewModel::speakReply,
                             initialSubTabIndex = autonomousCommInitialTab,
-                            onMsgsTabViewed = viewModel::markAutoPilotBriefingSeen,
+                            onMsgsTabViewed = viewModel::markAutoReplyBriefingSeen,
                             onUpdateBriefingPrefs = { talk, notif, mask ->
-                                viewModel.updateAutoPilotBriefingPreferences(
+                                viewModel.updateAutoReplyBriefingPreferences(
                                     proactiveTalkBriefingEnabled = talk,
                                     postReplyNotificationEnabled = notif,
                                     hideReplyTextOnLockscreen = mask

@@ -132,7 +132,7 @@ class OfflineTtsManager(context: Context) {
         language: AssistantLanguage,
         onDone: (() -> Unit)? = null
     ) {
-        val clean = com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+        val clean = com.jarvis.assistant.autoreply.CallerIntelligencePipeline
             .normalizeTextForSpeech(text, maxChars = 1100)
         if (clean.isEmpty()) {
             onDone?.invoke()
