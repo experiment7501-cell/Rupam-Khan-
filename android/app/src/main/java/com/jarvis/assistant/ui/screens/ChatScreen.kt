@@ -3,12 +3,16 @@ package com.jarvis.assistant.ui.screens
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Base64
+import android.view.ViewGroup
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,7 +27,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +47,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +62,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -64,10 +73,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.HorizontalDivider
@@ -89,25 +101,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.jarvis.assistant.data.ChatMessageItem
-import java.io.File
+import com.jarvis.assistant.data.PendingChatAttachment
+import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
+import com.jarvis.assistant.ui.components.formatMediaBytes
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
@@ -124,6 +139,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun ChatScreen(
@@ -131,11 +148,15 @@ fun ChatScreen(
     isStreaming: Boolean,
     streamingDraft: String,
     hasPendingImage: Boolean,
+    pendingAttachment: PendingChatAttachment? = null,
     isOnline: Boolean = true,
     hasGeminiApiKey: Boolean = true,
     onSendMessage: (String) -> Unit,
     onStopGenerating: () -> Unit = {},
     onAttachImageBase64: (String) -> Unit = {},
+    onAttachPendingAttachment: (PendingChatAttachment) -> Unit = { att ->
+        att.base64Data?.takeIf { !att.isVideo }?.let(onAttachImageBase64)
+    },
     onEditUserMessage: (String, String) -> Unit = { _, text -> onSendMessage(text) },
     onRetryAiMessage: (String) -> Unit = {},
     onSpeakMessage: (String) -> Unit,
@@ -157,42 +178,113 @@ fun ChatScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var editingMessageId by rememberSaveable { mutableStateOf<String?>(null) }
     var isDictating by remember { mutableStateOf(false) }
+    var showCameraCaptureModal by rememberSaveable { mutableStateOf(false) }
+    var previewMediaMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
 
-    // Zero-permission Android Photo Picker for Paperclip button (v87 parity)
+    // Zero-permission Android Photo & Video Picker for Paperclip + Gallery shortcut
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             coroutineScope.launch {
-                val base64 = withContext(Dispatchers.IO) {
+                val attachment = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val rawBitmap = BitmapFactory.decodeStream(stream) ?: return@use null
-                            val maxDim = 1024
-                            val ratio = minOf(
-                                maxDim.toFloat() / rawBitmap.width.coerceAtLeast(1),
-                                maxDim.toFloat() / rawBitmap.height.coerceAtLeast(1),
-                                1f
-                            )
-                            val scaled = if (ratio < 1f) {
-                                Bitmap.createScaledBitmap(
-                                    rawBitmap,
-                                    (rawBitmap.width * ratio).toInt().coerceAtLeast(1),
-                                    (rawBitmap.height * ratio).toInt().coerceAtLeast(1),
-                                    true
-                                )
-                            } else {
-                                rawBitmap
+                        val resolver = context.contentResolver
+                        val mimeType = resolver.getType(uri)?.lowercase().orEmpty()
+                        val isVideo = mimeType.startsWith("video/")
+                        val cacheDir = File(context.cacheDir, "chat_camera_capture").apply { mkdirs() }
+                        if (isVideo) {
+                            val ext = when {
+                                mimeType.contains("webm") -> "webm"
+                                mimeType.contains("quicktime") || mimeType.contains("mov") -> "mp4"
+                                else -> "mp4"
                             }
-                            val out = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
-                            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                            val outFile = File(cacheDir, "gallery_vid_${System.currentTimeMillis()}.$ext")
+                            resolver.openInputStream(uri)?.use { input ->
+                                outFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            if (!outFile.exists() || outFile.length() <= 0L) return@runCatching null
+
+                            var durationSec = 1
+                            var thumbPath: String? = null
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(outFile.absolutePath)
+                                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                    ?.toLongOrNull() ?: 0L
+                                if (durMs > 0L) {
+                                    durationSec = ((durMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+                                }
+                                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                if (frame != null) {
+                                    val thumbFile = File(cacheDir, "gallery_thumb_${System.currentTimeMillis()}.jpg")
+                                    thumbFile.outputStream().use { out ->
+                                        frame.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                    }
+                                    frame.recycle()
+                                    thumbPath = thumbFile.absolutePath
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                            val sizeBytes = outFile.length()
+                            val inlineB64 = if (sizeBytes <= 8L * 1024L * 1024L) {
+                                Base64.encodeToString(outFile.readBytes(), Base64.NO_WRAP)
+                            } else {
+                                null
+                            }
+                            PendingChatAttachment(
+                                kind = "video",
+                                mimeType = if (mimeType.isNotBlank()) mimeType else "video/mp4",
+                                localFilePath = outFile.absolutePath,
+                                base64Data = inlineB64,
+                                thumbnailFilePath = thumbPath,
+                                fileName = outFile.name,
+                                sizeBytes = sizeBytes,
+                                durationSec = durationSec
+                            )
+                        } else {
+                            resolver.openInputStream(uri)?.use { stream ->
+                                val rawBitmap = BitmapFactory.decodeStream(stream) ?: return@use null
+                                val maxDim = 1280
+                                val ratio = minOf(
+                                    maxDim.toFloat() / rawBitmap.width.coerceAtLeast(1),
+                                    maxDim.toFloat() / rawBitmap.height.coerceAtLeast(1),
+                                    1f
+                                )
+                                val scaled = if (ratio < 1f) {
+                                    Bitmap.createScaledBitmap(
+                                        rawBitmap,
+                                        (rawBitmap.width * ratio).toInt().coerceAtLeast(1),
+                                        (rawBitmap.height * ratio).toInt().coerceAtLeast(1),
+                                        true
+                                    ).also { if (it !== rawBitmap) rawBitmap.recycle() }
+                                } else {
+                                    rawBitmap
+                                }
+                                val out = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                scaled.recycle()
+                                val bytes = out.toByteArray()
+                                val outFile = File(cacheDir, "gallery_photo_${System.currentTimeMillis()}.jpg")
+                                outFile.writeBytes(bytes)
+                                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                PendingChatAttachment(
+                                    kind = "image",
+                                    mimeType = "image/jpeg",
+                                    localFilePath = outFile.absolutePath,
+                                    base64Data = b64,
+                                    fileName = outFile.name,
+                                    sizeBytes = outFile.length()
+                                )
+                            }
                         }
                     }.getOrNull()
                 }
-                if (!base64.isNullOrBlank()) {
+                if (attachment != null) {
                     JarvisHaptics.perform(context, HapticStyle.SUCCESS)
-                    onAttachImageBase64(base64)
+                    onAttachPendingAttachment(attachment)
                 }
             }
         }
@@ -458,7 +550,8 @@ fun ChatScreen(
                                 clipboard.setText(AnnotatedString(msg.text))
                                 onCopiedFeedback()
                             },
-                            onSpeak = { onSpeakMessage(msg.text) }
+                            onSpeak = { onSpeakMessage(msg.text) },
+                            onInspectMedia = { clickedMsg -> previewMediaMessage = clickedMsg }
                         )
                     }
 
@@ -539,34 +632,137 @@ fun ChatScreen(
         ) {
             HorizontalDivider(thickness = 1.dp, color = palette.divider)
 
-            // Pending Snapshot / Gallery Attachment Indicator
-            if (hasPendingImage) {
+            // Pending Photo / Video Attachment Preview Chip
+            val hasAnyPendingMedia = pendingAttachment != null || hasPendingImage
+            if (hasAnyPendingMedia) {
+                var pendingThumbBitmap by remember(
+                    pendingAttachment?.id,
+                    pendingAttachment?.localFilePath,
+                    pendingAttachment?.thumbnailFilePath,
+                    pendingAttachment?.base64Data
+                ) { mutableStateOf<Bitmap?>(null) }
+
+                LaunchedEffect(
+                    pendingAttachment?.id,
+                    pendingAttachment?.localFilePath,
+                    pendingAttachment?.thumbnailFilePath,
+                    pendingAttachment?.base64Data
+                ) {
+                    val att = pendingAttachment
+                    pendingThumbBitmap = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val thumbPath = att?.thumbnailFilePath?.takeIf { it.isNotBlank() }
+                            if (thumbPath != null && File(thumbPath).exists()) {
+                                return@runCatching BitmapFactory.decodeFile(thumbPath)
+                            }
+                            if (att != null && !att.isVideo) {
+                                val fp = att.localFilePath.takeIf { it.isNotBlank() }
+                                if (fp != null && File(fp).exists()) {
+                                    return@runCatching BitmapFactory.decodeFile(fp)
+                                }
+                                val b64 = att.base64Data?.takeIf { it.isNotBlank() }
+                                if (b64 != null) {
+                                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                    return@runCatching BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                }
+                            }
+                            null
+                        }.getOrNull()
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .clayInset(palette, cornerRadius = 16.dp)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("chat_pending_attachment_banner"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Image,
-                        contentDescription = null,
-                        tint = palette.tealAccentText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Image attached · Ready to analyze",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.ink,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(palette.softClay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val thumb = pendingThumbBitmap
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = if (pendingAttachment?.isVideo == true) "Attached video thumbnail" else "Attached photo thumbnail",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (pendingAttachment?.isVideo == true) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.58f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (pendingAttachment?.isVideo == true) Icons.Filled.Videocam else Icons.Filled.Image,
+                                contentDescription = null,
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                pendingAttachment?.isVideo == true -> {
+                                    val dur = formatChatVideoDuration(pendingAttachment.durationSec)
+                                    val sz = if (pendingAttachment.sizeBytes > 0L) {
+                                        " · ${formatMediaBytes(pendingAttachment.sizeBytes)}"
+                                    } else {
+                                        ""
+                                    }
+                                    "Video attached ($dur)$sz"
+                                }
+                                pendingAttachment != null -> {
+                                    val sz = if (pendingAttachment.sizeBytes > 0L) {
+                                        " · ${formatMediaBytes(pendingAttachment.sizeBytes)}"
+                                    } else {
+                                        ""
+                                    }
+                                    "Photo attached$sz"
+                                }
+                                else -> "Photo attached"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Ready to analyze with JARVIS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     ClayButtonContainer(
                         onClick = onClearPendingImage,
                         tone = ClayTone.SOFT,
                         cornerRadius = 10.dp,
                         enforceMinTouchTarget = false,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("chat_clear_attachment_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -599,7 +795,7 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // 1. Paperclip Attach button (Zero-permission Android Photo Picker)
+                    // 1. Paperclip Attach button (Zero-permission Android Photo & Video Picker)
                     ClayButtonContainer(
                         modifier = Modifier
                             .size(42.dp)
@@ -610,22 +806,22 @@ fun ChatScreen(
                         onClick = {
                             runCatching {
                                 photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                 )
                             }.onFailure {
-                                onOpenCameraTab()
+                                showCameraCaptureModal = true
                             }
                         }
                     ) {
                         Icon(
                             imageVector = Icons.Filled.AttachFile,
-                            contentDescription = "Attach photo from gallery",
+                            contentDescription = "Attach photo or video from gallery",
                             tint = palette.ink,
                             modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // 2. Camera Capture button
+                    // 2. Camera Capture button (v87 In-Chat Photo & Video Capture Modal — never opens Live Vision)
                     ClayButtonContainer(
                         modifier = Modifier
                             .size(42.dp)
@@ -633,11 +829,11 @@ fun ChatScreen(
                         tone = ClayTone.SOFT,
                         cornerRadius = 15.dp,
                         enforceMinTouchTarget = false,
-                        onClick = onOpenCameraTab
+                        onClick = { showCameraCaptureModal = true }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = "Take photo or use live camera",
+                            contentDescription = "Capture photo or video",
                             tint = palette.ink,
                             modifier = Modifier.size(18.dp)
                         )
@@ -678,7 +874,7 @@ fun ChatScreen(
                     }
 
                     // 4. Dynamic right action: Stop while streaming -> Send when draft/attachment exists -> Mic dictation
-                    val hasPayload = inputText.isNotBlank() || hasPendingImage
+                    val hasPayload = inputText.isNotBlank() || hasAnyPendingMedia
                     when {
                         isStreaming -> {
                             ClayButtonContainer(
@@ -765,9 +961,35 @@ fun ChatScreen(
                             }
                         }
                     }
-                }
             }
         }
+    }
+
+    // Dedicated v87 In-Chat Photo & Video Capture Modal
+    ChatCameraCaptureModal(
+        isOpen = showCameraCaptureModal,
+        hasCustomApiKey = hasGeminiApiKey,
+        onClose = { showCameraCaptureModal = false },
+        onAttachMedia = { attachment ->
+            JarvisHaptics.perform(context, HapticStyle.SUCCESS)
+            onAttachPendingAttachment(attachment)
+        },
+        onPickFromGallery = {
+            runCatching {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            }
+        }
+    )
+
+    // Fullscreen Sent Photo / Video Preview Dialog
+    val activePreviewMsg = previewMediaMessage
+    if (activePreviewMsg != null) {
+        ChatSentMediaViewerDialog(
+            message = activePreviewMsg,
+            onDismiss = { previewMediaMessage = null }
+        )
     }
 }
 
@@ -782,7 +1004,8 @@ private fun ChatBubbleRow(
     onCommitEdit: (String) -> Unit,
     onRetry: () -> Unit,
     onCopy: () -> Unit,
-    onSpeak: () -> Unit
+    onSpeak: () -> Unit,
+    onInspectMedia: (ChatMessageItem) -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -867,20 +1090,126 @@ private fun ChatBubbleRow(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val hasMediaAttachment = !message.attachmentBase64.isNullOrBlank() || !message.mediaUri.isNullOrBlank()
+                        val isVideoMsg = message.isVideoAttachment()
                         if (hasMediaAttachment) {
-                            var decodedBitmap by remember(message.id, message.mediaUri) { mutableStateOf<Bitmap?>(null) }
-                            LaunchedEffect(message.id, message.mediaUri) {
+                            var decodedBitmap by remember(message.id, message.mediaUri, message.metadataJson) {
+                                mutableStateOf<Bitmap?>(null)
+                            }
+                            LaunchedEffect(message.id, message.mediaUri, message.metadataJson, message.attachmentBase64) {
                                 val path = message.mediaUri
-                                if (!path.isNullOrBlank()) {
-                                    decodedBitmap = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            val f = File(path)
-                                            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
-                                        }.getOrNull()
-                                    }
+                                val thumbPath = message.resolvedThumbnailPath()
+                                decodedBitmap = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (isVideoMsg) {
+                                            if (!thumbPath.isNullOrBlank() && File(thumbPath).exists()) {
+                                                return@runCatching BitmapFactory.decodeFile(thumbPath)
+                                            }
+                                            if (!path.isNullOrBlank() && File(path).exists()) {
+                                                val retriever = MediaMetadataRetriever()
+                                                try {
+                                                    retriever.setDataSource(path)
+                                                    return@runCatching retriever.getFrameAtTime(
+                                                        0L,
+                                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                                    )
+                                                } finally {
+                                                    runCatching { retriever.release() }
+                                                }
+                                            }
+                                        } else {
+                                            if (!path.isNullOrBlank() && File(path).exists()) {
+                                                return@runCatching BitmapFactory.decodeFile(path)
+                                            }
+                                            val b64 = message.attachmentBase64?.takeIf { it.isNotBlank() }
+                                            if (b64 != null) {
+                                                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                                return@runCatching BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                            }
+                                        }
+                                        null
+                                    }.getOrNull()
                                 }
                             }
-                            if (decodedBitmap != null) {
+
+                            if (isVideoMsg) {
+                                val durText = formatChatVideoDuration(message.resolvedVideoDurationSec())
+                                val sizeBytes = message.resolvedMediaSizeBytes()
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(164.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF14110F))
+                                        .clickable(role = Role.Button) { onInspectMedia(message) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val thumb = decodedBitmap
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb.asImageBitmap(),
+                                            contentDescription = "Attached video preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.56f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Play video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.62f))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Videocam,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (durText == "00:00") "VIDEO" else "VIDEO · $durText",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = Color.White
+                                        )
+                                    }
+                                    if (sizeBytes > 0L) {
+                                        Text(
+                                            text = formatMediaBytes(sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = Color.White.copy(alpha = 0.90f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            } else if (decodedBitmap != null) {
                                 Image(
                                     bitmap = decodedBitmap!!.asImageBitmap(),
                                     contentDescription = "Attached photo",
@@ -889,6 +1218,7 @@ private fun ChatBubbleRow(
                                         .fillMaxWidth()
                                         .height(148.dp)
                                         .clip(RoundedCornerShape(14.dp))
+                                        .clickable(role = Role.Button) { onInspectMedia(message) }
                                 )
                             } else {
                                 Row(
@@ -902,7 +1232,7 @@ private fun ChatBubbleRow(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Attached image",
+                                        text = "Attached photo",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color(0xE6FFFDF9)
                                     )
@@ -1265,6 +1595,113 @@ private fun AssistantFormattedBody(
                         color = palette.ink
                     )
                 }
+            }
+        }
+    }
+}
+
+private fun formatChatVideoDuration(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+}
+
+@Composable
+private fun ChatSentMediaViewerDialog(
+    message: ChatMessageItem,
+    onDismiss: () -> Unit
+) {
+    val isVideo = message.isVideoAttachment()
+    var photoBitmap by remember(message.id) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(message.id) {
+        if (!isVideo) {
+            photoBitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val path = message.mediaUri
+                    if (!path.isNullOrBlank() && File(path).exists()) {
+                        BitmapFactory.decodeFile(path)
+                    } else {
+                        val b64 = message.attachmentBase64?.takeIf { it.isNotBlank() } ?: return@runCatching null
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0E0C0B))
+        ) {
+            if (isVideo && !message.mediaUri.isNullOrBlank()) {
+                var videoViewRef by remember(message.mediaUri) { mutableStateOf<VideoView?>(null) }
+                DisposableEffect(message.mediaUri) {
+                    onDispose {
+                        runCatching { videoViewRef?.stopPlayback() }
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoPath(message.mediaUri)
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                            }
+                            videoViewRef = this
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 72.dp, bottom = 32.dp, start = 12.dp, end = 12.dp)
+                )
+            } else if (photoBitmap != null) {
+                Image(
+                    bitmap = photoBitmap!!.asImageBitmap(),
+                    contentDescription = "Full photo preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 72.dp, bottom = 32.dp, start = 12.dp, end = 12.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close media viewer",
+                    tint = Color(0xFFF4EEE6),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

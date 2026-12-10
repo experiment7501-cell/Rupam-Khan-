@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.automation.AccessibilityTreePruner
 import com.jarvis.assistant.automation.RawUiNode
+import com.jarvis.assistant.autopilot.CallerIntelligencePipeline
 import com.jarvis.assistant.autopilot.JarvisAutonomousDatabase
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
@@ -18,6 +19,7 @@ import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.NavigationGuideItem
+import com.jarvis.assistant.data.PendingChatAttachment
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
@@ -27,6 +29,7 @@ import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.OfflineTtsManager
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -466,5 +469,85 @@ class PipelineAndBridgeIntegrationTest {
         } finally {
             client.shutdown()
         }
+    }
+
+    @Test
+    fun spokenRepliesNormalizationAndAttachmentVault_workReliably() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Speech normalization strips code blocks, markdown symbols, and URLs cleanly
+        val rawMarkdown = """
+            Namaste Sir, **yeh raha** [guide](https://example.com/docs):
+            ```kotlin
+            println("skip this code block")
+            ```
+            Visit https://jarvis.local/help for more details!
+        """.trimIndent()
+        val spoken = CallerIntelligencePipeline.normalizeTextForSpeech(rawMarkdown, maxChars = 650)
+        assertTrue(spoken.contains("Namaste Sir, yeh raha guide:"))
+        assertTrue(spoken.contains("code snippet"))
+        assertTrue(spoken.contains("Visit link for more details!"))
+        assertFalse(spoken.contains("println"))
+        assertFalse(spoken.contains("https://"))
+        assertFalse(spoken.contains("**"))
+
+        // 2. Empty input returns false immediately without hanging
+        assertFalse(
+            CallerIntelligencePipeline.getInstance(ctx)
+                .speakAndAwaitCompletion("   ", AssistantLanguage.HINGLISH.bcp47, forInAppAssistant = true)
+        )
+
+        // 3. Video + thumbnail persistence in JarvisVaultDatabase & ChatMessageItem metadata helpers
+        val cacheDir = File(ctx.cacheDir, "qa_media_test").apply { mkdirs() }
+        val tempVid = File(cacheDir, "sample.mp4").apply { writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03)) }
+        val tempThumb = File(cacheDir, "sample_thumb.jpg").apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())) }
+
+        val attachment = PendingChatAttachment(
+            kind = "video",
+            mimeType = "video/mp4",
+            localFilePath = tempVid.absolutePath,
+            thumbnailFilePath = tempThumb.absolutePath,
+            fileName = "sample.mp4",
+            sizeBytes = 4L,
+            durationSec = 9
+        )
+        assertTrue(attachment.isVideo)
+
+        val vault = JarvisVaultDatabase.getInstance(ctx)
+        val session = vault.createSession(title = "Video QA", isTitleCustom = false)
+        val (savedMediaPath, savedThumbPath) = vault.savePendingAttachmentFiles(
+            sessionId = session.id,
+            messageId = "u_vid_1",
+            attachment = attachment
+        )
+        assertNotNull(savedMediaPath)
+        assertNotNull(savedThumbPath)
+        assertTrue(File(savedMediaPath!!).exists())
+        assertTrue(File(savedThumbPath!!).exists())
+
+        val metaJson = JSONObject().apply {
+            put("attachmentKind", "video")
+            put("attachmentMimeType", "video/mp4")
+            put("durationSec", 9)
+            put("sizeBytes", 4L)
+            put("thumbnailPath", savedThumbPath)
+        }.toString()
+        val chatItem = ChatMessageItem(
+            id = "u_vid_1",
+            role = "user",
+            text = "Analyze this clip",
+            sessionId = session.id,
+            mediaUri = savedMediaPath,
+            metadataJson = metaJson
+        )
+        assertTrue(chatItem.isVideoAttachment())
+        assertEquals("video/mp4", chatItem.resolvedMediaMimeType())
+        assertEquals(9, chatItem.resolvedVideoDurationSec())
+        assertEquals(4L, chatItem.resolvedMediaSizeBytes())
+        assertEquals(savedThumbPath, chatItem.resolvedThumbnailPath())
+
+        vault.deleteSessionPermanently(session.id)
+        tempVid.delete()
+        tempThumb.delete()
     }
 }

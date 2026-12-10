@@ -118,6 +118,7 @@ fun JarvisApp(
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
     val streamingDraft by viewModel.streamingAssistantDraft.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageBase64.collectAsStateWithLifecycle()
+    val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
     val guides by viewModel.navigationGuides.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
@@ -357,12 +358,14 @@ fun JarvisApp(
                                     messages = activeSessionMessages,
                                     isStreaming = isChatStreaming,
                                     streamingDraft = streamingDraft,
-                                    hasPendingImage = pendingImage != null,
+                                    hasPendingImage = pendingImage != null || pendingAttachment != null,
+                                    pendingAttachment = pendingAttachment,
                                     isOnline = isNetworkOnline,
                                     hasGeminiApiKey = settings.hasGeminiApiKey,
                                     onSendMessage = viewModel::sendChatMessage,
                                     onStopGenerating = viewModel::stopChatGeneration,
                                     onAttachImageBase64 = viewModel::attachImageBase64,
+                                    onAttachPendingAttachment = viewModel::attachPendingAttachment,
                                     onEditUserMessage = viewModel::editUserMessage,
                                     onRetryAiMessage = viewModel::retryAiMessage,
                                     onSpeakMessage = viewModel::speakReply,

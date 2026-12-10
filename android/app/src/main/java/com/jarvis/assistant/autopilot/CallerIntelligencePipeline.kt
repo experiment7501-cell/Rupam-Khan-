@@ -99,8 +99,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         languageCode: String,
         @Suppress("UNUSED_PARAMETER") forInAppAssistant: Boolean = true
     ): Boolean {
-        val cleanText = text.trim()
-        if (cleanText.isEmpty()) return true
+        val cleanText = normalizeTextForSpeech(text, maxChars = 650)
+        if (cleanText.isEmpty()) return false
 
         playbackCancelled.set(false)
         currentlySpeaking.set(true)
@@ -113,13 +113,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             )
             if ((geminiWav == null || geminiWav.size <= 44) &&
                 !playbackCancelled.get() &&
-                isNetworkAvailable(appContext)
+                isNetworkAvailable(appContext) &&
+                !isInHttp429Cooldown()
             ) {
                 try {
-                    Thread.sleep(280L)
+                    Thread.sleep(240L)
                 } catch (_: InterruptedException) {
                     currentlySpeaking.set(false)
-                    return !playbackCancelled.get()
+                    return false
                 }
                 if (!playbackCancelled.get()) {
                     geminiWav = fetchGeminiTtsWavSync(
@@ -137,7 +138,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             if (geminiWav != null && geminiWav.size > 44) {
                 lastVoiceDiagnosticMessage = ""
-                return playWavBytesInApp(wavBytes = geminiWav)
+                if (playWavBytesInApp(wavBytes = geminiWav)) {
+                    return true
+                }
+                if (playbackCancelled.get()) {
+                    return false
+                }
             }
 
             if (isNetworkAvailable(appContext)) {
@@ -145,16 +151,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     buildVoiceFailureDiagnostic(appContext)
                 }
                 lastVoiceDiagnosticMessage = diag
-                Log.e(TAG, "Gemini TTS failed while online ($diag); skipping offline TTS fallback.")
+                Log.w(TAG, "Gemini TTS failed while online ($diag); falling back cleanly.")
                 currentlySpeaking.set(false)
-                return !playbackCancelled.get()
+                return false
             }
         } catch (err: Exception) {
-            Log.e(TAG, "Gemini TTS error: ${err.message}")
+            Log.w(TAG, "Gemini TTS error: ${err.message}")
             if (isNetworkAvailable(appContext)) {
                 lastVoiceDiagnosticMessage = "Gemini voice error: ${err.message ?: "network error"}"
                 currentlySpeaking.set(false)
-                return !playbackCancelled.get()
+                return false
             }
         }
 
@@ -188,7 +194,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val dataLength = parsed.dataLength.coerceAtMost(wavBytes.size - dataOffset)
             if (dataLength <= 0) {
                 currentlySpeaking.set(false)
-                return true
+                return false
             }
 
             val minBuf = AudioTrack.getMinBufferSize(
@@ -213,7 +219,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             if (track.state != AudioTrack.STATE_INITIALIZED) {
                 track.release()
                 currentlySpeaking.set(false)
-                return true
+                return false
             }
 
             try {
@@ -226,15 +232,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             var offset = dataOffset
             val end = dataOffset + dataLength
             val chunkBytes = 4096
+            var totalBytesWritten = 0
 
             while (offset < end && !playbackCancelled.get() && currentlySpeaking.get()) {
                 val toWrite = minOf(chunkBytes, end - offset)
                 val written = track.write(wavBytes, offset, toWrite)
                 if (written <= 0) break
+                totalBytesWritten += written
                 offset += written
             }
 
-            if (!playbackCancelled.get() && currentlySpeaking.get()) {
+            if (!playbackCancelled.get() && currentlySpeaking.get() && totalBytesWritten > 0) {
                 val tailWaitMs = ((minBuf.toDouble() / (sampleRate * 2.0)) * 1000.0).toLong().coerceIn(120L, 450L)
                 try {
                     Thread.sleep(tailWaitMs)
@@ -242,9 +250,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            !playbackCancelled.get()
+            !playbackCancelled.get() && totalBytesWritten > 0
         } catch (_: Exception) {
-            !playbackCancelled.get()
+            false
         } finally {
             currentlySpeaking.set(false)
             activeAudioTrackRef.set(null)
@@ -320,7 +328,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         val engine = fallbackTts
         if (engine == null || !fallbackTtsReady || text.isBlank()) {
             currentlySpeaking.set(false)
-            return true
+            return false
         }
         return try {
             playbackCancelled.set(false)
@@ -644,13 +652,48 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return null
         }
 
+        @JvmStatic
+        fun normalizeTextForSpeech(rawText: String, maxChars: Int = 650): String {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty()) return ""
+            var cleaned = trimmed
+                .replace(Regex("```[\\s\\S]*?```"), ", code snippet, ")
+                .replace(Regex("\\[([^\\]]+)\\]\\(https?://[^)]+\\)"), "$1")
+                .replace(Regex("`([^`]+)`"), "$1")
+                .replace(Regex("https?://\\S+"), " link ")
+                .replace(Regex("(?m)^\\s*[-+*•]\\s+"), "")
+                .replace(Regex("[*_#>`|~]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleaned.isEmpty()) {
+                cleaned = "Here is the response on your screen."
+            }
+            if (cleaned.length <= maxChars) return cleaned
+            val sliced = cleaned.take(maxChars)
+            val lastStop = maxOf(
+                sliced.lastIndexOf(". "),
+                sliced.lastIndexOf("! "),
+                sliced.lastIndexOf("? "),
+                sliced.lastIndexOf(", ")
+            )
+            if (lastStop > maxChars / 2) {
+                return sliced.substring(0, lastStop + 1).trim()
+            }
+            val lastSpace = sliced.lastIndexOf(' ')
+            return if (lastSpace > maxChars / 2) {
+                sliced.substring(0, lastSpace).trim()
+            } else {
+                sliced.trim()
+            }
+        }
+
         private fun fetchGeminiTtsDirectRest(
             text: String,
             voiceName: String,
             apiKey: String
         ): ByteArray? {
             val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
-            val cleanSpokenText = text.trim()
+            val cleanSpokenText = normalizeTextForSpeech(text, maxChars = 650)
             if (cleanSpokenText.isEmpty()) return null
             val safeVoice = com.jarvis.assistant.voice.AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
 

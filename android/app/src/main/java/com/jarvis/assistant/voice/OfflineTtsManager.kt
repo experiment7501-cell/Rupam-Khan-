@@ -74,6 +74,11 @@ class OfflineTtsManager(context: Context) {
                     if (queuedPending != null) {
                         speak(queuedPending.first, queuedPending.second, queuedPending.third)
                     }
+                } else {
+                    ready = false
+                    val failedPending = pendingUtterance
+                    pendingUtterance = null
+                    failedPending?.third?.invoke()
                 }
             }
         } catch (_: Exception) {
@@ -89,15 +94,46 @@ class OfflineTtsManager(context: Context) {
         }
     }
 
+    private fun selectBestLocale(engine: TextToSpeech, language: AssistantLanguage) {
+        val candidates = when (language) {
+            AssistantLanguage.HINGLISH -> listOf(
+                Locale("hi", "IN"),
+                Locale("hi"),
+                Locale("en", "IN"),
+                Locale.US,
+                Locale.ENGLISH,
+                Locale.getDefault()
+            )
+            AssistantLanguage.BENGLISH -> listOf(
+                Locale("bn", "IN"),
+                Locale("bn"),
+                Locale("en", "IN"),
+                Locale.US,
+                Locale.ENGLISH,
+                Locale.getDefault()
+            )
+            AssistantLanguage.ENGLISH -> listOf(
+                Locale("en", "IN"),
+                Locale.US,
+                Locale.ENGLISH,
+                Locale.getDefault()
+            )
+        }
+        for (locale in candidates) {
+            val status = runCatching { engine.setLanguage(locale) }.getOrNull() ?: continue
+            if (status != TextToSpeech.LANG_MISSING_DATA && status != TextToSpeech.LANG_NOT_SUPPORTED) {
+                return
+            }
+        }
+    }
+
     fun speak(
         text: String,
         language: AssistantLanguage,
         onDone: (() -> Unit)? = null
     ) {
-        val clean = text
-            .replace(Regex("```[\\s\\S]*?```"), " code block ")
-            .replace(Regex("[*_#`>]"), "")
-            .trim()
+        val clean = com.jarvis.assistant.autopilot.CallerIntelligencePipeline
+            .normalizeTextForSpeech(text, maxChars = 1100)
         if (clean.isEmpty()) {
             onDone?.invoke()
             return
@@ -112,22 +148,21 @@ class OfflineTtsManager(context: Context) {
         }
         var utteranceId: String? = null
         try {
-            val preferredLocale = when (language) {
-                AssistantLanguage.HINGLISH -> Locale("hi", "IN")
-                AssistantLanguage.BENGLISH -> Locale("bn", "IN")
-                AssistantLanguage.ENGLISH -> Locale("en", "IN")
-            }
-            val langResult = engine.setLanguage(preferredLocale)
-            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.setLanguage(Locale("en", "IN"))
-            }
+            selectBestLocale(engine, language)
             utteranceId = "jarvis_tts_${UUID.randomUUID()}"
             focusController.releaseAllWithPrefix(FOCUS_PREFIX)
             focusController.acquire(FOCUS_PREFIX + utteranceId)
             if (onDone != null) {
                 completionCallbacks[utteranceId] = onDone
             }
-            val queued = engine.speak(clean.take(900), TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val params = android.os.Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+            }
+            var queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            if (queued != TextToSpeech.SUCCESS) {
+                runCatching { engine.setLanguage(Locale.US) }
+                queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            }
             if (queued != TextToSpeech.SUCCESS) {
                 focusController.release(FOCUS_PREFIX + utteranceId)
                 completionCallbacks.remove(utteranceId)?.invoke()

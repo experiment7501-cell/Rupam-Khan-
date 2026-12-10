@@ -208,6 +208,22 @@ data class PendingSessionDelete(
 )
 
 @Immutable
+data class PendingChatAttachment(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val kind: String, // "image" | "video"
+    val mimeType: String, // "image/jpeg" | "video/mp4"
+    val localFilePath: String = "",
+    val base64Data: String? = null,
+    val thumbnailFilePath: String? = null,
+    val fileName: String = "",
+    val sizeBytes: Long = 0L,
+    val durationSec: Int = 0
+) {
+    val isVideo: Boolean
+        get() = kind == "video" || mimeType.startsWith("video/", ignoreCase = true)
+}
+
+@Immutable
 data class ChatMessageItem(
     val id: String,
     val role: String, // "user" | "assistant" | "system"
@@ -221,7 +237,36 @@ data class ChatMessageItem(
     val sessionId: String = "",
     val mediaUri: String? = null,
     val metadataJson: String? = null
-)
+) {
+    private fun metadataObject(): org.json.JSONObject? {
+        val raw = metadataJson?.trim().orEmpty()
+        if (!raw.startsWith("{")) return null
+        return runCatching { org.json.JSONObject(raw) }.getOrNull()
+    }
+
+    fun resolvedMediaMimeType(): String {
+        val fromMeta = metadataObject()?.optString("attachmentMimeType", "")?.trim().orEmpty()
+        if (fromMeta.isNotEmpty()) return fromMeta
+        val path = mediaUri.orEmpty().lowercase()
+        return if (path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".mkv")) {
+            "video/mp4"
+        } else {
+            "image/jpeg"
+        }
+    }
+
+    fun isVideoAttachment(): Boolean =
+        resolvedMediaMimeType().startsWith("video/", ignoreCase = true)
+
+    fun resolvedVideoDurationSec(): Int =
+        metadataObject()?.optInt("durationSec", 0)?.coerceAtLeast(0) ?: 0
+
+    fun resolvedMediaSizeBytes(): Long =
+        metadataObject()?.optLong("sizeBytes", 0L)?.coerceAtLeast(0L) ?: 0L
+
+    fun resolvedThumbnailPath(): String? =
+        metadataObject()?.optString("thumbnailPath", "")?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 @Immutable
 data class MemoryItem(

@@ -53,14 +53,15 @@ class GeminiChatClient {
         systemInstruction: String,
         history: List<ChatMessageItem>,
         userPrompt: String,
-        attachmentBase64Jpeg: String?,
+        attachmentBase64Jpeg: String? = null,
         functionDeclarations: JSONArray,
         webSearchEnabled: Boolean,
         onTokenDelta: (String) -> Unit,
         onToolExecuted: (ToolLogEntry) -> Unit,
         executeTool: suspend (String, JSONObject) -> JSONObject,
         consumeToolScreenshotBase64: () -> String? = { null },
-        activeLanguage: com.jarvis.assistant.data.AssistantLanguage? = null
+        activeLanguage: com.jarvis.assistant.data.AssistantLanguage? = null,
+        attachment: com.jarvis.assistant.data.PendingChatAttachment? = null
     ): ChatStreamResult = withContext(Dispatchers.IO) {
         val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
@@ -105,7 +106,53 @@ class GeminiChatClient {
         }
 
         val currentUserParts = JSONArray()
-        if (!attachmentBase64Jpeg.isNullOrBlank()) {
+        var hasVideoAttachment = false
+        var hasAnyAttachment = false
+        if (attachment != null) {
+            hasAnyAttachment = true
+            hasVideoAttachment = attachment.isVideo
+            val targetMime = attachment.mimeType.ifBlank {
+                if (attachment.isVideo) "video/mp4" else "image/jpeg"
+            }
+            val file = attachment.localFilePath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+            if (attachment.isVideo && file != null && file.exists() && file.length() > MAX_INLINE_MEDIA_BYTES) {
+                val uploadedUri = uploadMediaToGeminiFilesApi(cleanKey, file, targetMime)
+                if (uploadedUri.isNullOrBlank()) {
+                    return@withContext ChatStreamResult(
+                        finalText = "",
+                        toolLogs = emptyList(),
+                        modelUsed = "",
+                        error = "Could not upload video to Gemini. Try a shorter clip or check your internet connection."
+                    )
+                }
+                currentUserParts.put(
+                    JSONObject().put(
+                        "fileData",
+                        JSONObject()
+                            .put("mimeType", targetMime)
+                            .put("fileUri", uploadedUri)
+                    )
+                )
+            } else {
+                val b64 = attachment.base64Data?.takeIf { it.isNotBlank() }
+                    ?: if (file != null && file.exists() && file.length() <= MAX_INLINE_MEDIA_BYTES) {
+                        android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                    } else {
+                        null
+                    }
+                if (!b64.isNullOrBlank()) {
+                    currentUserParts.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", targetMime)
+                                .put("data", b64)
+                        )
+                    )
+                }
+            }
+        } else if (!attachmentBase64Jpeg.isNullOrBlank()) {
+            hasAnyAttachment = true
             currentUserParts.put(
                 JSONObject().put(
                     "inlineData",
@@ -116,7 +163,11 @@ class GeminiChatClient {
             )
         }
         val basePrompt = userPrompt.ifBlank {
-            if (!attachmentBase64Jpeg.isNullOrBlank()) "Analyze this attached image." else ""
+            when {
+                hasVideoAttachment -> "Analyze this attached video."
+                hasAnyAttachment -> "Analyze this attached image."
+                else -> ""
+            }
         }
         val effectivePrompt = if (trailingUnansweredUser.isNotBlank() && basePrompt.isNotBlank()) {
             "$trailingUnansweredUser\n\n$basePrompt"
@@ -576,5 +627,89 @@ class GeminiChatClient {
             }
         }
         return out
+    }
+
+    private fun uploadMediaToGeminiFilesApi(
+        apiKey: String,
+        file: java.io.File,
+        mimeType: String
+    ): String? {
+        if (!file.exists() || file.length() <= 0L) return null
+        return runCatching {
+            val fileBytes = file.length()
+            val startBody = JSONObject().put(
+                "file",
+                JSONObject().put("display_name", file.name.take(120))
+            )
+            val startReq = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey")
+                .addHeader("X-Goog-Upload-Protocol", "resumable")
+                .addHeader("X-Goog-Upload-Command", "start")
+                .addHeader("X-Goog-Upload-Header-Content-Length", fileBytes.toString())
+                .addHeader("X-Goog-Upload-Header-Content-Type", mimeType)
+                .post(startBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            val uploadUrl = okHttp.newCall(startReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                resp.header("X-Goog-Upload-URL")?.trim().orEmpty()
+            }
+            if (uploadUrl.isEmpty()) return@runCatching null
+
+            val mediaBody = okhttp3.RequestBody.Companion.let {
+                object : okhttp3.RequestBody() {
+                    override fun contentType() = mimeType.toMediaType()
+                    override fun contentLength() = fileBytes
+                    override fun writeTo(sink: okio.BufferedSink) {
+                        file.inputStream().use { input ->
+                            val buf = ByteArray(16_384)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                sink.write(buf, 0, read)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val uploadReq = Request.Builder()
+                .url(uploadUrl)
+                .addHeader("X-Goog-Upload-Offset", "0")
+                .addHeader("X-Goog-Upload-Command", "upload, finalize")
+                .post(mediaBody)
+                .build()
+
+            val fileJson = okHttp.newCall(uploadReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                JSONObject(resp.body?.string().orEmpty())
+            }.optJSONObject("file") ?: return@runCatching null
+
+            var fileUri = fileJson.optString("uri", "").trim()
+            val fileName = fileJson.optString("name", "").trim()
+            var state = fileJson.optString("state", "ACTIVE").trim()
+            var attempts = 0
+            while (state.equals("PROCESSING", ignoreCase = true) && fileName.isNotEmpty() && attempts < 20) {
+                Thread.sleep(1_200L)
+                attempts++
+                val pollReq = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/$fileName?key=$apiKey")
+                    .get()
+                    .build()
+                okHttp.newCall(pollReq).execute().use { pollResp ->
+                    if (pollResp.isSuccessful) {
+                        val polled = JSONObject(pollResp.body?.string().orEmpty())
+                        state = polled.optString("state", state)
+                        val polledUri = polled.optString("uri", "").trim()
+                        if (polledUri.isNotEmpty()) fileUri = polledUri
+                    }
+                }
+            }
+            if (state.equals("FAILED", ignoreCase = true) || fileUri.isEmpty()) null else fileUri
+        }.getOrNull()
+    }
+
+    companion object {
+        private const val MAX_INLINE_MEDIA_BYTES = 8L * 1024L * 1024L
     }
 }

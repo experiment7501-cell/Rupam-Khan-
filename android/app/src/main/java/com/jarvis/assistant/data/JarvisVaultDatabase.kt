@@ -364,6 +364,81 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }.getOrNull()
     }
 
+    /**
+     * Persists an attached photo or video (and optional video thumbnail) into app-private
+     * `files/chat_media/<sessionId>/` storage so large files never enter SQLite CursorWindow.
+     * Returns `(savedMediaPath, savedThumbnailPath)`.
+     */
+    fun savePendingAttachmentFiles(
+        sessionId: String,
+        messageId: String,
+        attachment: PendingChatAttachment
+    ): Pair<String?, String?> {
+        return runCatching {
+            val safeSession = sessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
+            val safeMsg = messageId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
+            val dir = File(File(appContext.filesDir, CHAT_MEDIA_DIR), safeSession)
+            if (!dir.exists()) dir.mkdirs()
+
+            val ext = when {
+                attachment.mimeType.contains("mp4", ignoreCase = true) -> "mp4"
+                attachment.mimeType.contains("webm", ignoreCase = true) -> "webm"
+                attachment.isVideo -> "mp4"
+                else -> "jpg"
+            }
+            val destFile = File(dir, "$safeMsg.$ext")
+            val srcFile = attachment.localFilePath.takeIf { it.isNotBlank() }?.let(::File)
+            var wrotePrimary = false
+            if (srcFile != null && srcFile.exists() && srcFile.length() > 0L) {
+                srcFile.inputStream().use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                wrotePrimary = true
+            } else if (!attachment.base64Data.isNullOrBlank()) {
+                val cleanB64 = attachment.base64Data.substringAfter("base64,", attachment.base64Data).trim()
+                val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    destFile.writeBytes(bytes)
+                    wrotePrimary = true
+                }
+            }
+
+            if (!wrotePrimary) return@runCatching null to null
+
+            var savedThumbPath: String? = null
+            if (attachment.isVideo) {
+                val thumbDest = File(dir, "${safeMsg}_thumb.jpg")
+                val existingThumb = attachment.thumbnailFilePath?.takeIf { it.isNotBlank() }?.let(::File)
+                if (existingThumb != null && existingThumb.exists() && existingThumb.length() > 0L) {
+                    existingThumb.inputStream().use { input ->
+                        thumbDest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    savedThumbPath = thumbDest.absolutePath
+                } else {
+                    runCatching {
+                        val retriever = android.media.MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(destFile.absolutePath)
+                            val frame = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            if (frame != null) {
+                                thumbDest.outputStream().use { out ->
+                                    frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                                }
+                                frame.recycle()
+                                savedThumbPath = thumbDest.absolutePath
+                            }
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                    }
+                }
+            }
+            destFile.absolutePath to savedThumbPath
+        }.getOrDefault(null to null)
+    }
+
     private fun deleteMediaFilesForSessions(db: SQLiteDatabase, sessionIds: Collection<String>) {
         if (sessionIds.isEmpty()) return
         val placeholders = sessionIds.joinToString(",") { "?" }

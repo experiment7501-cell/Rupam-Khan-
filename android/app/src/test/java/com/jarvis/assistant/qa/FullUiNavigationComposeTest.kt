@@ -112,6 +112,46 @@ class FullUiNavigationComposeTest {
     }
 
     @Test
+    fun chatCameraButton_opensInChatCaptureModalWithoutSwitchingToLiveVision() {
+        composeRule.waitForIdle()
+        val vm = viewModel()
+
+        // Open Chat tab and tap the in-chat camera button
+        composeRule.onNodeWithTag("dock_tab_chat").performClick()
+        composeRule.waitForIdle()
+        assertEquals(MainTab.CHAT, vm.selectedTab.value)
+
+        composeRule.onNodeWithTag("chat_camera_attach_button").performClick()
+        composeRule.waitForIdle()
+
+        // Must stay on Chat tab (never switch to Live Vision CAMERA tab) and open v87 capture modal
+        assertEquals(MainTab.CHAT, vm.selectedTab.value)
+        composeRule.onNodeWithTag("chat_camera_capture_modal").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_mode_photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_mode_video").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_shutter_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_gallery_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_system_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camera_close_button").assertIsDisplayed()
+
+        // Switch Photo -> Video mode inside modal cleanly
+        composeRule.onNodeWithTag("chat_camera_mode_video").clickInModalSheet()
+        composeRule.waitForIdle()
+        assertEquals(MainTab.CHAT, vm.selectedTab.value)
+
+        // Close modal -> remains on Chat tab; bottom dock Camera tab still opens Live Vision
+        composeRule.onNodeWithTag("chat_camera_close_button").clickInModalSheet()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_camera_capture_modal").assertDoesNotExist()
+        assertEquals(MainTab.CHAT, vm.selectedTab.value)
+
+        composeRule.onNodeWithTag("dock_tab_camera").performClick()
+        composeRule.waitForIdle()
+        assertEquals(MainTab.CAMERA, vm.selectedTab.value)
+        composeRule.onNodeWithTag("camera_toggle_live_vision_button").assertIsDisplayed()
+    }
+
+    @Test
     fun settingsSheet_savesSanitizedApiKeyAndTogglesV87Preferences() {
         composeRule.waitForIdle()
         val vm = viewModel()

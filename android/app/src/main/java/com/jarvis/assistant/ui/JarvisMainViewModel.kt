@@ -135,6 +135,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val voiceSessionWithCamera = AtomicBoolean(false)
     private val pendingPcScreenshotForChat = AtomicReference<String?>(null)
     private var activeChatJob: Job? = null
+    private var speakJob: Job? = null
     private var autoTitleJob: Job? = null
     private var historySearchJob: Job? = null
     private var undoDeleteJob: Job? = null
@@ -223,6 +224,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _pendingImageBase64 = MutableStateFlow<String?>(null)
     val pendingImageBase64: StateFlow<String?> = _pendingImageBase64.asStateFlow()
+
+    private val _pendingAttachment = MutableStateFlow<com.jarvis.assistant.data.PendingChatAttachment?>(null)
+    val pendingAttachment: StateFlow<com.jarvis.assistant.data.PendingChatAttachment?> = _pendingAttachment.asStateFlow()
 
     private val _permissionsHealth = MutableStateFlow(deviceController.inspectPermissionsHealth())
     val permissionsHealth: StateFlow<DevicePermissionsHealth> = _permissionsHealth.asStateFlow()
@@ -587,6 +591,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                 }
+                if (!s.spokenRepliesEnabled) {
+                    stopAnySpokenReply()
+                }
             }
         }
 
@@ -817,7 +824,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         offlineSpeechFallback.stopOfflineLoop()
-        offlineTts.stop()
+        stopAnySpokenReply()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
         _liveState.update {
@@ -1095,7 +1102,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     liveClient.sendUserTextTurn("Please inspect the photo I just captured and tell me what you see.")
                     showToast("Photo sent to active Gemini Live session.")
                 } else {
-                    _pendingImageBase64.value = b64
+                    attachImageBase64(b64)
                     _selectedTab.value = MainTab.CHAT
                     showToast("Photo attached to Chat.")
                 }
@@ -1107,13 +1114,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearPendingAttachment() {
         _pendingImageBase64.value = null
+        _pendingAttachment.value = null
     }
 
     fun attachImageBase64(b64: String) {
         val clean = b64.trim()
         if (clean.isNotEmpty()) {
             _pendingImageBase64.value = clean
+            val approxSize = ((clean.length.toLong() * 3L) / 4L).coerceAtLeast(1L)
+            _pendingAttachment.value = com.jarvis.assistant.data.PendingChatAttachment(
+                kind = "image",
+                mimeType = "image/jpeg",
+                base64Data = clean,
+                fileName = "photo.jpg",
+                sizeBytes = approxSize
+            )
         }
+    }
+
+    fun attachPendingAttachment(attachment: com.jarvis.assistant.data.PendingChatAttachment) {
+        _pendingAttachment.value = attachment
+        _pendingImageBase64.value = if (!attachment.isVideo) attachment.base64Data else null
     }
 
     fun startScreenVision(resultCode: Int, resultData: Intent) {
@@ -1129,11 +1150,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun sendChatMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
-        val attached = _pendingImageBase64.value
-        if ((prompt.isEmpty() && attached.isNullOrBlank()) || _isChatStreaming.value) return
-        val effectivePrompt = prompt.ifBlank { "Analyze this attached image." }
+        val attachedObj = _pendingAttachment.value
+        val attachedB64 = attachedObj?.base64Data?.takeIf { !attachedObj.isVideo } ?: _pendingImageBase64.value
+        val hasAnyMedia = attachedObj != null || !attachedB64.isNullOrBlank()
+        if ((prompt.isEmpty() && !hasAnyMedia) || _isChatStreaming.value) return
+        val effectivePrompt = prompt.ifBlank {
+            if (attachedObj?.isVideo == true) "Analyze this attached video." else "Analyze this attached image."
+        }
         val currentSettings = settings.value
         _pendingImageBase64.value = null
+        _pendingAttachment.value = null
 
         val userMsgId = "u_${UUID.randomUUID().toString().take(8)}"
         val nowMs = System.currentTimeMillis()
@@ -1150,7 +1176,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 title = SessionTitleGenerator.buildLocalFallbackTitle(
                     rawText = effectivePrompt,
                     mode = ChatSessionMode.CHAT,
-                    hasImage = attached != null
+                    hasImage = hasAnyMedia
                 ),
                 mode = ChatSessionMode.CHAT,
                 isTitleCustom = false,
@@ -1161,17 +1187,34 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 _activeSessionId.value = targetSessionId
             }
 
-            val savedMediaUri = attached?.takeIf { it.isNotBlank() }?.let { b64 ->
-                vault.saveAttachmentMediaFile(targetSessionId, userMsgId, b64)
+            val (savedMediaUri, savedThumbUri) = if (attachedObj != null) {
+                vault.savePendingAttachmentFiles(targetSessionId, userMsgId, attachedObj)
+            } else {
+                val imgPath = attachedB64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                    vault.saveAttachmentMediaFile(targetSessionId, userMsgId, b64)
+                }
+                imgPath to null
+            }
+            val attachmentMetaJson = if (attachedObj != null) {
+                org.json.JSONObject().apply {
+                    put("attachmentKind", attachedObj.kind)
+                    put("attachmentMimeType", attachedObj.mimeType)
+                    put("durationSec", attachedObj.durationSec)
+                    put("sizeBytes", attachedObj.sizeBytes)
+                    if (!savedThumbUri.isNullOrBlank()) put("thumbnailPath", savedThumbUri)
+                }.toString()
+            } else {
+                null
             }
             val userMsg = ChatMessageItem(
                 id = userMsgId,
                 role = "user",
                 text = effectivePrompt,
                 timestampMs = nowMs,
-                attachmentBase64 = attached,
+                attachmentBase64 = attachedB64,
                 sessionId = targetSessionId,
-                mediaUri = savedMediaUri
+                mediaUri = savedMediaUri,
+                metadataJson = attachmentMetaJson
             )
             vault.insertMessageAndTouchSession(
                 sessionId = targetSessionId,
@@ -1230,7 +1273,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 systemInstruction = systemPrompt,
                 history = priorSessionHistory,
                 userPrompt = effectivePrompt,
-                attachmentBase64Jpeg = attached,
+                attachmentBase64Jpeg = attachedB64,
                 functionDeclarations = declarations,
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 onTokenDelta = { fullSoFar ->
@@ -1247,7 +1290,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 consumeToolScreenshotBase64 = {
                     pendingPcScreenshotForChat.getAndSet(null)
                 },
-                activeLanguage = currentSettings.language
+                activeLanguage = currentSettings.language,
+                attachment = attachedObj
             )
 
             val replyText = when {
@@ -1292,8 +1336,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
 
+            val latestSettings = settings.value
             if (result.error == null &&
-                currentSettings.spokenRepliesEnabled &&
+                replyText.isNotBlank() &&
+                latestSettings.spokenRepliesEnabled &&
                 !_liveState.value.isActive &&
                 activeChatGeneration.get() == generation
             ) {
@@ -1325,6 +1371,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         activeChatJob?.cancel()
         activeChatJob = null
         activeChatGeneration.incrementAndGet()
+        stopAnySpokenReply()
         val draft = _streamingAssistantDraft.value.trim()
         val currentSid = _activeSessionId.value
         _streamingAssistantDraft.value = ""
@@ -1362,9 +1409,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         activeChatJob = null
         autoTitleJob?.cancel()
         activeChatGeneration.incrementAndGet()
+        stopAnySpokenReply()
         _isChatStreaming.value = false
         _streamingAssistantDraft.value = ""
         _pendingImageBase64.value = null
+        _pendingAttachment.value = null
         _activeSessionId.value = null
         _activeSessionMessages.value = emptyList()
         if (navigateToChat) {
@@ -1384,9 +1433,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             activeChatJob?.cancel()
             activeChatJob = null
             activeChatGeneration.incrementAndGet()
+            stopAnySpokenReply()
             _isChatStreaming.value = false
             _streamingAssistantDraft.value = ""
             _pendingImageBase64.value = null
+            _pendingAttachment.value = null
         }
         _activeSessionId.value = sessionId
         if (navigateToChat) {
@@ -1531,30 +1582,47 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun stopAnySpokenReply() {
+        speakJob?.cancel()
+        speakJob = null
+        runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
+        offlineTts.stop()
+    }
+
     fun speakReply(text: String) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        stopAnySpokenReply()
         val currentSettings = settings.value
+        val spokenText = CallerIntelligencePipeline.normalizeTextForSpeech(cleanText, maxChars = 900)
+        if (spokenText.isEmpty()) return
+
         if (currentSettings.voiceEngine != VoiceEnginePreference.GEMINI_AI || !currentSettings.hasGeminiApiKey) {
-            offlineTts.speak(text, currentSettings.language)
+            offlineTts.speak(spokenText, currentSettings.language)
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        speakJob = viewModelScope.launch(Dispatchers.IO) {
             val spoke = try {
                 CallerIntelligencePipeline.getInstance(appContext)
                     .speakAndAwaitCompletion(
-                        text = text.take(550),
+                        text = spokenText.take(650),
                         languageCode = currentSettings.language.bcp47,
                         forInAppAssistant = true
                     )
             } catch (_: Exception) {
                 false
             }
-            if (!spoke) {
-                offlineTts.speak(text, currentSettings.language)
+            if (!spoke && isActive) {
+                val fallbackLang = settings.value.language
+                withContext(Dispatchers.Main) {
+                    offlineTts.speak(spokenText, fallbackLang)
+                }
             }
         }
     }
 
     fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
+        stopAnySpokenReply()
         val lang = settings.value.language
         val honorific = autoPilotConfig.value.userName.ifBlank { autoPilotConfig.value.userHonorific.ifBlank { "Sir" } }
         val sample = when (lang) {
@@ -1567,7 +1635,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             showToast("Playing ${engine.label} preview.")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        speakJob = viewModelScope.launch(Dispatchers.IO) {
             val spoke = try {
                 CallerIntelligencePipeline.getInstance(appContext)
                     .speakAndAwaitCompletion(
@@ -1578,8 +1646,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 false
             }
-            if (!spoke) {
-                offlineTts.speak(sample, lang)
+            if (!spoke && isActive) {
+                withContext(Dispatchers.Main) {
+                    offlineTts.speak(sample, lang)
+                }
             }
             withContext(Dispatchers.Main) {
                 showToast("Playing ${engine.label} preview.")
@@ -2157,6 +2227,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _activeSessionId.value = null
         _activeSessionMessages.value = emptyList()
         _pendingImageBase64.value = null
+        _pendingAttachment.value = null
+        stopAnySpokenReply()
         _apiKeyValidationStatus.value = ""
         _isValidatingApiKey.value = false
         _streamingAssistantDraft.value = ""
