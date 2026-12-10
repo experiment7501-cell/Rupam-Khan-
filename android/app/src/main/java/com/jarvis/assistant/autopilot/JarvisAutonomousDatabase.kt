@@ -29,7 +29,11 @@ data class ContactAutoPilotRule(
     val displayName: String,
     val ruleMode: ContactAutoPilotRuleMode,
     val updatedAtMs: Long
-)
+) {
+    val normalizedKey: String get() = contactKey
+    val contactName: String get() = displayName
+    val mode: ContactAutoPilotRuleMode get() = ruleMode
+}
 
 data class ThreadConversationTurn(
     val id: Long = 0L,
@@ -38,7 +42,9 @@ data class ThreadConversationTurn(
     val senderName: String,
     val messageText: String,
     val timestampMs: Long
-)
+) {
+    fun toFormattedTurn(): String = "$senderName: $messageText"
+}
 
 /**
  * Local-First AES-256-GCM Encrypted Message Auto-Pilot Database (v8).

@@ -577,7 +577,6 @@ fun <T> ClaySegmentedBar(
 }
 
 /**
-/**
  * Soft Matte Clay Mechanical Toggle Switch with press-down sink, unified slider-scaled haptics,
  * 3D matte seafoam-to-pine teal ON track with dark-teal bottom bevel lip, carved warm-stone
  * 3D matte OFF track with bottom bevel lip, and 3D warm-porcelain sphere thumb.

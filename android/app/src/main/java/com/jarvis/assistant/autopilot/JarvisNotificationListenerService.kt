@@ -318,9 +318,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         appendContactHistoryLine(convKey, "$senderName: $messageText")
         runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext).appendThreadTurn(
-                convKey = convKey,
-                role = "sender",
-                speaker = senderName,
+                threadKey = convKey,
+                senderRole = "sender",
+                senderName = senderName,
                 messageText = messageText,
                 timestampMs = now
             )
@@ -438,12 +438,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val contactRule = runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext).getRuleForSender(burst.senderName)
         }.getOrNull()
-        if (contactRule?.mode == ContactAutoPilotRuleMode.BLOCK) {
+        if (contactRule?.ruleMode == ContactAutoPilotRuleMode.BLOCK) {
             val blockedSkipped = baseEvent.copy(
                 status = "skipped",
                 decision = "IGNORE",
                 confidence = 1.0f,
-                triageReason = "Blocked by per-contact rule (${contactRule.contactName})",
+                triageReason = "Blocked by per-contact rule (${contactRule.displayName})",
                 skipReason = "Blocked by per-contact Auto-Pilot rule"
             )
             upsertRecentMessage(blockedSkipped, applicationContext)
@@ -452,7 +452,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) &&
-            contactRule?.mode != ContactAutoPilotRuleMode.ALWAYS_ALLOW
+            contactRule?.ruleMode != ContactAutoPilotRuleMode.ALWAYS_ALLOW
         ) {
             val quietSkipped = baseEvent.copy(
                 status = "skipped",
@@ -470,7 +470,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext)
                 .getRecentThreadTurns(burst.convKey, limit = 12)
-                .forEach { combinedHistory.add(it) }
+                .forEach { turn -> combinedHistory.add(turn.toFormattedTurn()) }
         }
         getContactHistoryLines(burst.convKey).forEach { combinedHistory.add(it) }
         burst.historyLines.forEach { combinedHistory.add(it) }
@@ -2070,9 +2070,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             if (persistCtx != null) {
                 runCatching {
                     JarvisAutonomousDatabase.getInstance(persistCtx).appendThreadTurn(
-                        convKey = convKey,
-                        role = "jarvis",
-                        speaker = assistantName,
+                        threadKey = convKey,
+                        senderRole = "jarvis",
+                        senderName = assistantName,
                         messageText = replyText
                     )
                 }
@@ -2256,6 +2256,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     action = JarvisWatchdogReceiver.ACTION_APPROVE_AUTOPILOT_DRAFT
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
                     putExtra(JarvisWatchdogReceiver.EXTRA_CUSTOM_REPLY, draft.generatedReply)
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, notifId)
                 }
                 val approvePi = PendingIntent.getBroadcast(
                     context,
@@ -2267,6 +2268,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 val dismissIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
                     action = JarvisWatchdogReceiver.ACTION_DISMISS_AUTOPILOT_DRAFT
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.key)
+                    putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, notifId)
                 }
                 val dismissPi = PendingIntent.getBroadcast(
                     context,

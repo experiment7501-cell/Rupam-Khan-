@@ -927,6 +927,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     // ── Memory Bank ─────────────────────────────────────────────────────────
 
     @Synchronized
+    fun getAllMemories(): List<MemoryItem> = _memories.value.ifEmpty { queryMemories() }
+
+    @Synchronized
     fun queryMemories(): List<MemoryItem> {
         val list = mutableListOf<MemoryItem>()
         val cursor = readableDatabase.query(
@@ -1077,6 +1080,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     }
 
     // ── Smart Contacts & Spoken Aliases ─────────────────────────────────────
+
+    @Synchronized
+    fun getAllContacts(): List<ContactRecord> = _contacts.value.ifEmpty { queryContacts() }
+
+    @Synchronized
+    fun getAllContactAliases(): List<ContactAliasRecord> = _contactAliases.value.ifEmpty { queryAliases() }
 
     @Synchronized
     fun queryContacts(): List<ContactRecord> {

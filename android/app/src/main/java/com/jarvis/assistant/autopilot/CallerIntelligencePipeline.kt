@@ -35,7 +35,11 @@ data class MessageAnalysisResult(
     val urgency: String, // "low" | "normal" | "urgent"
     val relationship: String, // "friend" | "family" | "work" | "unknown"
     val shouldSkip: Boolean = false,
-    val skipReason: String = ""
+    val skipReason: String = "",
+    val decision: String = "AUTO_SEND", // "IGNORE" | "DRAFT_ONLY" | "AUTO_SEND"
+    val confidence: Float = 0.85f,
+    val riskFlags: List<String> = emptyList(),
+    val triageReason: String = ""
 )
 
 /**

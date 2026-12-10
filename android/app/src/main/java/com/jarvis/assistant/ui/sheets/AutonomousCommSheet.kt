@@ -768,7 +768,7 @@ fun AutonomousCommSheet(
                     if (contactRules.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             contactRules.forEach { rule ->
-                                val isBlocked = rule.mode == ContactAutoPilotRuleMode.BLOCK
+                                val isBlocked = rule.ruleMode == ContactAutoPilotRuleMode.BLOCK
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -779,7 +779,7 @@ fun AutonomousCommSheet(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = rule.contactName,
+                                            text = rule.displayName,
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = palette.ink
                                         )
@@ -798,7 +798,7 @@ fun AutonomousCommSheet(
                                             coroutineScope.launch {
                                                 val updated = withContext(Dispatchers.IO) {
                                                     val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-                                                    db.deleteContactRule(rule.normalizedKey)
+                                                    db.deleteContactRule(rule.contactKey)
                                                     db.getContactRules()
                                                 }
                                                 contactRules.clear()
