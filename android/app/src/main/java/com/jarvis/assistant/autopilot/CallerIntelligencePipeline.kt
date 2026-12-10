@@ -902,10 +902,15 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
          * Deterministic local risk scanner that acts as a hard safety net alongside Gemini's risk_flags.
          */
         @JvmStatic
-        fun detectDeterministicRiskFlags(senderName: String, incomingMessage: String): List<String> {
+        @JvmOverloads
+        fun detectDeterministicRiskFlags(
+            senderName: String,
+            message: String,
+            @Suppress("UNUSED_PARAMETER") isGroupConversation: Boolean = false
+        ): List<String> {
             val flags = LinkedHashSet<String>()
             val sLower = senderName.trim().lowercase(Locale.ROOT)
-            val mLower = incomingMessage.trim().lowercase(Locale.ROOT)
+            val mLower = message.trim().lowercase(Locale.ROOT)
             val combined = "$sLower $mLower"
 
             // 1. OTP / Security / Auth codes
@@ -1080,6 +1085,45 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
 
             return Triple("AUTO_SEND", clampedConf, emptyList())
+        }
+
+        /**
+         * Overloaded 3-tier conservative triage gate returning a fully updated [MessageAnalysisResult].
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun applyConservativeTriageGating(
+            rawResult: MessageAnalysisResult,
+            deterministicRiskFlags: List<String>,
+            contactRule: ContactAutoPilotRule? = null,
+            config: UserPersonalizationConfig
+        ): MessageAnalysisResult {
+            val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
+                rawDecision = if (rawResult.shouldSkip) "IGNORE" else rawResult.decision,
+                rawConfidence = rawResult.confidence,
+                modelRiskFlags = rawResult.riskFlags,
+                deterministicRiskFlags = deterministicRiskFlags,
+                replyText = rawResult.replyText,
+                config = config,
+                contactRuleMode = contactRule?.ruleMode
+            )
+            val shouldSkip = finalDecision == "IGNORE"
+            val reason = rawResult.triageReason.ifEmpty {
+                when {
+                    shouldSkip -> rawResult.skipReason.ifEmpty { "Filtered by 3-tier safety triage" }
+                    finalFlags.isNotEmpty() -> "Held as draft due to ${finalFlags.joinToString(", ")}"
+                    else -> "Triaged as $finalDecision (${(finalConf * 100).toInt()}% confidence)"
+                }
+            }
+            return rawResult.copy(
+                replyText = if (shouldSkip) "" else rawResult.replyText,
+                shouldSkip = shouldSkip,
+                skipReason = if (shouldSkip) reason else rawResult.skipReason,
+                decision = finalDecision,
+                confidence = finalConf,
+                riskFlags = finalFlags,
+                triageReason = reason
+            )
         }
 
         private fun analyzeChatMessageDirectGemini(
