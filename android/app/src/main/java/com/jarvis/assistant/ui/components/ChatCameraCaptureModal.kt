@@ -989,7 +989,7 @@ private fun ChatCameraCaptureModalContent(
                         }
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = shutterFlash,
                         enter = fadeIn(tween(30)),
                         exit = fadeOut(tween(150))

@@ -127,8 +127,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val liveBriefingKickoffSent = AtomicBoolean(false)
     private val latestChatBriefingIds = AtomicReference<List<String>>(emptyList())
 
-    private val chatClient = GeminiChatClient()
-    private val toolExecutor = NativeToolExecutor(
+    private val chatClient: GeminiChatClient = GeminiChatClient()
+    private val toolExecutor: NativeToolExecutor = NativeToolExecutor(
         appContext = appContext,
         settingsStore = settingsStore,
         vault = vault,
@@ -434,9 +434,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     val isNetworkOnline: StateFlow<Boolean> = offlineSpeechFallback.isOnline
 
-    private val liveClient = GeminiLiveClient(
+    private val liveClient: GeminiLiveClient = GeminiLiveClient(
         object : GeminiLiveCallbacks {
-            override fun onStateChanged(state: LiveConnectionState, detail: String) {
+            override fun onStateChanged(state: LiveConnectionState, detail: String): Unit {
                 _liveState.update { cur ->
                     val reconnectAttemptParsed = if (state == LiveConnectionState.RECONNECTING) {
                         Regex("""\((\d+)/\d+\)""").find(detail)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cur.reconnectAttempt
@@ -478,7 +478,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
 
-            override fun onAudioOutput(pcm24kBytes: ByteArray) {
+            override fun onAudioOutput(pcm24kBytes: ByteArray): Unit {
                 audioEngine.enqueuePlaybackPcm(pcm24kBytes)
             }
 
