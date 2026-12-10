@@ -174,7 +174,7 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun backupVault_performsLosslessRoomDatabaseAndWebPwaV2RoundTrip() = runBlocking {
+    fun backupVault_performsLosslessRoomDatabaseAndWebPwaV2RoundTrip(): Unit = runBlocking<Unit> {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val vault = JarvisVaultDatabase.getInstance(ctx)
         val settingsStore = JarvisSettingsStore.getInstance(ctx)
@@ -267,7 +267,7 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun pcCompanionClient_discoversToolsRelaysScreenshotsAndHandlesUnauthorizedError() = runBlocking {
+    fun pcCompanionClient_discoversToolsRelaysScreenshotsAndHandlesUnauthorizedError(): Unit = runBlocking<Unit> {
         val server = MockWebServer()
         val authSeen = CopyOnWriteArrayList<String>()
 
@@ -374,7 +374,7 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun accessibilityContactsKeySanitizationAndLiveSetupTools_passCleanly() = runBlocking {
+    fun accessibilityContactsKeySanitizationAndLiveSetupTools_passCleanly(): Unit = runBlocking<Unit> {
         // 1. Accessibility Tree Pruner on noisy YouTube/WhatsApp hierarchy
         val noisyTree = (1..60).map { i ->
             RawUiNode(
@@ -472,7 +472,7 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun spokenRepliesNormalizationAndAttachmentVault_workReliably() = runBlocking {
+    fun spokenRepliesNormalizationAndAttachmentVault_workReliably(): Unit = runBlocking<Unit> {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
 
         // 1. Speech normalization strips code blocks, markdown symbols, and URLs cleanly
@@ -549,5 +549,6 @@ class PipelineAndBridgeIntegrationTest {
         vault.deleteSessionPermanently(session.id)
         tempVid.delete()
         tempThumb.delete()
+        Unit
     }
 }
