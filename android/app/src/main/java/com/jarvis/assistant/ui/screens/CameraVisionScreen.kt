@@ -3,7 +3,6 @@ package com.jarvis.assistant.ui.screens
 import android.os.SystemClock
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -365,7 +364,7 @@ fun CameraVisionScreen(
                 }
 
                 // Non-Blocking Centered Lens Switch Pill Toast ("Front camera" / "Rear camera")
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = !cameraSwitchNotice.isNullOrBlank(),
                     enter = fadeIn(),
                     exit = fadeOut(),

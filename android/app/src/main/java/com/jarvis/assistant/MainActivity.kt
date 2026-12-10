@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -189,12 +190,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestScreenShareProjection() {
-        val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-        if (pm == null) {
+        val mediaProjectionManager =
+            getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mediaProjectionManager == null) {
             viewModel.showToast("Screen capture is unavailable on this device.")
             return
         }
         BootIntroSessionGuard.suppressNextForegroundReplay()
-        screenShareLauncher.launch(pm.createScreenCaptureIntent())
+        val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = MediaProjectionConfig.createConfigForDefaultDisplay()
+            mediaProjectionManager.createScreenCaptureIntent(config)
+        } else {
+            mediaProjectionManager.createScreenCaptureIntent()
+        }
+        screenShareLauncher.launch(captureIntent)
     }
 }
