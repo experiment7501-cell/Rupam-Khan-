@@ -2303,22 +2303,27 @@ fun SettingsSheet(
             ) {
                 // Header Row: Collapsed by default — tapping the header or button unhides all PC Automation settings
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clayTactileClickable(
-                            role = Role.Button,
-                            hapticStyle = HapticStyle.LIGHT,
-                            cornerRadius = 16.dp
-                        ) {
-                            pcAutomationExpanded = !pcAutomationExpanded
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .clayTactileClickable(
+                                role = Role.Button,
+                                hapticStyle = HapticStyle.LIGHT,
+                                cornerRadius = 16.dp
+                            ) {
+                                if (!pcAutomationExpanded) {
+                                    pcAutomationExpanded = true
+                                    pcSetupExpanded = true
+                                } else {
+                                    pcAutomationExpanded = false
+                                }
+                            }
                     ) {
                         Box(
                             modifier = Modifier
@@ -2397,45 +2402,13 @@ fun SettingsSheet(
                 }
 
                 // Entire Desktop PC Automation body stays hidden until tapped by user
-                AnimatedVisibility(visible = pcAutomationExpanded) {
+                if (pcAutomationExpanded) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Optional 1-Click Setup toggle row inside expanded PC Automation card
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            ClayButtonContainer(
-                                modifier = Modifier.height(34.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 12.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = { pcSetupExpanded = !pcSetupExpanded }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = if (pcSetupExpanded) "Hide 1-Click Setup" else "1-Click Setup",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = palette.tealAccentText
-                                    )
-                                    Icon(
-                                        imageVector = if (pcSetupExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.ExpandMore,
-                                        contentDescription = null,
-                                        tint = palette.tealAccentText,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            }
-                        }
-
                         // Collapsible Inset: Windows PowerShell 1-Command Setup
-                        AnimatedVisibility(visible = pcSetupExpanded) {
+                        if (pcSetupExpanded) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

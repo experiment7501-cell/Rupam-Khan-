@@ -230,6 +230,7 @@ fun JarvisApp(
             scrimColor = if (palette.isDark) Color(0xA6080605) else Color(0x5A342618),
             drawerContent = {
                 ModalDrawerSheet(
+                    modifier = Modifier.testTag("history_drawer_sheet"),
                     drawerContainerColor = palette.canvas,
                     drawerContentColor = palette.ink,
                     drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
