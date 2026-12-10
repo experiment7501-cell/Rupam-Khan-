@@ -131,8 +131,12 @@ fun LiveVoiceScreen(
         LiveConnectionState.LISTENING -> if (liveState.isMuted) "Microphone muted" else "Listening to your voice..."
         LiveConnectionState.SPEAKING -> "JARVIS is speaking..."
         LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Thinking..." }
-        LiveConnectionState.CONNECTED -> "Connected · Speak anytime"
-        LiveConnectionState.OFFLINE_FALLBACK -> "Offline voice (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }})"
+        LiveConnectionState.CONNECTED -> if (liveState.isMuted) "Microphone muted" else "Connected · Speak anytime"
+        LiveConnectionState.OFFLINE_FALLBACK -> if (liveState.isMuted) {
+            "Microphone muted"
+        } else {
+            "Offline voice (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }})"
+        }
         LiveConnectionState.AUTH_ERROR -> "Gemini API key required"
         LiveConnectionState.QUOTA_ERROR -> "Rate limit reached"
         LiveConnectionState.NETWORK_ERROR -> "Connection lost"
@@ -270,7 +274,8 @@ fun LiveVoiceScreen(
                         }
                     },
                     size = orbSize,
-                    equalizerOnlyMode = true
+                    equalizerOnlyMode = true,
+                    isMuted = liveState.isMuted
                 )
 
                 Spacer(Modifier.height(18.dp))

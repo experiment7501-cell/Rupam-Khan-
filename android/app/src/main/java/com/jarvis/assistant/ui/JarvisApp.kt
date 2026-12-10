@@ -332,6 +332,8 @@ fun JarvisApp(
                                     onOrbTap = {
                                         if (!permissions.recordAudio) {
                                             onRequestRuntimePermissions()
+                                        } else if (liveState.isActive && liveState.isMuted) {
+                                            viewModel.toggleLiveMute()
                                         } else if (liveState.isActive) {
                                             viewModel.stopLiveSession()
                                         } else {
@@ -355,7 +357,8 @@ fun JarvisApp(
                                     latestReplySession = latestReplySession,
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
                                     unbriefedAutoPilotSummary = unbriefedAutoPilotSummary,
-                                    onOpenAutoPilotMsgs = viewModel::openAutonomousCommMsgs
+                                    onOpenAutoPilotMsgs = viewModel::openAutonomousCommMsgs,
+                                    onToggleLiveMute = viewModel::toggleLiveMute
                                 )
                             } else {
                                 ChatScreen(

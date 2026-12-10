@@ -845,7 +845,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val TABLE_CONTACT_RULES = "contact_autopilot_rules"
         private const val TABLE_ACTIVITY_BRIEFING = "autopilot_activity_briefing"
 
-        private const val MAX_TURNS_PER_THREAD = 12
+        private const val MAX_TURNS_PER_THREAD = 20
         private const val THREAD_TURN_TTL_MS = 72L * 3600_000L // 72 hours
         private const val MAX_BRIEFING_ROWS = 200
         private const val BRIEFING_TTL_MS = 7L * 24L * 3600_000L // 7 days

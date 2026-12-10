@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -105,7 +106,8 @@ fun JarvisClayOrb(
     size: Dp = 196.dp,
     isCalibratingIntro: Boolean = false,
     bootIntroPhase: BootIntroPhase = if (isCalibratingIntro) BootIntroPhase.BOOT else BootIntroPhase.DONE,
-    equalizerOnlyMode: Boolean = false
+    equalizerOnlyMode: Boolean = false,
+    isMuted: Boolean = false
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -134,6 +136,7 @@ fun JarvisClayOrb(
             connectionState == LiveConnectionState.CONNECTING ||
             connectionState == LiveConnectionState.RECONNECTING
         )
+    val isMutedIdle = !isIntroActive && isMuted && isListening && !isSpeaking && !isThinking
 
     // Cold-launch entrance & calibration choreography animatables
     val startedInBoot = bootIntroPhase != BootIntroPhase.DONE
@@ -243,6 +246,7 @@ fun JarvisClayOrb(
 
     val targetScale = when {
         isPressed && !isBootCalibrating -> 0.945f
+        isMutedIdle -> 1.0f
         isListening || isSpeaking -> 1.035f
         else -> 1.0f
     }
@@ -280,14 +284,6 @@ fun JarvisClayOrb(
             shadowTone = Color(0x52A8331E)
             cradleRingColor = palette.terracottaMid.copy(alpha = 0.22f)
         }
-        isListening -> {
-            sphereTop = palette.dangerTop
-            sphereMid = palette.dangerMid
-            sphereBottom = palette.dangerBottom
-            sphereLip = palette.dangerBevel
-            shadowTone = Color(0x52991F1F)
-            cradleRingColor = palette.tealMid.copy(alpha = 0.42f)
-        }
         isSpeaking || isThinking -> {
             sphereTop = palette.tealTop
             sphereMid = palette.tealMid
@@ -295,6 +291,48 @@ fun JarvisClayOrb(
             sphereLip = palette.tealBevel
             shadowTone = Color(0x52174245)
             cradleRingColor = palette.tealMid.copy(alpha = 0.34f)
+        }
+        equalizerOnlyMode && isMutedIdle -> {
+            // Exact Web v87 clay-orb-soft surface when microphone is muted
+            if (palette.isDark) {
+                sphereTop = Color(0xFF332B25)
+                sphereMid = Color(0xFF2B241F)
+                sphereBottom = Color(0xFF231D19)
+                sphereLip = Color(0xFF120E0B)
+                shadowTone = Color(0xAD000000)
+            } else {
+                sphereTop = Color(0xFFFFFDF9)
+                sphereMid = Color(0xFFF8F4EC)
+                sphereBottom = Color(0xFFF3EFE6)
+                sphereLip = Color(0xFFD6CBBB)
+                shadowTone = Color(0x3D664F39)
+            }
+            cradleRingColor = Color(0xFF8A8075).copy(alpha = 0.20f)
+        }
+        isMutedIdle -> {
+            // Home Hub orb muted state (warm neutral soft surface with subtle stone cradle)
+            if (palette.isDark) {
+                sphereTop = Color(0xFF332B25)
+                sphereMid = Color(0xFF2B241F)
+                sphereBottom = Color(0xFF231D19)
+                sphereLip = Color(0xFF120E0B)
+                shadowTone = Color(0xAD000000)
+            } else {
+                sphereTop = Color(0xFF8E8479)
+                sphereMid = Color(0xFF7D746A)
+                sphereBottom = Color(0xFF6B635A)
+                sphereLip = Color(0xFF524B44)
+                shadowTone = Color(0x3D4A423A)
+            }
+            cradleRingColor = Color(0xFF8A8075).copy(alpha = 0.26f)
+        }
+        isListening -> {
+            sphereTop = palette.dangerTop
+            sphereMid = palette.dangerMid
+            sphereBottom = palette.dangerBottom
+            sphereLip = palette.dangerBevel
+            shadowTone = Color(0x52991F1F)
+            cradleRingColor = palette.tealMid.copy(alpha = 0.42f)
         }
         else -> {
             sphereTop = palette.terracottaTop
@@ -312,12 +350,14 @@ fun JarvisClayOrb(
         !isIntroActive && connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting"
         isThinking -> "Thinking"
         isSpeaking -> "Speaking"
+        isMutedIdle -> "Muted"
         isListening -> "Listening"
         else -> "Tap to Speak"
     }
 
     val a11yDescription = when {
         isBootCalibrating -> "JARVIS is calibrating"
+        isMutedIdle -> "Microphone is muted. Tap to unmute."
         isListening -> "JARVIS is listening. Tap to stop."
         isSpeaking -> "JARVIS is speaking. Tap to interrupt."
         isThinking -> "JARVIS is thinking."
@@ -401,13 +441,13 @@ fun JarvisClayOrb(
                 modifier = Modifier
                     .size(size)
                     .graphicsLayer {
-                        val rms = audioLevelState.value.coerceIn(0f, 1f)
+                        val rms = if (isMutedIdle) 0f else audioLevelState.value.coerceIn(0f, 1f)
                         val s = springScale + (rms * 0.045f)
                         scaleX = s
                         scaleY = s
                     }
             ) {
-                val rms = audioLevelState.value.coerceIn(0f, 1f)
+                val rms = if (isMutedIdle) 0f else audioLevelState.value.coerceIn(0f, 1f)
                 val center = Offset(this.size.width / 2f, this.size.height / 2f)
                 val outerHaloRadius = this.size.minDimension * 0.485f
                 val wellRadius = this.size.minDimension * 0.445f
@@ -416,10 +456,16 @@ fun JarvisClayOrb(
                 val pressDepthPx = 3.2.dp.toPx() * pressFraction
                 val sphereCenter = Offset(center.x, center.y + sphereIntroOffsetY.value.dp.toPx() + pressDepthPx)
 
-                // 1. Delicate outer ambient embossed ring
+                // 1. Delicate outer ambient embossed ring (steady neutral ring when muted)
+                val haloAlpha = if (isMutedIdle) {
+                    0.22f
+                } else {
+                    (0.28f + breathPhase * 0.16f).coerceIn(0.12f, 0.55f)
+                }
+                val haloScale = if (isMutedIdle) 0.985f else (0.97f + breathPhase * 0.025f + rms * 0.03f)
                 drawCircle(
-                    color = cradleRingColor.copy(alpha = (0.28f + breathPhase * 0.16f).coerceIn(0.12f, 0.55f)),
-                    radius = outerHaloRadius * (0.97f + breathPhase * 0.025f + rms * 0.03f),
+                    color = cradleRingColor.copy(alpha = haloAlpha),
+                    radius = outerHaloRadius * haloScale,
                     center = center,
                     style = Stroke(width = 1.4.dp.toPx())
                 )
@@ -521,10 +567,11 @@ fun JarvisClayOrb(
                     )
                 }
 
-                // 5B. Inner bottom contour shadow arc
+                // 5B. Inner bottom contour shadow arc (softened on light cream muted sphere)
+                val bottomContourAlpha = if (equalizerOnlyMode && isMutedIdle && !palette.isDark) 0.06f else 0.16f
                 drawCircle(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = bottomContourAlpha)),
                         startY = sphereCenter.y + sphereRadius * 0.28f,
                         endY = sphereCenter.y + sphereRadius
                     ),
@@ -600,7 +647,7 @@ fun JarvisClayOrb(
                         .size(width = 96.dp, height = 38.dp)
                         .testTag("orb_waveform_bars")
                 ) {
-                    val rms = audioLevelState.value.coerceIn(0f, 1f)
+                    val rms = if (isMutedIdle) 0f else audioLevelState.value.coerceIn(0f, 1f)
                     val barCount = 8
                     val barWidth = 5.dp.toPx()
                     val spacing = 6.dp.toPx()
@@ -608,20 +655,25 @@ fun JarvisClayOrb(
                     val startX = (this.size.width - totalWidth) / 2f
                     val maxBarHeight = this.size.height
                     val minBarHeight = 10.dp.toPx()
-                    val isActiveAudio = isListening || isSpeaking
+                    val isActiveAudio = (isListening && !isMutedIdle) || isSpeaking
+                    val barColor = if (isMutedIdle) Color(0xFF8A8075) else Color.White
 
                     for (i in 0 until barCount) {
-                        val wave = ((sin(wavePhase + i * 0.7f) + 1f) * 0.5f)
-                        val energy = if (isActiveAudio) {
-                            (wave * 0.35f + rms * 0.85f).coerceIn(0.18f, 1f)
+                        val barH = if (isMutedIdle) {
+                            minBarHeight
                         } else {
-                            0.12f
+                            val wave = ((sin(wavePhase + i * 0.7f) + 1f) * 0.5f)
+                            val energy = if (isActiveAudio) {
+                                (wave * 0.35f + rms * 0.85f).coerceIn(0.18f, 1f)
+                            } else {
+                                0.12f
+                            }
+                            minBarHeight + (maxBarHeight - minBarHeight) * energy
                         }
-                        val barH = minBarHeight + (maxBarHeight - minBarHeight) * energy
                         val left = startX + i * (barWidth + spacing)
                         val top = (maxBarHeight - barH) / 2f
                         drawRoundRect(
-                            color = Color.White,
+                            color = barColor,
                             topLeft = Offset(left, top),
                             size = Size(barWidth, barH),
                             cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
@@ -631,6 +683,7 @@ fun JarvisClayOrb(
             } else {
                 val coreMode = when {
                     isBootCalibrating -> "BOOT_MARK"
+                    isMutedIdle -> "MUTED_MIC"
                     isListening || isSpeaking -> "WAVE"
                     isThinking -> "THINKING"
                     else -> "MIC"
@@ -707,6 +760,14 @@ fun JarvisClayOrb(
                                         )
                                     }
                                 }
+                            }
+                            "MUTED_MIC" -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.MicOff,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
                             }
                             else -> {
                                 Icon(

@@ -327,6 +327,17 @@ fun AutonomousCommSheet(
                                 }
                             }
                         )
+
+                        Text(
+                            text = if (config.messagingMode == MessagingAutoPilotMode.FULL_AUTONOMOUS) {
+                                "Auto-sends hyper-aware replies · Holds only Money/UPI drafts · Ignores emojis & OTPs"
+                            } else {
+                                "Holds every generated reply as an approval draft before sending"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted,
+                            modifier = Modifier.testTag("comm_messaging_mode_hint")
+                        )
                     }
                 }
             }

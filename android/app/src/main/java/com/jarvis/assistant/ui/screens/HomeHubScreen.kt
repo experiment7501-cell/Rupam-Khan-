@@ -141,7 +141,8 @@ fun HomeHubScreen(
     latestReplySession: ChatSessionRecord? = null,
     onOpenSession: (String) -> Unit = {},
     unbriefedAutoPilotSummary: UnbriefedActivitySummary = UnbriefedActivitySummary(),
-    onOpenAutoPilotMsgs: () -> Unit = {}
+    onOpenAutoPilotMsgs: () -> Unit = {},
+    onToggleLiveMute: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -271,6 +272,7 @@ fun HomeHubScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val isAllTimeActive = settings.allTimeBgVoice
+                    val isLiveMuted = liveState.isActive && liveState.isMuted
                     val isConnectingLive = isAllTimeActive &&
                         (liveState.connectionState == LiveConnectionState.CONNECTING ||
                             liveState.connectionState == LiveConnectionState.RECONNECTING)
@@ -279,7 +281,11 @@ fun HomeHubScreen(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("home_all_time_voice_button"),
-                        tone = if (isAllTimeActive) ClayTone.TEAL else ClayTone.SOFT,
+                        tone = when {
+                            isLiveMuted -> ClayTone.PRIMARY
+                            isAllTimeActive -> ClayTone.TEAL
+                            else -> ClayTone.SOFT
+                        },
                         cornerRadius = 24.dp,
                         enforceMinTouchTarget = true,
                         enabled = showSecondaryUi,
@@ -293,16 +299,18 @@ fun HomeHubScreen(
                             Icon(
                                 imageVector = when {
                                     isConnectingLive -> Icons.Filled.Sensors
+                                    isLiveMuted -> Icons.Outlined.MicOff
                                     isAllTimeActive -> Icons.Filled.Mic
                                     else -> Icons.Outlined.MicOff
                                 },
                                 contentDescription = null,
-                                tint = if (isAllTimeActive) Color.White else palette.ink,
+                                tint = if (isAllTimeActive || isLiveMuted) Color.White else palette.ink,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = when {
                                     isConnectingLive -> "Connecting Live Voice..."
+                                    isLiveMuted -> "Live Voice Muted"
                                     isAllTimeActive -> "All-Time Voice Active"
                                     else -> "Enable All-Time Voice"
                                 },
@@ -310,8 +318,28 @@ fun HomeHubScreen(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = if (isAllTimeActive) Color.White else palette.ink,
+                                color = if (isAllTimeActive || isLiveMuted) Color.White else palette.ink,
                                 maxLines = 1
+                            )
+                        }
+                    }
+
+                    if (liveState.isActive) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("home_live_mute_toggle_button"),
+                            tone = if (liveState.isMuted) ClayTone.PRIMARY else ClayTone.SOFT,
+                            cornerRadius = 24.dp,
+                            enforceMinTouchTarget = true,
+                            enabled = showSecondaryUi,
+                            onClick = onToggleLiveMute
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isMuted) Icons.Outlined.MicOff else Icons.Filled.Mic,
+                                contentDescription = if (liveState.isMuted) "Unmute microphone" else "Mute microphone",
+                                tint = if (liveState.isMuted) Color.White else palette.ink,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -433,11 +461,12 @@ fun HomeHubScreen(
                     liveState.connectionState == LiveConnectionState.RECONNECTING -> {
                         "Reconnecting (${liveState.reconnectAttempt.coerceAtLeast(1)}/${liveState.reconnectMaxAttempts})..."
                     }
+                    liveState.connectionState == LiveConnectionState.SPEAKING -> "Speaking..."
+                    liveState.isActive && liveState.isMuted -> "Live Voice muted — tap orb to unmute"
                     liveState.connectionState == LiveConnectionState.LISTENING -> "Listening to your voice"
                     liveState.connectionState == LiveConnectionState.THINKING -> {
                         liveState.activeToolStatus.ifBlank { "Thinking..." }
                     }
-                    liveState.connectionState == LiveConnectionState.SPEAKING -> "Speaking..."
                     liveState.isOfflineFallback -> "Offline voice ready (${settings.language.nativeLabel})"
                     else -> "Ready when you are"
                 }
@@ -513,7 +542,8 @@ fun HomeHubScreen(
                         translationY = focusStageOffsetY.toPx()
                     },
                     size = 196.dp,
-                    bootIntroPhase = bootIntroPhase
+                    bootIntroPhase = bootIntroPhase,
+                    isMuted = liveState.isMuted
                 )
 
                 Text(

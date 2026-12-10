@@ -270,11 +270,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Smart skip groups, promos, bots, OTPs, and pure story/status likes or message emoji reactions
+        // Smart skip groups, promos, bots, OTPs, pure emojis/emoji-only replies, and story/status likes
         // BEFORE thread history, inbox feed, or AI invocation (preserves real text replies to stories/statuses)
         if (extracted.isGroupConversation ||
             notification.category == Notification.CATEGORY_PROMO ||
             isAutomatedBotOrOtpNotification(senderName, messageText) ||
+            AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(messageText) ||
             isStoryLikeOrMessageReactionNotification(
                 sender = senderName,
                 message = messageText,
@@ -399,7 +400,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val now = System.currentTimeMillis()
         // Defense-in-depth re-check before generating any reply or logging to inbox
-        if (isSelfSender(
+        if (AutoPilotHyperContextEngine.isPureEmojiOrEmojiOnlyReply(mergedIncoming) ||
+            isSelfSender(
                 senderName = burst.senderName,
                 senderKey = null,
                 styleUserKey = null,
@@ -466,13 +468,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Merge persisted multi-turn SQLite history + notification history + rolling per-contact thread memory + optional foreground open-screen context
-        val combinedHistory = LinkedHashSet<String>()
-        runCatching {
+        // Merge persisted multi-turn SQLite history (up to 20 turns) + notification history + rolling per-contact thread memory + optional foreground open-screen context
+        val persistedTurns = runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext)
-                .getRecentThreadTurns(burst.convKey, limit = 12)
-                .forEach { turn -> combinedHistory.add(turn.toFormattedTurn()) }
-        }
+                .getRecentThreadTurns(burst.convKey, limit = 20)
+        }.getOrDefault(emptyList())
+        val combinedHistory = LinkedHashSet<String>()
+        persistedTurns.forEach { turn -> combinedHistory.add(turn.toFormattedTurn()) }
         getContactHistoryLines(burst.convKey).forEach { combinedHistory.add(it) }
         burst.historyLines.forEach { combinedHistory.add(it) }
 
@@ -503,7 +505,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             previousJarvisReplies = previousReplies,
             screenContext = screenContextLines,
             isGroupConversation = burst.isGroupConversation,
-            context = applicationContext
+            context = applicationContext,
+            threadTurns = persistedTurns
         )
 
         if (analysis.shouldSkip || analysis.decision == "IGNORE" || analysis.replyText.isBlank()) {
@@ -544,16 +547,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         val mode = cfg.effectiveMessagingMode
-        val shouldQueueAsDraft = mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING ||
-            analysis.decision == "DRAFT_ONLY" ||
-            analysis.riskFlags.isNotEmpty() ||
-            analysis.confidence < cfg.confidenceThreshold
+        val hasFinancialHold = analysis.riskFlags.contains("MONEY_UPI")
+        val shouldQueueAsDraft = mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING || hasFinancialHold
 
         if (shouldQueueAsDraft) {
             val draftReason = when {
                 mode == MessagingAutoPilotMode.ASK_BEFORE_REPLYING -> "Ask Before Replying mode active"
-                analysis.riskFlags.isNotEmpty() -> "Risk flags: ${analysis.riskFlags.joinToString(", ")}"
-                analysis.confidence < cfg.confidenceThreshold -> "Confidence ${(analysis.confidence * 100).toInt()}% below ${(cfg.confidenceThreshold * 100).toInt()}% threshold"
+                hasFinancialHold -> "Financial / UPI request held for approval"
                 else -> analysis.triageReason.ifBlank { "Queued for approval" }
             }
             val draftEvent = baseEvent.copy(
@@ -613,9 +613,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             replyText = analysis.replyText
         )
 
-        // FULL_AUTONOMOUS: Dispatch reply via silent RemoteInput first, then Accessibility fallback
+        // FULL_AUTONOMOUS: Dispatch reply via silent RemoteInput first (refreshing binder cache if needed), then Accessibility fallback
+        if (cachedReplyActions[burst.latestSbnKey]?.actionIntent == null) {
+            runCatching { syncActiveNotificationsFromBinder() }
+        }
+        val canDirectReply = burst.hasDirectRemoteReply ||
+            (cachedReplyActions[burst.latestSbnKey]?.actionIntent != null &&
+                !cachedReplyActions[burst.latestSbnKey]?.remoteInputs.isNullOrEmpty())
         var sent = false
-        if (burst.hasDirectRemoteReply) {
+        if (canDirectReply) {
             sent = sendDirectRemoteReply(burst.latestSbnKey, analysis.replyText)
         }
         if (!sent) {
@@ -2069,7 +2075,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             synchronized(list) {
                 if (list.lastOrNull() != line) {
                     list.add(line)
-                    while (list.size > 14) {
+                    while (list.size > 20) {
                         list.removeAt(0)
                     }
                 }
@@ -2096,7 +2102,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val rList = perContactJarvisReplies.getOrPut(convKey) { mutableListOf() }
             synchronized(rList) {
                 rList.add(replyText)
-                while (rList.size > 6) {
+                while (rList.size > 8) {
                     rList.removeAt(0)
                 }
             }

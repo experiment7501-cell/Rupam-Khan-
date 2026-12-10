@@ -1126,9 +1126,31 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleLiveMute() {
-        val next = !_liveState.value.isMuted
+        val current = _liveState.value
+        val next = !current.isMuted
         audioEngine.setMuted(next)
         _liveState.update { it.copy(isMuted = next) }
+        if (current.isOfflineFallback) {
+            if (next) {
+                offlineSpeechFallback.stopOfflineLoop()
+            } else {
+                offlineSpeechFallback.startOfflineLoop(settings.value.language, announceSwitch = false)
+            }
+        }
+        if (current.isActive) {
+            val statusLabel = when {
+                next -> "Live Voice muted"
+                current.isOfflineFallback -> "Offline voice ready"
+                current.cameraVisionActive -> "Live Camera Vision active"
+                else -> "Listening live..."
+            }
+            JarvisLiveForegroundService.start(
+                context = appContext,
+                statusText = statusLabel,
+                withCamera = current.cameraVisionActive,
+                withScreenProjection = current.screenVisionActive
+            )
+        }
     }
 
     fun toggleLiveCaptions() {

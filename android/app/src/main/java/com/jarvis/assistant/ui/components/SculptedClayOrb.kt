@@ -17,13 +17,15 @@ fun SculptedClayOrb(
     audioLevelState: State<Float>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 188.dp
+    size: Dp = 188.dp,
+    isMuted: Boolean = false
 ) {
     JarvisClayOrb(
         connectionState = connectionState,
         audioLevelState = audioLevelState,
         onClick = onClick,
         modifier = modifier,
-        size = size
+        size = size,
+        isMuted = isMuted
     )
 }
