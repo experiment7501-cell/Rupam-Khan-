@@ -7,13 +7,18 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -21,6 +26,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -48,9 +55,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,7 +65,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,15 +99,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -110,8 +119,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.data.PendingChatAttachment
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
@@ -160,9 +171,23 @@ fun ChatCameraCaptureModal(
     hasCustomApiKey: Boolean,
     onClose: () -> Unit,
     onAttachMedia: (PendingChatAttachment) -> Unit,
-    onPickFromGallery: () -> Unit
+    onPickFromGallery: () -> Unit,
+    renderAsFullscreenOverlay: Boolean = false
 ) {
     if (!isOpen) return
+
+    if (renderAsFullscreenOverlay) {
+        BackHandler(enabled = true) {
+            onClose()
+        }
+        ChatCameraCaptureModalContent(
+            hasCustomApiKey = hasCustomApiKey,
+            onClose = onClose,
+            onAttachMedia = onAttachMedia,
+            onPickFromGallery = onPickFromGallery
+        )
+        return
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -173,6 +198,28 @@ fun ChatCameraCaptureModal(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            val controller = WindowCompat.getInsetsController(window, dialogView)
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+        }
+
         ChatCameraCaptureModalContent(
             hasCustomApiKey = hasCustomApiKey,
             onClose = onClose,
@@ -511,23 +558,16 @@ private fun ChatCameraCaptureModalContent(
         modifier = Modifier
             .fillMaxSize()
             .background(ModalObsidianBg)
+            .pointerInput(Unit) {}
             .testTag("chat_camera_capture_modal")
     ) {
-        // 1. Top Control Bar (Exact v87 scrim & layout)
+        // 1. Top Control Bar (Cleanly outside the 3:4 viewfinder with exact edge-to-edge status bar clearance)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.78f),
-                            Color.Black.copy(alpha = 0.42f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .background(ModalObsidianBg)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             // Left: 44dp rounded-16dp Close button
             Box(
@@ -716,36 +756,65 @@ private fun ChatCameraCaptureModalContent(
             }
         }
 
-        // 2. Main Viewfinder / Captured Preview Stage
-        Box(
+        // 2. Main 3:4 Framed Viewfinder / Tightly Hugged Post-Capture Preview Stage
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(ModalStageBg),
+                .background(ModalObsidianBg)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
+            val stageW = maxWidth
+            val stageH = maxHeight
+            val ratio3by4 = 3f / 4f
+            val framedW = if (stageW > 0.dp && stageH > 0.dp) {
+                if (stageW / ratio3by4 <= stageH) stageW else stageH * ratio3by4
+            } else {
+                stageW
+            }
+            val framedH = if (framedW > 0.dp) framedW / ratio3by4 else stageH
+
             val activeCapture = captured
             when {
                 activeCapture != null -> {
                     if (!activeCapture.isVideo) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val bmp = previewPhotoBitmap
-                            if (bmp != null) {
+                        val bmp = previewPhotoBitmap
+                        if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+                            val bmpRatio = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.45f, 2.2f)
+                            val previewW = if (stageW > 0.dp && stageH > 0.dp) {
+                                if (stageW / bmpRatio <= stageH) stageW else stageH * bmpRatio
+                            } else {
+                                framedW
+                            }
+                            val previewH = if (previewW > 0.dp) previewW / bmpRatio else framedH
+
+                            Box(
+                                modifier = Modifier
+                                    .size(width = previewW, height = previewH)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clipToBounds()
+                                    .background(ModalStageBg)
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                                    .testTag("chat_camera_photo_preview_frame"),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Captured photo preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = framedW, height = framedH)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(ModalStageBg)
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 CircularProgressIndicator(color = ModalTorchGold, modifier = Modifier.size(28.dp))
                             }
                         }
@@ -753,8 +822,8 @@ private fun ChatCameraCaptureModalContent(
                         CapturedVideoPreviewPlayer(
                             videoPath = activeCapture.localFilePath,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(14.dp)
+                                .size(width = framedW, height = framedH)
+                                .testTag("chat_camera_video_preview_frame")
                         )
                     }
                 }
@@ -854,171 +923,182 @@ private fun ChatCameraCaptureModalContent(
                 }
 
                 else -> {
-                    // Live CameraX PreviewView bound strictly to Photo ImageCapture OR Video VideoCapture
-                    var previewViewHost by remember { mutableStateOf<PreviewView?>(null) }
-                    AndroidView(
-                        factory = { ctx ->
-                            PreviewView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                scaleType = PreviewView.ScaleType.FILL_CENTER
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                previewStreamState.observe(lifecycleOwner) { streamState ->
-                                    if (streamState == PreviewView.StreamState.STREAMING) {
-                                        isViewfinderReady = true
-                                    }
-                                }
-                                previewViewHost = this
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    LaunchedEffect(previewViewHost, mode, useFrontCamera, hasCameraPermission, bindRetryNonce) {
-                        val pv = previewViewHost ?: return@LaunchedEffect
-                        if (!hasCameraPermission) return@LaunchedEffect
-                        isInitializing = true
-                        isViewfinderReady = false
-                        val future = ProcessCameraProvider.getInstance(context)
-                        future.addListener({
-                            try {
-                                val provider = future.get()
-                                cameraProviderRef = provider
-                                provider.unbindAll()
-
-                                val selector = if (useFrontCamera) {
-                                    CameraSelector.DEFAULT_FRONT_CAMERA
-                                } else {
-                                    CameraSelector.DEFAULT_BACK_CAMERA
-                                }
-                                if (!provider.hasCamera(selector)) {
-                                    isInitializing = false
-                                    cameraError = "Selected camera is unavailable on this device. Try System Camera below."
-                                    return@addListener
-                                }
-
-                                val previewUseCase = Preview.Builder().build().also {
-                                    it.surfaceProvider = pv.surfaceProvider
-                                }
-
-                                val camera = if (mode == ChatCaptureMode.PHOTO) {
-                                    val imgCap = ImageCapture.Builder()
-                                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                        .build()
-                                    imageCaptureRef = imgCap
-                                    videoCaptureRef = null
-                                    provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, imgCap)
-                                } else {
-                                    val qualitySelector = QualitySelector.fromOrderedList(
-                                        listOf(Quality.HD, Quality.SD),
-                                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                    // Live CameraX PreviewView inside centered 3:4 rounded viewfinder matching 4:3 sensor output
+                    Box(
+                        modifier = Modifier
+                            .size(width = framedW, height = framedH)
+                            .clip(RoundedCornerShape(24.dp))
+                            .clipToBounds()
+                            .background(ModalStageBg)
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                            .testTag("chat_camera_3_4_viewfinder"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        var previewViewHost by remember { mutableStateOf<PreviewView?>(null) }
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    val recorder = Recorder.Builder()
-                                        .setQualitySelector(qualitySelector)
-                                        .setTargetVideoEncodingBitRate(if (hasCustomApiKey) 1_400_000 else 720_000)
-                                        .build()
-                                    val vidCap = VideoCapture.withOutput(recorder)
-                                    videoCaptureRef = vidCap
-                                    imageCaptureRef = null
-                                    provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, vidCap)
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    previewStreamState.observe(lifecycleOwner) { streamState ->
+                                        if (streamState == PreviewView.StreamState.STREAMING) {
+                                            isViewfinderReady = true
+                                        }
+                                    }
+                                    previewViewHost = this
                                 }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                                boundCameraRef = camera
-                                torchSupported = !useFrontCamera && camera.cameraInfo.hasFlashUnit()
-                                torchOn = false
-                                cameraError = null
-                                isInitializing = false
-                                isViewfinderReady = true
-                            } catch (e: Exception) {
-                                isInitializing = false
-                                cameraError = "Could not start camera viewfinder. Use System Camera or Gallery below."
-                            }
-                        }, ContextCompat.getMainExecutor(context))
-                    }
+                        LaunchedEffect(previewViewHost, mode, useFrontCamera, hasCameraPermission, bindRetryNonce) {
+                            val pv = previewViewHost ?: return@LaunchedEffect
+                            if (!hasCameraPermission) return@LaunchedEffect
+                            isInitializing = true
+                            isViewfinderReady = false
+                            val future = ProcessCameraProvider.getInstance(context)
+                            future.addListener({
+                                try {
+                                    val provider = future.get()
+                                    cameraProviderRef = provider
+                                    provider.unbindAll()
 
-                    if (isInitializing || !isViewfinderReady) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(ModalObsidianBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    val selector = if (useFrontCamera) {
+                                        CameraSelector.DEFAULT_FRONT_CAMERA
+                                    } else {
+                                        CameraSelector.DEFAULT_BACK_CAMERA
+                                    }
+                                    if (!provider.hasCamera(selector)) {
+                                        isInitializing = false
+                                        cameraError = "Selected camera is unavailable on this device. Try System Camera below."
+                                        return@addListener
+                                    }
+
+                                    val ratio4by3Selector = ResolutionSelector.Builder()
+                                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                        .build()
+
+                                    val previewUseCase = Preview.Builder()
+                                        .setResolutionSelector(ratio4by3Selector)
+                                        .build()
+                                        .also {
+                                            it.surfaceProvider = pv.surfaceProvider
+                                        }
+
+                                    val camera = if (mode == ChatCaptureMode.PHOTO) {
+                                        val imgCap = ImageCapture.Builder()
+                                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                            .setResolutionSelector(ratio4by3Selector)
+                                            .build()
+                                        imageCaptureRef = imgCap
+                                        videoCaptureRef = null
+                                        provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, imgCap)
+                                    } else {
+                                        val qualitySelector = QualitySelector.fromOrderedList(
+                                            listOf(Quality.HD, Quality.SD),
+                                            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                                        )
+                                        val recorder = Recorder.Builder()
+                                            .setQualitySelector(qualitySelector)
+                                            .setTargetVideoEncodingBitRate(if (hasCustomApiKey) 1_400_000 else 720_000)
+                                            .build()
+                                        val vidCap = VideoCapture.withOutput(recorder)
+                                        videoCaptureRef = vidCap
+                                        imageCaptureRef = null
+                                        provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, vidCap)
+                                    }
+
+                                    boundCameraRef = camera
+                                    torchSupported = !useFrontCamera && camera.cameraInfo.hasFlashUnit()
+                                    torchOn = false
+                                    cameraError = null
+                                    isInitializing = false
+                                    isViewfinderReady = true
+                                } catch (e: Exception) {
+                                    isInitializing = false
+                                    cameraError = "Could not start camera viewfinder. Use System Camera or Gallery below."
+                                }
+                            }, ContextCompat.getMainExecutor(context))
+                        }
+
+                        if (isInitializing || !isViewfinderReady) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(ModalStageBg),
+                                contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(
-                                    color = Color(0xFFF07A5B),
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(26.dp)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFF07A5B),
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Text(
+                                        text = "Starting camera...",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = Color(0xFFD4C9BC)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (mode == ChatCaptureMode.VIDEO && !hasMicPermission && !isInitializing && isViewfinderReady) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .border(1.dp, ModalGlassBorder, CircleShape)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MicOff,
+                                    contentDescription = null,
+                                    tint = ModalTorchGold,
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "Starting camera...",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = Color(0xFFD4C9BC)
+                                    text = "Recording video without audio",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE6DACB)
                                 )
                             }
                         }
-                    }
 
-                    if (mode == ChatCaptureMode.VIDEO && !hasMicPermission && !isInitializing && isViewfinderReady) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 12.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .border(1.dp, ModalGlassBorder, CircleShape)
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        AnimatedVisibility(
+                            visible = shutterFlash,
+                            enter = fadeIn(tween(30)),
+                            exit = fadeOut(tween(150))
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.MicOff,
-                                contentDescription = null,
-                                tint = ModalTorchGold,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Recording video without audio",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFE6DACB)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.White.copy(alpha = 0.85f))
                             )
                         }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = shutterFlash,
-                        enter = fadeIn(tween(30)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.White.copy(alpha = 0.85f))
-                        )
                     }
                 }
             }
         }
 
-        // 3. Bottom Action Dock (Exact v87 scrim + Retake / Use Photo|Video OR Photo|Video switcher + 3-col shutter row)
+        // 3. Bottom Action Dock (Safely above system navigation bar / gesture pill on every device)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Black.copy(alpha = 0.78f),
-                            Color.Black.copy(alpha = 0.92f)
-                        )
-                    )
-                )
+                .background(ModalObsidianBg)
                 .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 22.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp),
             contentAlignment = Alignment.Center
         ) {
             val activeCapture = captured

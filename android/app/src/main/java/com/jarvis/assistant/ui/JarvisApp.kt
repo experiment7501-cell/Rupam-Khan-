@@ -46,11 +46,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +65,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.components.ActiveTimersBar
+import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
 import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
@@ -77,7 +83,9 @@ import com.jarvis.assistant.ui.sheets.RemindersSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.sheets.UndoDeleteSessionBanner
 import com.jarvis.assistant.ui.theme.ClayTone
+import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
+import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.claySurface
@@ -143,10 +151,18 @@ fun JarvisApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
+    var showChatCameraOverlay by rememberSaveable { mutableStateOf(false) }
+    var chatGalleryPickerNonce by remember { mutableIntStateOf(0) }
     val pagerState = rememberPagerState(
         initialPage = if (selectedTab == MainTab.CHAT) 1 else 0,
         pageCount = { 2 }
     )
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != MainTab.CHAT && showChatCameraOverlay) {
+            showChatCameraOverlay = false
+        }
+    }
 
     val visibleSessionsCount = remember(chatSessions, pendingUndoDelete) {
         chatSessions.count { it.id != pendingUndoDelete?.session?.id }
@@ -212,12 +228,15 @@ fun JarvisApp(
     JarvisClayTheme(themeMode = settings.themeMode.wireValue) {
         val palette = JarvisTheme.clay
         val view = LocalView.current
+        val appContext = LocalContext.current
 
         if (!view.isInEditMode) {
             SideEffect {
                 val window = (view.context as? Activity)?.window ?: return@SideEffect
                 val insetsController = WindowCompat.getInsetsController(window, view)
-                val useDarkStatusIcons = !palette.isDark && selectedTab != MainTab.CAMERA
+                val useDarkStatusIcons = !palette.isDark &&
+                    selectedTab != MainTab.CAMERA &&
+                    !showChatCameraOverlay
                 insetsController.isAppearanceLightStatusBars = useDarkStatusIcons
                 insetsController.isAppearanceLightNavigationBars = useDarkStatusIcons
             }
@@ -229,7 +248,8 @@ fun JarvisApp(
             drawerState = drawerState,
             gesturesEnabled = isPagerWorkspace &&
                 (pagerState.currentPage == 0 || drawerState.isOpen) &&
-                activeSheet == ActiveModalSheet.NONE,
+                activeSheet == ActiveModalSheet.NONE &&
+                !showChatCameraOverlay,
             scrimColor = if (palette.isDark) Color(0xA6080605) else Color(0x5A342618),
             drawerContent = {
                 ModalDrawerSheet(
@@ -384,7 +404,10 @@ fun JarvisApp(
                                     onCopiedFeedback = { viewModel.showToast("Copied to clipboard.") },
                                     activeSessionTitle = activeSession?.title,
                                     onOpenHistoryDrawer = { drawerScope.launch { drawerState.open() } },
-                                    onStartNewChat = { viewModel.startNewChat(navigateToChat = true) }
+                                    onStartNewChat = { viewModel.startNewChat(navigateToChat = true) },
+                                    onOpenInChatCamera = { showChatCameraOverlay = true },
+                                    externalGalleryPickerTrigger = chatGalleryPickerNonce,
+                                    onExternalGalleryPickerConsumed = { chatGalleryPickerNonce = 0 }
                                 )
                             }
                         }
@@ -414,6 +437,10 @@ fun JarvisApp(
                         },
                         onSwitchToCamera = { viewModel.selectTab(MainTab.CAMERA) },
                         onMinimize = { viewModel.selectTab(MainTab.HOME) },
+                        onExitToHome = {
+                            viewModel.stopLiveSession()
+                            viewModel.selectTab(MainTab.HOME)
+                        },
                         onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                         screenVisionGateState = screenVisionGateState
                     )
@@ -443,9 +470,19 @@ fun JarvisApp(
                         onFlipCamera = viewModel::flipCameraLens,
                         onToggleMute = viewModel::toggleLiveMute,
                         onCloseCamera = {
+                            if (isTorchOn) {
+                                viewModel.torchController.setTorch(false)
+                            }
                             if (liveState.isActive) {
                                 viewModel.stopLiveSession()
                             }
+                            viewModel.selectTab(MainTab.HOME)
+                        },
+                        onExitToHome = {
+                            if (isTorchOn) {
+                                viewModel.torchController.setTorch(false)
+                            }
+                            viewModel.stopLiveSession()
                             viewModel.selectTab(MainTab.HOME)
                         },
                         onCaptureSnapshotToChat = viewModel::captureSnapshotToChat
@@ -474,9 +511,11 @@ fun JarvisApp(
                 )
             }
 
-            // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen & during Stage 1/2 intro)
+            // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen, In-Chat Camera overlay & during Stage 1/2 intro)
             AnimatedVisibility(
-                visible = selectedTab != MainTab.CAMERA && bootIntroPhase.isSecondaryUiVisible,
+                visible = selectedTab != MainTab.CAMERA &&
+                    !showChatCameraOverlay &&
+                    bootIntroPhase.isSecondaryUiVisible,
                 enter = fadeIn(tween(320, easing = EaseOutExpo)) +
                     slideInVertically(tween(320, easing = EaseOutExpo)) { it / 2 },
                 exit = fadeOut(tween(160)),
@@ -512,6 +551,26 @@ fun JarvisApp(
                     onClearMissed = viewModel::clearMissedReminders,
                     onDeleteReminder = viewModel::deleteReminder
                 )
+            }
+
+            // True Full-Screen Edge-to-Edge In-Chat Camera Capture Overlay (shares MainActivity WindowInsets cleanly)
+            if (showChatCameraOverlay) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ChatCameraCaptureModal(
+                        isOpen = true,
+                        hasCustomApiKey = settings.hasGeminiApiKey,
+                        onClose = { showChatCameraOverlay = false },
+                        onAttachMedia = { attachment ->
+                            JarvisHaptics.perform(appContext, HapticStyle.SUCCESS)
+                            viewModel.attachPendingAttachment(attachment)
+                        },
+                        onPickFromGallery = {
+                            showChatCameraOverlay = false
+                            chatGalleryPickerNonce++
+                        },
+                        renderAsFullscreenOverlay = true
+                    )
+                }
             }
 
             // 4-second Undo Snackbar for deleted chat sessions anchored cleanly above bottom dock

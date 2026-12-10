@@ -167,7 +167,10 @@ fun ChatScreen(
     onCopiedFeedback: () -> Unit,
     activeSessionTitle: String? = null,
     onOpenHistoryDrawer: () -> Unit = {},
-    onStartNewChat: () -> Unit = onClearHistory
+    onStartNewChat: () -> Unit = onClearHistory,
+    onOpenInChatCamera: (() -> Unit)? = null,
+    externalGalleryPickerTrigger: Int = 0,
+    onExternalGalleryPickerConsumed: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -808,7 +811,11 @@ fun ChatScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                 )
                             }.onFailure {
-                                showCameraCaptureModal = true
+                                if (onOpenInChatCamera != null) {
+                                    onOpenInChatCamera()
+                                } else {
+                                    showCameraCaptureModal = true
+                                }
                             }
                         }
                     ) {
@@ -828,7 +835,13 @@ fun ChatScreen(
                         tone = ClayTone.SOFT,
                         cornerRadius = 15.dp,
                         enforceMinTouchTarget = false,
-                        onClick = { showCameraCaptureModal = true }
+                        onClick = {
+                            if (onOpenInChatCamera != null) {
+                                onOpenInChatCamera()
+                            } else {
+                                showCameraCaptureModal = true
+                            }
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.PhotoCamera,
@@ -965,23 +978,36 @@ fun ChatScreen(
         }
     }
 
-    // Dedicated v87 In-Chat Photo & Video Capture Modal
-    ChatCameraCaptureModal(
-        isOpen = showCameraCaptureModal,
-        hasCustomApiKey = hasGeminiApiKey,
-        onClose = { showCameraCaptureModal = false },
-        onAttachMedia = { attachment ->
-            JarvisHaptics.perform(context, HapticStyle.SUCCESS)
-            onAttachPendingAttachment(attachment)
-        },
-        onPickFromGallery = {
+    LaunchedEffect(externalGalleryPickerTrigger) {
+        if (externalGalleryPickerTrigger > 0) {
+            onExternalGalleryPickerConsumed()
             runCatching {
                 photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                 )
             }
         }
-    )
+    }
+
+    // Dedicated v87 In-Chat Photo & Video Capture Modal (fallback when not hoisted to JarvisApp overlay)
+    if (onOpenInChatCamera == null) {
+        ChatCameraCaptureModal(
+            isOpen = showCameraCaptureModal,
+            hasCustomApiKey = hasGeminiApiKey,
+            onClose = { showCameraCaptureModal = false },
+            onAttachMedia = { attachment ->
+                JarvisHaptics.perform(context, HapticStyle.SUCCESS)
+                onAttachPendingAttachment(attachment)
+            },
+            onPickFromGallery = {
+                runCatching {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    )
+                }
+            }
+        )
+    }
 
     // Fullscreen Sent Photo / Video Preview Dialog
     val activePreviewMsg = previewMediaMessage

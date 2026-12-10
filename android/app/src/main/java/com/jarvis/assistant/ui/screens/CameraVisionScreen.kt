@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui.screens
 
+import android.os.SystemClock
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
@@ -13,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,15 +43,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,12 +75,13 @@ import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.vision.CameraVisionController
 
 /**
- * Exact 1:1 Fullscreen Live Camera Vision Screen matching reference screenshot Image 40:
- * - Edge-to-edge CameraX viewfinder with top/bottom contrast scrims
- * - Top bar: 48dp circular warm-white clay Close (left), clean centered white status text,
- *   and two 48dp circular warm-white clay Torch + Flip buttons (right)
- * - Non-blocking 1.2s lens switch pill toast
- * - Bottom frosted warm clay caption card + 3 circular sculpted controls (`Mute` 56dp, `End` 64dp crimson, `Ask Photo` 56dp terracotta aperture)
+ * Studio-Framed 3:4 Live Camera Vision Screen:
+ * - Clean 3-band dark obsidian layout (`#14110F`) respecting status & navigation bar insets:
+ *   1. Top header bar outside the viewfinder: Close (48dp), live status text, Torch (48dp), Flip (48dp)
+ *   2. Centered 3:4 rounded portrait CameraX viewfinder (`24dp` corners, subtle hairline rim) aligned
+ *      with native 4:3 CameraX Preview + ImageCapture + ImageAnalysis streams
+ *   3. Bottom dock outside the viewfinder: optional frosted warm transcript card + 3 circular sculpted
+ *      controls (`Mute`, crimson `End/Start` with 600ms double-tap-to-Home exit, terracotta `Ask Photo`)
  */
 @Composable
 fun CameraVisionScreen(
@@ -91,6 +96,7 @@ fun CameraVisionScreen(
     onFlipCamera: () -> Unit = {},
     onToggleMute: () -> Unit = {},
     onCloseCamera: () -> Unit = {},
+    onExitToHome: () -> Unit = onCloseCamera,
     onToggleLiveVision: () -> Unit,
     onToggleTorch: () -> Unit,
     onCaptureSnapshotToChat: () -> Unit
@@ -98,11 +104,18 @@ fun CameraVisionScreen(
     val palette = JarvisTheme.clay
     val lifecycleOwner = LocalLifecycleOwner.current
     var flipSpinTarget by remember { mutableFloatStateOf(0f) }
+    var lastHangupTapAtMs by remember { mutableLongStateOf(0L) }
     val flipRotation by animateFloatAsState(
         targetValue = flipSpinTarget,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
         label = "cameraFlipRotation"
     )
+
+    LaunchedEffect(liveState.sessionStartedAtMs) {
+        if (liveState.sessionStartedAtMs > 0L) {
+            lastHangupTapAtMs = 0L
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -110,99 +123,20 @@ fun CameraVisionScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF14110F))
-            .testTag("camera_vision_fullscreen_root")
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("camera_vision_fullscreen_root"),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Edge-to-Edge CameraX PreviewView
-        if (hasCameraPermission) {
-            key(useFrontCamera) {
-                AndroidView(
-                    factory = { ctx ->
-                        PreviewView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            scaleType = PreviewView.ScaleType.FILL_CENTER
-                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                            cameraController.bind(
-                                lifecycleOwner = lifecycleOwner,
-                                previewView = this,
-                                useFrontCamera = useFrontCamera,
-                                onJpegFrame = onFrameForGemini
-                            )
-                        }
-                    },
-                    update = { previewView ->
-                        cameraController.bindIfNeeded(
-                            lifecycleOwner = lifecycleOwner,
-                            previewView = previewView,
-                            useFrontCamera = useFrontCamera,
-                            onJpegFrame = onFrameForGemini
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(useFrontCamera) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                if (zoom != 1f) {
-                                    cameraController.applyPinchZoom(zoom)
-                                }
-                            }
-                        }
-                        .pointerInput(useFrontCamera) {
-                            detectTapGestures { offset ->
-                                cameraController.tapToFocus(offset.x, offset.y)
-                            }
-                        }
-                )
-            }
-        }
-
-        // 2. Top Contrast Gradient Scrim
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(144.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.65f),
-                            Color.Black.copy(alpha = 0.22f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        // 3. Bottom Contrast Gradient Scrim
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.45f),
-                            Color.Black.copy(alpha = 0.85f)
-                        )
-                    )
-                )
-        )
-
-        // 4. Top Overlay Header Bar matching Image 40
+        // 1. Top Header Bar (Cleanly Outside the 3:4 Viewfinder)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -223,7 +157,7 @@ fun CameraVisionScreen(
                 )
             }
 
-            // Top-Center: Clean crisp white status label matching Image 40
+            // Top-Center: Clean crisp white status label
             val statusLabel = when {
                 !hasCameraPermission -> "Camera permission needed"
                 liveState.connectionState.isTerminalError -> "Connection error"
@@ -235,7 +169,7 @@ fun CameraVisionScreen(
                 }
                 liveState.isMuted -> "Live Camera · Muted"
                 liveState.isConnected -> "Live Camera · Listening"
-                else -> "Connecting camera..."
+                else -> "Live Camera · Ready"
             }
 
             Text(
@@ -302,104 +236,174 @@ fun CameraVisionScreen(
             }
         }
 
-        // 5. Non-Blocking Centered Lens Switch Pill Toast ("Front camera" / "Rear camera")
-        AnimatedVisibility(
-            visible = !cameraSwitchNotice.isNullOrBlank(),
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center)
+        // 2. Centered 3:4 Rounded Portrait Camera Stage
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.74f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-                    .testTag("camera_lens_switch_toast"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Cameraswitch,
-                    contentDescription = null,
-                    tint = Color(0xFFF07A5B),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = cameraSwitchNotice.orEmpty(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White
-                )
+            val targetAspect = 3f / 4f
+            val availableW = maxWidth
+            val availableH = maxHeight
+            val frameWidth = if (availableW > 0.dp && availableH > 0.dp) {
+                val widthLimitedHeight = availableW / targetAspect
+                if (widthLimitedHeight <= availableH) availableW else availableH * targetAspect
+            } else {
+                availableW
             }
-        }
+            val frameHeight = if (frameWidth > 0.dp) frameWidth / targetAspect else availableH
 
-        // 6. Camera Permission Center Card
-        if (!hasCameraPermission) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 320.dp)
-                    .claySurface(palette, cornerRadius = 26.dp)
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .size(width = frameWidth, height = frameHeight)
+                    .clip(RoundedCornerShape(24.dp))
+                    .clipToBounds()
+                    .background(Color(0xFF0B0908))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                    .testTag("camera_vision_3_4_frame"),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Camera unavailable",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.ink
-                )
-                Text(
-                    text = "Allow Camera access so JARVIS can inspect objects, documents, and your surroundings in real time.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 15.dp,
-                        onClick = onCloseCamera
-                    ) {
-                        Text("Close", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                if (hasCameraPermission) {
+                    key(useFrontCamera) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    cameraController.bind(
+                                        lifecycleOwner = lifecycleOwner,
+                                        previewView = this,
+                                        useFrontCamera = useFrontCamera,
+                                        onJpegFrame = onFrameForGemini
+                                    )
+                                }
+                            },
+                            update = { previewView ->
+                                cameraController.bindIfNeeded(
+                                    lifecycleOwner = lifecycleOwner,
+                                    previewView = previewView,
+                                    useFrontCamera = useFrontCamera,
+                                    onJpegFrame = onFrameForGemini
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(useFrontCamera) {
+                                    detectTransformGestures { _, _, zoom, _ ->
+                                        if (zoom != 1f) {
+                                            cameraController.applyPinchZoom(zoom)
+                                        }
+                                    }
+                                }
+                                .pointerInput(useFrontCamera) {
+                                    detectTapGestures { offset ->
+                                        cameraController.tapToFocus(offset.x, offset.y)
+                                    }
+                                }
+                        )
                     }
-                    ClayButtonContainer(
+                } else {
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .testTag("camera_grant_permission_button"),
-                        tone = ClayTone.PRIMARY,
-                        cornerRadius = 15.dp,
-                        onClick = onRequestCameraPermission
+                            .padding(horizontal = 20.dp)
+                            .widthIn(max = 300.dp)
+                            .claySurface(palette, cornerRadius = 24.dp)
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Text(
+                            text = "Camera unavailable",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Allow Camera access so JARVIS can inspect objects, documents, and your surroundings in real time.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary,
+                            textAlign = TextAlign.Center
+                        )
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Allow", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 15.dp,
+                                onClick = onCloseCamera
+                            ) {
+                                Text("Close", style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("camera_grant_permission_button"),
+                                tone = ClayTone.PRIMARY,
+                                cornerRadius = 15.dp,
+                                onClick = onRequestCameraPermission
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text("Allow", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Non-Blocking Centered Lens Switch Pill Toast ("Front camera" / "Rear camera")
+                AnimatedVisibility(
+                    visible = !cameraSwitchNotice.isNullOrBlank(),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.74f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                            .testTag("camera_lens_switch_toast"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Cameraswitch,
+                            contentDescription = null,
+                            tint = Color(0xFFF07A5B),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = cameraSwitchNotice.orEmpty(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
                     }
                 }
             }
         }
 
-        // 7. Bottom Frosted Caption Card + 3 Circular Sculpted Controls (`Mute`, `End`, `Ask Photo`) matching Image 40
+        // 3. Bottom Dock (Cleanly Outside the 3:4 Viewfinder): Caption Card + 3 Circular Sculpted Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, bottom = 26.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (liveState.liveUserTranscript.isNotBlank() || liveState.liveAssistantTranscript.isNotBlank()) {
                 val captionSurface = if (palette.isDark) Color(0xEB231E1A) else Color(0xF0FCFBF8)
@@ -409,18 +413,18 @@ fun CameraVisionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(captionSurface)
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     if (liveState.liveUserTranscript.isNotBlank()) {
                         Text(
                             text = "You: ${liveState.liveUserTranscript}",
                             style = MaterialTheme.typography.bodySmall,
                             color = captionSub,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -429,7 +433,7 @@ fun CameraVisionScreen(
                             text = liveState.liveAssistantTranscript,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = captionInk,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -477,7 +481,7 @@ fun CameraVisionScreen(
                     )
                 }
 
-                // 2. Center: 64dp Crimson-Red End Button
+                // 2. Center: 64dp Crimson-Red End / Start Button (Double-tap cuts session & exits to Home Hub)
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -494,7 +498,25 @@ fun CameraVisionScreen(
                             tone = if (liveState.isActive) ClayTone.DANGER else ClayTone.PRIMARY,
                             cornerRadius = 32.dp,
                             hapticStyle = HapticStyle.MEDIUM,
-                            onClick = onToggleLiveVision
+                            onClick = {
+                                val nowMs = SystemClock.uptimeMillis().coerceAtLeast(1L)
+                                val withinDoubleTapWindow =
+                                    lastHangupTapAtMs > 0L && (nowMs - lastHangupTapAtMs) <= 600L
+                                when {
+                                    withinDoubleTapWindow -> {
+                                        lastHangupTapAtMs = 0L
+                                        onExitToHome()
+                                    }
+                                    liveState.isActive -> {
+                                        lastHangupTapAtMs = nowMs
+                                        onToggleLiveVision()
+                                    }
+                                    else -> {
+                                        lastHangupTapAtMs = 0L
+                                        onToggleLiveVision()
+                                    }
+                                }
+                            }
                         ) {
                             Icon(
                                 imageVector = if (liveState.isActive) Icons.Filled.CallEnd else Icons.Filled.Videocam,

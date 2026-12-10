@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui.screens
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -91,11 +92,19 @@ fun LiveVoiceScreen(
     onToggleScreenVision: () -> Unit,
     onSwitchToCamera: () -> Unit,
     onMinimize: () -> Unit = onStopLive,
+    onExitToHome: () -> Unit = onMinimize,
     onOpenSettings: () -> Unit = {},
     screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState()
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
+    var lastHangupTapAtMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(liveState.sessionStartedAtMs) {
+        if (liveState.sessionStartedAtMs > 0L) {
+            lastHangupTapAtMs = 0L
+        }
+    }
 
     LaunchedEffect(liveState.sessionStartedAtMs, liveState.isActive) {
         if (!liveState.isActive || liveState.sessionStartedAtMs <= 0L) {
@@ -535,7 +544,26 @@ fun LiveVoiceScreen(
                             cornerRadius = primaryBtnSize / 2,
                             hapticStyle = HapticStyle.MEDIUM,
                             onClick = {
-                                if (liveState.isActive) onStopLive() else onStartLive()
+                                val nowMs = SystemClock.uptimeMillis().coerceAtLeast(1L)
+                                val withinDoubleTapWindow =
+                                    lastHangupTapAtMs > 0L && (nowMs - lastHangupTapAtMs) <= 600L
+                                when {
+                                    withinDoubleTapWindow -> {
+                                        lastHangupTapAtMs = 0L
+                                        if (liveState.isActive) {
+                                            onStopLive()
+                                        }
+                                        onExitToHome()
+                                    }
+                                    liveState.isActive -> {
+                                        lastHangupTapAtMs = nowMs
+                                        onStopLive()
+                                    }
+                                    else -> {
+                                        lastHangupTapAtMs = 0L
+                                        onStartLive()
+                                    }
+                                }
                             }
                         ) {
                             Icon(
