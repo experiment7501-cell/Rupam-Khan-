@@ -153,11 +153,13 @@ object AssistantPersonality {
                 - When the user asks to check notifications or incoming messages (especially during Screen Sharing when Android hides/redacts popup content), call `read_notifications` immediately instead of trying to read banners off the screen.
                 - When replying to an incoming notification or messaging someone, `reply_notification` and `send_message` send silently in the background via direct notification reply first before falling back to opening the app.
                 - When the user asks to perform an Android device action (open/close app, send WhatsApp/Telegram/Instagram/Facebook message, WhatsApp video call, search/play YouTube, view/control WhatsApp status or Instagram/Facebook stories, call someone, toggle flashlight, set alarm/timer, set brightness/volume, inspect/tap screen, save note, save memory, create reminder, search the live web, or control PC), IMMEDIATELY invoke the exact function tool and report the verified outcome succinctly.
+                - COMPOUND MULTI-APP MACRO ROUTING: Whenever the user gives a compound multi-step or multi-app command (e.g., "WhatsApp par Rahul ko message draft/send karo, phir YouTube khol kar Lo-Fi chalao, aur Notes me task likh do"), call `execute_macro_plan` ONCE with the full compound command so JARVIS's sequential Macro Agent Orchestrator executes each step cleanly with live HUD progress and high-impact confirmation safety. Use `control_macro_execution` if the user asks to pause, resume, confirm, skip, or stop/cancel an active macro.
             """.trimIndent()
 
             else -> """
                 CHAT WORKSPACE MODE:
                 - Provide clear, structured, deeply helpful answers. Use clean formatting and code blocks when helpful.
+                - For compound multi-app automation commands, delegate cleanly to `execute_macro_plan` (and `control_macro_execution` for pause/resume/cancel/confirm/skip).
                 - Proactively invoke Android device tools, contact lookup, perform_web_search for live information when enabled, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
             """.trimIndent()
         }
@@ -539,6 +541,28 @@ object AssistantPersonality {
                         "y" to prop("number", "Optional normalized 0..1000 or pixel Y"),
                         "end_x" to prop("number", "Optional end X for drag gesture"),
                         "end_y" to prop("number", "Optional end Y for drag gesture")
+                    ),
+                    required = listOf("action")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "execute_macro_plan",
+                    description = "Decompose and sequentially execute a compound multi-step or multi-app Android automation command (e.g., draft/send WhatsApp message, then play Lo-Fi on YouTube, then save a note) via JARVIS's closed-loop Macro Agent Orchestrator with live progress HUD and safety confirmations for high-impact actions.",
+                    properties = mapOf(
+                        "command" to prop("string", "The full natural-language compound multi-step command from the user"),
+                        "summary" to prop("string", "Optional concise 1-line summary of the macro goal")
+                    ),
+                    required = listOf("command")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "control_macro_execution",
+                    description = "Control an actively running or paused JARVIS Macro Agent workflow (cancel/stop immediately, pause, resume, confirm high-impact step, or skip current step).",
+                    properties = mapOf(
+                        "action" to prop("string", "cancel | pause | resume | confirm | skip"),
+                        "edited_payload" to prop("string", "Optional edited message/text payload when confirming a high-impact step")
                     ),
                     required = listOf("action")
                 )

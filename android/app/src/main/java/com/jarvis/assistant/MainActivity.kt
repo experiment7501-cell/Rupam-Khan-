@@ -22,6 +22,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
 import com.jarvis.assistant.autoreply.JarvisAutoReplyService
 import com.jarvis.assistant.data.BackupVaultManager
+import com.jarvis.assistant.macro.MacroNotificationController
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import com.jarvis.assistant.ui.components.BootIntroSessionGuard
@@ -156,6 +157,10 @@ class MainActivity : ComponentActivity() {
         if (targetIntent?.getBooleanExtra(AutoReplyBriefingCoordinator.EXTRA_OPEN_AUTOREPLY_MSGS, false) == true) {
             targetIntent.removeExtra(AutoReplyBriefingCoordinator.EXTRA_OPEN_AUTOREPLY_MSGS)
             viewModel.openAutonomousCommMsgs()
+        }
+        if (targetIntent?.getBooleanExtra(MacroNotificationController.EXTRA_OPEN_MACRO_CONFIRMATION, false) == true) {
+            targetIntent.removeExtra(MacroNotificationController.EXTRA_OPEN_MACRO_CONFIRMATION)
+            viewModel.openMacroConfirmationFromNotification()
         }
     }
 

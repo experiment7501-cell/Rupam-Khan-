@@ -1,0 +1,201 @@
+package com.jarvis.assistant.macro
+
+import android.content.Context
+import android.util.Log
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+import com.jarvis.assistant.data.JarvisSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Single composition-root binding mapping the default `MacroPlannerProvider` to
+ * `GeminiMacroPlannerProvider`. To switch globally to a local offline `Gemma4MacroPlannerProvider`
+ * (LiteRT-LM), change this 1-line binding or call `MacroPlannerProviderRegistry.registerFactory(...)`.
+ */
+internal object DefaultMacroPlannerBinding {
+    fun create(appContext: Context): MacroPlannerProvider = GeminiMacroPlannerProvider(appContext)
+}
+
+/**
+ * Gemini REST implementation of `MacroPlannerProvider` (`gemini-2.5-flash` -> `gemini-2.5-flash-lite`).
+ *
+ * All Gemini-specific transport, REST URLs, API key resolution, and response envelope parsing
+ * are strictly isolated to this class so swapping in a future offline `Gemma4MacroPlannerProvider`
+ * (LiteRT-LM) requires zero changes to the Orchestrator, SafetyGate, StepExecutor, or UI.
+ */
+class GeminiMacroPlannerProvider(
+    private val appContext: Context,
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val modelCandidates: List<String> = DEFAULT_MODEL_CANDIDATES
+) : MacroPlannerProvider {
+
+    override val providerId: String = "gemini_direct_rest"
+
+    override suspend fun generatePlanJson(request: MacroPlanningRequest): MacroPlanningResponse =
+        withContext(Dispatchers.IO) {
+            val apiKey = JarvisSettings.sanitizeGeminiApiKey(
+                CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+            )
+            if (apiKey.isEmpty()) {
+                return@withContext MacroPlanningResponse(
+                    providerId = providerId,
+                    succeeded = false,
+                    errorMessage = "Gemini API key not configured."
+                )
+            }
+
+            val requestBodyObj = JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", request.systemPrompt)))
+                )
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", request.userPrompt)))
+                    )
+                )
+                put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.15)
+                        .put("maxOutputTokens", 1400)
+                        .put("responseMimeType", "application/json")
+                        .put("responseSchema", request.jsonSchema)
+                )
+            }
+
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            var lastError = ""
+            for (model in modelCandidates) {
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+                val httpReq = Request.Builder()
+                    .url(url)
+                    .post(requestBodyObj.toString().toRequestBody(mediaType))
+                    .build()
+                try {
+                    httpClient.newCall(httpReq).execute().use { resp ->
+                        val rawBody = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful || rawBody.isBlank()) {
+                            lastError = "HTTP ${resp.code} from $model"
+                            Log.w(TAG, "Plan request failed on $model: HTTP ${resp.code}")
+                            return@use
+                        }
+                        val extracted = extractCandidateText(rawBody)
+                        if (extracted.isNotBlank()) {
+                            return@withContext MacroPlanningResponse(
+                                rawJson = extracted,
+                                providerId = providerId,
+                                modelId = model,
+                                succeeded = true
+                            )
+                        }
+                        lastError = "Empty response from $model"
+                    }
+                } catch (e: Exception) {
+                    lastError = e.message ?: "network error"
+                    Log.w(TAG, "Plan request error on $model: $lastError")
+                }
+            }
+
+            MacroPlanningResponse(
+                providerId = providerId,
+                succeeded = false,
+                errorMessage = lastError.ifBlank { "All Gemini planner models failed." }
+            )
+        }
+
+    override suspend fun analyzeScreenVision(request: MacroVisionRequest): MacroVisionResponse =
+        withContext(Dispatchers.IO) {
+            val apiKey = JarvisSettings.sanitizeGeminiApiKey(
+                CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+            )
+            if (apiKey.isEmpty() || request.screenshotBase64.isBlank()) {
+                return@withContext MacroVisionResponse(found = false, providerId = providerId)
+            }
+
+            val parts = JSONArray()
+                .put(JSONObject().put("text", request.prompt))
+                .put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "image/jpeg")
+                            .put("data", request.screenshotBase64)
+                    )
+                )
+            val bodyObj = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.1)
+                        .put("maxOutputTokens", 220)
+                        .put("responseMimeType", "application/json")
+                )
+
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            for (model in modelCandidates) {
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+                val httpReq = Request.Builder()
+                    .url(url)
+                    .post(bodyObj.toString().toRequestBody(mediaType))
+                    .build()
+                try {
+                    httpClient.newCall(httpReq).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful || raw.isBlank()) return@use
+                        val candidateText = extractCandidateText(raw)
+                        if (candidateText.isNotBlank()) {
+                            return@withContext MacroPromptContract.parseVisionResponseJson(
+                                rawJson = candidateText,
+                                providerId = providerId
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Vision fallback error on $model: ${e.message}")
+                }
+            }
+            MacroVisionResponse(found = false, providerId = providerId)
+        }
+
+    companion object {
+        private const val TAG = "GeminiMacroPlanner"
+
+        val DEFAULT_MODEL_CANDIDATES = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+        )
+
+        private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .build()
+
+        internal fun extractCandidateText(rawEnvelope: String): String {
+            return runCatching {
+                val root = JSONObject(rawEnvelope)
+                val candidates = root.optJSONArray("candidates") ?: return ""
+                val first = candidates.optJSONObject(0) ?: return ""
+                val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+                buildString {
+                    for (i in 0 until parts.length()) {
+                        val t = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                        if (t.isNotBlank()) append(t)
+                    }
+                }.trim()
+            }.getOrDefault("")
+        }
+    }
+}

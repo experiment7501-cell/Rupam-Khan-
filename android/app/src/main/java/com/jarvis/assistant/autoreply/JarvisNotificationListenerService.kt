@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.context.JarvisContextEngine
+import com.jarvis.assistant.macro.MacroExecutionLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -205,9 +206,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val macroLockReleaseListener: () -> Unit = {
+        scope.launch {
+            flushDeferredAccessibilityReplies()
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        MacroExecutionLock.registerOnReleasedListener(macroLockReleaseListener)
         scope.launch {
             loadPersistedNotifications(applicationContext)
             syncActiveNotificationsFromBinder()
@@ -215,6 +223,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        MacroExecutionLock.unregisterOnReleasedListener(macroLockReleaseListener)
         if (instance === this) {
             instance = null
         }
@@ -222,6 +231,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        MacroExecutionLock.unregisterOnReleasedListener(macroLockReleaseListener)
         if (instance === this) {
             instance = null
         }
@@ -2701,9 +2711,98 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        private data class DeferredAccessibilityReply(
+            val notificationKey: String,
+            val replyText: String,
+            val enqueuedAtMs: Long
+        )
+
+        private const val MAX_DEFERRED_ACCESSIBILITY_REPLIES = 20
+        private const val DEFERRED_ACCESSIBILITY_TTL_MS = 180_000L
+        private val deferredAccessibilityLock = Any()
+        private val deferredAccessibilityQueue = ArrayDeque<DeferredAccessibilityReply>()
+
+        internal fun enqueueDeferredAccessibilityReply(
+            notificationKey: String,
+            replyText: String,
+            nowMs: Long = System.currentTimeMillis()
+        ) {
+            if (notificationKey.isBlank() || replyText.isBlank()) return
+            synchronized(deferredAccessibilityLock) {
+                deferredAccessibilityQueue.removeAll { it.notificationKey == notificationKey }
+                while (deferredAccessibilityQueue.size >= MAX_DEFERRED_ACCESSIBILITY_REPLIES) {
+                    deferredAccessibilityQueue.removeFirst()
+                }
+                deferredAccessibilityQueue.addLast(
+                    DeferredAccessibilityReply(
+                        notificationKey = notificationKey,
+                        replyText = replyText,
+                        enqueuedAtMs = nowMs
+                    )
+                )
+            }
+        }
+
+        @JvmStatic
+        fun pendingDeferredAccessibilityReplyCount(): Int = synchronized(deferredAccessibilityLock) {
+            deferredAccessibilityQueue.size
+        }
+
+        @JvmStatic
+        fun clearDeferredAccessibilityRepliesForTesting() {
+            synchronized(deferredAccessibilityLock) {
+                deferredAccessibilityQueue.clear()
+            }
+        }
+
+        /**
+         * Drains Accessibility-based Auto-Reply fallbacks that were deferred while
+         * `MacroExecutionLock.isMacroExecutionActive` was `true`.
+         * Never runs while a macro still holds the lock, and drops stale entries beyond TTL.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun flushDeferredAccessibilityReplies(
+            nowMs: Long = System.currentTimeMillis(),
+            dispatchOverride: ((notificationKey: String, replyText: String) -> Boolean)? = null
+        ): Int {
+            if (MacroExecutionLock.isActiveNow()) return 0
+            val snapshot = synchronized(deferredAccessibilityLock) {
+                val eligible = deferredAccessibilityQueue.filter {
+                    (nowMs - it.enqueuedAtMs) in 0L..DEFERRED_ACCESSIBILITY_TTL_MS
+                }
+                deferredAccessibilityQueue.clear()
+                eligible
+            }
+            if (snapshot.isEmpty()) return 0
+            var sentCount = 0
+            for (item in snapshot) {
+                if (MacroExecutionLock.isActiveNow()) {
+                    enqueueDeferredAccessibilityReply(item.notificationKey, item.replyText, item.enqueuedAtMs)
+                    break
+                }
+                val dispatched = runCatching {
+                    if (dispatchOverride != null) {
+                        dispatchOverride(item.notificationKey, item.replyText)
+                    } else {
+                        tryAccessibilityReplyFallback(item.notificationKey, item.replyText)
+                    }
+                }.getOrDefault(false)
+                if (dispatched) sentCount++
+            }
+            return sentCount
+        }
+
         @JvmStatic
         fun tryAccessibilityReplyFallback(notificationKey: String, replyText: String): Boolean {
             if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(replyText)) {
+                return false
+            }
+            // Atomic Execution Lock isolation: while a Macro Agent step owns Accessibility UI focus,
+            // defer Accessibility-based Auto-Reply fallbacks instead of hijacking the screen.
+            // Silent Direct RemoteInput replies (`sendDirectRemoteReply`) remain 100% unblocked.
+            if (MacroExecutionLock.isActiveNow()) {
+                enqueueDeferredAccessibilityReply(notificationKey, replyText)
                 return false
             }
             val svc = instance ?: return false

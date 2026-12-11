@@ -69,6 +69,8 @@ import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
 import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
+import com.jarvis.assistant.ui.components.MacroConfirmationBottomSheet
+import com.jarvis.assistant.ui.components.MacroProgressHudPill
 import com.jarvis.assistant.ui.components.ReminderAlertOverlay
 import com.jarvis.assistant.ui.components.rememberBootIntroPhase
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
@@ -146,6 +148,8 @@ fun JarvisApp(
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
     val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+    val macroState by viewModel.macroState.collectAsStateWithLifecycle()
+    val macroConfirmationFocusNonce by viewModel.macroConfirmationFocusNonce.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -155,6 +159,13 @@ fun JarvisApp(
     val drawerScope = rememberCoroutineScope()
     var showChatCameraOverlay by rememberSaveable { mutableStateOf(false) }
     var chatGalleryPickerNonce by remember { mutableIntStateOf(0) }
+    var suppressMacroConfirmSheetForStepId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(macroConfirmationFocusNonce, macroState.pendingConfirmation?.stepId) {
+        if (macroConfirmationFocusNonce > 0) {
+            suppressMacroConfirmSheetForStepId = null
+        }
+    }
     val pagerState = rememberPagerState(
         initialPage = if (selectedTab == MainTab.CHAT) 1 else 0,
         pageCount = { 2 }
@@ -524,6 +535,16 @@ fun JarvisApp(
                 )
             }
 
+            // Phase 2 Sequential Macro Agent Live Progress HUD Pill (non-blocking, zero system overlay)
+            MacroProgressHudPill(
+                macroState = macroState,
+                onTogglePause = viewModel::toggleMacroPause,
+                onCancelAll = { viewModel.cancelActiveMacro("Cancelled from HUD") },
+                onOpenConfirmation = { suppressMacroConfirmSheetForStepId = null },
+                onDismissTerminal = viewModel::dismissMacroBanner,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+
             // Floating 4-Tab Sculpted Cotton Dock (hidden in fullscreen CameraVisionScreen, In-Chat Camera overlay & during Stage 1/2 intro)
             AnimatedVisibility(
                 visible = selectedTab != MainTab.CAMERA &&
@@ -822,6 +843,32 @@ fun JarvisApp(
                         ActiveModalSheet.NONE -> Unit
                     }
                 }
+            }
+
+            // Phase 2 High-Impact Macro Confirmation Bottom Sheet (strictly isolated from Auto-Reply)
+            val pendingMacroConfirm = macroState.pendingConfirmation
+            if (pendingMacroConfirm != null &&
+                suppressMacroConfirmSheetForStepId != pendingMacroConfirm.stepId
+            ) {
+                MacroConfirmationBottomSheet(
+                    request = pendingMacroConfirm,
+                    onConfirm = { editedPayload ->
+                        suppressMacroConfirmSheetForStepId = null
+                        viewModel.confirmMacroStep(editedPayload)
+                    },
+                    onSkipStep = {
+                        suppressMacroConfirmSheetForStepId = null
+                        viewModel.skipMacroStep()
+                    },
+                    onCancelAll = {
+                        suppressMacroConfirmSheetForStepId = null
+                        viewModel.cancelActiveMacro("Cancelled at confirmation sheet")
+                    },
+                    onDismissToBackground = {
+                        // Minimizing sheet keeps step safely waiting (60s auto-pause) and tappable from HUD pill
+                        suppressMacroConfirmSheetForStepId = pendingMacroConfirm.stepId
+                    }
+                )
             }
         }
         }

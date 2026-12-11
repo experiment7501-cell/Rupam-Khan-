@@ -238,6 +238,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Internal Macro Agent Notification Action Receiver (Pause/Resume, Confirm, Skip, Cancel) -->
+        <receiver
+            android:name=".macro.MacroNotificationActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

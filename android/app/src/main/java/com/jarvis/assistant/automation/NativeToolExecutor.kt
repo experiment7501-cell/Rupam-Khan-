@@ -13,6 +13,8 @@ import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.ReminderItem
+import com.jarvis.assistant.macro.MacroAgentOrchestrator
+import com.jarvis.assistant.macro.MacroConfirmationDecision
 import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.vision.ScreenVisionGate
 import com.jarvis.assistant.voice.LiveWebSearchEngine
@@ -80,6 +82,8 @@ class NativeToolExecutor(
             "discover_apps", "installed_apps" -> "list_installed_apps"
             "forget_that", "forget_live_memory" -> "forget_recent_live_memory"
             "web_search", "google_search" -> "perform_web_search"
+            "run_macro", "multi_step_macro", "macro_plan" -> "execute_macro_plan"
+            "stop_macro", "cancel_macro", "pause_macro", "resume_macro" -> "control_macro_execution"
             else -> lowerName
         }
 
@@ -589,6 +593,66 @@ class NativeToolExecutor(
                         }
                     }
                     actionResult
+                }
+            }
+
+            "execute_macro_plan" -> {
+                val cmd = args.optString("command", args.optString("goal", "")).trim()
+                val summary = args.optString("summary", "").trim()
+                val prestructured = args.optJSONArray("steps")
+                MacroAgentOrchestrator.getInstance(appContext).startCommand(
+                    command = cmd,
+                    prestructuredSteps = prestructured,
+                    summary = summary
+                )
+            }
+
+            "control_macro_execution" -> {
+                val orchestrator = MacroAgentOrchestrator.getInstance(appContext)
+                val inferred = when (lowerName) {
+                    "stop_macro", "cancel_macro" -> "cancel"
+                    "pause_macro" -> "pause"
+                    "resume_macro" -> "resume"
+                    else -> args.optString("action", "cancel").trim().lowercase()
+                }
+                val editedPayload = args.optString("edited_payload", args.optString("payload", "")).trim()
+                when (inferred) {
+                    "cancel", "stop", "abort", "cancel_all" -> {
+                        val cancelled = orchestrator.cancelActiveMacro("Cancelled by assistant tool")
+                        JSONObject()
+                            .put("ok", true)
+                            .put("cancelled", cancelled)
+                            .put("message", if (cancelled) "Macro cancelled immediately." else "No active macro was running.")
+                    }
+
+                    "pause" -> {
+                        orchestrator.pause()
+                        JSONObject().put("ok", true).put("message", "Macro paused.")
+                    }
+
+                    "resume", "continue" -> {
+                        orchestrator.resume()
+                        JSONObject().put("ok", true).put("message", "Macro resumed.")
+                    }
+
+                    "confirm", "approve" -> {
+                        val submitted = orchestrator.submitConfirmation(
+                            decision = MacroConfirmationDecision.CONFIRM,
+                            editedPayload = editedPayload.takeIf { it.isNotEmpty() }
+                        )
+                        JSONObject()
+                            .put("ok", submitted)
+                            .put("message", if (submitted) "Confirmed current macro step." else "No macro step is awaiting confirmation.")
+                    }
+
+                    "skip" -> {
+                        val submitted = orchestrator.submitConfirmation(MacroConfirmationDecision.SKIP)
+                        JSONObject()
+                            .put("ok", submitted)
+                            .put("message", if (submitted) "Skipped current macro step." else "No macro step is awaiting confirmation.")
+                    }
+
+                    else -> JSONObject().put("ok", false).put("error", "Unknown control_macro_execution action: $inferred")
                 }
             }
 

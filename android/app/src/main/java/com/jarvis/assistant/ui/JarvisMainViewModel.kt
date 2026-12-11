@@ -64,6 +64,10 @@ import com.jarvis.assistant.data.ReturnContextPayload
 import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.data.ToolLogEntry
 import com.jarvis.assistant.data.VoiceEnginePreference
+import com.jarvis.assistant.macro.MacroAgentOrchestrator
+import com.jarvis.assistant.macro.MacroConfirmationDecision
+import com.jarvis.assistant.macro.MacroExecutionState
+import com.jarvis.assistant.macro.MacroSafetyGate
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
 import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
@@ -284,6 +288,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
     val screenVisionGateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
     val isTorchOn: StateFlow<Boolean> = torchController.isTorchOn
+    private val macroOrchestrator: MacroAgentOrchestrator = MacroAgentOrchestrator.getInstance(appContext)
+    val macroState: StateFlow<MacroExecutionState> = macroOrchestrator.state
+    private val _macroConfirmationFocusNonce = MutableStateFlow(0)
+    val macroConfirmationFocusNonce: StateFlow<Int> = _macroConfirmationFocusNonce.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -571,6 +579,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onUserTranscript(text: String) {
                 if (text.isNotBlank()) {
+                    if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
+                        macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
+                        showToast("Macro stopped.")
+                    }
                     if (!liveBriefingKickoffSent.get() || greetingSegmentGuard.isOpeningInFlight()) {
                         greetingSegmentGuard.markDirectIntentBypass()
                         pendingLiveKickoffPrompt.set(null)
@@ -995,6 +1007,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun handleOfflineUtterance(utterance: String) {
         val lang = settings.value.language
         _liveState.update { it.copy(liveUserTranscript = utterance) }
+        if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(utterance)) {
+            macroOrchestrator.cancelActiveMacro("Cancelled by offline voice command")
+            val stopReply = "Macro stopped."
+            _liveState.update { it.copy(liveAssistantTranscript = stopReply) }
+            showToast(stopReply)
+            if (voiceSessionRequested.get() && _liveState.value.isOfflineFallback) {
+                offlineSpeechFallback.speakAndContinueListening(stopReply, lang)
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val intent = OfflineCommandRouter.parse(utterance, lang)
             val reply = if (intent != null) {
@@ -1011,6 +1033,35 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 offlineSpeechFallback.speakAndContinueListening(reply, lang)
             }
         }
+    }
+
+    fun toggleMacroPause() {
+        macroOrchestrator.togglePause()
+    }
+
+    fun cancelActiveMacro(reason: String = "Cancelled from HUD") {
+        if (macroOrchestrator.cancelActiveMacro(reason)) {
+            showToast("Macro cancelled.")
+        }
+    }
+
+    fun confirmMacroStep(editedPayload: String? = null) {
+        macroOrchestrator.submitConfirmation(
+            decision = MacroConfirmationDecision.CONFIRM,
+            editedPayload = editedPayload
+        )
+    }
+
+    fun skipMacroStep() {
+        macroOrchestrator.submitConfirmation(MacroConfirmationDecision.SKIP)
+    }
+
+    fun dismissMacroBanner() {
+        macroOrchestrator.dismissTerminalState()
+    }
+
+    fun openMacroConfirmationFromNotification() {
+        _macroConfirmationFocusNonce.update { it + 1 }
     }
 
     fun selectTab(tab: MainTab) {
