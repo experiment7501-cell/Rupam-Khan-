@@ -48,6 +48,8 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.returnDefaultValues = true
         unitTests.all {
+            systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            systemProperty("robolectric.dependency.repo.id", "google-maven-central")
             testLogging {
                 events "passed", "skipped", "failed"
                 exceptionFormat = "full"
