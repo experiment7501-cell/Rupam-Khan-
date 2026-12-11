@@ -916,14 +916,19 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
 
         @JvmStatic
+        @JvmOverloads
         fun enforceScriptMatchedChatReply(
             rawReply: String,
             lang: String,
             senderName: String,
-            config: UserPersonalizationConfig
+            config: UserPersonalizationConfig,
+            matchedContactName: String? = null
         ): String {
             val cleaned = rawReply.replace(Regex("\\s+"), " ").trim()
-            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(
+                rawName = senderName,
+                matchedContactName = matchedContactName
+            )
             val romanAddr = senderIdentity.preferredAddressRoman
             val banglaAddr = senderIdentity.preferredAddressBangla
             val romanLead = if (romanAddr.isNotBlank()) "$romanAddr, " else ""
@@ -956,8 +961,10 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             return when (lang) {
                 "benglish" ->
                     "${romanLead}Ami ${config.assistantName} bolchi — tomar message ta dekhechi. ${config.formattedUserTitle} ekhon phone theke ektu dure achen, free holei nije reply deben."
-                "english" ->
-                    "${romanLead}This is ${config.assistantName} — I saw your message. ${config.formattedUserTitle} is away from the phone right now and will reply personally once $subjIs free."
+                "english" -> {
+                    val enLead = if (romanAddr.isNotBlank()) "$romanAddr, this is" else "Hey, this is"
+                    "$enLead ${config.assistantName} — I saw your message. ${config.formattedUserTitle} is away from the phone right now and will reply personally once $subjIs free."
+                }
                 else ->
                     "${romanLead}Main ${config.assistantName} bol raha hoon — aapka message dekh liya hai. ${config.formattedUserTitle} abhi phone se thoda door hain, free hote hi khud reply karenge."
             }
@@ -1326,7 +1333,13 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val safeReply = if (!shouldReplyFlag || rawDecision.equals("IGNORE", ignoreCase = true) || rawReply.isEmpty()) {
                 ""
             } else {
-                enforceScriptMatchedChatReply(rawReply, lang, senderName, config)
+                enforceScriptMatchedChatReply(
+                    rawReply = rawReply,
+                    lang = lang,
+                    senderName = senderName,
+                    config = config,
+                    matchedContactName = hyperContext.contactProfile.matchedContactName
+                )
             }
 
             val (finalDecision, finalConf, finalFlags) = applyConservativeTriageGating(
@@ -1442,7 +1455,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
 
             val privacyScopedDossier = hyperContext.buildPrivacyScopedPromptDossier(config)
-            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+            val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(
+                rawName = senderName,
+                context = context,
+                matchedContactName = hyperContext.contactProfile.matchedContactName
+            )
             val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
                 incomingMessage = incomingMessage,
                 threadKey = threadKey,
@@ -1826,7 +1843,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val screenArr = JSONArray()
                 screenContext.takeLast(8).forEach { screenArr.put(it) }
 
-                val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(senderName)
+                val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(
+                    rawName = senderName,
+                    context = ctx,
+                    matchedContactName = hyperContext.contactProfile.matchedContactName
+                )
                 val preDetectedLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
                     incomingMessage = incomingMessage,
                     threadKey = threadKey,
@@ -1839,7 +1860,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     put("assistantName", config.assistantName)
                     put("appPackage", appPackage)
                     put("appLabel", appLabel)
-                    put("senderName", senderIdentity.cleanFirstName.ifEmpty { senderName })
+                    put("senderName", senderIdentity.cleanFirstName)
                     put("sanitizedSenderFirstName", senderIdentity.cleanFirstName)
                     put("preferredSenderAddress", senderIdentity.preferredAddressRoman)
                     put("preferredSenderAddressBangla", senderIdentity.preferredAddressBangla)

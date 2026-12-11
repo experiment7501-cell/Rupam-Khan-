@@ -41,7 +41,8 @@ object ContactResolver {
     }
 
     fun normalizeText(raw: String): String {
-        return raw.trim()
+        val normalized = UnicodeFancyFontNormalizer.normalizeAndStripDecorations(raw)
+        return normalized
             .lowercase()
             .replace(Regex("[^a-z0-9\\s\\u0900-\\u097F\\u0980-\\u09FF]"), " ")
             .replace(Regex("\\s+"), " ")

@@ -10,9 +10,13 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import com.jarvis.assistant.JarvisAccessibilityService
+import com.jarvis.assistant.data.ContactAliasRecord
+import com.jarvis.assistant.data.ContactMatchKind
+import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryRecallEngine
+import com.jarvis.assistant.data.UnicodeFancyFontNormalizer
 import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -654,77 +658,200 @@ object AutoReplyHyperContextEngine {
     )
 
     /**
-     * NFKC-aware sender display name sanitizer:
-     * 1. Applies Unicode NFKC normalization so styled math/fancy fonts (e.g. `★彡[𝓚𝓾𝓷𝓽𝓪𝓵]彡★`) recover cleanly to ASCII letters (`Kuntal`).
-     * 2. Strips emojis, variation selectors, Latin combining marks, decorative Unicode borders, and handle noise while preserving native Bengali Unicode (`\u0980-\u09FF`).
-     * 3. Returns `""` when the cleaned result is empty, numeric, a sender ID, a non-human handle (`dark_rider99`), or gibberish (`xqztpr`).
+     * Unicode NFKD + Instagram fancy-font sender display name sanitizer:
+     * 1. Cross-checks saved Contacts & aliases FIRST (when [matchedContactName] or [context] is available)
+     *    so matching contacts greet using the saved contact's first clean word only.
+     * 2. Runs non-NFKD Instagram fancy-font transliteration (small-caps, boxed/squared/circled letters,
+     *    stylized homoglyphs) + `Normalizer.Form.NFKD` FIRST so stylized letters (e.g. `𝐏𝐑𝐚𝐯𝐚𝐭`,
+     *    `𝓟𝓻𝓪𝓿𝓪𝓽`, `𝙿𝚁𝚊𝚟𝚊𝚝`, `❖PRaᴠat❖`, `ᴘʀᴀᴠᴀᴛ`, `🅿🆁🅰🆅🅰🆃`) convert cleanly to standard ASCII.
+     * 3. Strips non-Indic combining diacritical marks (`\p{M}`) and decorative symbols/emojis/punctuation
+     *    (`[^\p{L}\p{N}\s'-]`) ONLY AFTER normalization, while preserving native Bengali (`\u0980-\u09FF`).
+     * 4. Collapses whitespace, extracts the first clean readable word (> 2 chars preferred), normalizes
+     *    weird casing (`PRavat` -> `Pravat`, `ROHIT` -> `Rohit`), and returns `""` when empty, purely
+     *    numeric, < 2 characters, a sender ID, a non-human handle, or gibberish.
      */
     @JvmStatic
-    fun sanitizeSenderDisplayName(rawName: String?): String {
+    @JvmOverloads
+    fun sanitizeSenderDisplayName(
+        rawName: String?,
+        context: Context? = null,
+        matchedContactName: String? = null
+    ): String {
         val raw = rawName?.trim().orEmpty()
         if (raw.isEmpty()) return ""
 
-        val nfkc = runCatching { Normalizer.normalize(raw, Normalizer.Form.NFKC) }.getOrDefault(raw).trim()
-        if (nfkc.isEmpty()) return ""
-        if (AUTOMATED_SENDER_ID_REGEX.matches(nfkc)) return ""
+        // Cross-check saved Contacts / aliases first (always greet with first clean word only)
+        val explicitContactFirst = sanitizeRawSenderNameOnly(matchedContactName)
+        if (explicitContactFirst.isNotEmpty()) {
+            return explicitContactFirst
+        }
+        if (context != null) {
+            val resolvedContact = runCatching {
+                val vault = JarvisVaultDatabase.getInstance(context)
+                resolveTrustedContactForSender(raw, vault.getAllContacts(), vault.getAllContactAliases())
+            }.getOrNull()
+            val contactFirst = sanitizeRawSenderNameOnly(resolvedContact?.name)
+            if (contactFirst.isNotEmpty()) {
+                return contactFirst
+            }
+        }
 
-        // Reject phone numbers / digit-dominant labels
-        val digitCount = nfkc.count { it.isDigit() }
-        val letterCount = nfkc.count { it in 'A'..'Z' || it in 'a'..'z' || it in '\u0980'..'\u09FF' }
+        return sanitizeRawSenderNameOnly(raw)
+    }
+
+    /**
+     * Pure-Kotlin sender sanitizer that cross-checks provided saved [contacts] and [aliases] first
+     * and extracts the matched contact's first clean word before falling back to raw sanitization.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun sanitizeSenderDisplayNameWithContacts(
+        rawName: String?,
+        contacts: List<ContactRecord>,
+        aliases: List<ContactAliasRecord> = emptyList()
+    ): String {
+        val raw = rawName?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        val resolvedContact = resolveTrustedContactForSender(raw, contacts, aliases)
+        val contactFirst = sanitizeRawSenderNameOnly(resolvedContact?.name)
+        if (contactFirst.isNotEmpty()) {
+            return contactFirst
+        }
+        return sanitizeRawSenderNameOnly(raw)
+    }
+
+    internal fun resolveTrustedContactForSender(
+        rawSender: String,
+        contacts: List<ContactRecord>,
+        aliases: List<ContactAliasRecord>
+    ): ContactRecord? {
+        if (rawSender.isBlank() || (contacts.isEmpty() && aliases.isEmpty())) return null
+
+        val cleanQuery = ContactResolver.normalizeText(rawSender)
+        val digits = ContactResolver.normalizeDigits(rawSender)
+        val isPhoneQuery = digits.length >= 7
+        val letterCount = cleanQuery.count { it in 'a'..'z' || it in '\u0900'..'\u09FF' }
+
+        // Prevent 1-char names ("A") or emoji-only senders ("😎🔥") from accidentally matching contacts
+        if (!isPhoneQuery && letterCount < 2) return null
+
+        val best = ContactResolver.resolve(rawSender, contacts, aliases).firstOrNull() ?: return null
+        val strippedQuery = ContactResolver.stripHonorifics(cleanQuery)
+        val contact = best.contact
+        val nameNorm = ContactResolver.normalizeText(contact.name)
+        val nickNorms = contact.nicknameList().map { ContactResolver.normalizeText(it) }.filter { it.isNotEmpty() }
+
+        val trusted = when (best.matchKind) {
+            ContactMatchKind.PHONE -> isPhoneQuery
+            ContactMatchKind.ALIAS -> if (letterCount >= 3) best.score >= 0.90 else best.score >= 0.98
+            ContactMatchKind.EXACT -> best.score >= 0.87
+            ContactMatchKind.PREFIX -> {
+                // Require word-boundary match (e.g. "pravat" -> "pravat das", never "raj" -> "rajesh")
+                letterCount >= 3 && best.score >= 0.88 && (
+                    nameNorm == strippedQuery ||
+                        nameNorm.startsWith("$strippedQuery ") ||
+                        nameNorm.split(" ").any { it == strippedQuery } ||
+                        nickNorms.any { it == strippedQuery || it.startsWith("$strippedQuery ") }
+                    )
+            }
+            ContactMatchKind.PHONETIC -> letterCount >= 3 && best.score >= 0.89
+            ContactMatchKind.FUZZY -> false
+        }
+        return if (trusted) contact else null
+    }
+
+    private fun sanitizeRawSenderNameOnly(rawName: String?): String {
+        val raw = rawName?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+
+        // Step 1: Unicode compatibility (NFKD) + Instagram small-caps / boxed fancy-font normalization FIRST
+        val nfkd = UnicodeFancyFontNormalizer.normalizeCompatibilityAndFancyFonts(raw)
+        // Step 2a: Strip non-Indic combining diacritical marks (\p{M}) & invisible format chars without splitting
+        val noMarks = UnicodeFancyFontNormalizer.stripNonIndicCombiningAndInvisibleMarks(nfkd).trim()
+        if (noMarks.isEmpty()) return ""
+        if (AUTOMATED_SENDER_ID_REGEX.matches(noMarks)) return ""
+
+        // Reject phone numbers, purely numeric strings, or labels with < 2 readable letters
+        val digitCount = noMarks.count { it.isDigit() }
+        val letterCount = noMarks.count { it in 'A'..'Z' || it in 'a'..'z' || it in '\u0980'..'\u09FF' }
         if (letterCount < 2 || (digitCount >= 5 && digitCount >= letterCount)) return ""
 
-        val hasHandleSyntax = nfkc.contains('_') || digitCount > 0
+        val hasHandleSyntax = noMarks.contains('_') || digitCount > 0
 
-        // Strip zero-width, variation selectors, and Latin combining diacritics (preserving Bengali vowel marks!)
-        val cleanedBuilder = StringBuilder(nfkc.length)
-        var i = 0
-        while (i < nfkc.length) {
-            val cp = nfkc.codePointAt(i)
-            val charCount = Character.charCount(cp)
-            val isAsciiLetter = (cp in 'A'.code..'Z'.code) || (cp in 'a'.code..'z'.code)
-            val isBengaliChar = cp in 0x0980..0x09FF
-            val isIgnorableMark = cp in 0x0300..0x036F ||
-                cp in 0xFE00..0xFE0F ||
-                cp in 0x200B..0x200F ||
-                cp in 0x202A..0x202E ||
-                cp == 0x2060 ||
-                cp == 0xFEFF
-            when {
-                isAsciiLetter || isBengaliChar -> cleanedBuilder.appendCodePoint(cp)
-                isIgnorableMark -> Unit // drop silently without splitting the word
-                else -> cleanedBuilder.append(' ')
-            }
-            i += charCount
-        }
+        // Step 2b: Strip decorative symbols/emojis/punctuation ([^\p{L}\p{N}\s'-]) ONLY AFTER normalization
+        val collapsed = UnicodeFancyFontNormalizer.stripDecorativeSymbolsAndCollapseWhitespace(noMarks)
+        if (collapsed.isEmpty()) return ""
 
-        val tokens = cleanedBuilder.toString()
+        val rawTokens = collapsed
             .split(Regex("\\s+"))
-            .map { it.trim() }
+            .map { it.trim('\'', '-') }
             .filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return ""
+        if (rawTokens.isEmpty()) return ""
 
-        // Skip leading title prefixes (Dr., Mr., Ms., Er.) when followed by a name
-        val filteredTokens = tokens.dropWhile { tok ->
-            tok.lowercase(Locale.ROOT) in HONORIFIC_PREFIX_WORDS && tokens.size > 1
-        }
-        val primary = filteredTokens.firstOrNull() ?: return ""
+        // Skip leading honorific title prefixes (Dr., Mr., Ms., Er.) when followed by a name
+        val filteredTokens = rawTokens.dropWhile { tok ->
+            tok.lowercase(Locale.ROOT) in HONORIFIC_PREFIX_WORDS && rawTokens.size > 1
+        }.ifEmpty { rawTokens }
 
-        // Native Bengali first name path
-        if (primary.any { it in '\u0980'..'\u09FF' }) {
-            val bengaliLetters = primary.count { it in '\u0985'..'\u09B9' || it in '\u09DC'..'\u09DF' }
-            return if (bengaliLetters >= 2 && primary.length <= 24) primary else ""
-        }
-
-        // Latin first name validation
-        val lower = primary.lowercase(Locale.ROOT)
-        if (lower.length < 2 || lower.length > 24) return ""
-        if (lower in NON_HUMAN_HANDLE_TOKENS) return ""
-        if (hasHandleSyntax && filteredTokens.any { it.lowercase(Locale.ROOT) in NON_HUMAN_HANDLE_TOKENS }) {
+        if (hasHandleSyntax && filteredTokens.any { tok ->
+                val alphaStem = tok.filter { it in 'A'..'Z' || it in 'a'..'z' }.lowercase(Locale.ROOT)
+                alphaStem in NON_HUMAN_HANDLE_TOKENS
+            }
+        ) {
             return ""
         }
-        if (isLikelyGibberishLatinToken(lower)) return ""
 
-        return lower.replaceFirstChar { ch -> ch.titlecase(Locale.ROOT) }
+        val cleanCandidates = filteredTokens.mapNotNull { token ->
+            // Native Bengali first name path (preserves vowel matras in \u0980-\u09FF)
+            if (token.any { it in '\u0980'..'\u09FF' }) {
+                val bengaliOnly = token.filter { it in '\u0980'..'\u09FF' }
+                val normalizedBn = runCatching {
+                    Normalizer.normalize(bengaliOnly, Normalizer.Form.NFC)
+                }.getOrDefault(bengaliOnly)
+                val bengaliLetters = normalizedBn.count { it in '\u0985'..'\u09B9' || it in '\u09DC'..'\u09DF' }
+                if (bengaliLetters >= 2 && normalizedBn.length <= 24) {
+                    normalizedBn to bengaliLetters
+                } else {
+                    null
+                }
+            } else {
+                // Latin first name validation: reject purely numeric or digit-mixed handle tokens
+                if (token.any { it.isDigit() }) return@mapNotNull null
+                if (!token.all { it in 'A'..'Z' || it in 'a'..'z' || it == '\'' || it == '-' }) return@mapNotNull null
+                val asciiLetters = token.count { it in 'A'..'Z' || it in 'a'..'z' }
+                if (asciiLetters < 2 || token.length > 24) return@mapNotNull null
+                val lower = token.lowercase(Locale.ROOT)
+                if (lower in NON_HUMAN_HANDLE_TOKENS) return@mapNotNull null
+                val alphaOnly = lower.filter { it in 'a'..'z' }
+                if (isLikelyGibberishLatinToken(alphaOnly)) return@mapNotNull null
+                normalizeWeirdLatinCasing(token) to asciiLetters
+            }
+        }
+        if (cleanCandidates.isEmpty()) return ""
+
+        // Step 3: Extract first clean readable word (> 2 chars preferred), falling back to a valid 2-char name
+        val selected = cleanCandidates.firstOrNull { (_, letterLen) -> letterLen > 2 }
+            ?: cleanCandidates.firstOrNull { (_, letterLen) -> letterLen >= 2 }
+            ?: return ""
+
+        return selected.first
+    }
+
+    private fun normalizeWeirdLatinCasing(token: String): String {
+        val sb = StringBuilder(token.length)
+        var capitalizeNext = true
+        for (ch in token) {
+            if (ch == '\'' || ch == '-') {
+                sb.append(ch)
+                capitalizeNext = true
+            } else if (capitalizeNext) {
+                sb.append(ch.uppercaseChar())
+                capitalizeNext = false
+            } else {
+                sb.append(ch.lowercaseChar())
+            }
+        }
+        return sb.toString()
     }
 
     private fun isLikelyGibberishLatinToken(lower: String): Boolean {
@@ -741,15 +868,24 @@ object AutoReplyHyperContextEngine {
     }
 
     /**
-     * Resolves a sanitized first name into a gender-aware respectful address with a strict
-     * zero-misgendering fallback:
+     * Resolves a sanitized first name (cross-checking saved Contacts/aliases first when provided)
+     * into a gender-aware respectful address with a strict zero-misgendering fallback:
      * - Clearly male names -> "<FirstName> Sir" / "<BanglaName> স্যার"
      * - Clearly female names -> "<FirstName> Ma'am" / "<BanglaName> ম্যাম"
      * - Unisex, ambiguous, handle, or empty names -> NEVER guesses gender (bare name or "").
      */
     @JvmStatic
-    fun resolveRespectfulSenderIdentity(rawName: String?): SanitizedSenderIdentity {
-        val cleanFirst = sanitizeSenderDisplayName(rawName)
+    @JvmOverloads
+    fun resolveRespectfulSenderIdentity(
+        rawName: String?,
+        context: Context? = null,
+        matchedContactName: String? = null
+    ): SanitizedSenderIdentity {
+        val cleanFirst = sanitizeSenderDisplayName(
+            rawName = rawName,
+            context = context,
+            matchedContactName = matchedContactName
+        )
         if (cleanFirst.isEmpty()) {
             return SanitizedSenderIdentity()
         }
@@ -1571,7 +1707,7 @@ object AutoReplyHyperContextEngine {
                 val vault = JarvisVaultDatabase.getInstance(context)
                 val contacts = vault.getAllContacts()
                 val aliases = vault.getAllContactAliases()
-                ContactResolver.resolve(senderName, contacts, aliases).firstOrNull()?.contact
+                resolveTrustedContactForSender(senderName, contacts, aliases)
             }.getOrNull()
         } else {
             null
@@ -1749,7 +1885,10 @@ object AutoReplyHyperContextEngine {
         hyperContext: AutoReplyHyperContext,
         previousJarvisReplies: List<String> = emptyList()
     ): Pair<String, String> {
-        val senderIdentity = resolveRespectfulSenderIdentity(senderName)
+        val senderIdentity = resolveRespectfulSenderIdentity(
+            rawName = senderName,
+            matchedContactName = hyperContext.contactProfile.matchedContactName
+        )
         val effectiveLang = when (detectedLanguage.trim().lowercase(Locale.ROOT)) {
             "bangla", "benglish", "hinglish", "english" -> detectedLanguage.trim().lowercase(Locale.ROOT)
             else -> detectLanguageAndScript(incomingMessage)
@@ -1915,6 +2054,11 @@ object AutoReplyHyperContextEngine {
         val commaAddr = withCommaAddress(sender)
         val spaceAddr = withSpaceAddress(sender)
         val leadAddr = if (sender.isNotBlank()) "$sender, " else ""
+        val leadIntroEn = when {
+            skipIntro -> leadAddr
+            sender.isNotBlank() -> "$sender, this is $assistant — "
+            else -> "Hey, this is $assistant — "
+        }
 
         // Natural English pronouns (strictly he/him/his for Rupam Sir / default male user; never "they/them")
         val subj = if (isFemaleUser) "she" else "he"
@@ -2030,27 +2174,27 @@ object AutoReplyHyperContextEngine {
 
             "english" -> when (intent) {
                 "call_request" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix so $subj can't pick up right now. I've flagged your call request so $subj rings you back as soon as $subjIs free!",
+                    "${leadIntroEn}$userTitle is $liveStatus$returnSuffix so $subj can't pick up right now. I've flagged your call request so $subj rings you back as soon as $subjIs free!",
                     "Noted$commaAddr — $userTitle is $liveStatus$returnSuffix, and I'll remind $obj to call you back right away."
                 )
                 "location_check" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix. $subjCap'll share $poss update with you as soon as $subjIs free!",
+                    "${leadIntroEn}$userTitle is $liveStatus$returnSuffix. $subjCap'll share $poss update with you as soon as $subjIs free!",
                     "Got your check-in$commaAddr — $userTitle is $liveStatus$returnSuffix and will message you back shortly."
                 )
                 "availability_check" -> listOf(
-                    "${leadAddr}${introEn}$userTitle is $liveStatus$returnSuffix, so $subj isn't free right this minute. I'll have $obj ping you once available!",
+                    "${leadIntroEn}$userTitle is $liveStatus$returnSuffix, so $subj isn't free right this minute. I'll have $obj ping you once available!",
                     "$userTitle is $liveStatus$returnSuffix — I've noted your check-in$commaAddr and $subj'll reach out as soon as $subjIs free."
                 )
                 "meetup_plan" -> listOf(
-                    "${leadAddr}${introEn}I've noted your plan! $userTitle is $liveStatus$returnSuffix and will confirm with you personally once $subjIs free.",
+                    "${leadIntroEn}I've noted your plan! $userTitle is $liveStatus$returnSuffix and will confirm with you personally once $subjIs free.",
                     "Got your plan message$commaAddr — $userTitle is $liveStatus$returnSuffix and will confirm with you shortly."
                 )
                 "work_or_file_request" -> listOf(
-                    "${leadAddr}${introEn}I've logged your request. $userTitle is $liveStatus$returnSuffix and will send the update as soon as $subjIs back.",
+                    "${leadIntroEn}I've logged your request. $userTitle is $liveStatus$returnSuffix and will send the update as soon as $subjIs back.",
                     "Noted your request$commaAddr — $userTitle is $liveStatus$returnSuffix and will follow up shortly."
                 )
                 "urgent_ping" -> listOf(
-                    "${leadAddr}${introEn}I've marked this as urgent! $userTitle is $liveStatus$returnSuffix and I'll make sure $subj sees this first once $subjIs free.",
+                    "${leadIntroEn}I've marked this as urgent! $userTitle is $liveStatus$returnSuffix and I'll make sure $subj sees this first once $subjIs free.",
                     "Flagged as high priority$commaAddr — $userTitle is $liveStatus$returnSuffix and will respond as quickly as possible."
                 )
                 "acknowledgment" -> listOf(
@@ -2066,7 +2210,7 @@ object AutoReplyHyperContextEngine {
                     "${withGreetingPrefix("Hi", sender)}${introEn}$userTitle is $liveStatus$returnSuffix and will catch up with you once $subjIs free."
                 )
                 else -> listOf(
-                    "${leadAddr}${introEn}I saw your message. $userTitle is $liveStatus$returnSuffix and will get back to you personally once $subjIs free.",
+                    "${leadIntroEn}I saw your message. $userTitle is $liveStatus$returnSuffix and will get back to you personally once $subjIs free.",
                     "Noted your message$commaAddr — $userTitle is $liveStatus$returnSuffix and will reply shortly."
                 )
             }
