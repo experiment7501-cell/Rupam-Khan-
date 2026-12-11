@@ -80,7 +80,9 @@ object AssistantPersonality {
         pcTools: List<CompanionToolSchema> = emptyList(),
         recallQuery: String = "",
         selfAwarenessSnapshot: String = "",
-        autoReplyBriefingBlock: String = ""
+        autoReplyBriefingBlock: String = "",
+        dailyLiveMemoryBlock: String = "",
+        returnAwarenessBlock: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -93,13 +95,13 @@ object AssistantPersonality {
             """
             USER IDENTITY (CLEAN SLATE):
             - The user has NOT told you their name yet.
-            - Strictly address them ONLY as "$addressedUser" (never say "User", never say "User Sir", and never invent or assume any personal name, job, city, or background facts).
+            - Strictly address them ONLY as "$addressedUser" (use he/him pronouns ONLY, NEVER use they/them; never say "User", never say "User Sir", and never invent or assume any personal name, job, city, or background facts).
             - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `save_memory` for any personal details they share) so you remember them automatically.
             """.trimIndent()
         } else {
             """
             USER IDENTITY:
-            - Address the user naturally as "$addressedUser".
+            - Address the user naturally as "$addressedUser" and use ONLY he/him pronouns when referring to him (never use they/them).
             - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `save_memory`.
             """.trimIndent()
         }
@@ -199,6 +201,18 @@ object AssistantPersonality {
             ""
         }
 
+        val liveHubMemBlock = if (dailyLiveMemoryBlock.isNotBlank()) {
+            "\n\n$dailyLiveMemoryBlock"
+        } else {
+            ""
+        }
+
+        val awarenessBlock = if (returnAwarenessBlock.isNotBlank()) {
+            "\n\n$returnAwarenessBlock"
+        } else {
+            ""
+        }
+
         return """
             $langRule
 
@@ -207,13 +221,14 @@ object AssistantPersonality {
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
             When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
             When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autoreply_activity_report` to retrieve the exact encrypted activity log.
+            When the user says "forget that", "delete that from today's memory", or asks you to erase what was just discussed, invoke `forget_recent_live_memory` immediately.
 
             $userIdentityRule
 
             $modeDirective
 
             USER LONG-TERM MEMORY BANK:
-            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock
+            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock
 
             $finalLanguageLockReminder
         """.trimIndent()
@@ -610,6 +625,17 @@ object AssistantPersonality {
                         "query" to prop("string", "Keyword or phrase of the memory to delete")
                     ),
                     required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "forget_recent_live_memory",
+                    description = "Erase recent Daily Live Hub conversation turns, visual notes, and matching short-term/long-term memory facts when the user says 'forget that' or asks to remove recent context.",
+                    properties = mapOf(
+                        "query" to prop("string", "Optional keyword or topic to erase (leave empty to remove only the latest exchange)"),
+                        "last_turn_count" to prop("integer", "Number of recent messages to remove (default 2, max 6)")
+                    ),
+                    required = listOf("last_turn_count")
                 )
             )
             arr.put(

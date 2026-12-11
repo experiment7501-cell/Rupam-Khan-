@@ -301,6 +301,67 @@ object SessionTitleGenerator {
             .trim()
     }
 
+    /**
+     * Dynamically formats a Daily Live Hub session card title based on `dayKey` (YYYY-MM-DD):
+     * - Today -> "Today · Live Hub"
+     * - Yesterday -> "Yesterday · Live Hub"
+     * - Older -> "MMM d · Live Hub"
+     */
+    fun formatDailyHubDisplayTitle(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val clean = dayKey.trim()
+        if (clean.isEmpty()) return "Daily Live Hub"
+        val dayKeyFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            this.timeZone = timeZone
+            isLenient = false
+        }
+        val todayKey = dayKeyFormatter.format(Date(nowMs))
+        if (clean == todayKey) return "Today · Live Hub"
+
+        val yesterdayCal = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterdayKey = dayKeyFormatter.format(yesterdayCal.time)
+        if (clean == yesterdayKey) return "Yesterday · Live Hub"
+
+        val parsed = runCatching { dayKeyFormatter.parse(clean) }.getOrNull() ?: return "$clean · Live Hub"
+        val displayDate = SimpleDateFormat("MMM d", Locale.getDefault()).apply {
+            this.timeZone = timeZone
+        }.format(parsed)
+        return "$displayDate · Live Hub"
+    }
+
+    /**
+     * Thread-safe short clock formatter ("10:15 AM") for Daily Hub segment timeline dividers.
+     */
+    fun formatHubSegmentClock(
+        epochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        if (epochMs <= 0L) return ""
+        return SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
+            this.timeZone = timeZone
+        }.format(Date(epochMs))
+    }
+
+    /**
+     * Formats a compact segment duration ("45s", "3m", "1h 12m") or "active" when ongoing.
+     */
+    fun formatHubSegmentDuration(startedAtMs: Long, endedAtMs: Long?): String {
+        if (endedAtMs == null) return "active"
+        val durSec = ((endedAtMs - startedAtMs).coerceAtLeast(0L) / 1000L).toInt()
+        if (durSec < 60) return "${durSec.coerceAtLeast(1)}s"
+        val totalMin = durSec / 60
+        if (totalMin < 60) return "${totalMin}m"
+        val hrs = totalMin / 60
+        val mins = totalMin % 60
+        return if (mins == 0) "${hrs}h" else "${hrs}h ${mins}m"
+    }
+
     private fun startOfDayMillis(nowMs: Long, daysBack: Int, timeZone: TimeZone): Long {
         val cal = Calendar.getInstance(timeZone).apply {
             timeInMillis = nowMs

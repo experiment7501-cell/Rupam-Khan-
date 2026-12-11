@@ -1,9 +1,11 @@
 package com.jarvis.assistant.ui.screens
 
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -94,7 +98,8 @@ fun LiveVoiceScreen(
     onMinimize: () -> Unit = onStopLive,
     onExitToHome: () -> Unit = onMinimize,
     onOpenSettings: () -> Unit = {},
-    screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState()
+    screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState(),
+    onToggleIncognito: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -212,17 +217,78 @@ fun LiveVoiceScreen(
                 }
 
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
                 ) {
                     Text(
                         text = headerStatusText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.5.sp
+                            fontSize = 12.sp
                         ),
-                        color = palette.inkMuted
+                        color = palette.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+
+                    AnimatedContent(
+                        targetState = liveState.isIncognitoLive,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "liveHeaderIncognito"
+                    ) { incognitoOn ->
+                        if (incognitoOn) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("live_incognito_button"),
+                                tone = ClayTone.PRIMARY,
+                                cornerRadius = 16.dp,
+                                enforceMinTouchTarget = true,
+                                onClick = onToggleIncognito
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VisibilityOff,
+                                        contentDescription = "Disable Incognito Live Mode",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Incognito",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("live_incognito_button"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 14.dp,
+                                enforceMinTouchTarget = true,
+                                onClick = onToggleIncognito
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = "Enable Incognito Live Mode",
+                                    tint = palette.inkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
 
                     ClayButtonContainer(
                         modifier = Modifier
@@ -297,6 +363,38 @@ fun LiveVoiceScreen(
                 )
 
                 AnimatedVisibility(
+                    visible = liveState.isIncognitoLive && !(screenVisionState.active || liveState.screenVisionActive),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .claySoftSurface(palette, cornerRadius = 14.dp)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("live_incognito_status_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VisibilityOff,
+                            contentDescription = null,
+                            tint = palette.terracottaAccentText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Incognito ON · Not saved to Hub or Memory",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = palette.terracottaAccentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
                     visible = screenVisionState.active || (liveState.screenVisionActive && screenVisionGateState.isPaused),
                     enter = fadeIn(),
                     exit = fadeOut()
@@ -308,32 +406,77 @@ fun LiveVoiceScreen(
                     } else {
                         "Screen Vision Active · ${screenVisionState.framesStreamed} frames"
                     }
-                    Row(
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .claySoftSurface(palette, cornerRadius = 14.dp)
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                            .testTag("live_screen_vision_badge"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isVisionPaused) palette.terracottaAccentText else palette.tealMid
+                                .padding(top = 8.dp)
+                                .claySoftSurface(palette, cornerRadius = 14.dp)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .testTag("live_screen_vision_badge"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isVisionPaused) palette.terracottaAccentText else palette.tealMid
+                                    )
+                            )
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = if (isVisionPaused) palette.terracottaAccentText else palette.tealAccentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("screen_share_incognito_pill"),
+                            tone = if (liveState.isIncognitoLive) ClayTone.PRIMARY else ClayTone.SOFT,
+                            cornerRadius = 18.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onToggleIncognito
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = if (liveState.isIncognitoLive) {
+                                        "Disable Incognito Screen Share Mode"
+                                    } else {
+                                        "Enable Incognito Screen Share Mode"
+                                    },
+                                    tint = if (liveState.isIncognitoLive) Color.White else palette.terracottaAccentText,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                        )
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = if (isVisionPaused) palette.terracottaAccentText else palette.tealAccentText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                Text(
+                                    text = if (liveState.isIncognitoLive) {
+                                        "Incognito Screen Share · Not Saved"
+                                    } else {
+                                        "Shield Private Screen (Incognito)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = if (liveState.isIncognitoLive) Color.White else palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
 

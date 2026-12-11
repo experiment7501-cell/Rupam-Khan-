@@ -187,6 +187,171 @@ enum class HistoryTimeBucket(val label: String) {
     OLDER("Older")
 }
 
+enum class LiveHubMode(
+    val wireValue: String,
+    val label: String,
+    val shortLabel: String
+) {
+    VOICE("VOICE", "Live Voice", "Voice"),
+    CAMERA("CAMERA", "Live Camera", "Camera"),
+    SCREEN("SCREEN", "Screen Share", "Screen");
+
+    companion object {
+        fun fromWire(raw: String?): LiveHubMode {
+            return when (raw?.trim()?.uppercase(java.util.Locale.ROOT)) {
+                "CAMERA", "LIVE_VISION", "VISION" -> CAMERA
+                "SCREEN", "SCREEN_SHARE" -> SCREEN
+                else -> VOICE
+            }
+        }
+    }
+}
+
+enum class EntryTrigger(val wireValue: String) {
+    FIRST_OF_DAY("FIRST_OF_DAY"),
+    USER_REENTRY("USER_REENTRY"),
+    NETWORK_AUTO_RECOVERY("NETWORK_AUTO_RECOVERY");
+
+    companion object {
+        fun fromWire(raw: String?): EntryTrigger {
+            return when (raw?.trim()?.uppercase(java.util.Locale.ROOT)) {
+                "FIRST_OF_DAY" -> FIRST_OF_DAY
+                "NETWORK_AUTO_RECOVERY" -> NETWORK_AUTO_RECOVERY
+                else -> USER_REENTRY
+            }
+        }
+    }
+}
+
+enum class TimeOfDayBucket(val wireValue: String, val label: String) {
+    MORNING("MORNING", "Morning"),
+    AFTERNOON("AFTERNOON", "Afternoon"),
+    EVENING("EVENING", "Evening"),
+    LATE_NIGHT("LATE_NIGHT", "Late Night");
+
+    companion object {
+        fun fromHourOfDay(hour24: Int): TimeOfDayBucket {
+            return when (hour24) {
+                in 5..11 -> MORNING
+                in 12..16 -> AFTERNOON
+                in 17..21 -> EVENING
+                else -> LATE_NIGHT
+            }
+        }
+    }
+}
+
+enum class LongTermFactCategory(val wireValue: String, val label: String) {
+    PROJECT("PROJECT", "Project"),
+    PREFERENCE("PREFERENCE", "Preference"),
+    PERSON("PERSON", "Person"),
+    OPEN_LOOP("OPEN_LOOP", "Open Loop"),
+    FACT("FACT", "Fact");
+
+    companion object {
+        fun fromWire(raw: String?): LongTermFactCategory {
+            val clean = raw?.trim()?.uppercase(java.util.Locale.ROOT).orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: FACT
+        }
+    }
+}
+
+@Immutable
+data class DailyLiveHubRecord(
+    val dayKey: String,
+    val hubSessionId: String,
+    val createdAtMs: Long,
+    val lastActiveAtMs: Long,
+    val lastSpokenLanguage: String = AssistantLanguage.HINGLISH.wireValue,
+    val activeModesUsed: List<LiveHubMode> = emptyList(),
+    val sessionCount: Int = 0,
+    val lastBriefedAutoReplyTs: Long = 0L,
+    val rolledOver: Boolean = false
+)
+
+@Immutable
+data class LiveSessionSegmentRecord(
+    val segmentId: String,
+    val dayKey: String,
+    val mode: LiveHubMode,
+    val startedAtMs: Long,
+    val endedAtMs: Long? = null,
+    val lastHeartbeatAtMs: Long,
+    val entryTrigger: EntryTrigger = EntryTrigger.USER_REENTRY,
+    val closingReason: String = "",
+    val awayDurationMs: Long = 0L,
+    val briefedAutoReplyCount: Int = 0
+)
+
+@Immutable
+data class DailyMemoryState(
+    val dayKey: String,
+    val version: Int = 1,
+    val summaryBullets: List<String> = emptyList(),
+    val openLoops: List<String> = emptyList(),
+    val visualNotes: List<String> = emptyList(),
+    val lastClosingContext: String = "",
+    val turnsSinceCompaction: Int = 0,
+    val compactedTurnCount: Int = 0,
+    val updatedAtMs: Long = 0L,
+    val isDirty: Boolean = false
+)
+
+@Immutable
+data class LongTermMemoryFactRecord(
+    val factId: String,
+    val category: LongTermFactCategory = LongTermFactCategory.FACT,
+    val content: String,
+    val confidence: Float = 0.85f,
+    val sourceDayKey: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isActive: Boolean = true
+)
+
+@Immutable
+data class AwayAutoReplyDetail(
+    val senderName: String,
+    val appLabel: String,
+    val status: String,
+    val messageText: String,
+    val replyText: String,
+    val timestampMs: Long
+)
+
+@Immutable
+data class AwayAutoReplyDelta(
+    val autoSentCount: Int = 0,
+    val pendingDraftCount: Int = 0,
+    val latestItemTs: Long = 0L,
+    val highlights: List<AwayAutoReplyDetail> = emptyList()
+) {
+    val totalCount: Int
+        get() = autoSentCount + pendingDraftCount
+}
+
+@Immutable
+data class ReturnContextPayload(
+    val dayKey: String,
+    val entryTrigger: EntryTrigger,
+    val awayDurationMs: Long,
+    val timeOfDay: TimeOfDayBucket,
+    val previousMode: LiveHubMode?,
+    val activeMode: LiveHubMode,
+    val previousClosingReason: String,
+    val wasUnexpectedExit: Boolean,
+    val batteryPercent: Int?,
+    val isCharging: Boolean?,
+    val isLowBatteryWarning: Boolean,
+    val isOnline: Boolean,
+    val resolvedLanguage: AssistantLanguage,
+    val autoReplyDelta: AwayAutoReplyDelta,
+    val openLoops: List<String>,
+    val visualNotes: List<String>,
+    val lastClosingContext: String,
+    val shouldTriggerGreeting: Boolean,
+    val sessionResumedInstruction: String
+)
+
 @Immutable
 data class ChatSessionRecord(
     val id: String,
@@ -198,7 +363,12 @@ data class ChatSessionRecord(
     val lastMessagePreview: String = "",
     val messageCount: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isDailyLiveHub: Boolean = false,
+    val dayKey: String = "",
+    val hubModesUsed: List<LiveHubMode> = emptyList(),
+    val hubSessionCount: Int = 0,
+    val hubSummaryPreview: String = ""
 )
 
 @Immutable
@@ -266,6 +436,12 @@ data class ChatMessageItem(
 
     fun resolvedThumbnailPath(): String? =
         metadataObject()?.optString("thumbnailPath", "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun hubSegmentId(): String? =
+        metadataObject()?.optString("segment_id", "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun hubModeWire(): String? =
+        metadataObject()?.optString("hub_mode", "")?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 @Immutable
@@ -389,7 +565,10 @@ data class LiveSessionUiState(
     val errorMessage: String = "",
     val reconnectAttempt: Int = 0,
     val reconnectMaxAttempts: Int = 4,
-    val sessionStartedAtMs: Long = 0L
+    val sessionStartedAtMs: Long = 0L,
+    val isIncognitoLive: Boolean = false,
+    val activeSegmentId: String = "",
+    val activeDayKey: String = ""
 ) {
     val isActive: Boolean
         get() = connectionState != LiveConnectionState.IDLE && !connectionState.isTerminalError

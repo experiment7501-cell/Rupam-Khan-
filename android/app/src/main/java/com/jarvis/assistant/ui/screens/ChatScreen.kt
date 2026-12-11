@@ -118,7 +118,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.assistant.data.ChatMessageItem
+import com.jarvis.assistant.data.LiveHubMode
+import com.jarvis.assistant.data.LiveSessionSegmentRecord
 import com.jarvis.assistant.data.PendingChatAttachment
+import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.formatMediaBytes
@@ -170,7 +173,8 @@ fun ChatScreen(
     onStartNewChat: () -> Unit = onClearHistory,
     onOpenInChatCamera: (() -> Unit)? = null,
     externalGalleryPickerTrigger: Int = 0,
-    onExternalGalleryPickerConsumed: () -> Unit = {}
+    onExternalGalleryPickerConsumed: () -> Unit = {},
+    sessionSegments: List<LiveSessionSegmentRecord> = emptyList()
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -530,31 +534,98 @@ fun ChatScreen(
                     }
                 }
             } else {
+                val segmentsById = remember(sessionSegments) {
+                    sessionSegments.associateBy { it.segmentId }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(items = messages, key = { it.id }) { msg ->
-                        ChatBubbleRow(
-                            message = msg,
-                            isEditing = msg.role == "user" && editingMessageId == msg.id,
-                            isProcessing = isStreaming,
-                            onStartEdit = { editingMessageId = msg.id },
-                            onCancelEdit = { editingMessageId = null },
-                            onCommitEdit = { nextText ->
-                                editingMessageId = null
-                                onEditUserMessage(msg.id, nextText)
-                            },
-                            onRetry = { onRetryAiMessage(msg.id) },
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(msg.text))
-                                onCopiedFeedback()
-                            },
-                            onSpeak = { onSpeakMessage(msg.text) },
-                            onInspectMedia = { clickedMsg -> previewMediaMessage = clickedMsg }
-                        )
+                    items(count = messages.size, key = { idx -> messages[idx].id }) { idx ->
+                        val msg = messages[idx]
+                        val curSegId = msg.hubSegmentId()
+                        val prevSegId = if (idx > 0) messages[idx - 1].hubSegmentId() else null
+                        val showSegmentDivider = !curSegId.isNullOrBlank() && curSegId != prevSegId
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (showSegmentDivider && curSegId != null) {
+                                val seg = segmentsById[curSegId]
+                                val clock = SessionTitleGenerator.formatHubSegmentClock(
+                                    seg?.startedAtMs ?: msg.timestampMs
+                                )
+                                val mode = seg?.mode
+                                    ?: msg.hubModeWire()?.let { LiveHubMode.fromWire(it) }
+                                    ?: LiveHubMode.VOICE
+                                val durationLabel = if (seg != null) {
+                                    " · ${SessionTitleGenerator.formatHubSegmentDuration(seg.startedAtMs, seg.endedAtMs)}"
+                                } else {
+                                    ""
+                                }
+                                val dividerText = buildString {
+                                    if (clock.isNotBlank()) {
+                                        append(clock)
+                                        append(" · ")
+                                    }
+                                    append(mode.label)
+                                    append(durationLabel)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .testTag("hub_segment_divider_$curSegId"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        thickness = 0.7.dp,
+                                        color = palette.divider
+                                    )
+                                    Text(
+                                        text = dividerText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = palette.inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.insetTop)
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        thickness = 0.7.dp,
+                                        color = palette.divider
+                                    )
+                                }
+                            }
+
+                            ChatBubbleRow(
+                                message = msg,
+                                isEditing = msg.role == "user" && editingMessageId == msg.id,
+                                isProcessing = isStreaming,
+                                onStartEdit = { editingMessageId = msg.id },
+                                onCancelEdit = { editingMessageId = null },
+                                onCommitEdit = { nextText ->
+                                    editingMessageId = null
+                                    onEditUserMessage(msg.id, nextText)
+                                },
+                                onRetry = { onRetryAiMessage(msg.id) },
+                                onCopy = {
+                                    clipboard.setText(AnnotatedString(msg.text))
+                                    onCopiedFeedback()
+                                },
+                                onSpeak = { onSpeakMessage(msg.text) },
+                                onInspectMedia = { clickedMsg -> previewMediaMessage = clickedMsg }
+                            )
+                        }
                     }
 
                     if (isStreaming) {

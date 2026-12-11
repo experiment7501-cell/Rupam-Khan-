@@ -174,7 +174,7 @@ object OfflineCommandRouter {
             }
         }
 
-        // 9. Save quick memory offline
+        // 9. Save / Forget quick memory offline
         if (lower.startsWith("remember ") || lower.startsWith("yaad rakhna ") || lower.startsWith("mone rakho ")) {
             val fact = raw.replace(Regex("(?i)^(remember that|remember|yaad rakhna|mone rakho)\\s*"), "").trim()
             if (fact.isNotEmpty()) {
@@ -183,6 +183,15 @@ object OfflineCommandRouter {
                     args = JSONObject().put("content", fact).put("category", "facts").put("importance", 3)
                 )
             }
+        }
+        if (lower == "forget that" || lower == "forget last" ||
+            lower.startsWith("forget ") || lower.containsAny("bhool jao", "bhule jao", "भूल जाओ", "ভুলে যাও")
+        ) {
+            val query = raw.replace(Regex("(?i)^(forget that|forget last|forget|bhool jao|bhule jao)\\s*"), "").trim()
+            return OfflineToolIntent(
+                toolName = "forget_recent_live_memory",
+                args = JSONObject().put("query", query).put("last_turn_count", 2)
+            )
         }
 
         // 10. Clear recent apps / close running app offline

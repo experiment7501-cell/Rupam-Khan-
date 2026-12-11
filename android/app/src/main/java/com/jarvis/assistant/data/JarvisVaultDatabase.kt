@@ -16,18 +16,27 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.Executors
 
 /**
  * Local-first SQLite Vault for JARVIS Pure Native Android:
  * Stores Multi-Session Chat History (`chat_sessions` + `chat_messages` with ON DELETE CASCADE),
- * Memory Bank, Navigation Guides, Smart Contacts, Spoken Contact Aliases, and Reminders
- * with zero main-thread blocking and reactive StateFlows for Compose UI.
+ * Unified Daily Live Memory Hubs (`daily_live_hubs`, `live_session_segments`, `daily_memory_state`,
+ * `long_term_memory_facts`), Memory Bank, Navigation Guides, Smart Contacts, Spoken Contact Aliases,
+ * and Reminders with WAL persistence and reactive StateFlows for Compose UI.
  */
 class JarvisVaultDatabase private constructor(private val appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val singleWriterExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "jarvis-vault-writer").apply { isDaemon = true }
+    }
 
     private val _chatSessions = MutableStateFlow<List<ChatSessionRecord>>(emptyList())
     val chatSessions: StateFlow<List<ChatSessionRecord>> = _chatSessions.asStateFlow()
@@ -37,6 +46,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     private val _chatMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessageItem>> = _chatMessages.asStateFlow()
+
+    private val _dailyLiveHubs = MutableStateFlow<List<DailyLiveHubRecord>>(emptyList())
+    val dailyLiveHubs: StateFlow<List<DailyLiveHubRecord>> = _dailyLiveHubs.asStateFlow()
+
+    private val _longTermMemoryFacts = MutableStateFlow<List<LongTermMemoryFactRecord>>(emptyList())
+    val longTermMemoryFacts: StateFlow<List<LongTermMemoryFactRecord>> = _longTermMemoryFacts.asStateFlow()
 
     private val _memories = MutableStateFlow<List<MemoryItem>>(emptyList())
     val memories: StateFlow<List<MemoryItem>> = _memories.asStateFlow()
@@ -62,6 +77,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        runCatching { db.enableWriteAheadLogging() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -139,6 +155,90 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             )
             """.trimIndent()
         )
+
+        createDailyLiveHubTablesAndIndexes(db)
+    }
+
+    private fun createDailyLiveHubTablesAndIndexes(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS daily_live_hubs (
+                day_key TEXT PRIMARY KEY,
+                hub_session_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_active_at INTEGER NOT NULL,
+                last_spoken_language TEXT NOT NULL DEFAULT 'hinglish',
+                active_modes_used TEXT NOT NULL DEFAULT '',
+                session_count INTEGER NOT NULL DEFAULT 0,
+                last_briefed_autoreply_ts INTEGER NOT NULL DEFAULT 0,
+                rolled_over INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(hub_session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS live_session_segments (
+                segment_id TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                last_heartbeat_at INTEGER NOT NULL,
+                entry_trigger TEXT NOT NULL DEFAULT 'USER_REENTRY',
+                closing_reason TEXT NOT NULL DEFAULT '',
+                away_duration_ms INTEGER NOT NULL DEFAULT 0,
+                briefed_autoreply_count INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(day_key) REFERENCES daily_live_hubs(day_key) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS daily_memory_state (
+                day_key TEXT PRIMARY KEY,
+                version INTEGER NOT NULL DEFAULT 1,
+                summary_bullets_json TEXT NOT NULL DEFAULT '[]',
+                open_loops_json TEXT NOT NULL DEFAULT '[]',
+                visual_notes_json TEXT NOT NULL DEFAULT '[]',
+                last_closing_context TEXT NOT NULL DEFAULT '',
+                turns_since_compaction INTEGER NOT NULL DEFAULT 0,
+                compacted_turn_count INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                is_dirty INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(day_key) REFERENCES daily_live_hubs(day_key) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS long_term_memory_facts (
+                fact_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL DEFAULT 'FACT',
+                content TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.85,
+                source_day_key TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_daily_hubs_session ON daily_live_hubs(hub_session_id)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_segments_day_start ON live_session_segments(day_key, started_at ASC)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_segments_open ON live_session_segments(ended_at)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_lt_facts_active ON long_term_memory_facts(is_active, updated_at DESC)"
+        )
     }
 
     private fun createChatSessionsTable(db: SQLiteDatabase) {
@@ -209,6 +309,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }
         if (oldVersion < 5) {
             migrateChatMessagesToV5MultiSession(db)
+        }
+        if (oldVersion < 6) {
+            createDailyLiveHubTablesAndIndexes(db)
         }
         // Ensure all core tables exist even on partial upgrades
         onCreate(db)
@@ -335,6 +438,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     @Synchronized
     fun reloadAll() {
         refreshChatFlows()
+        _longTermMemoryFacts.value = queryActiveLongTermFacts()
         _memories.value = queryMemories()
         _navigationGuides.value = queryNavigationGuides()
         _contacts.value = queryContacts()
@@ -477,6 +581,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     @Synchronized
     private fun refreshChatFlows() {
+        _dailyLiveHubs.value = queryAllDailyLiveHubs()
         _chatSessions.value = queryAllSessions()
         val allHistory = queryChatMessages(limit = 300, includeArchived = true)
         _historyMessages.value = allHistory
@@ -486,17 +591,23 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     @Synchronized
     fun queryAllSessions(limit: Int = 500): List<ChatSessionRecord> {
         val list = mutableListOf<ChatSessionRecord>()
-        val cursor = readableDatabase.query(
-            "chat_sessions",
-            null,
-            null,
-            null,
-            null,
-            null,
-            "is_pinned DESC, COALESCE(pinned_at, updated_at) DESC, updated_at DESC",
-            limit.coerceIn(1, 1000).toString()
-        )
-        cursor.use { c ->
+        val safeLimit = limit.coerceIn(1, 1000)
+        readableDatabase.rawQuery(
+            """
+            SELECT s.*,
+                   dlh.day_key AS dlh_day_key,
+                   dlh.active_modes_used AS dlh_modes,
+                   dlh.session_count AS dlh_session_count,
+                   dms.summary_bullets_json AS dms_bullets,
+                   dms.last_closing_context AS dms_closing
+            FROM chat_sessions s
+            LEFT JOIN daily_live_hubs dlh ON dlh.hub_session_id = s.id
+            LEFT JOIN daily_memory_state dms ON dms.day_key = dlh.day_key
+            ORDER BY s.is_pinned DESC, COALESCE(s.pinned_at, s.updated_at) DESC, s.updated_at DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(safeLimit.toString())
+        ).use { c ->
             while (c.moveToNext()) {
                 list.add(readSessionCursor(c))
             }
@@ -507,15 +618,21 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     @Synchronized
     fun getSessionById(sessionId: String): ChatSessionRecord? {
         if (sessionId.isBlank()) return null
-        readableDatabase.query(
-            "chat_sessions",
-            null,
-            "id = ?",
-            arrayOf(sessionId),
-            null,
-            null,
-            null,
-            "1"
+        readableDatabase.rawQuery(
+            """
+            SELECT s.*,
+                   dlh.day_key AS dlh_day_key,
+                   dlh.active_modes_used AS dlh_modes,
+                   dlh.session_count AS dlh_session_count,
+                   dms.summary_bullets_json AS dms_bullets,
+                   dms.last_closing_context AS dms_closing
+            FROM chat_sessions s
+            LEFT JOIN daily_live_hubs dlh ON dlh.hub_session_id = s.id
+            LEFT JOIN daily_memory_state dms ON dms.day_key = dlh.day_key
+            WHERE s.id = ?
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(sessionId)
         ).use { c ->
             return if (c.moveToFirst()) readSessionCursor(c) else null
         }
@@ -642,20 +759,30 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     fun searchSessions(query: String): List<ChatSessionRecord> {
         val clean = query.trim()
         if (clean.isEmpty()) return queryAllSessions()
-        val pattern = "%${clean.lowercase()}%"
+        val pattern = "%${clean.lowercase(Locale.ROOT)}%"
         val list = mutableListOf<ChatSessionRecord>()
         readableDatabase.rawQuery(
             """
-            SELECT DISTINCT s.*
+            SELECT DISTINCT s.*,
+                   dlh.day_key AS dlh_day_key,
+                   dlh.active_modes_used AS dlh_modes,
+                   dlh.session_count AS dlh_session_count,
+                   dms.summary_bullets_json AS dms_bullets,
+                   dms.last_closing_context AS dms_closing
             FROM chat_sessions s
             LEFT JOIN chat_messages m ON m.session_id = s.id
+            LEFT JOIN daily_live_hubs dlh ON dlh.hub_session_id = s.id
+            LEFT JOIN daily_memory_state dms ON dms.day_key = dlh.day_key
             WHERE LOWER(s.title) LIKE ?
                OR LOWER(s.last_message_preview) LIKE ?
                OR LOWER(COALESCE(m.text, '')) LIKE ?
+               OR LOWER(COALESCE(dlh.day_key, '')) LIKE ?
+               OR LOWER(COALESCE(dms.summary_bullets_json, '')) LIKE ?
+               OR LOWER(COALESCE(dms.last_closing_context, '')) LIKE ?
             ORDER BY s.is_pinned DESC, COALESCE(s.pinned_at, s.updated_at) DESC, s.updated_at DESC
             LIMIT 300
             """.trimIndent(),
-            arrayOf(pattern, pattern, pattern)
+            arrayOf(pattern, pattern, pattern, pattern, pattern, pattern)
         ).use { c ->
             while (c.moveToNext()) {
                 list.add(readSessionCursor(c))
@@ -712,8 +839,10 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     }
 
     /**
-     * Permanently deletes a single chat session, its cascaded messages, and its
-     * local media files. NEVER touches memories, guides, contacts, or aliases.
+     * Permanently deletes a single chat session (including any linked Daily Live Hub,
+     * its segments, and its daily memory state), its cascaded messages, and its
+     * local media files. NEVER touches `long_term_memory_facts`, `memories`, guides,
+     * contacts, or aliases.
      */
     @Synchronized
     fun deleteSessionPermanently(sessionId: String): Boolean {
@@ -723,6 +852,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         var deleted = 0
         db.beginTransaction()
         try {
+            deleteHubsForSessionsLocked(db, listOf(sessionId))
             // Foreign key ON DELETE CASCADE cleans chat_messages; explicit delete guards any legacy engine quirks
             db.delete("chat_messages", "session_id = ?", arrayOf(sessionId))
             deleted = db.delete("chat_sessions", "id = ?", arrayOf(sessionId))
@@ -736,7 +866,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     /**
      * Bulk-deletes all unpinned chat sessions while keeping Pinned chats AND all
-     * Long-Term Memories 100% untouched.
+     * Long-Term Memories (`memories` and `long_term_memory_facts`) 100% untouched.
      */
     @Synchronized
     fun deleteAllUnpinnedSessions(): Int {
@@ -753,6 +883,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         var deleted = 0
         db.beginTransaction()
         try {
+            deleteHubsForSessionsLocked(db, unpinnedIds)
             val placeholders = unpinnedIds.joinToString(",") { "?" }
             db.delete("chat_messages", "session_id IN ($placeholders)", unpinnedIds.toTypedArray())
             deleted = db.delete("chat_sessions", "is_pinned = 0", null)
@@ -765,8 +896,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     }
 
     /**
-     * Permanently clears all chat sessions and chat messages (including pinned)
-     * while keeping Long-Term Memories, guides, contacts, and reminders 100% safe.
+     * Permanently clears all chat sessions, daily live hubs, segments, and daily memory state
+     * (including pinned) while keeping Long-Term Memories (`memories` and `long_term_memory_facts`),
+     * guides, contacts, and reminders 100% safe.
      */
     @Synchronized
     fun clearAllChatHistory(): Int {
@@ -775,16 +907,42 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         var deletedSessions = 0
         db.beginTransaction()
         try {
+            db.delete("live_session_segments", null, null)
+            db.delete("daily_memory_state", null, null)
+            db.delete("daily_live_hubs", null, null)
             db.delete("chat_messages", null, null)
             deletedSessions = db.delete("chat_sessions", null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+        _dailyLiveHubs.value = emptyList()
         _chatSessions.value = emptyList()
         _chatMessages.value = emptyList()
         _historyMessages.value = emptyList()
         return deletedSessions
+    }
+
+    private fun deleteHubsForSessionsLocked(db: SQLiteDatabase, sessionIds: Collection<String>) {
+        if (sessionIds.isEmpty()) return
+        val placeholders = sessionIds.joinToString(",") { "?" }
+        val dayKeys = mutableListOf<String>()
+        db.rawQuery(
+            "SELECT day_key FROM daily_live_hubs WHERE hub_session_id IN ($placeholders)",
+            sessionIds.toTypedArray()
+        ).use { c ->
+            while (c.moveToNext()) {
+                val dk = c.getString(0)?.trim().orEmpty()
+                if (dk.isNotEmpty()) dayKeys.add(dk)
+            }
+        }
+        if (dayKeys.isNotEmpty()) {
+            val dkPlaceholders = dayKeys.joinToString(",") { "?" }
+            val dkArgs = dayKeys.toTypedArray()
+            db.delete("live_session_segments", "day_key IN ($dkPlaceholders)", dkArgs)
+            db.delete("daily_memory_state", "day_key IN ($dkPlaceholders)", dkArgs)
+            db.delete("daily_live_hubs", "day_key IN ($dkPlaceholders)", dkArgs)
+        }
     }
 
     private fun ensureSessionRowExistsLocked(
@@ -852,6 +1010,22 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     private fun readSessionCursor(c: android.database.Cursor): ChatSessionRecord {
         val pinnedAtIdx = c.getColumnIndex("pinned_at")
         val pinnedAt = if (pinnedAtIdx >= 0 && !c.isNull(pinnedAtIdx)) c.getLong(pinnedAtIdx) else null
+        val dlhDayKeyIdx = c.getColumnIndex("dlh_day_key")
+        val dlhModesIdx = c.getColumnIndex("dlh_modes")
+        val dlhCountIdx = c.getColumnIndex("dlh_session_count")
+        val dmsBulletsIdx = c.getColumnIndex("dms_bullets")
+        val dmsClosingIdx = c.getColumnIndex("dms_closing")
+
+        val dayKey = if (dlhDayKeyIdx >= 0 && !c.isNull(dlhDayKeyIdx)) c.getString(dlhDayKeyIdx).orEmpty().trim() else ""
+        val modesRaw = if (dlhModesIdx >= 0 && !c.isNull(dlhModesIdx)) c.getString(dlhModesIdx).orEmpty() else ""
+        val hubSessionCount = if (dlhCountIdx >= 0 && !c.isNull(dlhCountIdx)) c.getInt(dlhCountIdx) else 0
+        val rawBulletsJson = if (dmsBulletsIdx >= 0 && !c.isNull(dmsBulletsIdx)) c.getString(dmsBulletsIdx).orEmpty() else ""
+        val rawClosing = if (dmsClosingIdx >= 0 && !c.isNull(dmsClosingIdx)) c.getString(dmsClosingIdx).orEmpty().trim() else ""
+
+        val parsedModes = parseModesCsv(modesRaw)
+        val firstBullet = parseJsonStringArray(rawBulletsJson).firstOrNull().orEmpty().trim()
+        val hubSummaryPreview = firstBullet.ifEmpty { rawClosing }
+
         return ChatSessionRecord(
             id = c.getString(c.getColumnIndexOrThrow("id")),
             title = c.getString(c.getColumnIndexOrThrow("title")),
@@ -862,7 +1036,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             lastMessagePreview = c.getString(c.getColumnIndexOrThrow("last_message_preview")).orEmpty(),
             messageCount = c.getInt(c.getColumnIndexOrThrow("message_count")),
             createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at")),
-            updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at"))
+            updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+            isDailyLiveHub = dayKey.isNotEmpty(),
+            dayKey = dayKey,
+            hubModesUsed = parsedModes,
+            hubSessionCount = hubSessionCount,
+            hubSummaryPreview = hubSummaryPreview
         )
     }
 
@@ -985,6 +1164,10 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         deleteAllChatMediaFiles()
         db.beginTransaction()
         try {
+            db.delete("live_session_segments", null, null)
+            db.delete("daily_memory_state", null, null)
+            db.delete("daily_live_hubs", null, null)
+            db.delete("long_term_memory_facts", null, null)
             db.delete("chat_messages", null, null)
             db.delete("chat_sessions", null, null)
             db.delete("memories", null, null)
@@ -997,6 +1180,917 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             db.endTransaction()
         }
         reloadAll()
+    }
+
+    // ── Daily Live Memory Hub, Segments, Rolling State & Long-Term Facts ───
+
+    fun submitSerializedWrite(task: () -> Unit) {
+        singleWriterExecutor.execute {
+            runCatching { task() }
+        }
+    }
+
+    @Synchronized
+    fun queryAllDailyLiveHubs(limit: Int = 180): List<DailyLiveHubRecord> {
+        val list = mutableListOf<DailyLiveHubRecord>()
+        readableDatabase.query(
+            "daily_live_hubs",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "day_key DESC",
+            limit.coerceIn(1, 500).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readDailyLiveHubCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun getDailyLiveHub(dayKey: String): DailyLiveHubRecord? {
+        if (dayKey.isBlank()) return null
+        readableDatabase.query(
+            "daily_live_hubs",
+            null,
+            "day_key = ?",
+            arrayOf(dayKey.trim()),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readDailyLiveHubCursor(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getLatestDailyLiveHub(excludeDayKey: String? = null): DailyLiveHubRecord? {
+        val selection = if (excludeDayKey.isNullOrBlank()) null else "day_key != ?"
+        val args = if (excludeDayKey.isNullOrBlank()) null else arrayOf(excludeDayKey.trim())
+        readableDatabase.query(
+            "daily_live_hubs",
+            null,
+            selection,
+            args,
+            null,
+            null,
+            "day_key DESC",
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readDailyLiveHubCursor(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getUnrolledPreviousHubs(todayDayKey: String): List<DailyLiveHubRecord> {
+        val list = mutableListOf<DailyLiveHubRecord>()
+        readableDatabase.query(
+            "daily_live_hubs",
+            null,
+            "day_key < ? AND rolled_over = 0",
+            arrayOf(todayDayKey.trim()),
+            null,
+            null,
+            "day_key ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readDailyLiveHubCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun markHubRolledOver(dayKey: String) {
+        if (dayKey.isBlank()) return
+        val cv = ContentValues().apply {
+            put("rolled_over", 1)
+        }
+        writableDatabase.update("daily_live_hubs", cv, "day_key = ?", arrayOf(dayKey.trim()))
+        _dailyLiveHubs.value = queryAllDailyLiveHubs()
+    }
+
+    @Synchronized
+    fun getOrCreateDailyLiveHub(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+        defaultLanguage: String = AssistantLanguage.HINGLISH.wireValue
+    ): DailyLiveHubRecord {
+        val cleanDayKey = dayKey.trim().ifEmpty { formatDayKey(nowMs) }
+        val db = writableDatabase
+        var hub: DailyLiveHubRecord
+        db.beginTransaction()
+        try {
+            hub = ensureDailyLiveHubLocked(db, cleanDayKey, nowMs, defaultLanguage)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refreshChatFlows()
+        return hub
+    }
+
+    @Synchronized
+    fun startLiveSegment(
+        dayKey: String,
+        mode: LiveHubMode,
+        entryTrigger: EntryTrigger = EntryTrigger.USER_REENTRY,
+        nowMs: Long = System.currentTimeMillis(),
+        awayDurationMs: Long = 0L,
+        defaultLanguage: String = AssistantLanguage.HINGLISH.wireValue
+    ): Pair<DailyLiveHubRecord, LiveSessionSegmentRecord> {
+        val cleanDayKey = dayKey.trim().ifEmpty { formatDayKey(nowMs) }
+        val db = writableDatabase
+        lateinit var updatedHub: DailyLiveHubRecord
+        lateinit var segment: LiveSessionSegmentRecord
+        db.beginTransaction()
+        try {
+            val baseHub = ensureDailyLiveHubLocked(db, cleanDayKey, nowMs, defaultLanguage)
+
+            // Close any dangling open segment on this day as a clean mode transition
+            val closeCv = ContentValues().apply {
+                put("ended_at", nowMs)
+                put("last_heartbeat_at", nowMs)
+                put("closing_reason", "MODE_SWITCH")
+            }
+            db.update(
+                "live_session_segments",
+                closeCv,
+                "day_key = ? AND ended_at IS NULL",
+                arrayOf(cleanDayKey)
+            )
+
+            val segId = "seg_${cleanDayKey}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+            val safeAwayMs = awayDurationMs.coerceAtLeast(0L)
+            segment = LiveSessionSegmentRecord(
+                segmentId = segId,
+                dayKey = cleanDayKey,
+                mode = mode,
+                startedAtMs = nowMs,
+                endedAtMs = null,
+                lastHeartbeatAtMs = nowMs,
+                entryTrigger = entryTrigger,
+                closingReason = "",
+                awayDurationMs = safeAwayMs,
+                briefedAutoReplyCount = 0
+            )
+            val segCv = ContentValues().apply {
+                put("segment_id", segment.segmentId)
+                put("day_key", segment.dayKey)
+                put("mode", segment.mode.wireValue)
+                put("started_at", segment.startedAtMs)
+                putNull("ended_at")
+                put("last_heartbeat_at", segment.lastHeartbeatAtMs)
+                put("entry_trigger", segment.entryTrigger.wireValue)
+                put("closing_reason", "")
+                put("away_duration_ms", safeAwayMs)
+                put("briefed_autoreply_count", 0)
+            }
+            db.insertWithOnConflict("live_session_segments", null, segCv, SQLiteDatabase.CONFLICT_REPLACE)
+
+            val mergedModes = (baseHub.activeModesUsed + mode).distinct()
+            val modesCsv = mergedModes.joinToString(",") { it.wireValue }
+            val nextCount = baseHub.sessionCount + 1
+            val hubCv = ContentValues().apply {
+                put("last_active_at", nowMs)
+                put("active_modes_used", modesCsv)
+                put("session_count", nextCount)
+            }
+            db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(cleanDayKey))
+
+            val sessCv = ContentValues().apply {
+                put("updated_at", nowMs)
+            }
+            db.update("chat_sessions", sessCv, "id = ?", arrayOf(baseHub.hubSessionId))
+
+            updatedHub = baseHub.copy(
+                lastActiveAtMs = nowMs,
+                activeModesUsed = mergedModes,
+                sessionCount = nextCount
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refreshChatFlows()
+        return updatedHub to segment
+    }
+
+    @Synchronized
+    fun touchLiveSegmentHeartbeat(
+        segmentId: String,
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (segmentId.isBlank()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val segCv = ContentValues().apply {
+                put("last_heartbeat_at", nowMs)
+            }
+            db.update(
+                "live_session_segments",
+                segCv,
+                "segment_id = ? AND ended_at IS NULL",
+                arrayOf(segmentId)
+            )
+            if (dayKey.isNotBlank()) {
+                val hubCv = ContentValues().apply {
+                    put("last_active_at", nowMs)
+                }
+                db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(dayKey.trim()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun endLiveSegment(
+        segmentId: String,
+        endedAtMs: Long = System.currentTimeMillis(),
+        closingReason: String = "USER_ENDED",
+        briefedAutoReplyCount: Int? = null
+    ): LiveSessionSegmentRecord? {
+        if (segmentId.isBlank()) return null
+        val db = writableDatabase
+        var result: LiveSessionSegmentRecord? = null
+        db.beginTransaction()
+        try {
+            var dayKey = ""
+            db.query(
+                "live_session_segments",
+                null,
+                "segment_id = ?",
+                arrayOf(segmentId),
+                null,
+                null,
+                null,
+                "1"
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    val existing = readSegmentCursor(c)
+                    dayKey = existing.dayKey
+                    val cv = ContentValues().apply {
+                        put("ended_at", maxOf(endedAtMs, existing.startedAtMs))
+                        put("last_heartbeat_at", maxOf(endedAtMs, existing.lastHeartbeatAtMs))
+                        put("closing_reason", closingReason.trim().ifBlank { "USER_ENDED" })
+                        if (briefedAutoReplyCount != null) {
+                            put("briefed_autoreply_count", briefedAutoReplyCount.coerceAtLeast(0))
+                        }
+                    }
+                    db.update("live_session_segments", cv, "segment_id = ?", arrayOf(segmentId))
+                }
+            }
+            if (dayKey.isNotBlank()) {
+                val hubCv = ContentValues().apply {
+                    put("last_active_at", endedAtMs)
+                }
+                db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(dayKey))
+            }
+            db.query(
+                "live_session_segments",
+                null,
+                "segment_id = ?",
+                arrayOf(segmentId),
+                null,
+                null,
+                null,
+                "1"
+            ).use { c ->
+                if (c.moveToFirst()) result = readSegmentCursor(c)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _dailyLiveHubs.value = queryAllDailyLiveHubs()
+        return result
+    }
+
+    @Synchronized
+    fun healOrphanLiveSegments(nowMs: Long = System.currentTimeMillis()): Int {
+        val db = writableDatabase
+        var healed = 0
+        db.beginTransaction()
+        try {
+            val orphans = mutableListOf<LiveSessionSegmentRecord>()
+            db.query(
+                "live_session_segments",
+                null,
+                "ended_at IS NULL",
+                null,
+                null,
+                null,
+                "started_at ASC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    orphans.add(readSegmentCursor(c))
+                }
+            }
+            for (seg in orphans) {
+                val safeEnd = when {
+                    seg.lastHeartbeatAtMs > 0L -> maxOf(seg.lastHeartbeatAtMs, seg.startedAtMs)
+                    seg.startedAtMs > 0L -> seg.startedAtMs
+                    else -> nowMs
+                }
+                val cv = ContentValues().apply {
+                    put("ended_at", safeEnd)
+                    put("closing_reason", "UNEXPECTED_EXIT")
+                }
+                healed += db.update(
+                    "live_session_segments",
+                    cv,
+                    "segment_id = ? AND ended_at IS NULL",
+                    arrayOf(seg.segmentId)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (healed > 0) {
+            _dailyLiveHubs.value = queryAllDailyLiveHubs()
+        }
+        return healed
+    }
+
+    @Synchronized
+    fun getSegmentsForDay(dayKey: String): List<LiveSessionSegmentRecord> {
+        if (dayKey.isBlank()) return emptyList()
+        val list = mutableListOf<LiveSessionSegmentRecord>()
+        readableDatabase.query(
+            "live_session_segments",
+            null,
+            "day_key = ?",
+            arrayOf(dayKey.trim()),
+            null,
+            null,
+            "started_at ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readSegmentCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun getLastEndedSegment(dayKey: String? = null): LiveSessionSegmentRecord? {
+        val selection = if (dayKey.isNullOrBlank()) {
+            "ended_at IS NOT NULL"
+        } else {
+            "day_key = ? AND ended_at IS NOT NULL"
+        }
+        val args = if (dayKey.isNullOrBlank()) null else arrayOf(dayKey.trim())
+        readableDatabase.query(
+            "live_session_segments",
+            null,
+            selection,
+            args,
+            null,
+            null,
+            "ended_at DESC, started_at DESC",
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readSegmentCursor(c) else null
+        }
+    }
+
+    @Synchronized
+    fun updateHubBriefedAutoReplyWatermark(dayKey: String, watermarkTs: Long) {
+        if (dayKey.isBlank() || watermarkTs <= 0L) return
+        val db = writableDatabase
+        val current = getDailyLiveHub(dayKey)?.lastBriefedAutoReplyTs ?: 0L
+        if (watermarkTs <= current) return
+        val cv = ContentValues().apply {
+            put("last_briefed_autoreply_ts", watermarkTs)
+        }
+        db.update("daily_live_hubs", cv, "day_key = ?", arrayOf(dayKey.trim()))
+        _dailyLiveHubs.value = queryAllDailyLiveHubs()
+    }
+
+    @Synchronized
+    fun updateHubLastSpokenLanguage(dayKey: String, languageWire: String) {
+        if (dayKey.isBlank() || languageWire.isBlank()) return
+        val normalized = AssistantLanguage.fromWire(languageWire).wireValue
+        val cv = ContentValues().apply {
+            put("last_spoken_language", normalized)
+        }
+        writableDatabase.update("daily_live_hubs", cv, "day_key = ?", arrayOf(dayKey.trim()))
+        _dailyLiveHubs.value = queryAllDailyLiveHubs()
+    }
+
+    @Synchronized
+    fun appendDailyHubTurn(
+        dayKey: String,
+        segmentId: String?,
+        role: String,
+        text: String,
+        timestampMs: Long = System.currentTimeMillis(),
+        languageWire: String? = null,
+        mode: LiveHubMode = LiveHubMode.VOICE,
+        isVisualTurn: Boolean = false,
+        mediaUri: String? = null,
+        metadataJson: String? = null,
+        messageId: String = "hub_${if (role == "user") "u" else "a"}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+    ): Pair<ChatSessionRecord, DailyMemoryState> {
+        val cleanDayKey = dayKey.trim().ifEmpty { formatDayKey(timestampMs) }
+        val cleanText = text.trim()
+        val db = writableDatabase
+        lateinit var hubSessionId: String
+        lateinit var memState: DailyMemoryState
+        db.beginTransaction()
+        try {
+            val hub = ensureDailyLiveHubLocked(
+                db = db,
+                dayKey = cleanDayKey,
+                nowMs = timestampMs,
+                defaultLanguage = languageWire ?: AssistantLanguage.HINGLISH.wireValue
+            )
+            hubSessionId = hub.hubSessionId
+
+            val metaObj = runCatching {
+                val raw = metadataJson?.trim().orEmpty()
+                if (raw.startsWith("{")) JSONObject(raw) else JSONObject()
+            }.getOrElse { JSONObject() }
+            metaObj.put("mode", if (mode == LiveHubMode.VOICE) ChatSessionMode.LIVE_CALL.wireValue else ChatSessionMode.LIVE_VISION.wireValue)
+            metaObj.put("hub_mode", mode.wireValue)
+            metaObj.put("day_key", cleanDayKey)
+            if (!segmentId.isNullOrBlank()) metaObj.put("segment_id", segmentId)
+            if (isVisualTurn) metaObj.put("is_visual_turn", true)
+
+            val cv = ContentValues().apply {
+                put("id", messageId)
+                put("session_id", hubSessionId)
+                put("role", role)
+                put("text", cleanText)
+                put("timestamp_ms", timestampMs)
+                if (!mediaUri.isNullOrBlank()) put("media_uri", mediaUri) else putNull("media_uri")
+                put("metadata_json", metaObj.toString())
+                put("tool_logs_json", "[]")
+                put("archived_from_chat", 0)
+            }
+            db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+
+            recomputeSessionMetadataLocked(db, hubSessionId, timestampMs)
+
+            val existingState = readDailyMemoryStateLocked(db, cleanDayKey)
+                ?: DailyMemoryState(dayKey = cleanDayKey, updatedAtMs = timestampMs)
+            val nextTurnsSince = if (cleanText.isNotEmpty() && role == "assistant") {
+                existingState.turnsSinceCompaction + 1
+            } else {
+                existingState.turnsSinceCompaction
+            }
+            val nextVisualNotes = if (isVisualTurn && cleanText.isNotEmpty()) {
+                val timeTag = formatClockShort(timestampMs)
+                val snippet = cleanText.replace(Regex("\\s+"), " ").take(120)
+                val note = "[$timeTag · ${mode.shortLabel}] $snippet"
+                (existingState.visualNotes + note).distinct().takeLast(5)
+            } else {
+                existingState.visualNotes
+            }
+            val nextClosing = if (role == "assistant" && cleanText.isNotEmpty()) {
+                cleanText.replace(Regex("\\s+"), " ").take(180)
+            } else {
+                existingState.lastClosingContext
+            }
+            memState = existingState.copy(
+                visualNotes = nextVisualNotes,
+                lastClosingContext = nextClosing,
+                turnsSinceCompaction = nextTurnsSince,
+                updatedAtMs = timestampMs,
+                isDirty = true
+            )
+            saveDailyMemoryStateLocked(db, memState)
+
+            val mergedModes = (hub.activeModesUsed + mode).distinct()
+            val hubCv = ContentValues().apply {
+                put("last_active_at", timestampMs)
+                put("active_modes_used", mergedModes.joinToString(",") { it.wireValue })
+                if (!languageWire.isNullOrBlank()) {
+                    put("last_spoken_language", AssistantLanguage.fromWire(languageWire).wireValue)
+                }
+            }
+            db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(cleanDayKey))
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refreshChatFlows()
+        val session = getSessionById(hubSessionId) ?: ChatSessionRecord(
+            id = hubSessionId,
+            title = formatStoredHubTitle(cleanDayKey),
+            mode = ChatSessionMode.LIVE_CALL,
+            isDailyLiveHub = true,
+            dayKey = cleanDayKey
+        )
+        return session to memState
+    }
+
+    @Synchronized
+    fun softDeleteRecentHubTurnsAndMarkDirty(
+        dayKey: String,
+        lastTurnCount: Int = 2,
+        query: String = ""
+    ): Int {
+        val hub = getDailyLiveHub(dayKey) ?: return 0
+        val db = writableDatabase
+        var removedCount = 0
+        val cleanQuery = query.trim().lowercase(Locale.ROOT)
+        db.beginTransaction()
+        try {
+            val allMsgs = mutableListOf<ChatMessageItem>()
+            db.query(
+                "chat_messages",
+                null,
+                "session_id = ?",
+                arrayOf(hub.hubSessionId),
+                null,
+                null,
+                "timestamp_ms ASC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    allMsgs.add(readMessageCursor(c))
+                }
+            }
+
+            val idsToDelete = if (cleanQuery.isNotEmpty()) {
+                val matching = allMsgs.filter { it.text.lowercase(Locale.ROOT).contains(cleanQuery) }
+                if (matching.isNotEmpty()) {
+                    matching.takeLast(lastTurnCount.coerceAtLeast(1)).map { it.id }
+                } else {
+                    allMsgs.takeLast(lastTurnCount.coerceIn(1, 4)).map { it.id }
+                }
+            } else {
+                allMsgs.takeLast(lastTurnCount.coerceIn(1, 4)).map { it.id }
+            }
+
+            if (idsToDelete.isNotEmpty()) {
+                val idSet = idsToDelete.toSet()
+                allMsgs.filter { it.id in idSet && !it.mediaUri.isNullOrBlank() }.forEach { m ->
+                    runCatching { File(m.mediaUri!!).takeIf { it.exists() }?.delete() }
+                }
+                val placeholders = idsToDelete.joinToString(",") { "?" }
+                removedCount = db.delete(
+                    "chat_messages",
+                    "id IN ($placeholders)",
+                    idsToDelete.toTypedArray()
+                )
+            }
+
+            val existingState = readDailyMemoryStateLocked(db, dayKey)
+            if (existingState != null) {
+                val filteredBullets = if (cleanQuery.isNotEmpty()) {
+                    existingState.summaryBullets.filterNot { it.lowercase(Locale.ROOT).contains(cleanQuery) }
+                } else {
+                    existingState.summaryBullets.dropLast(1)
+                }
+                val filteredLoops = if (cleanQuery.isNotEmpty()) {
+                    existingState.openLoops.filterNot { it.lowercase(Locale.ROOT).contains(cleanQuery) }
+                } else {
+                    existingState.openLoops
+                }
+                val filteredVisual = if (cleanQuery.isNotEmpty()) {
+                    existingState.visualNotes.filterNot { it.lowercase(Locale.ROOT).contains(cleanQuery) }
+                } else {
+                    existingState.visualNotes.dropLast(1)
+                }
+                val nextClosing = if (cleanQuery.isEmpty() || existingState.lastClosingContext.lowercase(Locale.ROOT).contains(cleanQuery)) {
+                    ""
+                } else {
+                    existingState.lastClosingContext
+                }
+                saveDailyMemoryStateLocked(
+                    db,
+                    existingState.copy(
+                        summaryBullets = filteredBullets,
+                        openLoops = filteredLoops,
+                        visualNotes = filteredVisual,
+                        lastClosingContext = nextClosing,
+                        turnsSinceCompaction = existingState.turnsSinceCompaction + 1,
+                        updatedAtMs = System.currentTimeMillis(),
+                        isDirty = true
+                    )
+                )
+            }
+            recomputeSessionMetadataLocked(db, hub.hubSessionId, System.currentTimeMillis())
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refreshChatFlows()
+        return removedCount
+    }
+
+    @Synchronized
+    fun getDailyMemoryState(dayKey: String): DailyMemoryState? {
+        if (dayKey.isBlank()) return null
+        return readDailyMemoryStateLocked(readableDatabase, dayKey.trim())
+    }
+
+    @Synchronized
+    fun saveDailyMemoryState(state: DailyMemoryState): DailyMemoryState {
+        val db = writableDatabase
+        val normalized = state.copy(
+            summaryBullets = state.summaryBullets.map { it.trim() }.filter { it.isNotEmpty() }.takeLast(8),
+            openLoops = state.openLoops.map { it.trim() }.filter { it.isNotEmpty() }.takeLast(5),
+            visualNotes = state.visualNotes.map { it.trim() }.filter { it.isNotEmpty() }.takeLast(5),
+            lastClosingContext = state.lastClosingContext.trim().take(240),
+            updatedAtMs = if (state.updatedAtMs > 0L) state.updatedAtMs else System.currentTimeMillis()
+        )
+        db.beginTransaction()
+        try {
+            ensureDailyLiveHubLocked(
+                db = db,
+                dayKey = normalized.dayKey,
+                nowMs = normalized.updatedAtMs,
+                defaultLanguage = AssistantLanguage.HINGLISH.wireValue
+            )
+            saveDailyMemoryStateLocked(db, normalized)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _chatSessions.value = queryAllSessions()
+        return normalized
+    }
+
+    @Synchronized
+    fun upsertLongTermFact(
+        content: String,
+        category: LongTermFactCategory = LongTermFactCategory.FACT,
+        confidence: Float = 0.85f,
+        sourceDayKey: String = formatDayKey(),
+        factId: String? = null
+    ): LongTermMemoryFactRecord {
+        val cleanContent = content.trim()
+        val nowMs = System.currentTimeMillis()
+        val existing = _longTermMemoryFacts.value.firstOrNull {
+            (factId != null && it.factId == factId) ||
+                (it.isActive && it.content.equals(cleanContent, ignoreCase = true))
+        }
+        val record = LongTermMemoryFactRecord(
+            factId = existing?.factId ?: factId ?: "ltf_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+            category = category,
+            content = cleanContent,
+            confidence = confidence.coerceIn(0.1f, 1.0f),
+            sourceDayKey = sourceDayKey.ifBlank { existing?.sourceDayKey ?: formatDayKey(nowMs) },
+            updatedAtMs = nowMs,
+            isActive = true
+        )
+        val cv = ContentValues().apply {
+            put("fact_id", record.factId)
+            put("category", record.category.wireValue)
+            put("content", record.content)
+            put("confidence", record.confidence)
+            put("source_day_key", record.sourceDayKey)
+            put("updated_at", record.updatedAtMs)
+            put("is_active", 1)
+        }
+        writableDatabase.insertWithOnConflict("long_term_memory_facts", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        _longTermMemoryFacts.value = queryActiveLongTermFacts()
+        return record
+    }
+
+    @Synchronized
+    fun queryActiveLongTermFacts(limit: Int = 60): List<LongTermMemoryFactRecord> {
+        val list = mutableListOf<LongTermMemoryFactRecord>()
+        readableDatabase.query(
+            "long_term_memory_facts",
+            null,
+            "is_active = 1",
+            null,
+            null,
+            null,
+            "confidence DESC, updated_at DESC",
+            limit.coerceIn(1, 200).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readLongTermFactCursor(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun deactivateLongTermFactByQuery(query: String): Int {
+        val clean = query.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return 0
+        val matches = queryActiveLongTermFacts(200).filter {
+            it.content.lowercase(Locale.ROOT).contains(clean)
+        }
+        if (matches.isEmpty()) return 0
+        val db = writableDatabase
+        var updated = 0
+        val nowMs = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for (fact in matches) {
+                val cv = ContentValues().apply {
+                    put("is_active", 0)
+                    put("updated_at", nowMs)
+                }
+                updated += db.update("long_term_memory_facts", cv, "fact_id = ?", arrayOf(fact.factId))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _longTermMemoryFacts.value = queryActiveLongTermFacts()
+        return updated
+    }
+
+    private fun ensureDailyLiveHubLocked(
+        db: SQLiteDatabase,
+        dayKey: String,
+        nowMs: Long,
+        defaultLanguage: String
+    ): DailyLiveHubRecord {
+        db.query(
+            "daily_live_hubs",
+            null,
+            "day_key = ?",
+            arrayOf(dayKey),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val existing = readDailyLiveHubCursor(c)
+                ensureSessionRowExistsLocked(
+                    db = db,
+                    sessionId = existing.hubSessionId,
+                    fallbackTitle = formatStoredHubTitle(dayKey),
+                    mode = ChatSessionMode.LIVE_CALL,
+                    timestampMs = existing.createdAtMs
+                )
+                return existing
+            }
+        }
+
+        val hubSessionId = "hub_${dayKey}"
+        ensureSessionRowExistsLocked(
+            db = db,
+            sessionId = hubSessionId,
+            fallbackTitle = formatStoredHubTitle(dayKey),
+            mode = ChatSessionMode.LIVE_CALL,
+            timestampMs = nowMs
+        )
+        val langWire = AssistantLanguage.fromWire(defaultLanguage).wireValue
+        val hubCv = ContentValues().apply {
+            put("day_key", dayKey)
+            put("hub_session_id", hubSessionId)
+            put("created_at", nowMs)
+            put("last_active_at", nowMs)
+            put("last_spoken_language", langWire)
+            put("active_modes_used", "")
+            put("session_count", 0)
+            put("last_briefed_autoreply_ts", 0L)
+            put("rolled_over", 0)
+        }
+        db.insertWithOnConflict("daily_live_hubs", null, hubCv, SQLiteDatabase.CONFLICT_REPLACE)
+
+        if (readDailyMemoryStateLocked(db, dayKey) == null) {
+            saveDailyMemoryStateLocked(db, DailyMemoryState(dayKey = dayKey, updatedAtMs = nowMs))
+        }
+
+        return DailyLiveHubRecord(
+            dayKey = dayKey,
+            hubSessionId = hubSessionId,
+            createdAtMs = nowMs,
+            lastActiveAtMs = nowMs,
+            lastSpokenLanguage = langWire,
+            activeModesUsed = emptyList(),
+            sessionCount = 0,
+            lastBriefedAutoReplyTs = 0L,
+            rolledOver = false
+        )
+    }
+
+    private fun readDailyMemoryStateLocked(db: SQLiteDatabase, dayKey: String): DailyMemoryState? {
+        db.query(
+            "daily_memory_state",
+            null,
+            "day_key = ?",
+            arrayOf(dayKey),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return DailyMemoryState(
+                dayKey = c.getString(c.getColumnIndexOrThrow("day_key")),
+                version = c.getInt(c.getColumnIndexOrThrow("version")),
+                summaryBullets = parseJsonStringArray(c.getString(c.getColumnIndexOrThrow("summary_bullets_json"))),
+                openLoops = parseJsonStringArray(c.getString(c.getColumnIndexOrThrow("open_loops_json"))),
+                visualNotes = parseJsonStringArray(c.getString(c.getColumnIndexOrThrow("visual_notes_json"))),
+                lastClosingContext = c.getString(c.getColumnIndexOrThrow("last_closing_context")).orEmpty(),
+                turnsSinceCompaction = c.getInt(c.getColumnIndexOrThrow("turns_since_compaction")),
+                compactedTurnCount = c.getInt(c.getColumnIndexOrThrow("compacted_turn_count")),
+                updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                isDirty = c.getInt(c.getColumnIndexOrThrow("is_dirty")) != 0
+            )
+        }
+    }
+
+    private fun saveDailyMemoryStateLocked(db: SQLiteDatabase, state: DailyMemoryState) {
+        val cv = ContentValues().apply {
+            put("day_key", state.dayKey)
+            put("version", state.version)
+            put("summary_bullets_json", serializeJsonStringArray(state.summaryBullets))
+            put("open_loops_json", serializeJsonStringArray(state.openLoops))
+            put("visual_notes_json", serializeJsonStringArray(state.visualNotes))
+            put("last_closing_context", state.lastClosingContext)
+            put("turns_since_compaction", state.turnsSinceCompaction)
+            put("compacted_turn_count", state.compactedTurnCount)
+            put("updated_at", state.updatedAtMs)
+            put("is_dirty", if (state.isDirty) 1 else 0)
+        }
+        db.insertWithOnConflict("daily_memory_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun readDailyLiveHubCursor(c: android.database.Cursor): DailyLiveHubRecord {
+        return DailyLiveHubRecord(
+            dayKey = c.getString(c.getColumnIndexOrThrow("day_key")),
+            hubSessionId = c.getString(c.getColumnIndexOrThrow("hub_session_id")),
+            createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at")),
+            lastActiveAtMs = c.getLong(c.getColumnIndexOrThrow("last_active_at")),
+            lastSpokenLanguage = c.getString(c.getColumnIndexOrThrow("last_spoken_language")).orEmpty(),
+            activeModesUsed = parseModesCsv(c.getString(c.getColumnIndexOrThrow("active_modes_used")).orEmpty()),
+            sessionCount = c.getInt(c.getColumnIndexOrThrow("session_count")),
+            lastBriefedAutoReplyTs = c.getLong(c.getColumnIndexOrThrow("last_briefed_autoreply_ts")),
+            rolledOver = c.getInt(c.getColumnIndexOrThrow("rolled_over")) != 0
+        )
+    }
+
+    private fun readSegmentCursor(c: android.database.Cursor): LiveSessionSegmentRecord {
+        val endedIdx = c.getColumnIndexOrThrow("ended_at")
+        return LiveSessionSegmentRecord(
+            segmentId = c.getString(c.getColumnIndexOrThrow("segment_id")),
+            dayKey = c.getString(c.getColumnIndexOrThrow("day_key")),
+            mode = LiveHubMode.fromWire(c.getString(c.getColumnIndexOrThrow("mode"))),
+            startedAtMs = c.getLong(c.getColumnIndexOrThrow("started_at")),
+            endedAtMs = if (c.isNull(endedIdx)) null else c.getLong(endedIdx),
+            lastHeartbeatAtMs = c.getLong(c.getColumnIndexOrThrow("last_heartbeat_at")),
+            entryTrigger = EntryTrigger.fromWire(c.getString(c.getColumnIndexOrThrow("entry_trigger"))),
+            closingReason = c.getString(c.getColumnIndexOrThrow("closing_reason")).orEmpty(),
+            awayDurationMs = c.getLong(c.getColumnIndexOrThrow("away_duration_ms")),
+            briefedAutoReplyCount = c.getInt(c.getColumnIndexOrThrow("briefed_autoreply_count"))
+        )
+    }
+
+    private fun readLongTermFactCursor(c: android.database.Cursor): LongTermMemoryFactRecord {
+        return LongTermMemoryFactRecord(
+            factId = c.getString(c.getColumnIndexOrThrow("fact_id")),
+            category = LongTermFactCategory.fromWire(c.getString(c.getColumnIndexOrThrow("category"))),
+            content = c.getString(c.getColumnIndexOrThrow("content")).orEmpty(),
+            confidence = c.getFloat(c.getColumnIndexOrThrow("confidence")),
+            sourceDayKey = c.getString(c.getColumnIndexOrThrow("source_day_key")).orEmpty(),
+            updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+            isActive = c.getInt(c.getColumnIndexOrThrow("is_active")) != 0
+        )
+    }
+
+    private fun parseModesCsv(csv: String): List<LiveHubMode> {
+        if (csv.isBlank()) return emptyList()
+        return csv.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { LiveHubMode.fromWire(it) }
+            .distinct()
+    }
+
+    private fun serializeJsonStringArray(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            val clean = item.trim()
+            if (clean.isNotEmpty()) arr.put(clean)
+        }
+        return arr.toString()
+    }
+
+    private fun parseJsonStringArray(raw: String?): List<String> {
+        val clean = raw?.trim().orEmpty()
+        if (!clean.startsWith("[")) return emptyList()
+        return runCatching {
+            val arr = JSONArray(clean)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     // ── Memory Bank ─────────────────────────────────────────────────────────
@@ -1620,10 +2714,32 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     companion object {
         const val DB_NAME = "jarvis_native_vault_v1.db"
-        const val DB_VERSION = 5
+        const val DB_VERSION = 6
         const val CHAT_MEDIA_DIR = "chat_media"
         const val LEGACY_MIGRATED_SESSION_ID = "sess_previous_conversation"
         const val LEGACY_MIGRATED_SESSION_TITLE = "Previous Conversation"
+
+        fun formatDayKey(
+            timestampMs: Long = System.currentTimeMillis(),
+            timeZone: TimeZone = TimeZone.getDefault()
+        ): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                this.timeZone = timeZone
+            }
+            return sdf.format(Date(timestampMs))
+        }
+
+        fun formatStoredHubTitle(dayKey: String): String {
+            val sdfIn = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdfOut = SimpleDateFormat("MMM d", Locale.US)
+            val parsed = runCatching { sdfIn.parse(dayKey) }.getOrNull()
+            return if (parsed != null) "Live Hub · ${sdfOut.format(parsed)}" else "Live Hub · $dayKey"
+        }
+
+        fun formatClockShort(timestampMs: Long): String {
+            val sdf = SimpleDateFormat("h:mm a", Locale.US)
+            return sdf.format(Date(timestampMs))
+        }
 
         @Volatile
         private var INSTANCE: JarvisVaultDatabase? = null
@@ -1640,6 +2756,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     cur
                 } else {
                     cur?.ioScope?.cancel()
+                    runCatching { cur?.singleWriterExecutor?.shutdown() }
                     runCatching { cur?.close() }
                     JarvisVaultDatabase(appCtx).also {
                         INSTANCE = it

@@ -36,13 +36,17 @@ import com.jarvis.assistant.data.ContactAliasRecord
 import com.jarvis.assistant.data.ContactFileImporter
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
+import com.jarvis.assistant.data.DailyLiveMemoryManager
 import com.jarvis.assistant.data.DevicePermissionsHealth
+import com.jarvis.assistant.data.EntryTrigger
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisThemeMode
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.LiveConnectionState
+import com.jarvis.assistant.data.LiveHubMode
+import com.jarvis.assistant.data.LiveSessionSegmentRecord
 import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.data.MemoryCategory
@@ -50,6 +54,7 @@ import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.data.PendingSessionDelete
 import com.jarvis.assistant.data.ReminderItem
+import com.jarvis.assistant.data.ReturnContextPayload
 import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.data.ToolLogEntry
 import com.jarvis.assistant.data.VoiceEnginePreference
@@ -69,6 +74,7 @@ import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.JarvisLiveForegroundService
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
+import com.jarvis.assistant.voice.ReturnContextBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,6 +117,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     val settingsStore = JarvisSettingsStore.getInstance(appContext)
     val vault = JarvisVaultDatabase.getInstance(appContext)
+    val dailyMemoryManager = DailyLiveMemoryManager(vault)
     val autoReplyConfigRepo = UserConfigRepository.getInstance(appContext)
     val autonomousDb = JarvisAutonomousDatabase.getInstance(appContext)
 
@@ -126,6 +133,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val pendingLiveKickoffPrompt = AtomicReference<String?>(null)
     private val liveBriefingKickoffSent = AtomicBoolean(false)
     private val latestChatBriefingIds = AtomicReference<List<String>>(emptyList())
+
+    private val activeSegmentIdRef = AtomicReference<String?>(null)
+    private val activeDayKeyRef = AtomicReference<String?>(null)
+    private val activeHubModeRef = AtomicReference(LiveHubMode.VOICE)
+    private val isReconnectCycle = AtomicBoolean(false)
+    private val greetedSegmentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pendingReturnGreetingTurn = AtomicBoolean(false)
+    private val greetingInterruptedByBargeIn = AtomicBoolean(false)
+    private val pendingBriefingWatermarkTs = AtomicLong(0L)
+    private val lastActiveReturnContextRef = AtomicReference<ReturnContextPayload?>(null)
 
     private val chatClient: GeminiChatClient = GeminiChatClient()
     private val toolExecutor: NativeToolExecutor = NativeToolExecutor(
@@ -143,6 +160,26 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             pendingLiveBriefingIds.set(emptyList())
             pendingLiveKickoffPrompt.set(null)
             latestChatBriefingIds.set(emptyList())
+        },
+        onForgetRecentLiveMemory = { query, lastTurnCount ->
+            val targetDayKey = activeDayKeyRef.get()?.takeIf { it.isNotBlank() }
+                ?: JarvisVaultDatabase.formatDayKey()
+            val outcome = dailyMemoryManager.forgetRecentLiveMemory(
+                dayKey = targetDayKey,
+                lastTurnCount = lastTurnCount,
+                query = query
+            )
+            if (_activeSessionId.value == "hub_$targetDayKey") {
+                _activeSessionMessages.value = vault.queryMessagesForSession("hub_$targetDayKey")
+            }
+            JSONObject()
+                .put("ok", true)
+                .put("removed_turns", outcome.removedTurns)
+                .put("deactivated_facts", outcome.deactivatedFacts)
+                .put(
+                    "message",
+                    "Erased ${outcome.removedTurns} recent turn(s) and ${outcome.deactivatedFacts} matching fact(s) from today's memory."
+                )
         }
     )
 
@@ -154,6 +191,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private var autoTitleJob: Job? = null
     private var historySearchJob: Job? = null
     private var undoDeleteJob: Job? = null
+    private var segmentHeartbeatJob: Job? = null
+    private var compactionJob: Job? = null
     private val activeChatGeneration = AtomicLong(0L)
     @Volatile
     private var activeLiveHistorySessionId: String? = null
@@ -189,6 +228,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _activeSessionMessages = MutableStateFlow<List<ChatMessageItem>>(emptyList())
     val activeSessionMessages: StateFlow<List<ChatMessageItem>> = _activeSessionMessages.asStateFlow()
+
+    private val _activeSessionSegments = MutableStateFlow<List<LiveSessionSegmentRecord>>(emptyList())
+    val activeSessionSegments: StateFlow<List<LiveSessionSegmentRecord>> = _activeSessionSegments.asStateFlow()
 
     private val _historySearchQuery = MutableStateFlow("")
     val historySearchQuery: StateFlow<String> = _historySearchQuery.asStateFlow()
@@ -309,98 +351,85 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Lazily persists real Voice / Live Call / Live Camera Vision turns into SQLite
-     * without ever creating empty ghost sessions when a session is cancelled early.
-     *
-     * Continuity rule:
-     * - Home Hub voice turns continue the most recent chat/voice session if updated within 15 minutes;
-     *   otherwise lazily create a new `voice` session.
-     * - Live Camera Vision (`live_vision`) and dedicated Live Voice (`live_call`) attach to a dedicated
-     *   session once the first real spoken turn completes.
+     * Persists finalized Live Voice, Home Hub Voice, Camera Vision, and Screen Share turns
+     * into Today's unified Daily Live Hub (`1 Calendar Day = 1 Master Live Thread`), unless
+     * Ephemeral Incognito Live Mode (`isIncognitoLive`) is active.
      */
     private fun persistLiveOrVoiceTurnToHistory(mode: String, userText: String, assistantText: String) {
-        val sessionMode = when (mode) {
-            "live_vision" -> ChatSessionMode.LIVE_VISION
-            "offline_voice" -> ChatSessionMode.VOICE
-            else -> if (_selectedTab.value == MainTab.HOME) ChatSessionMode.VOICE else ChatSessionMode.LIVE_CALL
+        if (_liveState.value.isIncognitoLive) return
+        val isVisualTurn = mode == "live_vision" ||
+            voiceSessionWithCamera.get() ||
+            _liveState.value.cameraVisionActive ||
+            _liveState.value.screenVisionActive
+        val resolvedHubMode = when {
+            _liveState.value.screenVisionActive -> LiveHubMode.SCREEN
+            mode == "live_vision" || _liveState.value.cameraVisionActive -> LiveHubMode.CAMERA
+            else -> activeHubModeRef.get()
         }
         val nowMs = System.currentTimeMillis()
+        val dayKey = activeDayKeyRef.get()?.takeIf { it.isNotBlank() }
+            ?: JarvisVaultDatabase.formatDayKey(nowMs)
+        val segId = activeSegmentIdRef.get()
+        val activeLangWire = settings.value.language.wireValue
+
         viewModelScope.launch(Dispatchers.IO) {
             val pendingId = _pendingUndoDelete.value?.session?.id
-            var targetSessionId = activeLiveHistorySessionId?.takeIf { it != pendingId }
-            var isNewlyCreated = false
+            if (pendingId == "hub_$dayKey") return@launch
 
-            if (targetSessionId == null && sessionMode == ChatSessionMode.VOICE) {
-                val recent = vault.chatSessions.value
-                    .firstOrNull { s ->
-                        s.id != pendingId &&
-                            (s.mode == ChatSessionMode.VOICE || s.mode == ChatSessionMode.CHAT) &&
-                            (nowMs - s.updatedAtMs) in 0L..VOICE_CONTINUITY_WINDOW_MS
-                    }
-                if (recent != null) {
-                    targetSessionId = recent.id
-                }
-            }
-
-            if (targetSessionId == null) {
-                val seedText = userText.ifBlank { assistantText }
-                val initialTitle = SessionTitleGenerator.buildLocalFallbackTitle(
-                    rawText = seedText,
-                    mode = sessionMode,
-                    hasImage = sessionMode == ChatSessionMode.LIVE_VISION
-                )
-                val created = vault.createSession(
-                    title = initialTitle,
-                    mode = sessionMode,
-                    isTitleCustom = false,
-                    createdAtMs = nowMs
-                )
-                targetSessionId = created.id
-                isNewlyCreated = true
-            }
-            activeLiveHistorySessionId = targetSessionId
+            var latestMemState: com.jarvis.assistant.data.DailyMemoryState? = null
+            var targetSessionId = "hub_$dayKey"
 
             if (userText.isNotEmpty()) {
-                vault.insertMessageAndTouchSession(
-                    sessionId = targetSessionId,
-                    item = ChatMessageItem(
-                        id = "lv_u_${UUID.randomUUID().toString().take(8)}",
-                        role = "user",
-                        text = userText,
-                        timestampMs = nowMs,
-                        sessionId = targetSessionId,
-                        metadataJson = JSONObject().put("mode", sessionMode.wireValue).toString()
-                    ),
-                    fallbackMode = sessionMode
+                val (sess, stateAfterUser) = vault.appendDailyHubTurn(
+                    dayKey = dayKey,
+                    segmentId = segId,
+                    role = "user",
+                    text = userText,
+                    timestampMs = nowMs,
+                    languageWire = activeLangWire,
+                    mode = resolvedHubMode,
+                    isVisualTurn = isVisualTurn
                 )
+                targetSessionId = sess.id
+                latestMemState = stateAfterUser
             }
             if (assistantText.isNotEmpty()) {
-                vault.insertMessageAndTouchSession(
-                    sessionId = targetSessionId,
-                    item = ChatMessageItem(
-                        id = "lv_a_${UUID.randomUUID().toString().take(8)}",
-                        role = "assistant",
-                        text = assistantText,
-                        timestampMs = nowMs + 1L,
-                        sessionId = targetSessionId,
-                        metadataJson = JSONObject().put("mode", sessionMode.wireValue).toString()
-                    ),
-                    fallbackMode = sessionMode
+                val (sess, stateAfterAssistant) = vault.appendDailyHubTurn(
+                    dayKey = dayKey,
+                    segmentId = segId,
+                    role = "assistant",
+                    text = assistantText,
+                    timestampMs = nowMs + 1L,
+                    languageWire = activeLangWire,
+                    mode = resolvedHubMode,
+                    isVisualTurn = isVisualTurn
                 )
+                targetSessionId = sess.id
+                latestMemState = stateAfterAssistant
             }
 
+            activeLiveHistorySessionId = targetSessionId
             if (_activeSessionId.value == targetSessionId) {
                 _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                _activeSessionSegments.value = vault.getSegmentsForDay(dayKey)
             }
 
-            if (isNewlyCreated && settings.value.hasGeminiApiKey && offlineSpeechFallback.checkCurrentlyOnline()) {
-                launchAutoTitleRefinement(
-                    sessionId = targetSessionId,
-                    apiKey = settings.value.geminiApiKey,
-                    userPrompt = userText,
-                    assistantReply = assistantText
-                )
+            if ((latestMemState?.turnsSinceCompaction ?: 0) >= DailyLiveMemoryManager.COMPACT_EVERY_ASSISTANT_TURNS) {
+                triggerRollingCompactionAsync(dayKey = dayKey, force = false)
             }
+        }
+    }
+
+    private fun triggerRollingCompactionAsync(dayKey: String, force: Boolean) {
+        compactionJob?.cancel()
+        compactionJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentSettings = settings.value
+            dailyMemoryManager.compactDayMemory(
+                dayKey = dayKey,
+                apiKey = currentSettings.geminiApiKey,
+                isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                force = force
+            )
         }
     }
 
@@ -441,6 +470,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     val reconnectAttemptParsed = if (state == LiveConnectionState.RECONNECTING) {
                         Regex("""\((\d+)/\d+\)""").find(detail)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cur.reconnectAttempt
                     } else 0
+                    if (state == LiveConnectionState.RECONNECTING) {
+                        isReconnectCycle.set(true)
+                    }
                     cur.copy(
                         connectionState = state,
                         errorMessage = if (state.isTerminalError) detail else "",
@@ -456,21 +488,40 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 if (state == LiveConnectionState.LISTENING && detail == "Live connected") {
-                    val kickoff = pendingLiveKickoffPrompt.get()
-                    if (!kickoff.isNullOrBlank() && liveBriefingKickoffSent.compareAndSet(false, true)) {
-                        liveClient.sendUserTextTurn(kickoff)
+                    val wasNetworkRecovery = isReconnectCycle.getAndSet(false)
+                    if (!wasNetworkRecovery) {
+                        val kickoff = pendingLiveKickoffPrompt.get()
+                        if (!kickoff.isNullOrBlank() && liveBriefingKickoffSent.compareAndSet(false, true)) {
+                            liveClient.sendUserTextTurn(kickoff)
+                        }
+                    } else {
+                        // Silent auto-recovery after mid-call WebSocket reconnect: never repeat greeting
+                        pendingReturnGreetingTurn.set(false)
+                        liveBriefingKickoffSent.set(true)
                     }
                 }
                 if (state.isTerminalError) {
+                    closeActiveHubSegment(closingReason = "UNEXPECTED_EXIT")
                     voiceSessionRequested.set(false)
                     voiceSessionWithCamera.set(false)
+                    isReconnectCycle.set(false)
+                    pendingReturnGreetingTurn.set(false)
+                    greetingInterruptedByBargeIn.set(false)
+                    pendingBriefingWatermarkTs.set(0L)
                     pendingLiveBriefingIds.set(emptyList())
                     pendingLiveKickoffPrompt.set(null)
                     liveBriefingKickoffSent.set(false)
                     lastLiveSessionStoppedAtMs = System.currentTimeMillis()
                     audioEngine.stop()
                     stopScreenVision()
-                    _liveState.update { it.copy(cameraVisionActive = false, screenVisionActive = false) }
+                    _liveState.update {
+                        it.copy(
+                            cameraVisionActive = false,
+                            screenVisionActive = false,
+                            activeSegmentId = "",
+                            activeDayKey = ""
+                        )
+                    }
                     JarvisLiveForegroundService.stop(appContext)
                     if (detail.isNotBlank()) {
                         showToast(detail)
@@ -484,6 +535,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
+                if (pendingReturnGreetingTurn.get()) {
+                    greetingInterruptedByBargeIn.set(true)
+                }
             }
 
             override fun onUserTranscript(text: String) {
@@ -510,9 +564,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
                     }
 
-                    // Mark exact injected unbriefed batch briefed once the opening Live briefing turn finishes
-                    // (handles both transcribed turns and native-audio-only turns after kickoff)
-                    if (completedText.isNotEmpty() || liveBriefingKickoffSent.get()) {
+                    // Revision 3: Commit Auto-Reply briefing watermark ONLY when welcome/briefing
+                    // turn completes WITHOUT early user barge-in interruption and NOT in Incognito.
+                    val wasWelcomeTurn = pendingReturnGreetingTurn.getAndSet(false)
+                    val wasInterrupted = greetingInterruptedByBargeIn.getAndSet(false)
+                    val watermarkToCommit = pendingBriefingWatermarkTs.getAndSet(0L)
+                    val curDayKey = activeDayKeyRef.get()
+                    if (wasWelcomeTurn && !wasInterrupted && watermarkToCommit > 0L &&
+                        !curDayKey.isNullOrBlank() && !_liveState.value.isIncognitoLive
+                    ) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            vault.updateHubBriefedAutoReplyWatermark(curDayKey, watermarkToCommit)
+                        }
+                    }
+
+                    // Mark exact injected unbriefed batch briefed only when uninterrupted
+                    if (!wasInterrupted && (completedText.isNotEmpty() || liveBriefingKickoffSent.get())) {
                         val deliveredBriefingIds = pendingLiveBriefingIds.getAndSet(emptyList())
                         if (deliveredBriefingIds.isNotEmpty()) {
                             pendingLiveKickoffPrompt.set(null)
@@ -648,6 +715,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             },
             onStateChanged = { active, _ ->
                 _liveState.update { it.copy(screenVisionActive = active) }
+                if (_liveState.value.isActive && !_liveState.value.isIncognitoLive) {
+                    val nextMode = when {
+                        active -> LiveHubMode.SCREEN
+                        voiceSessionWithCamera.get() -> LiveHubMode.CAMERA
+                        else -> LiveHubMode.VOICE
+                    }
+                    switchActiveHubModeIfRunning(nextMode)
+                }
                 refreshPermissionsHealth()
             }
         )
@@ -673,6 +748,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         JarvisAutoBackupWorker.scheduleDailyAutoBackup(appContext)
 
         viewModelScope.launch(Dispatchers.IO) {
+            val healed = vault.healOrphanLiveSegments()
+            if (healed > 0) {
+                dailyMemoryManager.compactDayMemory(
+                    dayKey = JarvisVaultDatabase.formatDayKey(),
+                    apiKey = settingsStore.current.geminiApiKey,
+                    isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                    force = false
+                )
+            }
+            dailyMemoryManager.performMidnightRolloverIfNeeded(
+                todayDayKey = JarvisVaultDatabase.formatDayKey(),
+                activeSegmentDayKey = activeDayKeyRef.get()
+            )
             val migrated = BackupVaultManager.runFirstLaunchMigrationIfNeeded(appContext, settingsStore, vault)
             if (migrated > 0) {
                 showToast("Migrated $migrated items from previous JARVIS backup.")
@@ -749,15 +837,33 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             showToast("Internet restored — resuming Gemini Live...")
-            startLiveSession(withCamera = voiceSessionWithCamera.get())
+            startLiveSession(
+                withCamera = voiceSessionWithCamera.get(),
+                isConnectivityResume = true
+            )
         }
     }
 
-    private fun enterOfflineFallbackMode(announceSwitch: Boolean) {
-        val lang = settings.value.language
+    private fun enterOfflineFallbackMode(
+        announceSwitch: Boolean,
+        returnContext: ReturnContextPayload? = lastActiveReturnContextRef.get()
+    ) {
+        val lang = returnContext?.resolvedLanguage ?: settings.value.language
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         liveClient.disconnect()
         audioEngine.stop()
+        val offlineGreeting = if (returnContext != null && returnContext.shouldTriggerGreeting) {
+            ReturnContextBuilder.buildOfflineLocalizedGreeting(
+                payload = returnContext,
+                addressedUser = autoReplyConfig.value.formattedUserTitle
+            )
+        } else null
+        val curSegId = activeSegmentIdRef.get().orEmpty()
+        val shouldSpeakReturnGreeting = !offlineGreeting.isNullOrBlank() &&
+            (curSegId.isEmpty() || greetedSegmentIds.add(curSegId))
+        val watermarkTs = returnContext?.autoReplyDelta?.latestItemTs ?: 0L
+        val curDayKey = returnContext?.dayKey ?: activeDayKeyRef.get()
+
         _liveState.update {
             it.copy(
                 connectionState = LiveConnectionState.OFFLINE_FALLBACK,
@@ -765,6 +871,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 offlineLocaleTag = lang.bcp47,
                 activeToolStatus = "",
                 errorMessage = "",
+                liveAssistantTranscript = if (shouldSpeakReturnGreeting) offlineGreeting!! else it.liveAssistantTranscript,
                 sessionStartedAtMs = if (it.sessionStartedAtMs == 0L) System.currentTimeMillis() else it.sessionStartedAtMs
             )
         }
@@ -773,7 +880,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             statusText = "Offline voice mode (${lang.nativeLabel})",
             withCamera = false
         )
-        offlineSpeechFallback.startOfflineLoop(lang, announceSwitch = announceSwitch)
+        if (shouldSpeakReturnGreeting) {
+            offlineSpeechFallback.startOfflineLoop(lang, announceSwitch = false)
+            offlineSpeechFallback.speakAndContinueListening(offlineGreeting!!, lang)
+            if (watermarkTs > 0L && !curDayKey.isNullOrBlank() && !_liveState.value.isIncognitoLive) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    vault.updateHubBriefedAutoReplyWatermark(curDayKey, watermarkTs)
+                }
+            }
+        } else {
+            offlineSpeechFallback.startOfflineLoop(lang, announceSwitch = announceSwitch)
+        }
     }
 
     private fun handleOfflineUtterance(utterance: String) {
@@ -849,25 +966,175 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     // ── Live Voice, Offline Fallback & Screen/Camera Vision ─────────────────
 
-    fun startLiveSession(withCamera: Boolean = false) {
-        activeLiveHistorySessionId = null
+    fun toggleIncognitoLive() {
+        val next = !_liveState.value.isIncognitoLive
+        _liveState.update {
+            it.copy(
+                isIncognitoLive = next,
+                activeSegmentId = if (next) "" else it.activeSegmentId
+            )
+        }
+        if (next) {
+            closeActiveHubSegment(closingReason = "INCOGNITO_SWITCH")
+            showToast("Incognito Live ON — private turns & screen visuals won't be saved.")
+        } else {
+            if (_liveState.value.isActive) {
+                val resumeMode = when {
+                    _liveState.value.screenVisionActive -> LiveHubMode.SCREEN
+                    voiceSessionWithCamera.get() || _liveState.value.cameraVisionActive -> LiveHubMode.CAMERA
+                    else -> LiveHubMode.VOICE
+                }
+                switchActiveHubModeIfRunning(resumeMode)
+            }
+            showToast("Incognito Live OFF — saving resumed to Today's Live Hub.")
+        }
+    }
+
+    private fun startSegmentHeartbeatLoop(segmentId: String, dayKey: String) {
+        segmentHeartbeatJob?.cancel()
+        segmentHeartbeatJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive && activeSegmentIdRef.get() == segmentId) {
+                delay(30_000L)
+                if (activeSegmentIdRef.get() == segmentId && !_liveState.value.isIncognitoLive) {
+                    vault.touchLiveSegmentHeartbeat(segmentId, dayKey, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun closeActiveHubSegment(closingReason: String) {
+        segmentHeartbeatJob?.cancel()
+        segmentHeartbeatJob = null
+        val prevSegId = activeSegmentIdRef.getAndSet(null)
+        val prevDayKey = activeDayKeyRef.get()
+        if (!prevSegId.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                vault.endLiveSegment(
+                    segmentId = prevSegId,
+                    endedAtMs = System.currentTimeMillis(),
+                    closingReason = closingReason
+                )
+                if (!prevDayKey.isNullOrBlank()) {
+                    dailyMemoryManager.compactDayMemory(
+                        dayKey = prevDayKey,
+                        apiKey = settings.value.geminiApiKey,
+                        isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                        force = true
+                    )
+                }
+            }
+        }
+    }
+
+    private fun switchActiveHubModeIfRunning(nextMode: LiveHubMode) {
+        if (!_liveState.value.isActive || _liveState.value.isIncognitoLive) return
+        if (activeHubModeRef.get() == nextMode && !activeSegmentIdRef.get().isNullOrBlank()) return
+        val dayKey = activeDayKeyRef.get()?.takeIf { it.isNotBlank() } ?: JarvisVaultDatabase.formatDayKey()
+        activeHubModeRef.set(nextMode)
+        viewModelScope.launch(Dispatchers.IO) {
+            val prevSegId = activeSegmentIdRef.get()
+            if (!prevSegId.isNullOrBlank()) {
+                vault.endLiveSegment(prevSegId, System.currentTimeMillis(), "MODE_SWITCH")
+            }
+            val (_, newSeg) = vault.startLiveSegment(
+                dayKey = dayKey,
+                mode = nextMode,
+                entryTrigger = EntryTrigger.USER_REENTRY,
+                nowMs = System.currentTimeMillis(),
+                awayDurationMs = 0L,
+                defaultLanguage = settings.value.language.wireValue
+            )
+            activeSegmentIdRef.set(newSeg.segmentId)
+            greetedSegmentIds.add(newSeg.segmentId) // mid-session mode switch never triggers duplicate greeting
+            _liveState.update { it.copy(activeSegmentId = newSeg.segmentId, activeDayKey = dayKey) }
+            startSegmentHeartbeatLoop(newSeg.segmentId, dayKey)
+        }
+    }
+
+    fun startLiveSession(
+        withCamera: Boolean = false,
+        isConnectivityResume: Boolean = false
+    ) {
+        val wasIncognito = _liveState.value.isIncognitoLive
         voiceSessionRequested.set(true)
         voiceSessionWithCamera.set(withCamera)
 
-        // If device is currently offline, launch multilingual offline STT+TTS fallback automatically
-        if (!offlineSpeechFallback.checkCurrentlyOnline()) {
-            enterOfflineFallbackMode(announceSwitch = true)
+        val nowMs = System.currentTimeMillis()
+        val activeDayIfResuming = activeDayKeyRef.get()?.takeIf { isConnectivityResume && it.isNotBlank() }
+        val sessionDayKey = activeDayIfResuming ?: JarvisVaultDatabase.formatDayKey(nowMs)
+        val targetMode = when {
+            withCamera -> LiveHubMode.CAMERA
+            _liveState.value.screenVisionActive -> LiveHubMode.SCREEN
+            else -> LiveHubMode.VOICE
+        }
+        activeHubModeRef.set(targetMode)
+
+        val currentSettings = settings.value
+        val autoCfg = autoReplyConfig.value
+        val onlineNow = offlineSpeechFallback.checkCurrentlyOnline()
+
+        if (!wasIncognito && !isConnectivityResume) {
+            runCatching { vault.healOrphanLiveSegments(nowMs) }
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                dailyMemoryManager.performMidnightRolloverIfNeeded(
+                    todayDayKey = sessionDayKey,
+                    activeSegmentDayKey = activeDayKeyRef.get()
+                )
+            }
+        }
+
+        val returnContext = ReturnContextBuilder.build(
+            appContext = appContext,
+            vault = vault,
+            autonomousDb = autonomousDb,
+            activeMode = targetMode,
+            fallbackLanguage = currentSettings.language,
+            addressedUser = autoCfg.formattedUserTitle,
+            nowMs = nowMs,
+            dayKey = sessionDayKey,
+            isReconnectRecovery = isConnectivityResume,
+            isOnline = onlineNow
+        )
+        lastActiveReturnContextRef.set(returnContext)
+
+        var segmentIdForRun = activeSegmentIdRef.get().orEmpty()
+        if (!wasIncognito && !isConnectivityResume) {
+            val (hub, seg) = vault.startLiveSegment(
+                dayKey = sessionDayKey,
+                mode = targetMode,
+                entryTrigger = returnContext.entryTrigger,
+                nowMs = nowMs,
+                awayDurationMs = returnContext.awayDurationMs,
+                defaultLanguage = returnContext.resolvedLanguage.wireValue
+            )
+            segmentIdForRun = seg.segmentId
+            activeDayKeyRef.set(sessionDayKey)
+            activeSegmentIdRef.set(segmentIdForRun)
+            activeLiveHistorySessionId = hub.hubSessionId
+            startSegmentHeartbeatLoop(segmentIdForRun, sessionDayKey)
+        } else if (wasIncognito) {
+            activeDayKeyRef.set(null)
+            activeSegmentIdRef.set(null)
+            activeLiveHistorySessionId = null
+            segmentHeartbeatJob?.cancel()
+        }
+
+        // If device is currently offline, launch multilingual offline STT+TTS fallback with localized greeting
+        if (!onlineNow) {
+            enterOfflineFallbackMode(announceSwitch = true, returnContext = returnContext)
             return
         }
 
-        val currentSettings = settings.value
         if (!currentSettings.hasGeminiApiKey) {
             voiceSessionRequested.set(false)
+            closeActiveHubSegment(closingReason = "AUTH_ERROR")
             lastLiveSessionStoppedAtMs = System.currentTimeMillis()
             _liveState.update {
                 it.copy(
                     connectionState = LiveConnectionState.AUTH_ERROR,
-                    errorMessage = "Gemini API key required. Tap to configure in Settings."
+                    errorMessage = "Gemini API key required. Tap to configure in Settings.",
+                    activeSegmentId = "",
+                    activeDayKey = ""
                 )
             }
             openSheet(ActiveModalSheet.SETTINGS)
@@ -879,6 +1146,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopAnySpokenReply()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
+        isReconnectCycle.set(false)
         _liveState.update {
             it.copy(
                 connectionState = LiveConnectionState.CONNECTING,
@@ -888,7 +1156,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 liveUserTranscript = "",
                 liveAssistantTranscript = "",
                 errorMessage = "",
-                reconnectAttempt = 0
+                reconnectAttempt = 0,
+                activeSegmentId = if (wasIncognito) "" else segmentIdForRun,
+                activeDayKey = if (wasIncognito) "" else sessionDayKey
             )
         }
 
@@ -897,10 +1167,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
         if (!audioStarted) {
             voiceSessionRequested.set(false)
+            closeActiveHubSegment(closingReason = "MIC_PERMISSION_ERROR")
             _liveState.update {
                 it.copy(
                     connectionState = LiveConnectionState.ERROR,
-                    errorMessage = "Microphone permission is required for Live Voice."
+                    errorMessage = "Microphone permission is required for Live Voice.",
+                    activeSegmentId = "",
+                    activeDayKey = ""
                 )
             }
             showToast("Grant Microphone permission to use Live Voice.")
@@ -919,16 +1192,44 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        val autoCfg = autoReplyConfig.value
         val pc = companionStatus.value
-        val briefingPayload = AutoReplyBriefingCoordinator.prepareBriefingInjection(
-            context = appContext,
-            language = currentSettings.language,
-            addressedUser = autoCfg.formattedUserTitle
-        )
+        val briefingPayload = if (returnContext.shouldTriggerGreeting) {
+            AutoReplyBriefingCoordinator.prepareBriefingInjection(
+                context = appContext,
+                language = returnContext.resolvedLanguage,
+                addressedUser = autoCfg.formattedUserTitle
+            )
+        } else null
         pendingLiveBriefingIds.set(briefingPayload?.itemIds.orEmpty())
-        pendingLiveKickoffPrompt.set(briefingPayload?.liveConnectKickoffPrompt)
-        liveBriefingKickoffSent.set(false)
+
+        greetingInterruptedByBargeIn.set(false)
+        val shouldDeliverGreeting = !isConnectivityResume &&
+            returnContext.shouldTriggerGreeting &&
+            (segmentIdForRun.isEmpty() || greetedSegmentIds.add(segmentIdForRun))
+
+        if (shouldDeliverGreeting) {
+            pendingReturnGreetingTurn.set(true)
+            pendingBriefingWatermarkTs.set(returnContext.autoReplyDelta.latestItemTs)
+            val greetingCue = briefingPayload?.liveConnectKickoffPrompt
+                ?: "Greet ${autoCfg.formattedUserTitle} naturally using [SESSION_RESUMED] in ${returnContext.resolvedLanguage.displayLabel} (1-3 spoken sentences)."
+            pendingLiveKickoffPrompt.set(greetingCue)
+            liveBriefingKickoffSent.set(false)
+        } else {
+            pendingReturnGreetingTurn.set(false)
+            pendingBriefingWatermarkTs.set(0L)
+            pendingLiveKickoffPrompt.set(null)
+            liveBriefingKickoffSent.set(true)
+        }
+
+        val dailyMemoryBlock = if (!wasIncognito) {
+            dailyMemoryManager.buildBudgetedMemoryBlock(
+                dayKey = sessionDayKey,
+                activeMode = targetMode,
+                awayDeltaSummary = ReturnContextBuilder.formatCompactAwayDeltaSummary(returnContext)
+            )
+        } else {
+            ""
+        }
 
         val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
             appContext = appContext,
@@ -941,7 +1242,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             screenVisionActive = _liveState.value.screenVisionActive
         )
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
-            language = currentSettings.language,
+            language = returnContext.resolvedLanguage,
             userName = autoCfg.userName,
             userHonorific = autoCfg.userHonorific,
             assistantName = autoCfg.assistantName,
@@ -952,7 +1253,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             pcCompanionConnected = pc.connected,
             pcTools = pc.tools,
             selfAwarenessSnapshot = selfSnapshot,
-            autoReplyBriefingBlock = briefingPayload?.systemContextBlock.orEmpty()
+            autoReplyBriefingBlock = briefingPayload?.systemContextBlock.orEmpty(),
+            dailyLiveMemoryBlock = dailyMemoryBlock,
+            returnAwarenessBlock = if (shouldDeliverGreeting) returnContext.sessionResumedInstruction else ""
         )
         val declarations = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -969,9 +1272,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun stopLiveSession() {
+        closeActiveHubSegment(closingReason = "USER_ENDED")
         activeLiveHistorySessionId = null
+        activeDayKeyRef.set(null)
         voiceSessionRequested.set(false)
         voiceSessionWithCamera.set(false)
+        isReconnectCycle.set(false)
+        pendingReturnGreetingTurn.set(false)
+        greetingInterruptedByBargeIn.set(false)
+        pendingBriefingWatermarkTs.set(0L)
         pendingLiveBriefingIds.set(emptyList())
         pendingLiveKickoffPrompt.set(null)
         liveBriefingKickoffSent.set(false)
@@ -994,7 +1303,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 offlineLocaleTag = "",
                 activeToolStatus = "",
                 reconnectAttempt = 0,
-                sessionStartedAtMs = 0L
+                sessionStartedAtMs = 0L,
+                isIncognitoLive = false,
+                activeSegmentId = "",
+                activeDayKey = ""
             )
         }
         if (settingsStore.current.allTimeBgVoice) {
@@ -1516,6 +1828,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _pendingAttachment.value = null
         _activeSessionId.value = null
         _activeSessionMessages.value = emptyList()
+        _activeSessionSegments.value = emptyList()
         if (navigateToChat) {
             _selectedTab.value = MainTab.CHAT
         }
@@ -1545,8 +1858,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = vault.queryMessagesForSession(sessionId)
+            val segments = if (sessionId.startsWith("hub_")) {
+                vault.getSegmentsForDay(sessionId.removePrefix("hub_"))
+            } else {
+                emptyList()
+            }
             if (_activeSessionId.value == sessionId) {
                 _activeSessionMessages.value = loaded
+                _activeSessionSegments.value = segments
             }
         }
     }
@@ -2326,6 +2645,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _historySearchQuery.value = ""
         _activeSessionId.value = null
         _activeSessionMessages.value = emptyList()
+        _activeSessionSegments.value = emptyList()
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
         stopAnySpokenReply()

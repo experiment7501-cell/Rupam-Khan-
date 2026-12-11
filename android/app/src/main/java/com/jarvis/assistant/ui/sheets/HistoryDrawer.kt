@@ -12,6 +12,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,6 +85,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.jarvis.assistant.data.ChatSessionMode
 import com.jarvis.assistant.data.ChatSessionRecord
 import com.jarvis.assistant.data.HistoryTimeBucket
+import com.jarvis.assistant.data.LiveHubMode
 import com.jarvis.assistant.data.PendingSessionDelete
 import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.ui.theme.BricolageFontFamily
@@ -572,7 +575,7 @@ fun HistoryDrawerContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HistorySessionCard(
     session: ChatSessionRecord,
@@ -586,15 +589,37 @@ private fun HistorySessionCard(
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val displayTitle = remember(
+        session.id,
+        session.title,
+        session.isTitleCustom,
+        session.isDailyLiveHub,
+        session.dayKey
+    ) {
+        if (session.isDailyLiveHub && !session.isTitleCustom && session.dayKey.isNotBlank()) {
+            SessionTitleGenerator.formatDailyHubDisplayTitle(session.dayKey)
+        } else {
+            session.title
+        }
+    }
+
     val relativeTime = remember(session.updatedAtMs) {
         SessionTitleGenerator.formatRelativeTimestamp(session.updatedAtMs)
     }
 
-    val modeIcon = when (session.mode) {
-        ChatSessionMode.VOICE -> Icons.Outlined.Mic
-        ChatSessionMode.LIVE_CALL -> Icons.Outlined.Call
-        ChatSessionMode.LIVE_VISION -> Icons.Outlined.PhotoCamera
-        ChatSessionMode.CHAT -> Icons.Outlined.ChatBubbleOutline
+    val modeIcon = when {
+        session.isDailyLiveHub && session.hubModesUsed.contains(LiveHubMode.CAMERA) -> Icons.Outlined.PhotoCamera
+        session.isDailyLiveHub -> Icons.Outlined.Call
+        session.mode == ChatSessionMode.VOICE -> Icons.Outlined.Mic
+        session.mode == ChatSessionMode.LIVE_CALL -> Icons.Outlined.Call
+        session.mode == ChatSessionMode.LIVE_VISION -> Icons.Outlined.PhotoCamera
+        else -> Icons.Outlined.ChatBubbleOutline
+    }
+
+    val previewText = if (session.isDailyLiveHub) {
+        session.hubSummaryPreview.ifBlank { session.lastMessagePreview.ifBlank { "Daily Live Hub" } }
+    } else {
+        session.lastMessagePreview.ifBlank { session.mode.label }
     }
 
     val cardShape = RoundedCornerShape(18.dp)
@@ -626,7 +651,7 @@ private fun HistorySessionCard(
             .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
             .testTag("history_session_card_${session.id}")
             .semantics {
-                contentDescription = "${session.title}, ${session.mode.label}, $relativeTime"
+                contentDescription = "$displayTitle, ${if (session.isDailyLiveHub) "Daily Live Hub" else session.mode.label}, $relativeTime"
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -637,16 +662,20 @@ private fun HistorySessionCard(
                 .size(34.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(
-                    if (isActive) palette.terracottaMid.copy(alpha = 0.22f)
-                    else palette.insetTop
+                    when {
+                        isActive -> palette.terracottaMid.copy(alpha = 0.22f)
+                        session.isDailyLiveHub -> palette.tealMid.copy(alpha = 0.14f)
+                        else -> palette.insetTop
+                    }
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = modeIcon,
-                contentDescription = session.mode.label,
+                contentDescription = if (session.isDailyLiveHub) "Daily Live Hub" else session.mode.label,
                 tint = when {
                     isActive -> palette.terracottaAccentText
+                    session.isDailyLiveHub -> palette.tealAccentText
                     session.mode == ChatSessionMode.LIVE_CALL -> palette.tealAccentText
                     session.mode == ChatSessionMode.LIVE_VISION -> palette.terracottaAccentText
                     else -> palette.inkSecondary
@@ -655,7 +684,7 @@ private fun HistorySessionCard(
             )
         }
 
-        // Title + 1-line preview + relative timestamp
+        // Title + 1-line preview + relative timestamp + Daily Hub mode pills
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -665,7 +694,7 @@ private fun HistorySessionCard(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = session.title,
+                    text = displayTitle,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 13.8.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
@@ -675,6 +704,20 @@ private fun HistorySessionCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (session.isDailyLiveHub && session.hubSessionCount > 0) {
+                    Text(
+                        text = "${session.hubSessionCount}×",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.tealAccentText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.tealMid.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("history_hub_count_${session.id}")
+                    )
+                }
                 if (session.isPinned) {
                     Icon(
                         imageVector = Icons.Filled.PushPin,
@@ -691,7 +734,7 @@ private fun HistorySessionCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = session.lastMessagePreview.ifBlank { session.mode.label },
+                    text = previewText,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.8.sp),
                     color = palette.inkMuted,
                     maxLines = 1,
@@ -706,6 +749,34 @@ private fun HistorySessionCard(
                         color = palette.inkMuted,
                         maxLines = 1
                     )
+                }
+            }
+
+            if (session.isDailyLiveHub && session.hubModesUsed.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    session.hubModesUsed.forEach { mode ->
+                        val pillTint = when (mode) {
+                            LiveHubMode.VOICE -> palette.tealAccentText
+                            LiveHubMode.CAMERA -> palette.terracottaAccentText
+                            LiveHubMode.SCREEN -> palette.inkSecondary
+                        }
+                        Text(
+                            text = mode.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = pillTint,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(palette.insetTop)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }

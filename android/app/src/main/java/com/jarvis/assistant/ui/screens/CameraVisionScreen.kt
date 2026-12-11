@@ -3,10 +3,12 @@ package com.jarvis.assistant.ui.screens
 import android.os.SystemClock
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Icon
@@ -98,7 +101,8 @@ fun CameraVisionScreen(
     onExitToHome: () -> Unit = onCloseCamera,
     onToggleLiveVision: () -> Unit,
     onToggleTorch: () -> Unit,
-    onCaptureSnapshotToChat: () -> Unit
+    onCaptureSnapshotToChat: () -> Unit,
+    onToggleIncognito: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -174,7 +178,7 @@ fun CameraVisionScreen(
             Text(
                 text = statusLabel,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium
                 ),
                 color = Color(0xFFFFFDF9),
@@ -183,14 +187,71 @@ fun CameraVisionScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 10.dp)
+                    .padding(horizontal = 6.dp)
             )
 
-            // Top-Right: 48dp Circular Torch + 48dp Circular Flip Buttons
+            // Top-Right: Adaptive 48dp Incognito + Torch + Flip Buttons
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                AnimatedContent(
+                    targetState = liveState.isIncognitoLive,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "cameraIncognitoAdaptive"
+                ) { incognitoOn ->
+                    if (incognitoOn) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("camera_incognito_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 24.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onToggleIncognito
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = "Disable Incognito Live Mode",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Incognito",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("camera_incognito_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 24.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onToggleIncognito
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VisibilityOff,
+                                contentDescription = "Enable Incognito Live Mode",
+                                tint = palette.ink,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
                 ClayButtonContainer(
                     modifier = Modifier
                         .size(48.dp)

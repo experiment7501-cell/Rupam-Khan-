@@ -37,7 +37,8 @@ class NativeToolExecutor(
     private val pcCompanionClient: PcCompanionClient,
     private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> },
     private val getLatestBriefingBatchIds: () -> List<String> = { emptyList() },
-    private val onBriefingMarked: () -> Unit = {}
+    private val onBriefingMarked: () -> Unit = {},
+    private val onForgetRecentLiveMemory: (suspend (query: String, lastTurnCount: Int) -> JSONObject)? = null
 ) {
     private val webSearchClient = GeminiChatClient()
     private val automationExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -75,6 +76,7 @@ class NativeToolExecutor(
             "mark_briefing_seen", "clear_autoreply_briefing" -> "mark_autoreply_briefed"
             "inspect_jarvis_status", "self_diagnostics", "jarvis_status" -> "get_jarvis_self_status"
             "discover_apps", "installed_apps" -> "list_installed_apps"
+            "forget_that", "forget_live_memory" -> "forget_recent_live_memory"
             else -> lowerName
         }
 
@@ -724,6 +726,21 @@ class NativeToolExecutor(
                 }
                 onBriefingMarked()
                 res
+            }
+
+            "forget_recent_live_memory" -> {
+                val query = args.optString("query", "").trim()
+                val turnCount = args.optInt("last_turn_count", 2).coerceIn(1, 6)
+                onForgetRecentLiveMemory?.invoke(query, turnCount) ?: run {
+                    val todayKey = JarvisVaultDatabase.formatDayKey()
+                    val removed = vault.softDeleteRecentHubTurnsAndMarkDirty(todayKey, turnCount, query)
+                    val deactivated = if (query.isNotBlank()) vault.deactivateLongTermFactByQuery(query) else 0
+                    JSONObject()
+                        .put("ok", true)
+                        .put("removed_turns", removed)
+                        .put("deactivated_facts", deactivated)
+                        .put("message", "Erased $removed recent turn(s) and $deactivated matching fact(s) from today's memory.")
+                }
             }
 
             "pc_companion_execute" -> {

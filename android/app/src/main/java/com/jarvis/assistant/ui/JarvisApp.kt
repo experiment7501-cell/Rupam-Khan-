@@ -121,6 +121,7 @@ fun JarvisApp(
     val activeSessionId by viewModel.activeSessionId.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val activeSessionMessages by viewModel.activeSessionMessages.collectAsStateWithLifecycle()
+    val activeSessionSegments by viewModel.activeSessionSegments.collectAsStateWithLifecycle()
     val latestReplySession by viewModel.latestReplySession.collectAsStateWithLifecycle()
     val pendingUndoDelete by viewModel.pendingUndoDelete.collectAsStateWithLifecycle()
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
@@ -378,9 +379,18 @@ fun JarvisApp(
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
                                     unbriefedAutoReplySummary = unbriefedAutoReplySummary,
                                     onOpenAutoReplyMsgs = viewModel::openAutonomousCommMsgs,
-                                    onToggleLiveMute = viewModel::toggleLiveMute
+                                    onToggleLiveMute = viewModel::toggleLiveMute,
+                                    onToggleIncognito = viewModel::toggleIncognitoLive
                                 )
                             } else {
+                                val resolvedChatHeaderTitle = remember(activeSession) {
+                                    val s = activeSession
+                                    if (s != null && s.isDailyLiveHub && !s.isTitleCustom && s.dayKey.isNotBlank()) {
+                                        com.jarvis.assistant.data.SessionTitleGenerator.formatDailyHubDisplayTitle(s.dayKey)
+                                    } else {
+                                        s?.title
+                                    }
+                                }
                                 ChatScreen(
                                     messages = activeSessionMessages,
                                     isStreaming = isChatStreaming,
@@ -402,12 +412,13 @@ fun JarvisApp(
                                     onOpenCallTab = { viewModel.selectTab(MainTab.CALL) },
                                     onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                                     onCopiedFeedback = { viewModel.showToast("Copied to clipboard.") },
-                                    activeSessionTitle = activeSession?.title,
+                                    activeSessionTitle = resolvedChatHeaderTitle,
                                     onOpenHistoryDrawer = { drawerScope.launch { drawerState.open() } },
                                     onStartNewChat = { viewModel.startNewChat(navigateToChat = true) },
                                     onOpenInChatCamera = { showChatCameraOverlay = true },
                                     externalGalleryPickerTrigger = chatGalleryPickerNonce,
-                                    onExternalGalleryPickerConsumed = { chatGalleryPickerNonce = 0 }
+                                    onExternalGalleryPickerConsumed = { chatGalleryPickerNonce = 0 },
+                                    sessionSegments = activeSessionSegments
                                 )
                             }
                         }
@@ -442,7 +453,8 @@ fun JarvisApp(
                             viewModel.selectTab(MainTab.HOME)
                         },
                         onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
-                        screenVisionGateState = screenVisionGateState
+                        screenVisionGateState = screenVisionGateState,
+                        onToggleIncognito = viewModel::toggleIncognitoLive
                     )
                 } else {
                     CameraVisionScreen(
@@ -485,7 +497,8 @@ fun JarvisApp(
                             viewModel.stopLiveSession()
                             viewModel.selectTab(MainTab.HOME)
                         },
-                        onCaptureSnapshotToChat = viewModel::captureSnapshotToChat
+                        onCaptureSnapshotToChat = viewModel::captureSnapshotToChat,
+                        onToggleIncognito = viewModel::toggleIncognitoLive
                     )
                 }
             }
