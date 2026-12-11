@@ -74,11 +74,12 @@ class HardwareTorchController private constructor(private val appContext: Contex
         }
 
         val id = backFlashCameraId ?: resolveBackFlashCameraId()
-        if (id.isNullOrBlank() || cameraManager == null) {
+        val cm = cameraManager
+        if (id.isNullOrBlank() || cm == null) {
             return false to "No rear flashlight hardware found on this device."
         }
         return try {
-            cameraManager.setTorchMode(id, enabled)
+            cm.setTorchMode(id, enabled)
             _isTorchOn.value = enabled
             true to if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
         } catch (e: Exception) {
