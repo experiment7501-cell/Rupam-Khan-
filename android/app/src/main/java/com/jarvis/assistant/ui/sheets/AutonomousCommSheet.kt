@@ -1767,7 +1767,7 @@ private fun buildLocalizedGreetingPreview(
     assistantName: String,
     addressedOwner: String
 ): String = when (localeCode) {
-    "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka personal assistant. Woh abhi busy hain—bataiye main aapki kya madad kar sakta hoon?"
+    "hi-IN" -> "Namaste, main $assistantName bol raha hoon, $addressedOwner ka personal assistant. Woh abhi busy hain—koi message dena hai toh bata dijiye, main unhe pahuncha dunga."
     "bn-IN" -> "Nomoshkar, ami $assistantName bolchi, $addressedOwner-er personal assistant. Uni ekhon busy achen—bolun ami apnake ki bhabe shahajjo korte pari?"
     else -> "Hello! This is $assistantName, $addressedOwner's personal assistant. They are unavailable right now—how may I help pass along a message?"
 }

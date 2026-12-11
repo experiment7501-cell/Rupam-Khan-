@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,6 +89,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.automation.AccessibilityHealthState
+import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.data.AssistantLanguage
@@ -183,11 +189,35 @@ fun SettingsSheet(
     onExportPcBridgePy: () -> Unit = {},
     onShareExportedBridgeFile: (ExportedBridgeFile) -> Unit = {},
     onRequestRuntimePermissions: () -> Unit,
-    onOpenSystemSettings: (String) -> Unit
+    onOpenSystemSettings: (String) -> Unit,
+    onRefreshPermissions: () -> Unit = {},
+    onCopyDiagnostics: (() -> String)? = null
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Auto-refresh permission & Accessibility health immediately when returning from Android Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    var diagnosticsCopied by remember { mutableStateOf(false) }
+    LaunchedEffect(diagnosticsCopied) {
+        if (diagnosticsCopied) {
+            delay(2000L)
+            diagnosticsCopied = false
+        }
+    }
 
     var apiKeyDraft by remember { mutableStateOf(settings.geminiApiKey) }
     var lastSyncedApiKey by remember { mutableStateOf(settings.geminiApiKey) }
@@ -1663,7 +1693,7 @@ fun SettingsSheet(
                     )
                 }
 
-                // Inset Well 2: Core 4 Permissions + OEM Background Autostart (exact v87 rows)
+                // Inset Well 2: Core 4 Permissions + OEM Background Autostart + One-Tap Redacted Diagnostics
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1671,12 +1701,11 @@ fun SettingsSheet(
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PermissionHealthRow(
-                        label = "Screen Control & Vision",
-                        granted = permissions.accessibilityEnabled,
-                        actionLabel = "Enable",
-                        primaryAction = true,
-                        onAction = { onOpenSystemSettings("accessibility") }
+                    AccessibilityHealthRow(
+                        state = permissions.accessibilityState,
+                        lastError = permissions.accessibilityLastError,
+                        likelySideloadedRestricted = permissions.likelySideloadedRestricted,
+                        onOpenAccessibilitySettings = { onOpenSystemSettings("accessibility") }
                     )
                     HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
                     PermissionHealthRow(
@@ -1722,6 +1751,73 @@ fun SettingsSheet(
                             actionLabel = "Allow",
                             onAction = onRequestRuntimePermissions
                         )
+                    }
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Redacted Health Diagnostics",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "API ${android.os.Build.VERSION.SDK_INT} · ${permissions.oemSkin} · Search: ${permissions.lastWebSearchStatusCode}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp
+                                ),
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .testTag("settings_copy_diagnostics_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = {
+                                val report = onCopyDiagnostics?.invoke()
+                                    ?: AccessibilityServiceHealth.buildDiagnosticsSnapshot(
+                                        context = context,
+                                        oemUi = permissions.oemSkin,
+                                        lastWebSearchResultCode = permissions.lastWebSearchStatusCode,
+                                        healthStateOverride = permissions.accessibilityState,
+                                        lastErrorOverride = permissions.accessibilityLastError
+                                    ).toRedactedReport()
+                                clipboard.setText(AnnotatedString(report))
+                                JarvisHaptics.perform(context, HapticStyle.SUCCESS)
+                                diagnosticsCopied = true
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (diagnosticsCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy redacted diagnostics",
+                                    tint = if (diagnosticsCopied) palette.tealAccentText else palette.ink,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (diagnosticsCopied) "Copied" else "Copy Diagnostics",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp),
+                                    color = if (diagnosticsCopied) palette.tealAccentText else palette.ink
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -3203,6 +3299,147 @@ private fun PermissionHealthRow(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AccessibilityHealthRow(
+    state: AccessibilityHealthState,
+    lastError: String,
+    likelySideloadedRestricted: Boolean,
+    onOpenAccessibilitySettings: () -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val amberTint = Color(0xFFD97706)
+    val statusTint = when (state) {
+        AccessibilityHealthState.ACTIVE -> palette.tealAccentText
+        AccessibilityHealthState.MALFUNCTIONING_OR_UNBOUND -> amberTint
+        AccessibilityHealthState.DISABLED -> palette.terracottaAccentText
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_accessibility_health_row"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (state == AccessibilityHealthState.ACTIVE) {
+                        Icons.Filled.CheckCircle
+                    } else {
+                        Icons.Filled.Warning
+                    },
+                    contentDescription = when (state) {
+                        AccessibilityHealthState.ACTIVE -> "Screen Control Active"
+                        AccessibilityHealthState.MALFUNCTIONING_OR_UNBOUND -> "Screen Control Needs Rebind"
+                        AccessibilityHealthState.DISABLED -> "Screen Control Disabled"
+                    },
+                    tint = statusTint,
+                    modifier = Modifier.size(17.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Screen Control & Vision",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                        color = palette.ink
+                    )
+                    if (state == AccessibilityHealthState.MALFUNCTIONING_OR_UNBOUND) {
+                        Text(
+                            text = "Needs Rebind (Toggle Off & On)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            ),
+                            color = amberTint
+                        )
+                    }
+                }
+            }
+
+            when (state) {
+                AccessibilityHealthState.ACTIVE -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.tealMid.copy(alpha = 0.14f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Granted",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.tealAccentText
+                        )
+                    }
+                }
+
+                AccessibilityHealthState.MALFUNCTIONING_OR_UNBOUND -> {
+                    ClayButtonContainer(
+                        modifier = Modifier.testTag("settings_accessibility_rebind_button"),
+                        tone = ClayTone.PRIMARY,
+                        cornerRadius = 11.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = onOpenAccessibilitySettings
+                    ) {
+                        Text(
+                            text = "Rebind",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                AccessibilityHealthState.DISABLED -> {
+                    ClayButtonContainer(
+                        modifier = Modifier.testTag("settings_accessibility_enable_button"),
+                        tone = ClayTone.PRIMARY,
+                        cornerRadius = 11.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = onOpenAccessibilitySettings
+                    ) {
+                        Text(
+                            text = "Enable",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state == AccessibilityHealthState.MALFUNCTIONING_OR_UNBOUND && lastError.isNotBlank()) {
+            Text(
+                text = "Last error: $lastError",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.5.sp
+                ),
+                color = palette.inkMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 25.dp)
+            )
+        } else if (state == AccessibilityHealthState.DISABLED && likelySideloadedRestricted) {
+            Text(
+                text = "Android 13+ sideloaded tip: If blocked, open App Info -> ⋮ -> Allow restricted settings.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                color = palette.inkMuted,
+                modifier = Modifier.padding(start = 25.dp)
+            )
         }
     }
 }

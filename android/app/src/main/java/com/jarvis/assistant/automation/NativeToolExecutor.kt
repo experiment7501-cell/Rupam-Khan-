@@ -14,7 +14,8 @@ import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.vision.ScreenVisionGate
-import com.jarvis.assistant.voice.GeminiChatClient
+import com.jarvis.assistant.voice.LiveWebSearchEngine
+import com.jarvis.assistant.voice.SearchDepth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -38,9 +39,9 @@ class NativeToolExecutor(
     private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> },
     private val getLatestBriefingBatchIds: () -> List<String> = { emptyList() },
     private val onBriefingMarked: () -> Unit = {},
-    private val onForgetRecentLiveMemory: (suspend (query: String, lastTurnCount: Int) -> JSONObject)? = null
+    private val onForgetRecentLiveMemory: (suspend (query: String, lastTurnCount: Int) -> JSONObject)? = null,
+    private val liveWebSearchEngine: LiveWebSearchEngine = LiveWebSearchEngine(appContext = appContext)
 ) {
-    private val webSearchClient = GeminiChatClient()
     private val automationExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "JarvisAutomationWorker").apply { isDaemon = true }
     }
@@ -77,13 +78,23 @@ class NativeToolExecutor(
             "inspect_jarvis_status", "self_diagnostics", "jarvis_status" -> "get_jarvis_self_status"
             "discover_apps", "installed_apps" -> "list_installed_apps"
             "forget_that", "forget_live_memory" -> "forget_recent_live_memory"
+            "web_search", "google_search" -> "perform_web_search"
             else -> lowerName
         }
 
         return when (normalizedName) {
-            "web_search" -> {
+            "perform_web_search" -> {
                 val query = args.optString("query", "").trim()
-                webSearchClient.executeWebSearch(settingsStore.current.geminiApiKey, query).json
+                val locationHint = args.optString("location_hint", "").trim()
+                val depth = SearchDepth.fromWire(args.optString("depth", ""), default = SearchDepth.QUICK)
+                val result = liveWebSearchEngine.search(
+                    query = query,
+                    apiKey = settingsStore.current.geminiApiKey,
+                    isEnabled = settingsStore.webSearchEnabled.value,
+                    locationHint = locationHint,
+                    depth = depth
+                )
+                result.toToolJson(query)
             }
 
             "open_app" -> {

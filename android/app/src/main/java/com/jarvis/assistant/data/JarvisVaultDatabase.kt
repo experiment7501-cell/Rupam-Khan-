@@ -157,6 +157,24 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         )
 
         createDailyLiveHubTablesAndIndexes(db)
+        createGreetingSessionStateTable(db)
+    }
+
+    private fun createGreetingSessionStateTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS greeting_session_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_session_end_ts INTEGER NOT NULL DEFAULT 0,
+                last_session_modality TEXT NOT NULL DEFAULT 'HOME',
+                last_topic_hint TEXT NOT NULL DEFAULT '',
+                last_greeting_mode TEXT NOT NULL DEFAULT '',
+                greeted_day_key TEXT NOT NULL DEFAULT '',
+                recent_openings_json TEXT NOT NULL DEFAULT '[]',
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun createDailyLiveHubTablesAndIndexes(db: SQLiteDatabase) {
@@ -312,6 +330,9 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }
         if (oldVersion < 6) {
             createDailyLiveHubTablesAndIndexes(db)
+        }
+        if (oldVersion < 7) {
+            createGreetingSessionStateTable(db)
         }
         // Ensure all core tables exist even on partial upgrades
         onCreate(db)
@@ -1175,6 +1196,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             db.delete("contacts_vault", null, null)
             db.delete("contact_aliases", null, null)
             db.delete("reminders", null, null)
+            db.delete("greeting_session_state", null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -2721,9 +2743,126 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         }
     }
 
+    fun getGreetingSessionState(): GreetingSessionStateRecord {
+        return try {
+            readableDatabase.rawQuery(
+                """
+                SELECT last_session_end_ts, last_session_modality, last_topic_hint,
+                       last_greeting_mode, greeted_day_key, recent_openings_json, updated_at_ms
+                FROM greeting_session_state
+                WHERE id = 1
+                LIMIT 1
+                """.trimIndent(),
+                null
+            ).use { c ->
+                if (!c.moveToFirst()) return GreetingSessionStateRecord()
+                GreetingSessionStateRecord(
+                    lastSessionEndTs = c.getLong(0),
+                    lastSessionModality = c.getString(1).orEmpty().ifBlank { "HOME" },
+                    lastTopicHint = c.getString(2).orEmpty(),
+                    lastGreetingMode = c.getString(3).orEmpty(),
+                    greetedDayKey = c.getString(4).orEmpty(),
+                    recentOpenings = parseStringListJson(c.getString(5).orEmpty()),
+                    updatedAtMs = c.getLong(6)
+                )
+            }
+        } catch (_: Exception) {
+            GreetingSessionStateRecord()
+        }
+    }
+
+    fun upsertGreetingSessionState(state: GreetingSessionStateRecord) {
+        val db = writableDatabase
+        val arr = JSONArray()
+        state.recentOpenings.takeLast(5).forEach { item ->
+            val clean = item.trim()
+            if (clean.isNotEmpty()) arr.put(clean)
+        }
+        val cv = ContentValues().apply {
+            put("id", 1)
+            put("last_session_end_ts", state.lastSessionEndTs.coerceAtLeast(0L))
+            put("last_session_modality", state.lastSessionModality.ifBlank { "HOME" })
+            put("last_topic_hint", state.lastTopicHint.take(140))
+            put("last_greeting_mode", state.lastGreetingMode.take(48))
+            put("greeted_day_key", state.greetedDayKey.take(16))
+            put("recent_openings_json", arr.toString())
+            put("updated_at_ms", state.updatedAtMs.coerceAtLeast(0L))
+        }
+        db.insertWithOnConflict(
+            "greeting_session_state",
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun touchGreetingSessionHeartbeat(
+        nowMs: Long,
+        modality: String,
+        topicHint: String = ""
+    ) {
+        val current = getGreetingSessionState()
+        val cleanTopic = topicHint.trim().take(140).ifBlank { current.lastTopicHint }
+        upsertGreetingSessionState(
+            current.copy(
+                lastSessionEndTs = nowMs.coerceAtLeast(current.lastSessionEndTs),
+                lastSessionModality = modality.ifBlank { current.lastSessionModality },
+                lastTopicHint = cleanTopic,
+                updatedAtMs = nowMs
+            )
+        )
+    }
+
+    fun recordCompletedSpokenOpening(
+        openingText: String,
+        modeWire: String,
+        dayKey: String,
+        nowMs: Long,
+        maxRingSize: Int = 5
+    ): List<String> {
+        val clean = openingText.replace(Regex("\\s+"), " ").trim().take(160)
+        val current = getGreetingSessionState()
+        val updatedRing = buildList {
+            current.recentOpenings.forEach { existing ->
+                val trimmed = existing.trim()
+                if (trimmed.isNotEmpty() && !trimmed.equals(clean, ignoreCase = true)) {
+                    add(trimmed)
+                }
+            }
+            if (clean.isNotEmpty()) {
+                add(clean)
+            }
+        }.takeLast(maxRingSize.coerceIn(1, 10))
+
+        upsertGreetingSessionState(
+            current.copy(
+                lastGreetingMode = modeWire.ifBlank { current.lastGreetingMode },
+                greetedDayKey = dayKey.ifBlank { current.greetedDayKey },
+                recentOpenings = updatedRing,
+                updatedAtMs = nowMs
+            )
+        )
+        return updatedRing
+    }
+
+    private fun parseStringListJson(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     companion object {
         const val DB_NAME = "jarvis_native_vault_v1.db"
-        const val DB_VERSION = 6
+        const val DB_VERSION = 7
         const val CHAT_MEDIA_DIR = "chat_media"
         const val LEGACY_MIGRATED_SESSION_ID = "sess_previous_conversation"
         const val LEGACY_MIGRATED_SESSION_TITLE = "Previous Conversation"

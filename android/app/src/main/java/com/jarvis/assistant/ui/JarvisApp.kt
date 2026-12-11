@@ -726,7 +726,12 @@ fun JarvisApp(
                             onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
                             onTestPcBridge = viewModel::checkPcCompanion,
                             onRequestRuntimePermissions = onRequestRuntimePermissions,
-                            onOpenSystemSettings = viewModel.deviceController::openAndroidSettingsScreen
+                            onOpenSystemSettings = viewModel.deviceController::openAndroidSettingsScreen,
+                            onRefreshPermissions = viewModel::refreshPermissionsHealth,
+                            onCopyDiagnostics = {
+                                viewModel.showToast("Redacted diagnostics copied.")
+                                viewModel.buildRedactedDiagnosticsReport()
+                            }
                         )
 
                         ActiveModalSheet.CONTACTS -> ContactsSheet(

@@ -1,0 +1,562 @@
+package com.jarvis.assistant.voice
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import com.jarvis.assistant.automation.AccessibilityServiceHealth
+import com.jarvis.assistant.data.GroundingSource
+import com.jarvis.assistant.data.JarvisSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+enum class SearchDepth(val wireValue: String) {
+    QUICK("quick"),
+    DEEP("deep");
+
+    companion object {
+        fun fromWire(raw: String?, default: SearchDepth = QUICK): SearchDepth {
+            return when (raw?.trim()?.lowercase(Locale.ROOT)) {
+                "deep", "detailed", "full" -> DEEP
+                "quick", "fast", "brief", "short" -> QUICK
+                else -> default
+            }
+        }
+    }
+}
+
+sealed class SearchResult(val diagnosticCode: String) {
+    data class Success(
+        val summary: String,
+        val sources: List<GroundingSource>,
+        val fromCache: Boolean = false,
+        val modelUsed: String = "",
+        val depth: SearchDepth = SearchDepth.QUICK
+    ) : SearchResult(if (fromCache) "SUCCESS_CACHE" else "SUCCESS")
+
+    data class DisabledInSettings(
+        val message: String = "Web Search is turned OFF in JARVIS Settings."
+    ) : SearchResult("DISABLED_IN_SETTINGS")
+
+    data class NetworkOffline(
+        val message: String = "Device is offline. Connect to the internet and try again."
+    ) : SearchResult("NETWORK_OFFLINE")
+
+    data class InvalidApiKey(
+        val message: String = "Gemini API key is missing or invalid."
+    ) : SearchResult("INVALID_API_KEY")
+
+    data class BadRequestOrModel(
+        val httpCode: Int,
+        val message: String
+    ) : SearchResult("BAD_REQUEST_HTTP_$httpCode")
+
+    data class QuotaExceeded(
+        val message: String = "Gemini Web Search quota temporarily exceeded (HTTP 429)."
+    ) : SearchResult("QUOTA_EXCEEDED")
+
+    data class NetworkTimeout(
+        val message: String = "Web search timed out. Please try again."
+    ) : SearchResult("NETWORK_TIMEOUT")
+
+    data class EmptyResults(
+        val message: String = "No current grounded results found for this query."
+    ) : SearchResult("EMPTY_RESULTS")
+
+    data class UnexpectedError(
+        val message: String
+    ) : SearchResult("UNEXPECTED_ERROR")
+
+    fun toToolJson(query: String): JSONObject {
+        return when (this) {
+            is Success -> {
+                val sourcesArr = JSONArray()
+                sources.forEach { src ->
+                    sourcesArr.put(JSONObject().put("title", src.title).put("url", src.url))
+                }
+                JSONObject().apply {
+                    put("ok", true)
+                    put("status", diagnosticCode)
+                    put("cached", fromCache)
+                    put("depth", depth.wireValue)
+                    put("query", query)
+                    put("answer", summary)
+                    put("sources", sourcesArr)
+                    put(
+                        "message",
+                        if (fromCache) {
+                            "Retrieved cached grounded answer for '$query' (${sources.size} sources)."
+                        } else {
+                            "Searched Google for '$query' (${sources.size} sources)."
+                        }
+                    )
+                }
+            }
+
+            is DisabledInSettings -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("message", message)
+
+            is NetworkOffline -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+
+            is InvalidApiKey -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+
+            is BadRequestOrModel -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("httpCode", httpCode)
+                .put("error", message)
+                .put("message", message)
+
+            is QuotaExceeded -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+
+            is NetworkTimeout -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+
+            is EmptyResults -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+
+            is UnexpectedError -> JSONObject()
+                .put("ok", false)
+                .put("status", diagnosticCode)
+                .put("error", message)
+                .put("message", message)
+        }
+    }
+}
+
+/**
+ * Isolated, Settings-Controlled Gemini Flash Google Search Grounding Engine.
+ *
+ * Guarantees:
+ * - Strictly enforces `webSearchEnabled` before touching cache or network.
+ * - Pre-checks `ConnectivityManager` to fail fast (<100ms) with `NetworkOffline` when offline.
+ * - Uses a 5-minute TTL, 20-entry LRU in-memory cache keyed by normalized `(query, location, depth)`.
+ * - Sends ONLY `contents` + `"tools": [{"googleSearch": {}}]` (zero `functionDeclarations`,
+ *   zero `responseMimeType`, zero deprecated `googleSearchRetrieval`).
+ * - Never requests GPS permissions; `location_hint` is strictly optional conversational text.
+ * - Never logs API keys or authorization headers.
+ */
+class LiveWebSearchEngine(
+    private val appContext: Context? = null,
+    private val baseUrl: String = DEFAULT_BASE_URL,
+    private val models: List<String> = DEFAULT_SEARCH_MODELS,
+    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
+    private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
+    private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
+    private val connectivityChecker: () -> Boolean = { defaultIsOnline(appContext) },
+    private val okHttpClient: OkHttpClient = defaultOkHttpClient()
+) {
+    private data class CacheKey(
+        val normalizedQuery: String,
+        val normalizedLocation: String,
+        val depth: SearchDepth
+    )
+
+    private data class CacheEntry(
+        val storedAtMs: Long,
+        val summary: String,
+        val sources: List<GroundingSource>,
+        val modelUsed: String
+    )
+
+    private val cacheLock = Any()
+    private val lruCache = object : LinkedHashMap<CacheKey, CacheEntry>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CacheEntry>?): Boolean {
+            return size > maxCacheEntries
+        }
+    }
+
+    fun clearCache() {
+        synchronized(cacheLock) {
+            lruCache.clear()
+        }
+    }
+
+    fun cacheSize(): Int = synchronized(cacheLock) { lruCache.size }
+
+    suspend fun search(
+        query: String,
+        apiKey: String,
+        isEnabled: Boolean,
+        locationHint: String = "",
+        depth: SearchDepth = SearchDepth.QUICK
+    ): SearchResult {
+        if (!isEnabled) {
+            return record(SearchResult.DisabledInSettings())
+        }
+
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            return record(SearchResult.BadRequestOrModel(400, "Missing search query."))
+        }
+
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            return record(SearchResult.InvalidApiKey("Gemini API key is not configured or has invalid format."))
+        }
+
+        val cleanLocation = locationHint.trim()
+        val cacheKey = CacheKey(
+            normalizedQuery = normalizeCacheToken(cleanQuery),
+            normalizedLocation = normalizeCacheToken(cleanLocation),
+            depth = depth
+        )
+        val nowMs = nowMsProvider()
+
+        synchronized(cacheLock) {
+            val existing = lruCache[cacheKey]
+            if (existing != null) {
+                if ((nowMs - existing.storedAtMs) <= cacheTtlMs) {
+                    return record(
+                        SearchResult.Success(
+                            summary = existing.summary,
+                            sources = existing.sources,
+                            fromCache = true,
+                            modelUsed = existing.modelUsed,
+                            depth = depth
+                        )
+                    )
+                } else {
+                    lruCache.remove(cacheKey)
+                }
+            }
+        }
+
+        // Fast offline pre-check (<100ms) before firing OkHttp
+        val isOnline = runCatching { connectivityChecker() }.getOrDefault(true)
+        if (!isOnline) {
+            return record(SearchResult.NetworkOffline())
+        }
+
+        return withContext(Dispatchers.IO) {
+            val requestBody = buildSearchRequestPayload(
+                query = cleanQuery,
+                locationHint = cleanLocation,
+                depth = depth,
+                nowMs = nowMs,
+                zoneId = zoneIdProvider()
+            )
+            val bodyString = requestBody.toString()
+            val candidateModels = models.distinct().ifEmpty { DEFAULT_SEARCH_MODELS }
+
+            var lastFailure: SearchResult = SearchResult.EmptyResults()
+
+            for (model in candidateModels) {
+                val attemptResult = executeModelWithSingleRetry(
+                    model = model,
+                    apiKey = cleanKey,
+                    bodyJson = bodyString,
+                    depth = depth
+                )
+                when (attemptResult) {
+                    is SearchResult.Success -> {
+                        synchronized(cacheLock) {
+                            lruCache[cacheKey] = CacheEntry(
+                                storedAtMs = nowMsProvider(),
+                                summary = attemptResult.summary,
+                                sources = attemptResult.sources,
+                                modelUsed = attemptResult.modelUsed
+                            )
+                        }
+                        return@withContext record(attemptResult)
+                    }
+
+                    is SearchResult.InvalidApiKey -> {
+                        return@withContext record(attemptResult)
+                    }
+
+                    is SearchResult.BadRequestOrModel -> {
+                        lastFailure = attemptResult
+                        // Fallback to next grounding-capable model on 404/400 model errors
+                    }
+
+                    is SearchResult.QuotaExceeded,
+                    is SearchResult.NetworkTimeout,
+                    is SearchResult.EmptyResults,
+                    is SearchResult.UnexpectedError,
+                    is SearchResult.NetworkOffline,
+                    is SearchResult.DisabledInSettings -> {
+                        lastFailure = attemptResult
+                    }
+                }
+            }
+
+            record(lastFailure)
+        }
+    }
+
+    private suspend fun executeModelWithSingleRetry(
+        model: String,
+        apiKey: String,
+        bodyJson: String,
+        depth: SearchDepth
+    ): SearchResult {
+        var attempt = 0
+        while (attempt < 2) {
+            attempt++
+            val result = executeSingleHttpCall(model, apiKey, bodyJson, depth)
+            val shouldRetry = attempt == 1 && (
+                result is SearchResult.QuotaExceeded ||
+                    result is SearchResult.NetworkTimeout ||
+                    (result is SearchResult.BadRequestOrModel && result.httpCode == 503) ||
+                    (result is SearchResult.UnexpectedError && result.message.contains("503"))
+                )
+            if (!shouldRetry) return result
+            if (retryDelayMs > 0L) {
+                delay(retryDelayMs)
+            }
+        }
+        return SearchResult.UnexpectedError("Web search retry exhausted.")
+    }
+
+    private fun executeSingleHttpCall(
+        model: String,
+        apiKey: String,
+        bodyJson: String,
+        depth: SearchDepth
+    ): SearchResult {
+        val cleanBase = baseUrl.trimEnd('/')
+        val url = "$cleanBase/v1beta/models/$model:generateContent?key=$apiKey"
+        val req = Request.Builder()
+            .url(url)
+            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        return try {
+            okHttpClient.newCall(req).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val sanitizedErr = extractSanitizedErrorMessage(rawBody)
+                    logSanitizedError("HTTP ${resp.code} from $model: $sanitizedErr")
+                    return classifyHttpError(resp.code, sanitizedErr)
+                }
+
+                if (rawBody.isBlank()) {
+                    return SearchResult.EmptyResults()
+                }
+                val root = JSONObject(rawBody)
+                val firstCandidate = root.optJSONArray("candidates")?.optJSONObject(0)
+                    ?: return SearchResult.EmptyResults()
+                val parts = firstCandidate.optJSONObject("content")?.optJSONArray("parts")
+                val answerSb = StringBuilder()
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val part = parts.optJSONObject(i) ?: continue
+                        if (part.optBoolean("thought", false)) continue
+                        val t = part.optString("text", "")
+                        if (t.isNotEmpty()) answerSb.append(t)
+                    }
+                }
+                val summary = answerSb.toString().trim()
+                val sources = parseGroundingSources(firstCandidate)
+                if (summary.isEmpty() && sources.isEmpty()) {
+                    return SearchResult.EmptyResults()
+                }
+                SearchResult.Success(
+                    summary = summary.ifEmpty {
+                        sources.take(3).joinToString("; ") { it.title }
+                    },
+                    sources = sources,
+                    fromCache = false,
+                    modelUsed = model,
+                    depth = depth
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            logSanitizedError("Timeout on $model: ${e.message}")
+            SearchResult.NetworkTimeout()
+        } catch (e: IOException) {
+            logSanitizedError("Network I/O error on $model: ${e.message}")
+            SearchResult.NetworkTimeout("Web search network error. Please try again.")
+        } catch (e: Exception) {
+            val safe = AccessibilityServiceHealth.sanitizeDiagnosticText(e.message, 120)
+            logSanitizedError("Unexpected error on $model: $safe")
+            SearchResult.UnexpectedError(safe.ifBlank { "Unexpected search failure." })
+        }
+    }
+
+    private fun classifyHttpError(code: Int, sanitizedErr: String): SearchResult {
+        val lower = sanitizedErr.lowercase(Locale.ROOT)
+        return when {
+            code == 401 || code == 403 -> SearchResult.InvalidApiKey("Gemini API key rejected (HTTP $code).")
+            code == 400 && (lower.contains("api_key_invalid") || lower.contains("api key not valid") || lower.contains("invalid api key")) ->
+                SearchResult.InvalidApiKey("Invalid Gemini API key (HTTP 400).")
+            code == 429 -> SearchResult.QuotaExceeded()
+            code == 503 -> SearchResult.BadRequestOrModel(503, "Search service temporarily busy (HTTP 503).")
+            code == 400 || code == 404 -> SearchResult.BadRequestOrModel(
+                code,
+                sanitizedErr.ifBlank { "Search model/request rejected (HTTP $code)." }
+            )
+            else -> SearchResult.UnexpectedError(
+                sanitizedErr.ifBlank { "Web search failed (HTTP $code)." }
+            )
+        }
+    }
+
+    private fun extractSanitizedErrorMessage(rawBody: String): String {
+        val parsed = runCatching {
+            JSONObject(rawBody).optJSONObject("error")?.optString("message", "").orEmpty()
+        }.getOrDefault("")
+        return AccessibilityServiceHealth.sanitizeDiagnosticText(parsed.ifBlank { rawBody }, 140)
+    }
+
+    private fun logSanitizedError(message: String) {
+        val clean = AccessibilityServiceHealth.sanitizeDiagnosticText(message, 180)
+        runCatching { Log.e(TAG, clean) }
+    }
+
+    private fun <T : SearchResult> record(result: T): T {
+        _lastResultCode.value = result.diagnosticCode
+        return result
+    }
+
+    companion object {
+        private const val TAG = "LiveWebSearchEngine"
+        const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+        const val DEFAULT_RETRY_DELAY_MS = 800L
+        const val DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000L
+        const val DEFAULT_MAX_CACHE_ENTRIES = 20
+
+        val DEFAULT_SEARCH_MODELS = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+        )
+
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val LOCAL_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.US)
+
+        private val _lastResultCode = MutableStateFlow("NONE")
+        val lastResultCode: StateFlow<String> = _lastResultCode.asStateFlow()
+
+        fun resetLastResultCode() {
+            _lastResultCode.value = "NONE"
+        }
+
+        fun normalizeCacheToken(raw: String): String {
+            return raw.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        }
+
+        fun defaultOkHttpClient(): OkHttpClient {
+            return OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+
+        fun defaultIsOnline(context: Context?): Boolean {
+            if (context == null) return true
+            return runCatching {
+                val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return@runCatching true
+                val activeNetwork = cm.activeNetwork ?: return@runCatching false
+                val caps = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(true)
+        }
+
+        /**
+         * Builds a strictly clean Gemini REST `generateContent` search request containing ONLY
+         * `contents` and `"tools": [{"googleSearch": {}}]`.
+         * ZERO `functionDeclarations`, ZERO `responseMimeType`, ZERO deprecated `googleSearchRetrieval`.
+         */
+        fun buildSearchRequestPayload(
+            query: String,
+            locationHint: String = "",
+            depth: SearchDepth = SearchDepth.QUICK,
+            nowMs: Long = System.currentTimeMillis(),
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): JSONObject {
+            val localDateTime = Instant.ofEpochMilli(nowMs).atZone(zoneId).format(LOCAL_DATE_TIME_FORMAT)
+            val locationClause = locationHint.trim().takeIf { it.isNotEmpty() }
+                ?.let { "\nLocation context: $it" }
+                .orEmpty()
+            val depthDirective = when (depth) {
+                SearchDepth.QUICK ->
+                    "Return a crisp, accurate, spoken-ready factual answer in 2-3 concise sentences. Do NOT include raw URLs or markdown tables."
+                SearchDepth.DEEP ->
+                    "Return a thorough, accurate, structured factual summary with key numbers, dates, and context."
+            }
+            val promptText = buildString {
+                appendLine("Current local date/time: $localDateTime$locationClause")
+                appendLine("Use Google Search grounding to answer this query accurately:")
+                appendLine(query.trim())
+                append(depthDirective)
+            }
+            return JSONObject().apply {
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put(
+                                "parts",
+                                JSONArray().put(JSONObject().put("text", promptText))
+                            )
+                    )
+                )
+                put(
+                    "tools",
+                    JSONArray().put(JSONObject().put("googleSearch", JSONObject()))
+                )
+            }
+        }
+
+        fun parseGroundingSources(candidate: JSONObject): List<GroundingSource> {
+            val out = linkedMapOf<String, GroundingSource>()
+            val metadata = candidate.optJSONObject("groundingMetadata") ?: return emptyList()
+            val chunks = metadata.optJSONArray("groundingChunks") ?: return emptyList()
+            for (i in 0 until chunks.length()) {
+                val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                val url = web.optString("uri", "").trim()
+                val title = web.optString("title", url).trim()
+                if (url.isNotBlank() && !out.containsKey(url)) {
+                    out[url] = GroundingSource(title = title.ifBlank { url }, url = url)
+                }
+            }
+            return out.values.toList()
+        }
+    }
+}

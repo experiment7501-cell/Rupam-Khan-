@@ -29,6 +29,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
+import com.jarvis.assistant.automation.AccessibilityHealthState;
+import com.jarvis.assistant.automation.AccessibilityServiceHealth;
 import com.jarvis.assistant.vision.ScreenVisionGate;
 
 import java.io.ByteArrayOutputStream;
@@ -62,11 +64,23 @@ public class JarvisAccessibilityService extends AccessibilityService {
         t.setDaemon(true);
         return t;
     });
+    private static final int MAX_INSPECT_DEPTH = 25;
+    private static final int MAX_INSPECT_NODES = 300;
+    private static final long EVENT_THROTTLE_MS = 200L;
+
+    private final ExecutorService eventWorkerExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "JarvisAccEventWorker");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.setDaemon(true);
+        return t;
+    });
     private final ByteArrayOutputStream reusableScreenshotOut = new ByteArrayOutputStream(40 * 1024);
+    private volatile long lastAccessibilityEventAtMs = 0L;
+    private volatile boolean eventWorkerBusy = false;
     private volatile long lastWhatsAppEventAttemptMs = 0L;
     private volatile long lastTelegramEventAttemptMs = 0L;
     private volatile String lastStoryAppPackage = "";
-private long screenshotStartedAtMs = 0L;
+    private long screenshotStartedAtMs = 0L;
 
     public static class ActionOutcome {
         public final boolean success;
@@ -110,6 +124,7 @@ private long screenshotStartedAtMs = 0L;
         public final boolean scrollable;
         public final boolean checked;
         public final boolean focused;
+        public final boolean password;
         public final int left;
         public final int top;
         public final int right;
@@ -130,6 +145,23 @@ private long screenshotStartedAtMs = 0L;
             boolean focused,
             Rect bounds
         ) {
+            this(index, text, desc, id, role, clickable, editable, scrollable, checked, focused, false, bounds);
+        }
+
+        public InspectedElement(
+            int index,
+            String text,
+            String desc,
+            String id,
+            String role,
+            boolean clickable,
+            boolean editable,
+            boolean scrollable,
+            boolean checked,
+            boolean focused,
+            boolean password,
+            Rect bounds
+        ) {
             this.index = index;
             this.text = text;
             this.desc = desc;
@@ -140,6 +172,7 @@ private long screenshotStartedAtMs = 0L;
             this.scrollable = scrollable;
             this.checked = checked;
             this.focused = focused;
+            this.password = password;
             this.left = bounds.left;
             this.top = bounds.top;
             this.right = bounds.right;
@@ -336,58 +369,11 @@ private long screenshotStartedAtMs = 0L;
     }
 
     public static boolean isConnected() {
-        return instance != null;
+        return instance != null && AccessibilityServiceHealth.isBound();
     }
 
     public static boolean isConnected(@Nullable Context ctx) {
-        if (instance != null) return true;
-        if (ctx == null) return false;
-        try {
-            android.view.accessibility.AccessibilityManager am =
-                (android.view.accessibility.AccessibilityManager) ctx.getSystemService(Context.ACCESSIBILITY_SERVICE);
-            if (am != null) {
-                List<android.accessibilityservice.AccessibilityServiceInfo> enabledList =
-                    am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
-                if (enabledList != null) {
-                    String pkg = ctx.getPackageName();
-                    for (android.accessibilityservice.AccessibilityServiceInfo info : enabledList) {
-                        if (info == null) continue;
-                        String id = info.getId();
-                        if (id != null && id.contains(pkg) && id.contains("JarvisAccessibilityService")) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            int enabled = android.provider.Settings.Secure.getInt(
-                ctx.getContentResolver(),
-                android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
-                0
-            );
-            if (enabled == 1) {
-                String services = android.provider.Settings.Secure.getString(
-                    ctx.getContentResolver(),
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-                );
-                if (services != null) {
-                    String pkg = ctx.getPackageName();
-                    String full = pkg + "/" + JarvisAccessibilityService.class.getName();
-                    String shortName = pkg + "/.JarvisAccessibilityService";
-                    for (String entry : services.split(":")) {
-                        if (entry.equalsIgnoreCase(full)
-                                || entry.equalsIgnoreCase(shortName)
-                                || (entry.contains(pkg) && entry.contains("JarvisAccessibilityService"))) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+        return AccessibilityServiceHealth.inspectHealthState(ctx) == AccessibilityHealthState.ACTIVE;
     }
 
     public static boolean canTakeNativeAccessibilityScreenshot() {
@@ -540,62 +526,100 @@ private long screenshotStartedAtMs = 0L;
     }
 
     @Override
+    public void onCreate() {
+        try {
+            super.onCreate();
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onCreate", t);
+        }
+    }
+
+    @Override
     protected void onServiceConnected() {
-        super.onServiceConnected();
-        instance = this;
+        try {
+            super.onServiceConnected();
+            instance = this;
+            AccessibilityServiceHealth.markBound(true);
+            AccessibilityServiceHealth.clearDiagnostic(this);
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onServiceConnected", t);
+        }
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (!whatsAppAutoSendArmed && !youTubeAutoPlayArmed && !instagramAutoSendArmed && !telegramAutoSendArmed) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (whatsAppAutoSendArmed) {
-            if (now > whatsAppAutoSendExpiresAt) {
+        try {
+            if (!whatsAppAutoSendArmed && !youTubeAutoPlayArmed && !instagramAutoSendArmed && !telegramAutoSendArmed) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if ((now - lastAccessibilityEventAtMs) < EVENT_THROTTLE_MS) {
+                return;
+            }
+            lastAccessibilityEventAtMs = now;
+
+            if (whatsAppAutoSendArmed && now > whatsAppAutoSendExpiresAt) {
                 whatsAppAutoSendArmed = false;
                 whatsAppCallMode = "";
                 mainHandler.removeCallbacks(whatsAppSendPollRunnable);
-            } else if ((whatsAppSearchStage == 0 || "video".equals(whatsAppCallMode)) && (now - lastWhatsAppEventAttemptMs) >= 180L) {
-                CharSequence pkg = event != null ? event.getPackageName() : null;
-                if (pkg != null) {
-                    String pkgStr = pkg.toString();
-                    if ("com.whatsapp".equals(pkgStr) || "com.whatsapp.w4b".equals(pkgStr)) {
-                        lastWhatsAppEventAttemptMs = now;
+            }
+            if (telegramAutoSendArmed && now > telegramAutoSendExpiresAt) {
+                telegramAutoSendArmed = false;
+                mainHandler.removeCallbacks(telegramSendPollRunnable);
+            }
+            if (youTubeAutoPlayArmed && now > youTubeAutoPlayExpiresAt) {
+                youTubeAutoPlayArmed = false;
+                mainHandler.removeCallbacks(youTubePlayPollRunnable);
+            }
+            if (instagramAutoSendArmed && now > instagramAutoSendExpiresAt) {
+                instagramAutoSendArmed = false;
+                mainHandler.removeCallbacks(instagramSendPollRunnable);
+            }
+
+            CharSequence pkgSeq = event != null ? event.getPackageName() : null;
+            final String pkgStr = pkgSeq != null ? pkgSeq.toString() : "";
+            if (pkgStr.isEmpty()) return;
+
+            final boolean runWhatsApp = whatsAppAutoSendArmed
+                && (whatsAppSearchStage == 0 || "video".equals(whatsAppCallMode))
+                && (now - lastWhatsAppEventAttemptMs) >= EVENT_THROTTLE_MS
+                && ("com.whatsapp".equals(pkgStr) || "com.whatsapp.w4b".equals(pkgStr));
+
+            final boolean runTelegram = telegramAutoSendArmed
+                && telegramSearchStage == 0
+                && (now - lastTelegramEventAttemptMs) >= EVENT_THROTTLE_MS
+                && isTelegramPackage(pkgStr);
+
+            if (!runWhatsApp && !runTelegram) return;
+            if (eventWorkerBusy || eventWorkerExecutor.isShutdown()) return;
+
+            if (runWhatsApp) lastWhatsAppEventAttemptMs = now;
+            if (runTelegram) lastTelegramEventAttemptMs = now;
+            eventWorkerBusy = true;
+
+            eventWorkerExecutor.execute(() -> {
+                try {
+                    if (runWhatsApp && whatsAppAutoSendArmed) {
                         if (tryAdvanceWhatsAppFlow()) {
                             whatsAppAutoSendArmed = false;
                             whatsAppCallMode = "";
                             mainHandler.removeCallbacks(whatsAppSendPollRunnable);
                         }
                     }
-                }
-            }
-        }
-
-        if (telegramAutoSendArmed) {
-            if (now > telegramAutoSendExpiresAt) {
-                telegramAutoSendArmed = false;
-                mainHandler.removeCallbacks(telegramSendPollRunnable);
-            } else if (telegramSearchStage == 0 && (now - lastTelegramEventAttemptMs) >= 180L) {
-                CharSequence pkg = event != null ? event.getPackageName() : null;
-                if (pkg != null && isTelegramPackage(pkg.toString())) {
-                    lastTelegramEventAttemptMs = now;
-                    if (tryAdvanceTelegramFlow()) {
-                        telegramAutoSendArmed = false;
-                        mainHandler.removeCallbacks(telegramSendPollRunnable);
+                    if (runTelegram && telegramAutoSendArmed) {
+                        if (tryAdvanceTelegramFlow()) {
+                            telegramAutoSendArmed = false;
+                            mainHandler.removeCallbacks(telegramSendPollRunnable);
+                        }
                     }
+                } catch (Throwable t) {
+                    AccessibilityServiceHealth.recordCrashDiagnostic(this, "onAccessibilityEventWorker", t);
+                } finally {
+                    eventWorkerBusy = false;
                 }
-            }
-        }
-
-        if (youTubeAutoPlayArmed && now > youTubeAutoPlayExpiresAt) {
-            youTubeAutoPlayArmed = false;
-            mainHandler.removeCallbacks(youTubePlayPollRunnable);
-        }
-
-        if (instagramAutoSendArmed && now > instagramAutoSendExpiresAt) {
-            instagramAutoSendArmed = false;
-            mainHandler.removeCallbacks(instagramSendPollRunnable);
+            });
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onAccessibilityEvent", t);
         }
     }
 
@@ -831,13 +855,20 @@ private long screenshotStartedAtMs = 0L;
         List<InspectedElement> elements = new ArrayList<>();
         String pkg = "";
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "inspectCurrentScreen.getRoot", t);
+        }
         if (root != null) {
             try {
                 CharSequence p = root.getPackageName();
                 pkg = p != null ? p.toString() : "";
-                collectVisibleElements(root, sw, sh, elements, 0, new Rect());
-            } catch (Exception ignored) {
+                int[] visitedCount = new int[]{0};
+                collectVisibleElements(root, sw, sh, elements, 0, visitedCount, new Rect());
+            } catch (Throwable t) {
+                AccessibilityServiceHealth.recordCrashDiagnostic(this, "inspectCurrentScreen", t);
             } finally {
                 safeRecycle(root);
             }
@@ -860,89 +891,103 @@ private long screenshotStartedAtMs = 0L;
         int sh,
         List<InspectedElement> out,
         int depth,
+        int[] visitedCount,
         Rect scratchBounds
     ) {
-        if (node == null || out.size() >= 65 || depth > 28) return;
+        if (node == null || out.size() >= 65 || depth > MAX_INSPECT_DEPTH || visitedCount[0] >= MAX_INSPECT_NODES) {
+            return;
+        }
+        visitedCount[0]++;
 
-        if (node.isVisibleToUser()) {
-            node.getBoundsInScreen(scratchBounds);
-            boolean onScreen =
-                scratchBounds.width() >= 8 &&
-                scratchBounds.height() >= 8 &&
-                scratchBounds.right > 0 &&
-                scratchBounds.bottom > 0 &&
-                scratchBounds.left < sw &&
-                scratchBounds.top < sh;
+        try {
+            if (node.isVisibleToUser()) {
+                node.getBoundsInScreen(scratchBounds);
+                boolean onScreen =
+                    scratchBounds.width() >= 8 &&
+                    scratchBounds.height() >= 8 &&
+                    scratchBounds.right > 0 &&
+                    scratchBounds.bottom > 0 &&
+                    scratchBounds.left < sw &&
+                    scratchBounds.top < sh;
 
-            if (onScreen) {
-                boolean clickable = node.isClickable();
-                boolean editable = node.isEditable();
-                boolean scrollable = node.isScrollable();
-                String rawTxt = cleanSnippet(node.getText(), 90);
-                String desc = cleanSnippet(node.getContentDescription(), 90);
-                String shortId = extractShortId(node.getViewIdResourceName());
-                String shortIdLower = shortId.toLowerCase(Locale.ROOT);
-                // Never expose WhatsApp's send_container wrapper (its real child — voice_note_btn or send — is exposed directly)
-                boolean skipWrapper = "send_container".equals(shortIdLower);
-                // Do not expose placeholder hint text (e.g. "Message") as filled text on empty editable boxes
-                String txt = rawTxt;
-                if (editable && isEditableNodeEffectivelyEmpty(node)) {
-                    txt = "";
-                    if (desc.isEmpty()) {
-                        String hintLabel = getEditableHintLabel(node);
-                        desc = !hintLabel.isEmpty() ? "[empty input: " + hintLabel + "]" : "[empty input]";
-                    }
-                } else if (shortIdLower.contains("voice_note") || shortIdLower.contains("audio_record")) {
-                    if (desc.isEmpty()) {
-                        desc = "Voice note mic (NOT text send)";
-                    }
-                }
-                boolean meaningful = !skipWrapper && (clickable || editable || !txt.isEmpty() || !desc.isEmpty());
-
-                if (meaningful && (!txt.isEmpty() || !desc.isEmpty() || editable || (clickable && !shortId.isEmpty()))) {
-                    // Avoid duplicate identical bounds + labels from wrapper containers
-                    boolean duplicate = false;
-                    int cx = scratchBounds.centerX();
-                    int cy = scratchBounds.centerY();
-                    for (int i = Math.max(0, out.size() - 6); i < out.size(); i++) {
-                        InspectedElement prev = out.get(i);
-                        if (Math.abs(prev.cx - cx) <= 6 &&
-                            Math.abs(prev.cy - cy) <= 6 &&
-                            prev.text.equals(txt) &&
-                            prev.desc.equals(desc)) {
-                            duplicate = true;
-                            break;
+                if (onScreen) {
+                    boolean clickable = node.isClickable();
+                    boolean editable = node.isEditable();
+                    boolean scrollable = node.isScrollable();
+                    boolean isPassword = node.isPassword();
+                    String rawTxt = isPassword ? "" : cleanSnippet(node.getText(), 90);
+                    String desc = cleanSnippet(node.getContentDescription(), 90);
+                    String shortId = extractShortId(node.getViewIdResourceName());
+                    String shortIdLower = shortId.toLowerCase(Locale.ROOT);
+                    // Never expose WhatsApp's send_container wrapper (its real child — voice_note_btn or send — is exposed directly)
+                    boolean skipWrapper = "send_container".equals(shortIdLower);
+                    // Do not expose placeholder hint text (e.g. "Message") as filled text on empty editable boxes
+                    String txt = rawTxt;
+                    if (!isPassword && editable && isEditableNodeEffectivelyEmpty(node)) {
+                        txt = "";
+                        if (desc.isEmpty()) {
+                            String hintLabel = getEditableHintLabel(node);
+                            desc = !hintLabel.isEmpty() ? "[empty input: " + hintLabel + "]" : "[empty input]";
+                        }
+                    } else if (shortIdLower.contains("voice_note") || shortIdLower.contains("audio_record")) {
+                        if (desc.isEmpty()) {
+                            desc = "Voice note mic (NOT text send)";
                         }
                     }
-                    if (!duplicate) {
-                        out.add(new InspectedElement(
-                            out.size() + 1,
-                            txt,
-                            desc,
-                            shortId,
-                            extractShortClass(node.getClassName()),
-                            clickable,
-                            editable,
-                            scrollable,
-                            node.isChecked(),
-                            node.isFocused(),
-                            scratchBounds
-                        ));
+                    boolean meaningful = !skipWrapper && (clickable || editable || isPassword || !txt.isEmpty() || !desc.isEmpty());
+
+                    if (meaningful && (!txt.isEmpty() || !desc.isEmpty() || editable || isPassword || (clickable && !shortId.isEmpty()))) {
+                        // Avoid duplicate identical bounds + labels from wrapper containers
+                        boolean duplicate = false;
+                        int cx = scratchBounds.centerX();
+                        int cy = scratchBounds.centerY();
+                        for (int i = Math.max(0, out.size() - 6); i < out.size(); i++) {
+                            InspectedElement prev = out.get(i);
+                            if (Math.abs(prev.cx - cx) <= 6 &&
+                                Math.abs(prev.cy - cy) <= 6 &&
+                                prev.text.equals(txt) &&
+                                prev.desc.equals(desc)) {
+                                duplicate = true;
+                                break;
+                            }
+                        }
+                        if (!duplicate) {
+                            out.add(new InspectedElement(
+                                out.size() + 1,
+                                txt,
+                                desc,
+                                shortId,
+                                extractShortClass(node.getClassName()),
+                                clickable,
+                                editable,
+                                scrollable,
+                                node.isChecked(),
+                                node.isFocused(),
+                                isPassword,
+                                scratchBounds
+                            ));
+                        }
                     }
                 }
             }
-        }
 
-        int childCount = node.getChildCount();
-        for (int i = 0; i < childCount && out.size() < 65; i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) {
+            int childCount = node.getChildCount();
+            for (int i = 0; i < childCount && out.size() < 65 && visitedCount[0] < MAX_INSPECT_NODES; i++) {
+                AccessibilityNodeInfo child = null;
                 try {
-                    collectVisibleElements(child, sw, sh, out, depth + 1, scratchBounds);
-                } finally {
-                    safeRecycle(child);
+                    child = node.getChild(i);
+                } catch (Throwable ignored) {
+                }
+                if (child != null) {
+                    try {
+                        collectVisibleElements(child, sw, sh, out, depth + 1, visitedCount, scratchBounds);
+                    } finally {
+                        safeRecycle(child);
+                    }
                 }
             }
+        } catch (Throwable ignored) {
+            // Stale/recycled node or cross-window SecurityException — skip node cleanly without crashing service.
         }
     }
 
@@ -11806,38 +11851,56 @@ private long screenshotStartedAtMs = 0L;
 
     @Override
     public void onInterrupt() {
-        // No persistent speech/audio stream held inside AccessibilityService.
+        try {
+            // No persistent speech/audio stream held inside AccessibilityService.
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onInterrupt", t);
+        }
     }
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
-        whatsAppAutoSendArmed = false;
-        whatsAppCallMode = "";
-        telegramAutoSendArmed = false;
-        youTubeAutoPlayArmed = false;
-        instagramAutoSendArmed = false;
-        stopAccessibilityScreenStream();
-        mainHandler.removeCallbacksAndMessages(null);
-        if (instance == this) {
-            instance = null;
+        try {
+            whatsAppAutoSendArmed = false;
+            whatsAppCallMode = "";
+            telegramAutoSendArmed = false;
+            youTubeAutoPlayArmed = false;
+            instagramAutoSendArmed = false;
+            stopAccessibilityScreenStream();
+            mainHandler.removeCallbacksAndMessages(null);
+            if (instance == this) {
+                instance = null;
+            }
+            AccessibilityServiceHealth.markBound(false);
+            return super.onUnbind(intent);
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onUnbind", t);
+            AccessibilityServiceHealth.markBound(false);
+            return false;
         }
-        return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
-        whatsAppAutoSendArmed = false;
-        whatsAppCallMode = "";
-        telegramAutoSendArmed = false;
-        youTubeAutoPlayArmed = false;
-        instagramAutoSendArmed = false;
-        stopAccessibilityScreenStream();
-        if (instance == this) {
-            instance = null;
+        try {
+            whatsAppAutoSendArmed = false;
+            whatsAppCallMode = "";
+            telegramAutoSendArmed = false;
+            youTubeAutoPlayArmed = false;
+            instagramAutoSendArmed = false;
+            stopAccessibilityScreenStream();
+            if (instance == this) {
+                instance = null;
+            }
+            AccessibilityServiceHealth.markBound(false);
+            mainHandler.removeCallbacksAndMessages(null);
+            eventWorkerExecutor.shutdownNow();
+            screenshotExecutor.shutdownNow();
+            super.onDestroy();
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onDestroy", t);
+            AccessibilityServiceHealth.markBound(false);
         }
-        mainHandler.removeCallbacksAndMessages(null);
-        screenshotExecutor.shutdownNow();
-        super.onDestroy();
     }
 
     private void safeRecycleIfNotRoot(@Nullable AccessibilityNodeInfo node, @Nullable AccessibilityNodeInfo root) {

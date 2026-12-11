@@ -33,7 +33,11 @@
 }
 
 # Accessibility, Vision, Offline Speech & Foreground Services
--keep class com.jarvis.assistant.JarvisAccessibilityService { *; }
+-keep public class com.jarvis.assistant.JarvisAccessibilityService {
+    public <init>();
+    *;
+}
+-keep class com.jarvis.assistant.JarvisAccessibilityService$* { *; }
 -keep class com.jarvis.assistant.JarvisVoiceService { *; }
 -keep class com.jarvis.assistant.JarvisScreenShareService { *; }
 -keep class com.jarvis.assistant.voice.JarvisLiveForegroundService { *; }

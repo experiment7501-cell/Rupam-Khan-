@@ -45,11 +45,8 @@ object AssistantPersonality {
         PRIMARY_CHAT_MODEL
     )
     val WEB_SEARCH_MODEL_CANDIDATES = listOf(
-        PRIMARY_CHAT_MODEL,
-        FALLBACK_CHAT_MODEL,
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro"
+        "gemini-2.5-flash-lite"
     )
     val TTS_MODEL_CANDIDATES = listOf(
         "gemini-2.5-flash-preview-tts",
@@ -82,7 +79,8 @@ object AssistantPersonality {
         selfAwarenessSnapshot: String = "",
         autoReplyBriefingBlock: String = "",
         dailyLiveMemoryBlock: String = "",
-        returnAwarenessBlock: String = ""
+        returnAwarenessBlock: String = "",
+        webSearchEnabled: Boolean = true
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -159,7 +157,23 @@ object AssistantPersonality {
             else -> """
                 CHAT WORKSPACE MODE:
                 - Provide clear, structured, deeply helpful answers. Use clean formatting and code blocks when helpful.
-                - Proactively invoke Android device tools, contact lookup, web_search for live information, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
+                - Proactively invoke Android device tools, contact lookup, perform_web_search for live information when enabled, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
+            """.trimIndent()
+        }
+
+        val webSearchPolicyBlock = if (webSearchEnabled) {
+            """
+            [WEB_SEARCH_STATUS: ON]
+            - Live Web Search is ENABLED in Settings. For any real-time, current, news, weather, prices, scores, schedules, or post-cutoff question, ALWAYS call `perform_web_search` immediately.
+            - NEVER assume search is broken or repeat apologies from earlier turns—always invoke `perform_web_search` fresh.
+            - Pass optional `location_hint` only if explicitly mentioned in conversation (never ask for GPS). Use `depth="quick"` for spoken Voice/Live answers and `depth="deep"` for detailed Text Chat answers.
+            - Never read raw URLs aloud during Voice/Live calls.
+            """.trimIndent()
+        } else {
+            """
+            [WEB_SEARCH_STATUS: OFF_IN_SETTINGS]
+            - Live Web Search is currently TURNED OFF in JARVIS Settings.
+            - Do NOT claim a technical outage or search failure. Answer from built-in knowledge when possible, or briefly tell the user that Web Search is currently turned off in Settings if real-time live data is required.
             """.trimIndent()
         }
 
@@ -227,6 +241,8 @@ object AssistantPersonality {
 
             $modeDirective
 
+            $webSearchPolicyBlock
+
             USER LONG-TERM MEMORY BANK:
             $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock
 
@@ -242,17 +258,24 @@ object AssistantPersonality {
         hardwareToolsEnabled: Boolean,
         memoryEnabled: Boolean,
         pcTools: List<CompanionToolSchema> = emptyList(),
-        webSearchEnabled: Boolean = true
+        webSearchEnabled: Boolean = true,
+        includeWebSearchDeclarationAlways: Boolean = false
     ): JSONArray {
         val arr = JSONArray()
 
-        if (webSearchEnabled) {
+        if (webSearchEnabled || includeWebSearchDeclarationAlways) {
             arr.put(
                 fn(
-                    name = "web_search",
-                    description = "Search Google for up-to-date news, weather, live scores, prices, facts, or current events.",
+                    name = "perform_web_search",
+                    description = "Search Google for up-to-date news, weather, live scores, prices, facts, or current events. Enforces Settings Web Search toggle.",
                     properties = mapOf(
-                        "query" to prop("string", "Specific search query for live Google Search grounding")
+                        "query" to prop("string", "Specific search query for live Google Search grounding"),
+                        "location_hint" to prop("string", "Optional city/region mentioned in conversation (text only, no GPS)"),
+                        "depth" to prop(
+                            "string",
+                            "Optional response depth: 'quick' (concise spoken voice answer) or 'deep' (detailed text summary)",
+                            enumValues = listOf("quick", "deep")
+                        )
                     ),
                     required = listOf("query")
                 )

@@ -34,7 +34,10 @@ data class ChatStreamResult(
  * native Android / PC Companion function-calling rounds, isolated Google Search Grounding
  * (`executeWebSearch`), and stream cancellation.
  */
-class GeminiChatClient {
+class GeminiChatClient(
+    private val appContext: android.content.Context? = null,
+    private val sharedWebSearchEngine: LiveWebSearchEngine? = null
+) {
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -291,9 +294,17 @@ class GeminiChatClient {
             for (fc in roundOutcome.functionCalls) {
                 coroutineContext.ensureActive()
                 val resultObj = try {
-                    if (fc.name == "web_search") {
+                    if (fc.name == "perform_web_search" || fc.name == "web_search") {
                         val query = fc.args.optString("query", "").trim()
-                        val searchOutcome = executeWebSearch(cleanKey, query)
+                        val locationHint = fc.args.optString("location_hint", "").trim()
+                        val depth = SearchDepth.fromWire(fc.args.optString("depth", ""), default = SearchDepth.DEEP)
+                        val searchOutcome = executeWebSearch(
+                            apiKey = cleanKey,
+                            query = query,
+                            webSearchEnabled = webSearchEnabled,
+                            locationHint = locationHint,
+                            depth = depth
+                        )
                         searchOutcome.sources.forEach { src ->
                             if (src.url.isNotBlank()) accumulatedSources[src.url] = src
                         }
@@ -362,88 +373,32 @@ class GeminiChatClient {
         )
     }
 
+    private val liveWebSearchEngine: LiveWebSearchEngine by lazy {
+        sharedWebSearchEngine ?: LiveWebSearchEngine(appContext = appContext)
+    }
+
     /**
-     * Isolated Google Search Grounding call (`tools: [{ googleSearch: {} }]`) matching
-     * v87 `src/lib/webSearch.ts` so Web Search works seamlessly alongside functionDeclarations.
+     * Isolated Google Search Grounding call (`tools: [{ googleSearch: {} }]`) backed by
+     * `LiveWebSearchEngine` (offline pre-check, 5-min TTL cache, quick/deep depth, zero tool conflict).
      */
-    fun executeWebSearch(apiKey: String, query: String): WebSearchOutcome {
-        val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty() || !com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            return WebSearchOutcome(
-                json = JSONObject().put("ok", false).put("error", if (cleanQuery.isEmpty()) "Missing search query." else "Gemini API key not configured."),
-                sources = emptyList()
-            )
-        }
-        val modelsToTry = AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES.distinct()
-        for (model in modelsToTry) {
-            try {
-                val bodyJson = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put(
-                                    "parts",
-                                    JSONArray().put(
-                                        JSONObject().put(
-                                            "text",
-                                            "Provide an accurate, up-to-date factual answer using Google Search for: $cleanQuery"
-                                        )
-                                    )
-                                )
-                        )
-                    )
-                    put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
-                }
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey"
-                val req = Request.Builder()
-                    .url(url)
-                    .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                okHttp.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val raw = resp.body?.string().orEmpty()
-                    if (raw.isBlank()) return@use
-                    val root = JSONObject(raw)
-                    val firstCandidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return@use
-                    val parts = firstCandidate.optJSONObject("content")?.optJSONArray("parts")
-                    val answerSb = StringBuilder()
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            val part = parts.optJSONObject(i) ?: continue
-                            if (part.optBoolean("thought", false)) continue
-                            val t = part.optString("text", "")
-                            if (t.isNotEmpty()) answerSb.append(t)
-                        }
-                    }
-                    val sources = extractGroundingSources(firstCandidate)
-                    val sourcesArr = JSONArray()
-                    sources.forEach { s ->
-                        sourcesArr.put(JSONObject().put("title", s.title).put("url", s.url))
-                    }
-                    val summary = answerSb.toString().trim()
-                    return WebSearchOutcome(
-                        json = JSONObject().apply {
-                            put("ok", true)
-                            put("query", cleanQuery)
-                            put("answer", summary)
-                            put("sources", sourcesArr)
-                            put("message", "Searched Google for '$cleanQuery' (${sources.size} sources).")
-                        },
-                        sources = sources
-                    )
-                }
-            } catch (_: Exception) {
-                // try next model
-            }
-        }
+    suspend fun executeWebSearch(
+        apiKey: String,
+        query: String,
+        webSearchEnabled: Boolean = true,
+        locationHint: String = "",
+        depth: SearchDepth = SearchDepth.DEEP
+    ): WebSearchOutcome {
+        val result = liveWebSearchEngine.search(
+            query = query,
+            apiKey = apiKey,
+            isEnabled = webSearchEnabled,
+            locationHint = locationHint,
+            depth = depth
+        )
+        val sources = (result as? SearchResult.Success)?.sources ?: emptyList()
         return WebSearchOutcome(
-            json = JSONObject()
-                .put("ok", false)
-                .put("error", "Live web search unavailable right now."),
-            sources = emptyList()
+            json = result.toToolJson(query.trim()),
+            sources = sources
         )
     }
 

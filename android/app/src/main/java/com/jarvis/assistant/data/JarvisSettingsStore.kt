@@ -71,6 +71,9 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     )
     val settings: StateFlow<JarvisSettings> = _settings.asStateFlow()
 
+    private val _webSearchEnabled = MutableStateFlow(_settings.value.webSearchEnabled)
+    val webSearchEnabled: StateFlow<Boolean> = _webSearchEnabled.asStateFlow()
+
     val current: JarvisSettings
         get() = _settings.value
 
@@ -132,6 +135,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                 val applied = synchronized(stateLock) {
                     if (pendingWrites.get() == 0) {
                         _settings.value = loaded
+                        _webSearchEnabled.value = loaded.webSearchEnabled
                         true
                     } else {
                         false
@@ -177,6 +181,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val next = synchronized(stateLock) {
             val updated = normalize(transform(_settings.value))
             _settings.value = updated
+            _webSearchEnabled.value = updated.webSearchEnabled
             pendingWrites.incrementAndGet()
             updated
         }
@@ -198,6 +203,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val next = synchronized(stateLock) {
             val updated = normalize(transform(_settings.value))
             _settings.value = updated
+            _webSearchEnabled.value = updated.webSearchEnabled
             pendingWrites.incrementAndGet()
             updated
         }
@@ -244,6 +250,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         synchronized(stateLock) {
             pendingWrites.incrementAndGet()
             _settings.value = cleanDefaults
+            _webSearchEnabled.value = cleanDefaults.webSearchEnabled
         }
         try {
             persistMutex.withLock {

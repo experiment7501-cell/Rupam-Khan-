@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.assistant.JarvisVoiceService
+import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
@@ -71,10 +72,15 @@ import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.GeminiChatClient
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
+import com.jarvis.assistant.voice.GreetingDecision
+import com.jarvis.assistant.voice.GreetingModality
+import com.jarvis.assistant.voice.GreetingSegmentGuard
 import com.jarvis.assistant.voice.JarvisLiveForegroundService
+import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
 import com.jarvis.assistant.voice.ReturnContextBuilder
+import com.jarvis.assistant.voice.SituationalGreetingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -143,8 +149,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val greetingInterruptedByBargeIn = AtomicBoolean(false)
     private val pendingBriefingWatermarkTs = AtomicLong(0L)
     private val lastActiveReturnContextRef = AtomicReference<ReturnContextPayload?>(null)
+    private val greetingSegmentGuard = GreetingSegmentGuard()
+    private val lastGreetingDecisionRef = AtomicReference<GreetingDecision?>(null)
+    private val lastActiveTopicHintRef = AtomicReference("")
+    private var lastObservedWebSearchEnabled: Boolean = settingsStore.webSearchEnabled.value
 
-    private val chatClient: GeminiChatClient = GeminiChatClient()
+    private val sharedWebSearchEngine = LiveWebSearchEngine(appContext = appContext)
+    private val chatClient: GeminiChatClient = GeminiChatClient(
+        appContext = appContext,
+        sharedWebSearchEngine = sharedWebSearchEngine
+    )
     private val toolExecutor: NativeToolExecutor = NativeToolExecutor(
         appContext = appContext,
         settingsStore = settingsStore,
@@ -180,7 +194,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     "message",
                     "Erased ${outcome.removedTurns} recent turn(s) and ${outcome.deactivatedFacts} matching fact(s) from today's memory."
                 )
-        }
+        },
+        liveWebSearchEngine = sharedWebSearchEngine
     )
 
     private val voiceSessionRequested = AtomicBoolean(false)
@@ -489,13 +504,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 if (state == LiveConnectionState.LISTENING && detail == "Live connected") {
                     val wasNetworkRecovery = isReconnectCycle.getAndSet(false)
-                    if (!wasNetworkRecovery) {
+                    val segKey = activeSegmentIdRef.get().orEmpty().ifBlank { "live_ephemeral" }
+                    if (!wasNetworkRecovery && !greetingSegmentGuard.isDirectIntentBypassed()) {
                         val kickoff = pendingLiveKickoffPrompt.get()
-                        if (!kickoff.isNullOrBlank() && liveBriefingKickoffSent.compareAndSet(false, true)) {
+                        if (!kickoff.isNullOrBlank() &&
+                            greetingSegmentGuard.tryAcquireOpeningDispatch(segKey) &&
+                            liveBriefingKickoffSent.compareAndSet(false, true)
+                        ) {
                             liveClient.sendUserTextTurn(kickoff)
                         }
                     } else {
-                        // Silent auto-recovery after mid-call WebSocket reconnect: never repeat greeting
+                        // Silent auto-recovery after mid-call WebSocket reconnect or Direct-Intent Bypass: never repeat greeting
                         pendingReturnGreetingTurn.set(false)
                         liveBriefingKickoffSent.set(true)
                     }
@@ -535,12 +554,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
+                greetingSegmentGuard.markBargeInInterrupt()
                 if (pendingReturnGreetingTurn.get()) {
                     greetingInterruptedByBargeIn.set(true)
                 }
             }
 
             override fun onUserTranscript(text: String) {
+                if (text.isNotBlank()) {
+                    if (!liveBriefingKickoffSent.get() || greetingSegmentGuard.isOpeningInFlight()) {
+                        greetingSegmentGuard.markDirectIntentBypass()
+                        pendingLiveKickoffPrompt.set(null)
+                    }
+                    if (!_liveState.value.isIncognitoLive) {
+                        lastActiveTopicHintRef.set(text.trim().take(120))
+                    }
+                }
                 _liveState.update { it.copy(liveUserTranscript = text) }
             }
 
@@ -562,6 +591,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             "live_voice"
                         }
                         recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
+                    }
+
+                    // Push completed spoken opening into 5-item recent_openings ring buffer ONLY when
+                    // the opening finished cleanly without user barge-in and NOT in Incognito mode.
+                    val cleanOpeningForRing = greetingSegmentGuard.consumeCompletedOpeningForRingBuffer(completedText)
+                    val greetingDecision = lastGreetingDecisionRef.get()
+                    if (!cleanOpeningForRing.isNullOrBlank() && !_liveState.value.isIncognitoLive) {
+                        val nowRingMs = System.currentTimeMillis()
+                        val ringMode = greetingDecision?.mode?.wireValue.orEmpty()
+                        val ringDay = greetingDecision?.localDayKey ?: JarvisVaultDatabase.formatDayKey(nowRingMs)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            vault.recordCompletedSpokenOpening(
+                                openingText = cleanOpeningForRing,
+                                modeWire = ringMode,
+                                dayKey = ringDay,
+                                nowMs = nowRingMs
+                            )
+                        }
                     }
 
                     // Revision 3: Commit Auto-Reply briefing watermark ONLY when welcome/briefing
@@ -684,13 +731,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 isCameraVision = withCamera,
                                 pcCompanionConnected = pc.connected,
                                 pcTools = pc.tools,
-                                selfAwarenessSnapshot = selfSnapshot
+                                selfAwarenessSnapshot = selfSnapshot,
+                                webSearchEnabled = s.webSearchEnabled
                             )
                             val declarations = AssistantPersonality.buildFunctionDeclarations(
                                 hardwareToolsEnabled = s.hardwareToolsEnabled,
                                 memoryEnabled = s.memoryEnabled,
                                 pcTools = if (pc.connected) pc.tools else emptyList(),
-                                webSearchEnabled = s.webSearchEnabled
+                                webSearchEnabled = s.webSearchEnabled,
+                                includeWebSearchDeclarationAlways = true
                             )
                             liveClient.connect(
                                 apiKey = s.geminiApiKey,
@@ -704,6 +753,35 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (!s.spokenRepliesEnabled) {
                     stopAnySpokenReply()
                 }
+            }
+        }
+
+        // Reactive mid-call Web Search toggle sync: NEVER reconnect or send duplicate setup frames.
+        // Only send a lightweight non-interrupting clientContent status note while Kotlin dispatcher enforces immediately.
+        viewModelScope.launch {
+            settingsStore.webSearchEnabled.collect { enabledNow ->
+                val prev = lastObservedWebSearchEnabled
+                lastObservedWebSearchEnabled = enabledNow
+                if (prev != enabledNow && _liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+                    val statusNote = if (enabledNow) {
+                        "[WEB_SEARCH_STATUS: ON] Web Search has just been turned ON in Settings. You may now call `perform_web_search` for live queries."
+                    } else {
+                        "[WEB_SEARCH_STATUS: OFF_IN_SETTINGS] Web Search has just been turned OFF in Settings. Do not call `perform_web_search`; answer from built-in knowledge or briefly note Web Search is off in Settings."
+                    }
+                    liveClient.sendSystemStatusUpdate(statusNote)
+                }
+            }
+        }
+
+        // Reactive Accessibility binder & Web Search diagnostic refresh for Health Manager
+        viewModelScope.launch {
+            AccessibilityServiceHealth.isServiceBound.collect {
+                refreshPermissionsHealth()
+            }
+        }
+        viewModelScope.launch {
+            LiveWebSearchEngine.lastResultCode.collect { code ->
+                _permissionsHealth.update { it.copy(lastWebSearchStatusCode = code) }
             }
         }
 
@@ -957,11 +1035,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun refreshPermissionsHealth() {
         val health = deviceController.inspectPermissionsHealth()
+            .copy(lastWebSearchStatusCode = LiveWebSearchEngine.lastResultCode.value)
         _permissionsHealth.value = health
         if (health.recordAudio && pendingEnableAllTimeBgVoice) {
             pendingEnableAllTimeBgVoice = false
             setAllTimeBgVoice(true)
         }
+    }
+
+    fun buildRedactedDiagnosticsReport(): String {
+        return deviceController.buildRedactedDiagnosticsReport(
+            lastWebSearchResultCode = LiveWebSearchEngine.lastResultCode.value
+        )
     }
 
     // ── Live Voice, Offline Fallback & Screen/Camera Vision ─────────────────
@@ -996,7 +1081,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             while (isActive && activeSegmentIdRef.get() == segmentId) {
                 delay(30_000L)
                 if (activeSegmentIdRef.get() == segmentId && !_liveState.value.isIncognitoLive) {
-                    vault.touchLiveSegmentHeartbeat(segmentId, dayKey, System.currentTimeMillis())
+                    val nowBeat = System.currentTimeMillis()
+                    vault.touchLiveSegmentHeartbeat(segmentId, dayKey, nowBeat)
+                    val mod = when (activeHubModeRef.get()) {
+                        LiveHubMode.CAMERA -> GreetingModality.CAMERA.wireValue
+                        LiveHubMode.SCREEN -> GreetingModality.SCREEN.wireValue
+                        LiveHubMode.VOICE -> GreetingModality.VOICE.wireValue
+                    }
+                    vault.touchGreetingSessionHeartbeat(
+                        nowMs = nowBeat,
+                        modality = mod,
+                        topicHint = lastActiveTopicHintRef.get()
+                    )
                 }
             }
         }
@@ -1192,8 +1288,34 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        val persistedGreetingState = if (!wasIncognito) {
+            runCatching { vault.getGreetingSessionState() }.getOrDefault(com.jarvis.assistant.data.GreetingSessionStateRecord())
+        } else {
+            com.jarvis.assistant.data.GreetingSessionStateRecord()
+        }
+        val greetingModality = when (targetMode) {
+            LiveHubMode.CAMERA -> GreetingModality.CAMERA
+            LiveHubMode.SCREEN -> GreetingModality.SCREEN
+            LiveHubMode.VOICE -> GreetingModality.VOICE
+        }
+        val ambientSignals = SituationalGreetingEngine.readAmbientSignals(appContext)
+        val greetingDecision = SituationalGreetingEngine.evaluate(
+            persistedState = persistedGreetingState,
+            modality = greetingModality,
+            language = returnContext.resolvedLanguage,
+            addressedUser = autoCfg.formattedUserTitle,
+            isIncognito = wasIncognito,
+            isReconnectRecovery = isConnectivityResume,
+            wasUnexpectedExit = returnContext.wasUnexpectedExit,
+            autoReplyDelta = returnContext.autoReplyDelta,
+            openLoops = returnContext.openLoops,
+            ambientSignals = ambientSignals
+        )
+        lastGreetingDecisionRef.set(greetingDecision)
+        greetingSegmentGuard.beginSegment(segmentIdForRun.ifBlank { "incognito_$nowMs" })
+
         val pc = companionStatus.value
-        val briefingPayload = if (returnContext.shouldTriggerGreeting) {
+        val briefingPayload = if (greetingDecision.shouldSpeakOpening && returnContext.shouldTriggerGreeting) {
             AutoReplyBriefingCoordinator.prepareBriefingInjection(
                 context = appContext,
                 language = returnContext.resolvedLanguage,
@@ -1204,14 +1326,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         greetingInterruptedByBargeIn.set(false)
         val shouldDeliverGreeting = !isConnectivityResume &&
-            returnContext.shouldTriggerGreeting &&
+            greetingDecision.shouldSpeakOpening &&
             (segmentIdForRun.isEmpty() || greetedSegmentIds.add(segmentIdForRun))
 
         if (shouldDeliverGreeting) {
             pendingReturnGreetingTurn.set(true)
             pendingBriefingWatermarkTs.set(returnContext.autoReplyDelta.latestItemTs)
             val greetingCue = briefingPayload?.liveConnectKickoffPrompt
-                ?: "Greet ${autoCfg.formattedUserTitle} naturally using [SESSION_RESUMED] in ${returnContext.resolvedLanguage.displayLabel} (1-3 spoken sentences)."
+                ?: "Respond strictly according to [REENTRY_DIRECTIVE] for ${autoCfg.formattedUserTitle} in ${returnContext.resolvedLanguage.displayLabel}."
             pendingLiveKickoffPrompt.set(greetingCue)
             liveBriefingKickoffSent.set(false)
         } else {
@@ -1221,7 +1343,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             liveBriefingKickoffSent.set(true)
         }
 
-        val dailyMemoryBlock = if (!wasIncognito) {
+        val rawDailyMemoryBlock = if (!wasIncognito) {
             dailyMemoryManager.buildBudgetedMemoryBlock(
                 dayKey = sessionDayKey,
                 activeMode = targetMode,
@@ -1230,6 +1352,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             ""
         }
+        val (budgetedMemoryBlock, budgetedReentryDirective) = SituationalGreetingEngine.fitWithinCombinedBudget(
+            dailyMemoryBlock = rawDailyMemoryBlock,
+            reentryDirective = greetingDecision.reentryDirective
+        )
 
         val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
             appContext = appContext,
@@ -1246,22 +1372,25 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             userName = autoCfg.userName,
             userHonorific = autoCfg.userHonorific,
             assistantName = autoCfg.assistantName,
-            memories = if (currentSettings.memoryEnabled) memories.value else emptyList(),
+            memories = if (currentSettings.memoryEnabled && !wasIncognito) memories.value else emptyList(),
             guides = navigationGuides.value,
             isLiveVoice = true,
             isCameraVision = withCamera,
             pcCompanionConnected = pc.connected,
             pcTools = pc.tools,
             selfAwarenessSnapshot = selfSnapshot,
-            autoReplyBriefingBlock = briefingPayload?.systemContextBlock.orEmpty(),
-            dailyLiveMemoryBlock = dailyMemoryBlock,
-            returnAwarenessBlock = if (shouldDeliverGreeting) returnContext.sessionResumedInstruction else ""
+            autoReplyBriefingBlock = if (!wasIncognito) briefingPayload?.systemContextBlock.orEmpty() else "",
+            dailyLiveMemoryBlock = budgetedMemoryBlock,
+            returnAwarenessBlock = budgetedReentryDirective,
+            webSearchEnabled = currentSettings.webSearchEnabled
         )
+        // Always declare perform_web_search in Live setup (no mid-call reconnects needed; Kotlin gate enforces toggle)
         val declarations = AssistantPersonality.buildFunctionDeclarations(
             hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
             memoryEnabled = currentSettings.memoryEnabled,
             pcTools = if (pc.connected) pc.tools else emptyList(),
-            webSearchEnabled = currentSettings.webSearchEnabled
+            webSearchEnabled = currentSettings.webSearchEnabled,
+            includeWebSearchDeclarationAlways = true
         )
         liveClient.connect(
             apiKey = currentSettings.geminiApiKey,
@@ -1272,6 +1401,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun stopLiveSession() {
+        val wasIncognitoStop = _liveState.value.isIncognitoLive
+        val stopModality = when (activeHubModeRef.get()) {
+            LiveHubMode.CAMERA -> GreetingModality.CAMERA.wireValue
+            LiveHubMode.SCREEN -> GreetingModality.SCREEN.wireValue
+            LiveHubMode.VOICE -> GreetingModality.VOICE.wireValue
+        }
+        val stopTopic = lastActiveTopicHintRef.get()
+        val stoppedAtMs = System.currentTimeMillis()
+        if (!wasIncognitoStop && _liveState.value.isActive) {
+            viewModelScope.launch(Dispatchers.IO) {
+                vault.touchGreetingSessionHeartbeat(
+                    nowMs = stoppedAtMs,
+                    modality = stopModality,
+                    topicHint = stopTopic
+                )
+            }
+        }
         closeActiveHubSegment(closingReason = "USER_ENDED")
         activeLiveHistorySessionId = null
         activeDayKeyRef.set(null)
@@ -1284,7 +1430,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         pendingLiveBriefingIds.set(emptyList())
         pendingLiveKickoffPrompt.set(null)
         liveBriefingKickoffSent.set(false)
-        lastLiveSessionStoppedAtMs = System.currentTimeMillis()
+        lastLiveSessionStoppedAtMs = stoppedAtMs
         offlineSpeechFallback.stopOfflineLoop()
         offlineTts.stop()
         stopScreenVision()
@@ -1647,6 +1793,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 cameraVisionActive = _liveState.value.cameraVisionActive,
                 screenVisionActive = _liveState.value.screenVisionActive
             )
+            // Direct-Intent Bypass: submitting a Chat prompt immediately suppresses any pending opening
+            greetingSegmentGuard.markDirectIntentBypass()
+
             val systemPrompt = AssistantPersonality.buildSystemInstruction(
                 language = currentSettings.language,
                 userName = autoCfg.userName,
@@ -1659,13 +1808,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 pcTools = pc.tools,
                 recallQuery = effectivePrompt,
                 selfAwarenessSnapshot = selfSnapshot,
-                autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty()
+                autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty(),
+                webSearchEnabled = currentSettings.webSearchEnabled
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
                 memoryEnabled = currentSettings.memoryEnabled,
                 pcTools = if (pc.connected) pc.tools else emptyList(),
-                webSearchEnabled = currentSettings.webSearchEnabled
+                webSearchEnabled = currentSettings.webSearchEnabled,
+                includeWebSearchDeclarationAlways = false
             )
             val toolLogs = mutableListOf<ToolLogEntry>()
             pendingPcScreenshotForChat.set(null)

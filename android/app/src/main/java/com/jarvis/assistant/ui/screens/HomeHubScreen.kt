@@ -91,6 +91,7 @@ import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
 import com.jarvis.assistant.ui.theme.clayTactileClickable
 import com.jarvis.assistant.vision.ScreenVisionState
+import com.jarvis.assistant.voice.SituationalGreetingEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -453,8 +454,29 @@ fun HomeHubScreen(
             }
         }
 
-        // 2. Greeting Headline + Status Dot & Crossfading Copy (Centered in Stage 1/2 -> glides cleanly in Stage 3)
+        // 2. Decoupled Situational Greeting Banner + Status Dot & Crossfading Copy (No re-entry churn on tab switches)
         item(key = "greeting_header") {
+            val ambientSignals = remember(context, liveState.isActive, settings.language) {
+                SituationalGreetingEngine.readAmbientSignals(context)
+            }
+            val homeBanner = remember(
+                settings.language,
+                displayUserName,
+                liveState.isIncognitoLive,
+                unbriefedAutoReplySummary.totalCount,
+                nextReminderLabel,
+                ambientSignals
+            ) {
+                SituationalGreetingEngine.buildHomeBanner(
+                    language = settings.language,
+                    displayUserName = displayUserName,
+                    isIncognito = liveState.isIncognitoLive,
+                    pendingAutoRepliesCount = unbriefedAutoReplySummary.totalCount,
+                    openLoopHint = nextReminderLabel.orEmpty(),
+                    ambientSignals = ambientSignals
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -467,19 +489,20 @@ fun HomeHubScreen(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = "Good to see you, $displayUserName",
+                    text = homeBanner.headline,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp
                     ),
                     color = palette.ink,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("home_greeting_headline")
                 )
 
                 val subtitleText = when {
                     isIntroBoot -> "Calibrating voice & memory..."
-                    isIntroActive -> "Ready when you are"
+                    isIntroActive -> homeBanner.subtitle
                     liveState.connectionState.isTerminalError -> {
                         liveState.errorMessage.ifBlank { "Tap Settings to configure API key" }
                     }
@@ -494,7 +517,7 @@ fun HomeHubScreen(
                         liveState.activeToolStatus.ifBlank { "Thinking..." }
                     }
                     liveState.isOfflineFallback -> "Offline voice ready (${settings.language.nativeLabel})"
-                    else -> "Ready when you are"
+                    else -> homeBanner.subtitle
                 }
 
                 val subtitleColor = when {

@@ -1,6 +1,7 @@
 package com.jarvis.assistant.data
 
 import androidx.compose.runtime.Immutable
+import com.jarvis.assistant.automation.AccessibilityHealthState
 
 enum class AssistantLanguage(
     val wireValue: String,
@@ -594,7 +595,15 @@ data class DevicePermissionsHealth(
     val batteryOptimizationIgnored: Boolean = false,
     val dndPolicyAccess: Boolean = false,
     val screenShareRunning: Boolean = false,
-    val oemSkin: String = "Stock Android"
+    val oemSkin: String = "Stock Android",
+    val accessibilityState: AccessibilityHealthState = if (accessibilityEnabled) {
+        AccessibilityHealthState.ACTIVE
+    } else {
+        AccessibilityHealthState.DISABLED
+    },
+    val accessibilityLastError: String = "",
+    val lastWebSearchStatusCode: String = "NONE",
+    val likelySideloadedRestricted: Boolean = false
 ) {
     val coreGrantedCount: Int
         get() = listOf(
@@ -622,3 +631,14 @@ data class DevicePermissionsHealth(
     val totalCount: Int
         get() = 11
 }
+
+@Immutable
+data class GreetingSessionStateRecord(
+    val lastSessionEndTs: Long = 0L,
+    val lastSessionModality: String = "HOME",
+    val lastTopicHint: String = "",
+    val lastGreetingMode: String = "",
+    val greetedDayKey: String = "",
+    val recentOpenings: List<String> = emptyList(),
+    val updatedAtMs: Long = 0L
+)

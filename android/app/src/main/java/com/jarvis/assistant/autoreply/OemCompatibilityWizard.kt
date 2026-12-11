@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.automation.AccessibilityHealthState
+import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -92,8 +94,11 @@ object OemCompatibilityWizard {
             lowerMfg.contains("oneplus") ->
                 "ONEPLUS_OXYGENOS" to "OnePlus OxygenOS detected: Set Battery Optimization to 'Don't optimize' and enable 'Allow background activity'."
 
+            lowerMfg.contains("motorola") || lowerMfg.contains("moto") ->
+                "MOTOROLA_HELLO_UI" to "Motorola Hello UI detected: Set App Battery Usage to 'Unrestricted', allow restricted settings if sideloaded, and keep Accessibility & Notification Listener enabled."
+
             else ->
-                "STOCK_MOTOROLA" to "Stock Android / Motorola detected: Set App Battery Usage to 'Unrestricted' and keep Accessibility & Notification Listener enabled."
+                "ANDROID_STOCK" to "Android detected: Set App Battery Usage to 'Unrestricted' and keep Accessibility & Notification Listener enabled."
         }
 
         val voiceAndDialGranted = hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
@@ -296,15 +301,7 @@ object OemCompatibilityWizard {
     }
 
     private fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        return try {
-            val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-            enabledServices.contains(context.packageName, ignoreCase = true)
-        } catch (_: Exception) {
-            false
-        }
+        return AccessibilityServiceHealth.inspectHealthState(context) == AccessibilityHealthState.ACTIVE
     }
 
     private fun isNotificationListenerEnabled(context: Context): Boolean {

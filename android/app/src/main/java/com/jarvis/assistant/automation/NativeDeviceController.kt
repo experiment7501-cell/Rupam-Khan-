@@ -65,7 +65,7 @@ class NativeDeviceController(private val appContext: Context) {
             callPhone = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) ==
                 PackageManager.PERMISSION_GRANTED,
             notifications = notificationsGranted,
-            accessibilityEnabled = JarvisAccessibilityService.isConnected(appContext),
+            accessibilityEnabled = AccessibilityServiceHealth.inspectHealthState(appContext) == AccessibilityHealthState.ACTIVE,
             notificationListenerEnabled = JarvisNotificationListenerService.isPermissionGranted(appContext) ||
                 JarvisNotificationListenerService.isConnected(),
             overlayAllowed = Settings.canDrawOverlays(appContext),
@@ -73,8 +73,20 @@ class NativeDeviceController(private val appContext: Context) {
             batteryOptimizationIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false,
             dndPolicyAccess = nm?.isNotificationPolicyAccessGranted ?: false,
             screenShareRunning = JarvisScreenShareService.isRunning(),
-            oemSkin = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
+            oemSkin = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty()),
+            accessibilityState = AccessibilityServiceHealth.inspectHealthState(appContext),
+            accessibilityLastError = AccessibilityServiceHealth.getLastDiagnostic(appContext)?.toCompactLine().orEmpty(),
+            likelySideloadedRestricted = AccessibilityServiceHealth.isLikelySideloadedRestricted(appContext)
         )
+    }
+
+    fun buildRedactedDiagnosticsReport(lastWebSearchResultCode: String = "NONE"): String {
+        val oem = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
+        return AccessibilityServiceHealth.buildDiagnosticsSnapshot(
+            context = appContext,
+            oemUi = oem,
+            lastWebSearchResultCode = lastWebSearchResultCode
+        ).toRedactedReport()
     }
 
     /**
@@ -1028,40 +1040,70 @@ class NativeDeviceController(private val appContext: Context) {
                 .put("ok", false)
                 .put("error", "JARVIS Accessibility Service is not enabled. Enable it in Settings -> Permissions.")
 
+        fun capturePrunedScreen(): PrunedScreenTree {
+            val snap = a11y.inspectCurrentScreen()
+            val rawNodes = snap.elements.map { el ->
+                RawUiNode(
+                    index = el.index,
+                    text = el.text.orEmpty(),
+                    desc = el.desc.orEmpty(),
+                    resourceId = el.id.orEmpty(),
+                    role = el.role.orEmpty(),
+                    clickable = el.clickable,
+                    editable = el.editable,
+                    scrollable = el.scrollable,
+                    checked = el.checked,
+                    focused = el.focused,
+                    left = el.left,
+                    top = el.top,
+                    right = el.right,
+                    bottom = el.bottom,
+                    isPassword = el.password,
+                    visibleToUser = true
+                )
+            }
+            return AccessibilityTreePruner.prune(
+                packageName = snap.packageName.orEmpty(),
+                screenWidth = snap.screenWidth,
+                screenHeight = snap.screenHeight,
+                rawNodes = rawNodes,
+                maxNodes = 45
+            )
+        }
+
+        fun verifiedActionJson(
+            actionLabel: String,
+            execute: () -> Pair<Boolean, String>
+        ): JSONObject {
+            val before = runCatching { capturePrunedScreen() }.getOrNull()
+            val (ok, msg) = execute()
+            val verification = AccessibilityTreePruner.verifyActionOutcome(
+                actionLabel = actionLabel,
+                actionSucceeded = ok,
+                actionMessage = msg,
+                beforeTree = before,
+                afterTreeProvider = { capturePrunedScreen() },
+                delayMs = AccessibilityTreePruner.DEFAULT_VERIFY_DELAY_MS
+            )
+            return JSONObject()
+                .put("ok", verification.actionSucceeded)
+                .put("verified", verification.verifiedUiChanged)
+                .put("beforeSignature", verification.beforeSignature)
+                .put("afterSignature", verification.afterSignature)
+                .put("message", verification.message)
+        }
+
         val act = action.trim().lowercase(Locale.ROOT)
         return when (act) {
             "inspect", "read_screen" -> {
-                val snap = a11y.inspectCurrentScreen()
-                val rawNodes = snap.elements.map { el ->
-                    RawUiNode(
-                        index = el.index,
-                        text = el.text.orEmpty(),
-                        desc = el.desc.orEmpty(),
-                        resourceId = el.id.orEmpty(),
-                        role = el.role.orEmpty(),
-                        clickable = el.clickable,
-                        editable = el.editable,
-                        scrollable = el.scrollable,
-                        checked = el.checked,
-                        focused = el.focused,
-                        left = el.left,
-                        top = el.top,
-                        right = el.right,
-                        bottom = el.bottom
-                    )
-                }
-                AccessibilityTreePruner.prune(
-                    packageName = snap.packageName.orEmpty(),
-                    screenWidth = snap.screenWidth,
-                    screenHeight = snap.screenHeight,
-                    rawNodes = rawNodes,
-                    maxNodes = 45
-                ).toCompactJson()
+                capturePrunedScreen().toCompactJson()
             }
 
             "click_text", "click" -> {
-                val res = a11y.clickByTextDetailed(target.ifBlank { text })
-                JSONObject().put("ok", res.success).put("message", res.message)
+                verifiedActionJson("click") {
+                    val res = a11y.clickByTextDetailed(target.ifBlank { text })
+                    res.success to res.message
+                }
             }
 
             "click_index" -> {
@@ -1069,15 +1111,19 @@ class NativeDeviceController(private val appContext: Context) {
                 if (idx < 0) {
                     JSONObject().put("ok", false).put("error", "Missing element index for click_index.")
                 } else {
-                    val res = a11y.clickByElementIndex(idx)
-                    JSONObject().put("ok", res.success).put("message", res.message)
+                    verifiedActionJson("click_index #$idx") {
+                        val res = a11y.clickByElementIndex(idx)
+                        res.success to res.message
+                    }
                 }
             }
 
             "tap_xy", "tap" -> {
                 val normalized = x in 0.0..1000.0 && y in 0.0..1000.0
-                val res = a11y.tapAtCoordinates(x.toFloat(), y.toFloat(), normalized)
-                JSONObject().put("ok", res.success).put("message", res.message)
+                verifiedActionJson("tap") {
+                    val res = a11y.tapAtCoordinates(x.toFloat(), y.toFloat(), normalized)
+                    res.success to res.message
+                }
             }
 
             "double_tap" -> {
@@ -1120,8 +1166,11 @@ class NativeDeviceController(private val appContext: Context) {
             }
 
             "swipe", "scroll" -> {
-                val ok = a11y.performSwipe(target.ifBlank { "up" }, 1)
-                JSONObject().put("ok", ok).put("message", if (ok) "Swiped ${target.ifBlank { "up" }}." else "Swipe failed.")
+                val dir = target.ifBlank { "up" }
+                verifiedActionJson("scroll $dir") {
+                    val ok = a11y.performSwipe(dir, 1)
+                    ok to (if (ok) "Swiped $dir." else "Swipe failed.")
+                }
             }
 
             "scroll_to_top" -> {
@@ -1135,8 +1184,10 @@ class NativeDeviceController(private val appContext: Context) {
             }
 
             "type_text", "type" -> {
-                val res = a11y.typeTextDetailed(text.ifBlank { target }, true, target.takeIf { text.isNotBlank() })
-                JSONObject().put("ok", res.success).put("message", res.message)
+                verifiedActionJson("type") {
+                    val res = a11y.typeTextDetailed(text.ifBlank { target }, true, target.takeIf { text.isNotBlank() })
+                    res.success to res.message
+                }
             }
 
             "press_enter", "enter", "submit" -> {

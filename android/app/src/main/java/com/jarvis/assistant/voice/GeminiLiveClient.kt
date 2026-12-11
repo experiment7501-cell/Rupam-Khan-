@@ -294,6 +294,22 @@ class GeminiLiveClient(
         writerWakeSignal.trySend(Unit)
     }
 
+    /**
+     * Sends a lightweight, non-interrupting `clientContent` (`turnComplete = false`) status note
+     * into an active Gemini Live session (e.g. when Web Search is toggled ON/OFF mid-call)
+     * without tearing down the WebSocket or sending a forbidden duplicate `setup` frame.
+     */
+    fun sendSystemStatusUpdate(statusNote: String): Boolean {
+        if (!setupComplete.get() || intentionallyClosed.get() || statusNote.isBlank()) return false
+        if (webSocket == null) return false
+        val payload = buildSystemStatusUpdatePayload(statusNote)
+        val queued = prioritySendChannel.trySend(payload.toString()).isSuccess
+        if (queued) {
+            writerWakeSignal.trySend(Unit)
+        }
+        return queued
+    }
+
     private fun openSocketInternal() {
         try {
             webSocket?.cancel()
@@ -771,6 +787,24 @@ class GeminiLiveClient(
                         .put("mimeType", "image/jpeg")
                         .put("data", base64Jpeg)
                 )
+            )
+        }
+
+        fun buildSystemStatusUpdatePayload(statusNote: String): JSONObject {
+            return JSONObject().put(
+                "clientContent",
+                JSONObject().apply {
+                    put(
+                        "turns",
+                        JSONArray().put(
+                            JSONObject().apply {
+                                put("role", "user")
+                                put("parts", JSONArray().put(JSONObject().put("text", statusNote.trim())))
+                            }
+                        )
+                    )
+                    put("turnComplete", false)
+                }
             )
         }
     }
