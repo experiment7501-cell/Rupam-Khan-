@@ -25,6 +25,7 @@ import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import com.jarvis.assistant.ui.components.BootIntroSessionGuard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -89,8 +90,14 @@ class MainActivity : ComponentActivity() {
         // Ensure intro choreography & sound play on every fresh app launch / reopen (skip on rotation)
         BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
 
-        // Keep Message Auto-Reply service alive when configured
-        runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
+        // Keep Message Auto-Reply service alive after first frame & window focus settle
+        window.decorView.post {
+            if (!isDestroyed) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
+                }
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

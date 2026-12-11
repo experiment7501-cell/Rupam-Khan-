@@ -5,9 +5,17 @@ import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.jarvis.assistant.data.AssistantLanguage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Native Android TextToSpeech manager with Hinglish (`hi-IN`), Benglish (`bn-IN`),
@@ -18,6 +26,12 @@ class OfflineTtsManager(context: Context) {
 
     private val appContext = context.applicationContext
     private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
+    private val ttsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initLock = Any()
+    private val isInitializing = AtomicBoolean(false)
+    private val isShutdown = AtomicBoolean(false)
+    private val initSucceededEarly = AtomicBoolean(false)
+    private var prewarmJob: Job? = null
 
     @Volatile
     private var tts: TextToSpeech? = null
@@ -31,48 +45,39 @@ class OfflineTtsManager(context: Context) {
     private val completionCallbacks = ConcurrentHashMap<String, () -> Unit>()
 
     init {
+        prewarmJob = ttsScope.launch {
+            delay(PREWARM_DELAY_MS)
+            if (!isShutdown.get()) {
+                ensureInitialized()
+            }
+        }
+    }
+
+    private fun ensureInitialized() {
+        if (isShutdown.get() || tts != null) return
+        if (!isInitializing.compareAndSet(false, true)) return
+        initSucceededEarly.set(false)
         try {
-            tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ready = true
-                    tts?.setPitch(0.96f)
-                    tts?.setSpeechRate(1.02f)
-                    runCatching {
-                        tts?.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
+            val created = TextToSpeech(appContext) { status ->
+                isInitializing.set(false)
+                if (isShutdown.get()) {
+                    synchronized(initLock) {
+                        runCatching { tts?.shutdown() }
+                        tts = null
+                        ready = false
                     }
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            if (utteranceId != null) {
-                                focusController.acquire(FOCUS_PREFIX + utteranceId)
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            finishUtterance(utteranceId)
-                        }
-
-                        override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                            finishUtterance(utteranceId)
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            finishUtterance(utteranceId)
-                        }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            finishUtterance(utteranceId)
-                        }
-                    })
-                    val queuedPending = pendingUtterance
+                    val orphaned = pendingUtterance
                     pendingUtterance = null
-                    if (queuedPending != null) {
-                        speak(queuedPending.first, queuedPending.second, queuedPending.third)
+                    orphaned?.third?.invoke()
+                    return@TextToSpeech
+                }
+                if (status == TextToSpeech.SUCCESS) {
+                    synchronized(initLock) {
+                        initSucceededEarly.set(true)
+                        val engine = tts
+                        if (engine != null && !ready) {
+                            configureReadyEngine(engine)
+                        }
                     }
                 } else {
                     ready = false
@@ -81,7 +86,70 @@ class OfflineTtsManager(context: Context) {
                     failedPending?.third?.invoke()
                 }
             }
+            synchronized(initLock) {
+                if (isShutdown.get()) {
+                    runCatching { created.shutdown() }
+                    tts = null
+                    ready = false
+                } else {
+                    tts = created
+                    if (initSucceededEarly.get() && !ready) {
+                        configureReadyEngine(created)
+                    }
+                }
+            }
         } catch (_: Exception) {
+            isInitializing.set(false)
+            val failedPending = pendingUtterance
+            pendingUtterance = null
+            failedPending?.third?.invoke()
+        }
+    }
+
+    private fun configureReadyEngine(engine: TextToSpeech) {
+        if (isShutdown.get()) {
+            runCatching { engine.shutdown() }
+            return
+        }
+        ready = true
+        engine.setPitch(0.96f)
+        engine.setSpeechRate(1.02f)
+        runCatching {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+        }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                if (utteranceId != null) {
+                    focusController.acquire(FOCUS_PREFIX + utteranceId)
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                finishUtterance(utteranceId)
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                finishUtterance(utteranceId)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                finishUtterance(utteranceId)
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                finishUtterance(utteranceId)
+            }
+        })
+        val queuedPending = pendingUtterance
+        pendingUtterance = null
+        if (queuedPending != null) {
+            speak(queuedPending.first, queuedPending.second, queuedPending.third)
         }
     }
 
@@ -132,18 +200,24 @@ class OfflineTtsManager(context: Context) {
         language: AssistantLanguage,
         onDone: (() -> Unit)? = null
     ) {
+        if (isShutdown.get()) {
+            onDone?.invoke()
+            return
+        }
         val clean = com.jarvis.assistant.autoreply.CallerIntelligencePipeline
             .normalizeTextForSpeech(text, maxChars = 1100)
         if (clean.isEmpty()) {
             onDone?.invoke()
             return
         }
-        val engine = tts ?: run {
-            onDone?.invoke()
-            return
-        }
-        if (!ready) {
+        val engine = tts
+        if (engine == null || !ready) {
             pendingUtterance = Triple(clean, language, onDone)
+            if (engine == null && !isShutdown.get()) {
+                ttsScope.launch {
+                    ensureInitialized()
+                }
+            }
             return
         }
         var utteranceId: String? = null
@@ -184,18 +258,25 @@ class OfflineTtsManager(context: Context) {
     }
 
     fun shutdown() {
+        isShutdown.set(true)
+        prewarmJob?.cancel()
+        prewarmJob = null
+        ttsScope.cancel()
         pendingUtterance = null
         completionCallbacks.clear()
         focusController.releaseAllWithPrefix(FOCUS_PREFIX)
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
+        synchronized(initLock) {
+            runCatching {
+                tts?.stop()
+                tts?.shutdown()
+            }
+            tts = null
+            ready = false
         }
-        tts = null
-        ready = false
     }
 
     companion object {
         private const val FOCUS_PREFIX = "offline_tts_"
+        private const val PREWARM_DELAY_MS = 750L
     }
 }

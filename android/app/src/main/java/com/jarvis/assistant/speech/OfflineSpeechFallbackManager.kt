@@ -15,9 +15,14 @@ import android.speech.SpeechRecognizer
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.voice.AssistantAudioFocusController
 import com.jarvis.assistant.voice.OfflineTtsManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -329,17 +334,22 @@ class OfflineSpeechFallbackManager(
     private val callbacks: OfflineSpeechCallbacks
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
-    private val connectivityManager =
+    private val connectivityManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
 
-    private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
+    private val _isOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val _isFallbackActive = MutableStateFlow(false)
     val isFallbackActive: StateFlow<Boolean> = _isFallbackActive.asStateFlow()
 
     private val listeningLoopEnabled = AtomicBoolean(false)
+    private val isReleased = AtomicBoolean(false)
+    private val networkCallbackRegistered = AtomicBoolean(false)
+    private val simulatedOverride = AtomicBoolean(false)
     private var speechRecognizer: SpeechRecognizer? = null
 
     @Volatile
@@ -360,11 +370,22 @@ class OfflineSpeechFallbackManager(
     }
 
     init {
-        runCatching {
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            connectivityManager?.registerNetworkCallback(request, networkCallback)
+        ioScope.launch {
+            if (isReleased.get()) return@launch
+            if (!simulatedOverride.get()) {
+                val initialOnline = checkCurrentlyOnline()
+                if (!isReleased.get() && !simulatedOverride.get()) {
+                    _isOnline.value = initialOnline
+                }
+            }
+            runCatching {
+                if (!isReleased.get() && networkCallbackRegistered.compareAndSet(false, true)) {
+                    val request = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    connectivityManager?.registerNetworkCallback(request, networkCallback)
+                }
+            }
         }
     }
 
@@ -377,6 +398,7 @@ class OfflineSpeechFallbackManager(
     }
 
     private fun updateOnlineState() {
+        if (isReleased.get() || simulatedOverride.get()) return
         val nowOnline = checkCurrentlyOnline()
         val prev = _isOnline.value
         if (nowOnline != prev) {
@@ -387,6 +409,7 @@ class OfflineSpeechFallbackManager(
 
     @androidx.annotation.VisibleForTesting
     internal fun simulateConnectivityChangeForTest(isOnline: Boolean) {
+        simulatedOverride.set(true)
         _isOnline.value = isOnline
         callbacks.onConnectivityChanged(isOnline)
     }
@@ -435,8 +458,12 @@ class OfflineSpeechFallbackManager(
     }
 
     fun release() {
+        isReleased.set(true)
+        ioScope.cancel()
         stopOfflineLoop()
-        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+        if (networkCallbackRegistered.compareAndSet(true, false)) {
+            runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+        }
     }
 
     private fun scheduleRecognitionStart(delayMs: Long) {

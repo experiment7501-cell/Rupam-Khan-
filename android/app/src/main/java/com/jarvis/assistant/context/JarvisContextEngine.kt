@@ -91,7 +91,6 @@ class JarvisContextEngine private constructor(private val appContext: Context) {
 
     private val _contextSnapshot = MutableStateFlow(
         JarvisContextSnapshot(
-            deviceState = readLiveDeviceStateSafe(),
             timestampMs = System.currentTimeMillis()
         )
     )
@@ -104,60 +103,99 @@ class JarvisContextEngine private constructor(private val appContext: Context) {
     private fun startReactiveObservers() {
         if (!observersStarted.compareAndSet(false, true)) return
 
-        runCatching {
-            val userRepo = UserConfigRepository.getInstance(appContext)
-            cachedUserConfig = userRepo.currentConfig
-            applyAvailabilityConfig(userRepo.currentConfig)
-            engineScope.launch {
-                userRepo.configFlow.collectLatest { cfg ->
-                    if (testingOverridesActive) return@collectLatest
-                    cachedUserConfig = cfg
-                    applyAvailabilityConfig(cfg)
-                }
-            }
-        }
-
-        runCatching {
-            val vault = JarvisVaultDatabase.getInstance(appContext)
-            cachedMemories = vault.memories.value
-            cachedGuides = vault.navigationGuides.value
-            cachedContacts = vault.contacts.value
-            refreshDynamicRecallsLocked(queryHint = "")
-            engineScope.launch {
-                vault.memories.collectLatest { items ->
-                    if (testingOverridesActive) return@collectLatest
-                    cachedMemories = items
-                    refreshDynamicRecallsLocked(queryHint = "")
-                }
-            }
-            engineScope.launch {
-                vault.navigationGuides.collectLatest { guides ->
-                    if (testingOverridesActive) return@collectLatest
-                    cachedGuides = guides
-                    refreshDynamicRecallsLocked(queryHint = "")
-                }
-            }
-            engineScope.launch {
-                vault.contacts.collectLatest { contacts ->
-                    if (testingOverridesActive) return@collectLatest
-                    cachedContacts = contacts
-                }
-            }
-        }
-
-        engineScope.launch {
-            ScreenVisionGate.state.collectLatest { gate ->
+        engineScope.launch(Dispatchers.IO) {
+            runCatching {
+                val initialDevice = readLiveDeviceStateSafe()
                 synchronized(stateLock) {
-                    val cur = _contextSnapshot.value
-                    if (gate.isPaused != cur.isScreenVisionPaused || (gate.isPaused && cur.screenSummary.isNotEmpty())) {
+                    if (!testingOverridesActive) {
+                        val cur = _contextSnapshot.value
                         _contextSnapshot.value = cur.copy(
-                            isScreenVisionPaused = gate.isPaused,
-                            screenSummary = if (gate.isPaused) "" else cur.screenSummary,
-                            timestampMs = System.currentTimeMillis()
+                            deviceState = initialDevice,
+                            userPresenceState = computeUserPresenceState(
+                                isScreenOn = initialDevice.isScreenOn,
+                                isDeviceLocked = initialDevice.isDeviceLocked,
+                                activeChatPresence = cur.activeChatPresence,
+                                lastInteractionAtMs = lastInteractionAtMs.get(),
+                                lastTypedAtMs = lastTypedAtMs.get(),
+                                nowMs = System.currentTimeMillis()
+                            )
                         )
                     }
                 }
             }
+
+            runCatching {
+                val userRepo = UserConfigRepository.getInstance(appContext)
+                if (!testingOverridesActive) {
+                    cachedUserConfig = userRepo.currentConfig
+                    applyAvailabilityConfigIfNotOverridden(userRepo.currentConfig)
+                }
+                engineScope.launch {
+                    userRepo.configFlow.collectLatest { cfg ->
+                        if (testingOverridesActive) return@collectLatest
+                        cachedUserConfig = cfg
+                        applyAvailabilityConfigIfNotOverridden(cfg)
+                    }
+                }
+            }
+
+            runCatching {
+                val vault = JarvisVaultDatabase.getInstance(appContext)
+                synchronized(stateLock) {
+                    if (!testingOverridesActive) {
+                        cachedMemories = vault.memories.value
+                        cachedGuides = vault.navigationGuides.value
+                        cachedContacts = vault.contacts.value
+                        refreshDynamicRecallsLocked(queryHint = "")
+                    }
+                }
+                engineScope.launch {
+                    vault.memories.collectLatest { items ->
+                        if (testingOverridesActive) return@collectLatest
+                        cachedMemories = items
+                        refreshDynamicRecallsLocked(queryHint = "")
+                    }
+                }
+                engineScope.launch {
+                    vault.navigationGuides.collectLatest { guides ->
+                        if (testingOverridesActive) return@collectLatest
+                        cachedGuides = guides
+                        refreshDynamicRecallsLocked(queryHint = "")
+                    }
+                }
+                engineScope.launch {
+                    vault.contacts.collectLatest { contacts ->
+                        if (testingOverridesActive) return@collectLatest
+                        cachedContacts = contacts
+                    }
+                }
+            }
+
+            engineScope.launch {
+                ScreenVisionGate.state.collectLatest { gate ->
+                    synchronized(stateLock) {
+                        val cur = _contextSnapshot.value
+                        if (gate.isPaused != cur.isScreenVisionPaused || (gate.isPaused && cur.screenSummary.isNotEmpty())) {
+                            _contextSnapshot.value = cur.copy(
+                                isScreenVisionPaused = gate.isPaused,
+                                screenSummary = if (gate.isPaused) "" else cur.screenSummary,
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyAvailabilityConfigIfNotOverridden(cfg: UserPersonalizationConfig) {
+        val availability = buildAvailabilityContext(cfg)
+        synchronized(stateLock) {
+            if (testingOverridesActive) return
+            _contextSnapshot.value = _contextSnapshot.value.copy(
+                availabilityContext = availability,
+                timestampMs = System.currentTimeMillis()
+            )
         }
     }
 
@@ -609,16 +647,6 @@ class JarvisContextEngine private constructor(private val appContext: Context) {
             relevantGuides = guides,
             relevantMemories = memories
         ).toCompactJson()
-    }
-
-    private fun applyAvailabilityConfig(cfg: UserPersonalizationConfig) {
-        val availability = buildAvailabilityContext(cfg)
-        synchronized(stateLock) {
-            _contextSnapshot.value = _contextSnapshot.value.copy(
-                availabilityContext = availability,
-                timestampMs = System.currentTimeMillis()
-            )
-        }
     }
 
     private fun refreshDynamicRecallsLocked(queryHint: String) {

@@ -6,9 +6,13 @@ import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
 import androidx.camera.core.CameraControl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Dual-mode Android Hardware Flashlight Torch Controller:
@@ -19,7 +23,10 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class HardwareTorchController private constructor(private val appContext: Context) {
 
-    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    private val cameraManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _isTorchOn = MutableStateFlow(false)
     val isTorchOn: StateFlow<Boolean> = _isTorchOn.asStateFlow()
@@ -39,9 +46,11 @@ class HardwareTorchController private constructor(private val appContext: Contex
     }
 
     init {
-        resolveBackFlashCameraId()
-        runCatching {
-            cameraManager?.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+        ioScope.launch {
+            resolveBackFlashCameraId()
+            runCatching {
+                cameraManager?.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+            }
         }
     }
 

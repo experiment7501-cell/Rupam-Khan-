@@ -66,16 +66,11 @@ data class OemCompatibilityReport(
  */
 object OemCompatibilityWizard {
 
-    @JvmStatic
-    fun inspectDeviceCompatibility(context: Context): OemCompatibilityReport {
-        val appCtx = context.applicationContext
+    private fun resolveOemFamilyAndGuidance(): Pair<String, String> {
         val manufacturer = Build.MANUFACTURER ?: "Generic"
         val brand = Build.BRAND ?: manufacturer
-        val model = Build.MODEL ?: "Android"
-        val sdkInt = Build.VERSION.SDK_INT
         val lowerMfg = "$manufacturer $brand".lowercase(Locale.ROOT)
-
-        val (oemFamily, guidance) = when {
+        return when {
             lowerMfg.contains("xiaomi") || lowerMfg.contains("redmi") || lowerMfg.contains("poco") ->
                 "XIAOMI_HYPEROS" to "Xiaomi/HyperOS detected: Enable Background Autostart, set Battery Saver to 'No Restrictions', and grant 'Display pop-up windows while running in the background'."
 
@@ -100,6 +95,34 @@ object OemCompatibilityWizard {
             else ->
                 "ANDROID_STOCK" to "Android detected: Set App Battery Usage to 'Unrestricted' and keep Accessibility & Notification Listener enabled."
         }
+    }
+
+    @JvmStatic
+    fun defaultReportPlaceholder(): OemCompatibilityReport {
+        val manufacturer = Build.MANUFACTURER ?: "Generic"
+        val brand = Build.BRAND ?: manufacturer
+        val model = Build.MODEL ?: "Android"
+        val (oemFamily, guidance) = resolveOemFamilyAndGuidance()
+        return OemCompatibilityReport(
+            manufacturer = manufacturer,
+            brand = brand,
+            model = model,
+            sdkInt = Build.VERSION.SDK_INT,
+            oemFamily = oemFamily,
+            guidanceSummary = guidance,
+            allCriticalReady = false,
+            checks = emptyList()
+        )
+    }
+
+    @JvmStatic
+    fun inspectDeviceCompatibility(context: Context): OemCompatibilityReport {
+        val appCtx = context.applicationContext
+        val manufacturer = Build.MANUFACTURER ?: "Generic"
+        val brand = Build.BRAND ?: manufacturer
+        val model = Build.MODEL ?: "Android"
+        val sdkInt = Build.VERSION.SDK_INT
+        val (oemFamily, guidance) = resolveOemFamilyAndGuidance()
 
         val voiceAndDialGranted = hasPermission(appCtx, Manifest.permission.CALL_PHONE) &&
             hasPermission(appCtx, Manifest.permission.RECORD_AUDIO)

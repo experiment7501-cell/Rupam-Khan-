@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
  */
 class JarvisAutoReplyService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()

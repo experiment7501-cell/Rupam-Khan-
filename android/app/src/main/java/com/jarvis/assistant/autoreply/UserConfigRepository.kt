@@ -19,8 +19,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 private val Context.jarvisAutoReplyDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "jarvis_autoreply_user_config_v1"
@@ -258,9 +263,15 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val HIDE_REPLY_TEXT_ON_LOCKSCREEN = booleanPreferencesKey("hide_reply_text_on_lockscreen")
     }
 
-    private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    private val stateLock = Any()
+    private val persistMutex = Mutex()
+    private val pendingWrites = AtomicInteger(0)
+    private val hasExplicitMutation = AtomicBoolean(false)
+    private val syncPrefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
-    private val _configFlow = MutableStateFlow(loadSyncSnapshot())
+    private val _configFlow = MutableStateFlow(UserPersonalizationConfig())
     val configFlow: StateFlow<UserPersonalizationConfig> = _configFlow.asStateFlow()
 
     val currentConfig: UserPersonalizationConfig
@@ -268,53 +279,66 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
     init {
         scope.launch {
+            val initialSnapshot = loadSyncSnapshot()
+            synchronized(stateLock) {
+                if (pendingWrites.get() == 0 && !hasExplicitMutation.get()) {
+                    _configFlow.value = initialSnapshot
+                }
+            }
             appContext.jarvisAutoReplyDataStore.data.collectLatest { prefs ->
                 val hasDataStoreValues = prefs.asMap().isNotEmpty()
                 if (!hasDataStoreValues) {
                     return@collectLatest
                 }
-                val loadedWhitelist = prefs[Keys.WHITELISTED_PACKAGES]
-                    ?: _configFlow.value.whitelistedPackages
-                val loaded = UserPersonalizationConfig(
-                    userName = prefs[Keys.USER_NAME]?.trim() ?: _configFlow.value.userName,
-                    userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: _configFlow.value.userHonorific,
-                    assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName,
-                    selfAliases = prefs[Keys.SELF_ALIASES] ?: _configFlow.value.selfAliases,
-                    autoReplyEnabled = prefs[Keys.AUTO_REPLY_ENABLED] ?: _configFlow.value.autoReplyEnabled,
-                    messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoReplyMode.fromWire(it) }
-                        ?: _configFlow.value.messagingMode,
-                    whitelistedPackages = loadedWhitelist,
-                    voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: _configFlow.value.voiceOverrideActive,
-                    voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: _configFlow.value.voiceOverrideReason,
-                    voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull()
-                        ?: _configFlow.value.voiceOverrideUpdatedAtMs,
-                    quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED]
-                        ?: _configFlow.value.quietHoursEnabled,
-                    quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR]
-                        ?: _configFlow.value.quietHoursStartHour).coerceIn(0, 23),
-                    quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR]
-                        ?: _configFlow.value.quietHoursEndHour).coerceIn(0, 23),
-                    customBusyMessage = prefs[Keys.CUSTOM_BUSY_MESSAGE]
-                        ?: _configFlow.value.customBusyMessage,
-                    availabilityStatus = prefs[Keys.AVAILABILITY_STATUS]?.let { AvailabilityStatus.fromWire(it) }
-                        ?: _configFlow.value.availabilityStatus,
-                    returnTimeNote = prefs[Keys.RETURN_TIME_NOTE]
-                        ?: _configFlow.value.returnTimeNote,
-                    burstDebounceSeconds = (prefs[Keys.BURST_DEBOUNCE_SECONDS]
-                        ?: _configFlow.value.burstDebounceSeconds).coerceIn(2, 12),
-                    naturalDelayEnabled = prefs[Keys.NATURAL_DELAY_ENABLED]
-                        ?: _configFlow.value.naturalDelayEnabled,
-                    confidenceThreshold = (prefs[Keys.CONFIDENCE_THRESHOLD]
-                        ?: _configFlow.value.confidenceThreshold).coerceIn(0.55f, 0.95f),
-                    proactiveTalkBriefingEnabled = prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED]
-                        ?: _configFlow.value.proactiveTalkBriefingEnabled,
-                    postReplyNotificationEnabled = prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED]
-                        ?: _configFlow.value.postReplyNotificationEnabled,
-                    hideReplyTextOnLockscreen = prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN]
-                        ?: _configFlow.value.hideReplyTextOnLockscreen
-                )
-                _configFlow.value = loaded
-                persistSyncSnapshot(loaded)
+                var appliedSnapshot: UserPersonalizationConfig? = null
+                synchronized(stateLock) {
+                    if (pendingWrites.get() == 0) {
+                        val cur = _configFlow.value
+                        val loadedWhitelist = prefs[Keys.WHITELISTED_PACKAGES]
+                            ?: cur.whitelistedPackages
+                        val loaded = UserPersonalizationConfig(
+                            userName = prefs[Keys.USER_NAME]?.trim() ?: cur.userName,
+                            userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: cur.userHonorific,
+                            assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: cur.assistantName,
+                            selfAliases = prefs[Keys.SELF_ALIASES] ?: cur.selfAliases,
+                            autoReplyEnabled = prefs[Keys.AUTO_REPLY_ENABLED] ?: cur.autoReplyEnabled,
+                            messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoReplyMode.fromWire(it) }
+                                ?: cur.messagingMode,
+                            whitelistedPackages = loadedWhitelist,
+                            voiceOverrideActive = prefs[Keys.VOICE_OVERRIDE_ACTIVE] ?: cur.voiceOverrideActive,
+                            voiceOverrideReason = prefs[Keys.VOICE_OVERRIDE_REASON] ?: cur.voiceOverrideReason,
+                            voiceOverrideUpdatedAtMs = prefs[Keys.VOICE_OVERRIDE_UPDATED_AT]?.toLongOrNull()
+                                ?: cur.voiceOverrideUpdatedAtMs,
+                            quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED]
+                                ?: cur.quietHoursEnabled,
+                            quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR]
+                                ?: cur.quietHoursStartHour).coerceIn(0, 23),
+                            quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR]
+                                ?: cur.quietHoursEndHour).coerceIn(0, 23),
+                            customBusyMessage = prefs[Keys.CUSTOM_BUSY_MESSAGE]
+                                ?: cur.customBusyMessage,
+                            availabilityStatus = prefs[Keys.AVAILABILITY_STATUS]?.let { AvailabilityStatus.fromWire(it) }
+                                ?: cur.availabilityStatus,
+                            returnTimeNote = prefs[Keys.RETURN_TIME_NOTE]
+                                ?: cur.returnTimeNote,
+                            burstDebounceSeconds = (prefs[Keys.BURST_DEBOUNCE_SECONDS]
+                                ?: cur.burstDebounceSeconds).coerceIn(2, 12),
+                            naturalDelayEnabled = prefs[Keys.NATURAL_DELAY_ENABLED]
+                                ?: cur.naturalDelayEnabled,
+                            confidenceThreshold = (prefs[Keys.CONFIDENCE_THRESHOLD]
+                                ?: cur.confidenceThreshold).coerceIn(0.55f, 0.95f),
+                            proactiveTalkBriefingEnabled = prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED]
+                                ?: cur.proactiveTalkBriefingEnabled,
+                            postReplyNotificationEnabled = prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED]
+                                ?: cur.postReplyNotificationEnabled,
+                            hideReplyTextOnLockscreen = prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN]
+                                ?: cur.hideReplyTextOnLockscreen
+                        )
+                        _configFlow.value = loaded
+                        appliedSnapshot = loaded
+                    }
+                }
+                appliedSnapshot?.let { persistSyncSnapshot(it) }
             }
         }
     }
@@ -393,21 +417,31 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     }
 
     fun updateIdentity(userName: String?, userHonorific: String?, assistantName: String?) {
-        val nextName = userName?.trim() ?: _configFlow.value.userName
-        val nextHon = userHonorific?.trim() ?: _configFlow.value.userHonorific
-        val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: _configFlow.value.assistantName
-        val nextCfg = _configFlow.value.copy(
-            userName = nextName,
-            userHonorific = nextHon,
-            assistantName = nextAssistant
-        )
-        _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg)
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            val cur = _configFlow.value
+            val nextName = userName?.trim() ?: cur.userName
+            val nextHon = userHonorific?.trim() ?: cur.userHonorific
+            val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: cur.assistantName
+            cur.copy(
+                userName = nextName,
+                userHonorific = nextHon,
+                assistantName = nextAssistant
+            ).also { _configFlow.value = it }
+        }
         scope.launch {
-            appContext.jarvisAutoReplyDataStore.edit { prefs ->
-                prefs[Keys.USER_NAME] = nextName
-                prefs[Keys.USER_HONORIFIC] = nextHon
-                prefs[Keys.ASSISTANT_NAME] = nextAssistant
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.USER_NAME] = nextCfg.userName
+                        prefs[Keys.USER_HONORIFIC] = nextCfg.userHonorific
+                        prefs[Keys.ASSISTANT_NAME] = nextCfg.assistantName
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
         }
     }
@@ -417,12 +451,21 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toCollection(LinkedHashSet())
-        val nextCfg = _configFlow.value.copy(selfAliases = cleaned)
-        _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg)
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            _configFlow.value.copy(selfAliases = cleaned).also { _configFlow.value = it }
+        }
         scope.launch {
-            appContext.jarvisAutoReplyDataStore.edit { prefs ->
-                prefs[Keys.SELF_ALIASES] = cleaned
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.SELF_ALIASES] = cleaned
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
         }
     }
@@ -441,50 +484,59 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         postReplyNotificationEnabled: Boolean? = null,
         hideReplyTextOnLockscreen: Boolean? = null
     ) {
-        val cur = _configFlow.value
-        val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
-        val nextStart = (quietHoursStartHour ?: cur.quietHoursStartHour).coerceIn(0, 23)
-        val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
-        val nextBusy = customBusyMessage?.trim() ?: cur.customBusyMessage
-        val nextStatus = availabilityStatus ?: cur.availabilityStatus
-        val nextReturn = returnTimeNote?.trim() ?: cur.returnTimeNote
-        val nextDebounce = (burstDebounceSeconds ?: cur.burstDebounceSeconds).coerceIn(2, 12)
-        val nextNaturalDelay = naturalDelayEnabled ?: cur.naturalDelayEnabled
-        val nextThreshold = (confidenceThreshold ?: cur.confidenceThreshold).coerceIn(0.55f, 0.95f)
-        val nextProactiveBriefing = proactiveTalkBriefingEnabled ?: cur.proactiveTalkBriefingEnabled
-        val nextPostReplyNotif = postReplyNotificationEnabled ?: cur.postReplyNotificationEnabled
-        val nextHideLockscreen = hideReplyTextOnLockscreen ?: cur.hideReplyTextOnLockscreen
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            val cur = _configFlow.value
+            val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
+            val nextStart = (quietHoursStartHour ?: cur.quietHoursStartHour).coerceIn(0, 23)
+            val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
+            val nextBusy = customBusyMessage?.trim() ?: cur.customBusyMessage
+            val nextStatus = availabilityStatus ?: cur.availabilityStatus
+            val nextReturn = returnTimeNote?.trim() ?: cur.returnTimeNote
+            val nextDebounce = (burstDebounceSeconds ?: cur.burstDebounceSeconds).coerceIn(2, 12)
+            val nextNaturalDelay = naturalDelayEnabled ?: cur.naturalDelayEnabled
+            val nextThreshold = (confidenceThreshold ?: cur.confidenceThreshold).coerceIn(0.55f, 0.95f)
+            val nextProactiveBriefing = proactiveTalkBriefingEnabled ?: cur.proactiveTalkBriefingEnabled
+            val nextPostReplyNotif = postReplyNotificationEnabled ?: cur.postReplyNotificationEnabled
+            val nextHideLockscreen = hideReplyTextOnLockscreen ?: cur.hideReplyTextOnLockscreen
 
-        val nextCfg = cur.copy(
-            quietHoursEnabled = nextQuiet,
-            quietHoursStartHour = nextStart,
-            quietHoursEndHour = nextEnd,
-            customBusyMessage = nextBusy,
-            availabilityStatus = nextStatus,
-            returnTimeNote = nextReturn,
-            burstDebounceSeconds = nextDebounce,
-            naturalDelayEnabled = nextNaturalDelay,
-            confidenceThreshold = nextThreshold,
-            proactiveTalkBriefingEnabled = nextProactiveBriefing,
-            postReplyNotificationEnabled = nextPostReplyNotif,
-            hideReplyTextOnLockscreen = nextHideLockscreen
-        )
-        _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg)
+            cur.copy(
+                quietHoursEnabled = nextQuiet,
+                quietHoursStartHour = nextStart,
+                quietHoursEndHour = nextEnd,
+                customBusyMessage = nextBusy,
+                availabilityStatus = nextStatus,
+                returnTimeNote = nextReturn,
+                burstDebounceSeconds = nextDebounce,
+                naturalDelayEnabled = nextNaturalDelay,
+                confidenceThreshold = nextThreshold,
+                proactiveTalkBriefingEnabled = nextProactiveBriefing,
+                postReplyNotificationEnabled = nextPostReplyNotif,
+                hideReplyTextOnLockscreen = nextHideLockscreen
+            ).also { _configFlow.value = it }
+        }
         scope.launch {
-            appContext.jarvisAutoReplyDataStore.edit { prefs ->
-                prefs[Keys.QUIET_HOURS_ENABLED] = nextQuiet
-                prefs[Keys.QUIET_HOURS_START_HOUR] = nextStart
-                prefs[Keys.QUIET_HOURS_END_HOUR] = nextEnd
-                prefs[Keys.CUSTOM_BUSY_MESSAGE] = nextBusy
-                prefs[Keys.AVAILABILITY_STATUS] = nextStatus.wireValue
-                prefs[Keys.RETURN_TIME_NOTE] = nextReturn
-                prefs[Keys.BURST_DEBOUNCE_SECONDS] = nextDebounce
-                prefs[Keys.NATURAL_DELAY_ENABLED] = nextNaturalDelay
-                prefs[Keys.CONFIDENCE_THRESHOLD] = nextThreshold
-                prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED] = nextProactiveBriefing
-                prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED] = nextPostReplyNotif
-                prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN] = nextHideLockscreen
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.QUIET_HOURS_ENABLED] = nextCfg.quietHoursEnabled
+                        prefs[Keys.QUIET_HOURS_START_HOUR] = nextCfg.quietHoursStartHour
+                        prefs[Keys.QUIET_HOURS_END_HOUR] = nextCfg.quietHoursEndHour
+                        prefs[Keys.CUSTOM_BUSY_MESSAGE] = nextCfg.customBusyMessage
+                        prefs[Keys.AVAILABILITY_STATUS] = nextCfg.availabilityStatus.wireValue
+                        prefs[Keys.RETURN_TIME_NOTE] = nextCfg.returnTimeNote
+                        prefs[Keys.BURST_DEBOUNCE_SECONDS] = nextCfg.burstDebounceSeconds
+                        prefs[Keys.NATURAL_DELAY_ENABLED] = nextCfg.naturalDelayEnabled
+                        prefs[Keys.CONFIDENCE_THRESHOLD] = nextCfg.confidenceThreshold
+                        prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED] = nextCfg.proactiveTalkBriefingEnabled
+                        prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED] = nextCfg.postReplyNotificationEnabled
+                        prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN] = nextCfg.hideReplyTextOnLockscreen
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
         }
     }
@@ -494,66 +546,86 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         messagingMode: MessagingAutoReplyMode? = null,
         whitelistedPackages: Set<String>? = null
     ) {
-        val cur = _configFlow.value
-        val nextAutoReply = autoReplyEnabled ?: cur.autoReplyEnabled
-        val nextMode = messagingMode ?: cur.messagingMode
-        val nextWhitelist = whitelistedPackages ?: cur.whitelistedPackages
-
-        // If user explicitly toggles Message Auto-Reply OFF manually in UI, also clear active voice override
         val shouldClearOverride = (autoReplyEnabled == false)
-        val nextOverride = if (shouldClearOverride) false else cur.voiceOverrideActive
-
-        val nextCfg = cur.copy(
-            autoReplyEnabled = nextAutoReply,
-            messagingMode = nextMode,
-            whitelistedPackages = nextWhitelist,
-            voiceOverrideActive = nextOverride
-        )
-        _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg, markWhitelistExplicit = whitelistedPackages != null)
-
+        val markWhitelistExplicit = whitelistedPackages != null
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            val cur = _configFlow.value
+            val nextAutoReply = autoReplyEnabled ?: cur.autoReplyEnabled
+            val nextMode = messagingMode ?: cur.messagingMode
+            val nextWhitelist = whitelistedPackages ?: cur.whitelistedPackages
+            val nextOverride = if (shouldClearOverride) false else cur.voiceOverrideActive
+            cur.copy(
+                autoReplyEnabled = nextAutoReply,
+                messagingMode = nextMode,
+                whitelistedPackages = nextWhitelist,
+                voiceOverrideActive = nextOverride
+            ).also { _configFlow.value = it }
+        }
         scope.launch {
-            appContext.jarvisAutoReplyDataStore.edit { prefs ->
-                prefs[Keys.AUTO_REPLY_ENABLED] = nextAutoReply
-                prefs[Keys.MESSAGING_MODE] = nextMode.wireValue
-                prefs[Keys.WHITELISTED_PACKAGES] = nextWhitelist
-                if (shouldClearOverride) {
-                    prefs[Keys.VOICE_OVERRIDE_ACTIVE] = false
-                    prefs[Keys.VOICE_OVERRIDE_REASON] = ""
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg, markWhitelistExplicit = markWhitelistExplicit)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.AUTO_REPLY_ENABLED] = nextCfg.autoReplyEnabled
+                        prefs[Keys.MESSAGING_MODE] = nextCfg.messagingMode.wireValue
+                        prefs[Keys.WHITELISTED_PACKAGES] = nextCfg.whitelistedPackages
+                        if (shouldClearOverride) {
+                            prefs[Keys.VOICE_OVERRIDE_ACTIVE] = false
+                            prefs[Keys.VOICE_OVERRIDE_REASON] = ""
+                        }
+                    }
                 }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
         }
     }
 
     fun setVoiceOverride(active: Boolean, reason: String = "") {
         val now = System.currentTimeMillis()
-        val cur = _configFlow.value
-        val nextCfg = cur.copy(
-            voiceOverrideActive = active,
-            voiceOverrideReason = if (active) reason else "",
-            voiceOverrideUpdatedAtMs = now
-        )
-        _configFlow.value = nextCfg
-        persistSyncSnapshot(nextCfg)
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            _configFlow.value.copy(
+                voiceOverrideActive = active,
+                voiceOverrideReason = if (active) reason else "",
+                voiceOverrideUpdatedAtMs = now
+            ).also { _configFlow.value = it }
+        }
         scope.launch {
-            appContext.jarvisAutoReplyDataStore.edit { prefs ->
-                prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
-                prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
-                prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
+                        prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
+                        prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
         }
     }
 
     suspend fun resetToDefaults() {
         val defaults = UserPersonalizationConfig()
-        _configFlow.value = defaults
-        try {
-            syncPrefs.edit().clear().commit()
-        } catch (_: Exception) {
+        synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            _configFlow.value = defaults
         }
-        try {
-            appContext.jarvisAutoReplyDataStore.edit { it.clear() }
-        } catch (_: Exception) {
+        withContext(Dispatchers.IO) {
+            try {
+                persistMutex.withLock {
+                    runCatching { syncPrefs.edit().clear().commit() }
+                    runCatching { appContext.jarvisAutoReplyDataStore.edit { it.clear() } }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
         }
     }
 

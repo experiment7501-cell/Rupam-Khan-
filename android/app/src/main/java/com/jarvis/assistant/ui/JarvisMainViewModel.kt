@@ -309,7 +309,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _pendingAttachment = MutableStateFlow<com.jarvis.assistant.data.PendingChatAttachment?>(null)
     val pendingAttachment: StateFlow<com.jarvis.assistant.data.PendingChatAttachment?> = _pendingAttachment.asStateFlow()
 
-    private val _permissionsHealth = MutableStateFlow(deviceController.inspectPermissionsHealth())
+    private val _permissionsHealth = MutableStateFlow(DevicePermissionsHealth())
     val permissionsHealth: StateFlow<DevicePermissionsHealth> = _permissionsHealth.asStateFlow()
 
     private val _statusToast = MutableStateFlow<String?>(null)
@@ -342,7 +342,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private var autoReplyHistoryLoadJob: Job? = null
 
     private val _oemCompatibilityReport = MutableStateFlow(
-        OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
+        OemCompatibilityWizard.defaultReportPlaceholder()
     )
     val oemCompatibilityReport: StateFlow<OemCompatibilityReport> = _oemCompatibilityReport.asStateFlow()
 
@@ -841,10 +841,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             enabledProvider = { settingsStore.current.pcBridgeAutoConnect }
         )
 
-        // Schedule daily rotating WorkManager Auto-Backup Vault (keep latest 5)
-        JarvisAutoBackupWorker.scheduleDailyAutoBackup(appContext)
-
         viewModelScope.launch(Dispatchers.IO) {
+            // Schedule daily rotating WorkManager Auto-Backup Vault (keep latest 5)
+            JarvisAutoBackupWorker.scheduleDailyAutoBackup(appContext)
+            refreshPermissionsHealth()
+            refreshOemCompatibilityReport()
+
             val healed = vault.healOrphanLiveSegments()
             if (healed > 0) {
                 dailyMemoryManager.compactDayMemory(
@@ -1053,12 +1055,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun refreshPermissionsHealth() {
-        val health = deviceController.inspectPermissionsHealth()
-            .copy(lastWebSearchStatusCode = LiveWebSearchEngine.lastResultCode.value)
-        _permissionsHealth.value = health
-        if (health.recordAudio && pendingEnableAllTimeBgVoice) {
-            pendingEnableAllTimeBgVoice = false
-            setAllTimeBgVoice(true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val health = deviceController.inspectPermissionsHealth()
+                .copy(lastWebSearchStatusCode = LiveWebSearchEngine.lastResultCode.value)
+            _permissionsHealth.value = health
+            if (health.recordAudio && pendingEnableAllTimeBgVoice) {
+                pendingEnableAllTimeBgVoice = false
+                withContext(Dispatchers.Main) {
+                    setAllTimeBgVoice(true)
+                }
+            }
         }
     }
 

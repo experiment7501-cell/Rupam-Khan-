@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 private val Context.jarvisCoreSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -39,7 +41,10 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     private val stateLock = Any()
     private val persistMutex = Mutex()
     private val pendingWrites = AtomicInteger(0)
-    private val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    private val hasExplicitMutation = AtomicBoolean(false)
+    private val syncPrefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -64,11 +69,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val MIGRATION_COMPLETED = booleanPreferencesKey("first_launch_migration_completed")
     }
 
-    private val _settings = MutableStateFlow(
-        JarvisSettings(
-            geminiApiKey = resolveInitialGeminiApiKey()
-        )
-    )
+    private val _settings = MutableStateFlow(JarvisSettings())
     val settings: StateFlow<JarvisSettings> = _settings.asStateFlow()
 
     private val _webSearchEnabled = MutableStateFlow(_settings.value.webSearchEnabled)
@@ -100,6 +101,19 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     init {
         scope.launch {
+            val initialKey = runCatching { resolveInitialGeminiApiKey() }.getOrDefault("")
+            if (initialKey.isNotEmpty()) {
+                var hydrated: JarvisSettings? = null
+                synchronized(stateLock) {
+                    if (pendingWrites.get() == 0 && !hasExplicitMutation.get()) {
+                        val updated = _settings.value.copy(geminiApiKey = initialKey)
+                        _settings.value = updated
+                        _webSearchEnabled.value = updated.webSearchEnabled
+                        hydrated = updated
+                    }
+                }
+                hydrated?.let { applySideEffects(it) }
+            }
             appContext.jarvisCoreSettingsDataStore.data.collectLatest { prefs ->
                 val storedRaw = prefs[Keys.GEMINI_API_KEY]
                 val storedKey = JarvisSettings.sanitizeGeminiApiKey(storedRaw.orEmpty())
@@ -179,18 +193,20 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     fun update(transform: (JarvisSettings) -> JarvisSettings) {
         val next = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
             val updated = normalize(transform(_settings.value))
             _settings.value = updated
             _webSearchEnabled.value = updated.webSearchEnabled
             pendingWrites.incrementAndGet()
             updated
         }
-        writeSyncGeminiKey(next.geminiApiKey)
-        applySideEffects(next)
+        JarvisHaptics.updateConfig(next.hapticsEnabled, next.hapticsIntensity)
         scope.launch {
             try {
                 persistMutex.withLock {
                     val latest = synchronized(stateLock) { _settings.value }
+                    writeSyncGeminiKey(latest.geminiApiKey)
+                    applySideEffects(latest)
                     persist(latest)
                 }
             } finally {
@@ -201,21 +217,25 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     suspend fun updateAndPersist(transform: (JarvisSettings) -> JarvisSettings): JarvisSettings {
         val next = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
             val updated = normalize(transform(_settings.value))
             _settings.value = updated
             _webSearchEnabled.value = updated.webSearchEnabled
             pendingWrites.incrementAndGet()
             updated
         }
-        writeSyncGeminiKey(next.geminiApiKey)
-        applySideEffects(next)
-        try {
-            persistMutex.withLock {
-                val latest = synchronized(stateLock) { _settings.value }
-                persist(latest)
+        JarvisHaptics.updateConfig(next.hapticsEnabled, next.hapticsIntensity)
+        withContext(Dispatchers.IO) {
+            try {
+                persistMutex.withLock {
+                    val latest = synchronized(stateLock) { _settings.value }
+                    writeSyncGeminiKey(latest.geminiApiKey)
+                    applySideEffects(latest)
+                    persist(latest)
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
-        } finally {
-            pendingWrites.decrementAndGet()
         }
         return next
     }
@@ -248,20 +268,23 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     suspend fun resetToDefaults(): JarvisSettings {
         val cleanDefaults = JarvisSettings(firstLaunchMigrationCompleted = true)
         synchronized(stateLock) {
+            hasExplicitMutation.set(true)
             pendingWrites.incrementAndGet()
             _settings.value = cleanDefaults
             _webSearchEnabled.value = cleanDefaults.webSearchEnabled
         }
-        try {
-            persistMutex.withLock {
-                appContext.jarvisCoreSettingsDataStore.edit { it.clear() }
-                writeSyncGeminiKey("")
-                persist(cleanDefaults)
+        withContext(Dispatchers.IO) {
+            try {
+                persistMutex.withLock {
+                    appContext.jarvisCoreSettingsDataStore.edit { it.clear() }
+                    writeSyncGeminiKey("")
+                    persist(cleanDefaults)
+                    applySideEffects(cleanDefaults)
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
             }
-        } finally {
-            pendingWrites.decrementAndGet()
         }
-        applySideEffects(cleanDefaults)
         return cleanDefaults
     }
 
