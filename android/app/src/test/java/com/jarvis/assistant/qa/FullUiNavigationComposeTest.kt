@@ -1,5 +1,6 @@
 package com.jarvis.assistant.qa
 
+import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,14 +15,25 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.MainActivity
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
+import com.jarvis.assistant.autoreply.UserConfigRepository
+import com.jarvis.assistant.data.JarvisSettingsStore
+import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +52,40 @@ class FullUiNavigationComposeTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun setUp() {
+        resetPersistedTestState()
+        composeRule.waitForIdle()
+    }
+
+    @After
+    fun tearDown() {
+        resetPersistedTestState()
+    }
+
+    private fun resetPersistedTestState() {
+        val appCtx = ApplicationProvider.getApplicationContext<Context>().applicationContext
+        runBlocking {
+            JarvisSettingsStore.getInstance(appCtx).resetToDefaults()
+            UserConfigRepository.getInstance(appCtx).resetToDefaults()
+        }
+        appCtx.getSharedPreferences("jarvis_native_sync_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        appCtx.getSharedPreferences("CapWebViewSettings", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        appCtx.getSharedPreferences("jarvis_autoreply_sync_prefs_v1", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        CallerIntelligencePipeline.syncRuntimeCloudConfig(
+            context = appCtx,
+            serverBaseUrl = null,
+            geminiApiKey = "",
+            voiceName = "Puck"
+        )
+        JarvisVaultDatabase.getInstance(appCtx).clearAllVaultData()
+        JarvisAutonomousDatabase.getInstance(appCtx).clearAllData()
+        JarvisNotificationListenerService.clearAllCaches()
+    }
 
     private fun viewModel(): JarvisMainViewModel =
         ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
@@ -166,7 +212,7 @@ class FullUiNavigationComposeTest {
         // Enter & save Gemini API Key (with surrounding quotes/whitespace to verify sanitization)
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_api_key_input"))
         composeRule.onNodeWithTag("settings_api_key_input")
-            .performTextInput("  \"AIzaSyRobolectricTestKey1234567890\"  ")
+            .performTextReplacement("  \"AIzaSyRobolectricTestKey1234567890\"  ")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_save_api_key"))
         composeRule.onNodeWithTag("settings_save_api_key").clickInModalSheet()

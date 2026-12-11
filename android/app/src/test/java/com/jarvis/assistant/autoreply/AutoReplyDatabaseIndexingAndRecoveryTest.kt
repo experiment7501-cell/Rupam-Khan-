@@ -19,6 +19,7 @@ import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.ui.sheets.AutonomousCommSheet
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,18 +52,38 @@ class AutoReplyDatabaseIndexingAndRecoveryTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        val db = JarvisAutonomousDatabase.getInstance(context)
-        db.simulatedHistoryReadFailure = null
-        db.keepSimulatedFailureAfterRepair = false
-        db.clearAllData()
-        JarvisNotificationListenerService.clearAllCaches()
+        resetAllTestState()
     }
 
     @After
     fun tearDown() {
-        val db = JarvisAutonomousDatabase.getInstance(context)
+        resetAllTestState()
+    }
+
+    private fun resetAllTestState() {
+        val appCtx = context.applicationContext
+        val db = JarvisAutonomousDatabase.getInstance(appCtx)
         db.simulatedHistoryReadFailure = null
         db.keepSimulatedFailureAfterRepair = false
+        db.clearAllData()
+        JarvisNotificationListenerService.clearAllCaches()
+        JarvisVaultDatabase.getInstance(appCtx).clearAllVaultData()
+        runBlocking {
+            JarvisSettingsStore.getInstance(appCtx).resetToDefaults()
+            UserConfigRepository.getInstance(appCtx).resetToDefaults()
+        }
+        appCtx.getSharedPreferences("jarvis_native_sync_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        appCtx.getSharedPreferences("CapWebViewSettings", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        appCtx.getSharedPreferences("jarvis_autoreply_sync_prefs_v1", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        CallerIntelligencePipeline.syncRuntimeCloudConfig(
+            context = appCtx,
+            serverBaseUrl = null,
+            geminiApiKey = "",
+            voiceName = "Puck"
+        )
     }
 
     @Test
@@ -277,7 +298,9 @@ class AutoReplyDatabaseIndexingAndRecoveryTest {
         )
         val settingsStore = JarvisSettingsStore.getInstance(context)
         val expectedApiKey = "AIzaSyTestIsolatedRecoveryKey987654"
-        settingsStore.update { it.copy(geminiApiKey = expectedApiKey) }
+        runBlocking {
+            settingsStore.updateAndPersist { it.copy(geminiApiKey = expectedApiKey) }
+        }
 
         // 2. Seed Auto-Reply History and trigger corruption + explicit rebuild index
         val db = JarvisAutonomousDatabase.getInstance(context)
