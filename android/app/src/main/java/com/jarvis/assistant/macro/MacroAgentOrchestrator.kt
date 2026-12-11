@@ -207,8 +207,31 @@ class MacroAgentOrchestrator internal constructor(
     ): Boolean {
         val deferred = pendingConfirmationDeferred.get()
         if (deferred != null && !deferred.isCompleted) {
-            deferred.complete(MacroConfirmationResponse(decision = decision, editedPayload = editedPayload))
-            return true
+            if (deferred.complete(MacroConfirmationResponse(decision = decision, editedPayload = editedPayload))) {
+                pendingConfirmationDeferred.compareAndSet(deferred, null)
+                val cur = _state.value
+                if (cur.phase == MacroExecutionPhase.AWAITING_CONFIRMATION) {
+                    val nextPhase = if (decision == MacroConfirmationDecision.CANCEL_ALL) {
+                        MacroExecutionPhase.CANCELLED
+                    } else {
+                        MacroExecutionPhase.RUNNING
+                    }
+                    val nextHeadline = when (decision) {
+                        MacroConfirmationDecision.CONFIRM -> "Confirmed — executing step..."
+                        MacroConfirmationDecision.SKIP -> "Skipping step..."
+                        MacroConfirmationDecision.CANCEL_ALL -> "Macro cancelled"
+                    }
+                    publishState(
+                        cur.copy(
+                            phase = nextPhase,
+                            pendingConfirmation = null,
+                            statusHeadline = nextHeadline,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+                return true
+            }
         }
         if (decision == MacroConfirmationDecision.CANCEL_ALL) {
             cancelActiveMacro("Cancelled at confirmation")

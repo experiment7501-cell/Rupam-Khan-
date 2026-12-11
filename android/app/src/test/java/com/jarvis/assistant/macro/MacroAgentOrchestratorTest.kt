@@ -301,15 +301,15 @@ class MacroAgentOrchestratorTest {
         val job = orchestrator.startPlan(plan)
 
         // Step 1 halts for confirmation -> confirm with EDITED payload
-        waitForPhase(orchestrator, MacroExecutionPhase.AWAITING_CONFIRMATION)
+        waitForConfirmationStep(orchestrator, "s1")
         assertEquals("s1", orchestrator.state.value.pendingConfirmation?.stepId)
         assertFalse(MacroExecutionLock.isActiveNow())
-        orchestrator.submitConfirmation(MacroConfirmationDecision.CONFIRM, editedPayload = "Edited safe message!")
+        assertTrue(orchestrator.submitConfirmation(MacroConfirmationDecision.CONFIRM, editedPayload = "Edited safe message!"))
 
         // Step 2 (DELETE) halts for confirmation -> SKIP step
-        waitForPhase(orchestrator, MacroExecutionPhase.AWAITING_CONFIRMATION)
+        waitForConfirmationStep(orchestrator, "s2")
         assertEquals("s2", orchestrator.state.value.pendingConfirmation?.stepId)
-        orchestrator.submitConfirmation(MacroConfirmationDecision.SKIP)
+        assertTrue(orchestrator.submitConfirmation(MacroConfirmationDecision.SKIP))
 
         // Step 3 (OPEN_APP YouTube) auto-executes and plan finishes cleanly
         job.join()
@@ -317,6 +317,49 @@ class MacroAgentOrchestratorTest {
         assertEquals("Edited safe message!", backend.lastSentMessage)
         assertEquals(2, orchestrator.state.value.completedStepsCount)
         assertEquals(1, orchestrator.state.value.skippedStepsCount)
+        assertFalse(MacroExecutionLock.isActiveNow())
+    }
+
+    @Test
+    fun orchestrator_cancelAllAtConfirmationAbortsRemainingStepsImmediately() = runBlocking {
+        val backend = FakeMacroStepBackend(currentPkg = "com.whatsapp", labels = listOf("Rahul"))
+        val orchestrator = MacroAgentOrchestrator(
+            appContext = context,
+            plannerProvider = NoopPlannerProvider(),
+            stepExecutor = MacroStepExecutor(backend, maxRetries = 0, baseBackoffMs = 5L, postActionSettleMs = 5L),
+            notificationController = null,
+            contactsProvider = { sampleContacts },
+            dispatcher = Dispatchers.Default,
+            confirmationTimeoutMs = 5_000L,
+            terminalAutoClearMs = 0L
+        )
+        val plan = MacroPlan(
+            originalCommand = "Delete notes then open YouTube",
+            summary = "Cancel All test",
+            steps = listOf(
+                MacroStep(
+                    stepId = "del_1",
+                    targetApp = "Notes",
+                    actionType = MacroActionType.FIND_AND_TAP,
+                    targetQuery = "Delete note",
+                    requiresUserConfirmation = true,
+                    riskCategory = MacroRiskCategory.DELETE
+                ),
+                MacroStep(
+                    stepId = "yt_2",
+                    targetApp = "YouTube",
+                    actionType = MacroActionType.OPEN_APP,
+                    targetQuery = "YouTube"
+                )
+            )
+        )
+        val job = orchestrator.startPlan(plan)
+        waitForConfirmationStep(orchestrator, "del_1")
+        assertTrue(orchestrator.submitConfirmation(MacroConfirmationDecision.CANCEL_ALL))
+        job.join()
+        assertEquals(MacroExecutionPhase.CANCELLED, orchestrator.state.value.phase)
+        assertEquals(0, orchestrator.state.value.completedStepsCount)
+        assertEquals("com.whatsapp", backend.currentPkg)
         assertFalse(MacroExecutionLock.isActiveNow())
     }
 
@@ -401,6 +444,20 @@ class MacroAgentOrchestratorTest {
     ) {
         withTimeout(3_000L) {
             while (orchestrator.state.value.phase != target) {
+                delay(15L)
+            }
+        }
+    }
+
+    private suspend fun waitForConfirmationStep(
+        orchestrator: MacroAgentOrchestrator,
+        stepId: String
+    ) {
+        withTimeout(3_000L) {
+            while (
+                orchestrator.state.value.phase != MacroExecutionPhase.AWAITING_CONFIRMATION ||
+                orchestrator.state.value.pendingConfirmation?.stepId != stepId
+            ) {
                 delay(15L)
             }
         }
