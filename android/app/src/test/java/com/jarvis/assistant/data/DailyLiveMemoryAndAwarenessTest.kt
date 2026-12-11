@@ -492,32 +492,38 @@ class DailyLiveMemoryAndAwarenessTest {
         val autoReplySample = listOf(
             IncomingChatNotification(
                 id = "ar_old",
-                appPackage = "com.whatsapp",
+                key = "key_ar_old",
+                packageName = "com.whatsapp",
                 appLabel = "WhatsApp",
                 senderName = "Old Sender",
                 messageText = "Already briefed",
                 generatedReply = "Ok",
                 status = "auto_sent",
+                hasDirectRemoteReply = true,
                 timestampMs = nowMs - 20_000L
             ),
             IncomingChatNotification(
                 id = "ar_sent",
-                appPackage = "com.whatsapp",
+                key = "key_ar_sent",
+                packageName = "com.whatsapp",
                 appLabel = "WhatsApp",
                 senderName = "Anirban",
                 messageText = "Reach korle call koris",
                 generatedReply = "JARVIS bolchi, sir free hole call korben",
                 status = "auto_sent",
+                hasDirectRemoteReply = true,
                 timestampMs = nowMs - 5_000L
             ),
             IncomingChatNotification(
                 id = "ar_draft",
-                appPackage = "com.instagram.android",
+                key = "key_ar_draft",
+                packageName = "com.instagram.android",
                 appLabel = "Instagram",
                 senderName = "Priya",
                 messageText = "Are we meeting at 6?",
                 generatedReply = "",
                 status = "queued_draft",
+                hasDirectRemoteReply = true,
                 timestampMs = nowMs - 2_000L
             )
         )

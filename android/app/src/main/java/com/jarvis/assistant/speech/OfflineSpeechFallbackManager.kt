@@ -184,10 +184,10 @@ object OfflineCommandRouter {
                 )
             }
         }
-        if (lower == "forget that" || lower == "forget last" ||
+        if (lower == "forget that" || lower == "forget last" || lower.contains("forget that") || lower.contains("forget last") ||
             lower.startsWith("forget ") || lower.containsAny("bhool jao", "bhule jao", "भूल जाओ", "ভুলে যাও")
         ) {
-            val query = raw.replace(Regex("(?i)^(forget that|forget last|forget|bhool jao|bhule jao)\\s*"), "").trim()
+            val query = raw.replace(Regex("(?i)^.*?(?:forget that|forget last|forget|bhool jao|bhule jao)\\s*"), "").trim()
             return OfflineToolIntent(
                 toolName = "forget_recent_live_memory",
                 args = JSONObject().put("query", query).put("last_turn_count", 2)
