@@ -102,7 +102,7 @@ class SenderNameSanitizerTest {
         val cfg = testConfig()
 
         // Local English auto-reply omits unsafe names cleanly ("Hey, this is JARVIS...")
-        for (unsafe in listOf("😎🔥", "A")) {
+        for (unsafe in listOf("😎🔥", "A", "123456")) {
             val (reply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
                 config = cfg,
                 senderName = unsafe,
@@ -111,9 +111,23 @@ class SenderNameSanitizerTest {
                 hyperContext = AutoReplyHyperContext()
             )
             assertTrue("Expected nameless 'Hey, this is JARVIS' opening for '$unsafe' but got: $reply", reply.startsWith("Hey, this is JARVIS"))
-            assertFalse("Reply must never leak raw unsafe sender '$unsafe': $reply", reply.contains(unsafe))
             assertFalse("Reply must never start with a stray comma: $reply", reply.startsWith(","))
+            assertFalse("Reply must never contain double spaces: $reply", reply.contains("  "))
+            assertFalse("Reply must never greet with unsafe prefix '$unsafe,': $reply", reply.startsWith("$unsafe,"))
+            assertFalse("Reply must never contain standalone unsafe token '$unsafe': $reply", Regex("(^|\\s)${Regex.escape(unsafe)}(\\s|,|!|$)").containsMatchIn(reply))
         }
+
+        val (generalReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(
+            config = cfg,
+            senderName = "A",
+            incomingMessage = "Can you share the update?",
+            detectedLanguage = "english",
+            hyperContext = AutoReplyHyperContext()
+        )
+        assertTrue("Expected nameless 'Hey, this is JARVIS' opening, got: $generalReply", generalReply.startsWith("Hey, this is JARVIS"))
+        assertFalse("Reply must never start with a stray comma: $generalReply", generalReply.startsWith(","))
+        assertFalse("Reply must never contain double spaces: $generalReply", generalReply.contains("  "))
+        assertFalse("Reply must never contain standalone 'A': $generalReply", Regex("\\bA\\b").containsMatchIn(generalReply))
 
         // Script-matched fallback for unsafe sender also starts cleanly without broken fragment
         val enforced = CallerIntelligencePipeline.enforceScriptMatchedChatReply(
@@ -124,6 +138,8 @@ class SenderNameSanitizerTest {
         )
         assertTrue("Expected 'Hey, this is JARVIS' opening, got: $enforced", enforced.startsWith("Hey, this is JARVIS"))
         assertFalse("Must not greet with single-char fragment 'A,': $enforced", enforced.startsWith("A,"))
+        assertFalse("Must not start with a stray comma: $enforced", enforced.startsWith(","))
+        assertFalse("Must not contain double spaces: $enforced", enforced.contains("  "))
 
         // Valid decorated sender greets cleanly with full recovered name ("Pravat", NEVER "Pra")
         val (pravatReply, _) = AutoReplyHyperContextEngine.buildHyperAwareLocalReply(

@@ -951,7 +951,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             val hasNonRomanIndic = cleaned.any { it in '\u0900'..'\u0DFF' }
             if (cleaned.isNotEmpty() && !hasNonRomanIndic) {
-                return cleaned
+                return cleaned.replace(Regex("^[,\\s]+"), "").replace(Regex("\\s{2,}"), " ").trim()
             }
             val isFemaleUser = config.userHonorific.equals("Ma'am", ignoreCase = true) ||
                 config.userHonorific.equals("Madam", ignoreCase = true) ||

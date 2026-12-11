@@ -737,6 +737,8 @@ object AutoReplyHyperContextEngine {
 
         val best = ContactResolver.resolve(rawSender, contacts, aliases).firstOrNull() ?: return null
         val strippedQuery = ContactResolver.stripHonorifics(cleanQuery)
+        val strippedLetters = strippedQuery.count { it in 'a'..'z' || it in '\u0900'..'\u09FF' }
+        if (!isPhoneQuery && strippedLetters < 2) return null
         val contact = best.contact
         val nameNorm = ContactResolver.normalizeText(contact.name)
         val nickNorms = contact.nicknameList().map { ContactResolver.normalizeText(it) }.filter { it.isNotEmpty() }
