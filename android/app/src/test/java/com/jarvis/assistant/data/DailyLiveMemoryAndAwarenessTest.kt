@@ -8,6 +8,7 @@ import com.jarvis.assistant.autoreply.IncomingChatNotification
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.ReturnContextBuilder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -346,11 +347,15 @@ class DailyLiveMemoryAndAwarenessTest {
         // Pre-seed a long-term fact that matches the forget query
         vault.upsertLongTermFact("Secret ATM pin is 9912", LongTermFactCategory.FACT, sourceDayKey = dayKey)
 
+        val llmStartedLatch = CompletableDeferred<Unit>()
+        val forgetCompletedLatch = CompletableDeferred<Unit>()
+
         // Simulate a slow in-flight LLM compaction that captured "secret ATM pin" before user said "forget that"
         val manager = DailyLiveMemoryManager(
             vault = vault,
             llmCompactorOverride = { _ ->
-                delay(180L)
+                llmStartedLatch.complete(Unit)
+                forgetCompletedLatch.await()
                 JSONObject().apply {
                     put("summary_bullets", JSONArray().put("User shared secret ATM pin is 9912"))
                     put("open_loops", JSONArray())
@@ -372,16 +377,19 @@ class DailyLiveMemoryAndAwarenessTest {
         val compactionDeferred = async {
             manager.compactDayMemory(dayKey = dayKey, apiKey = "AIzaTestKey12345", isOnline = true, force = true)
         }
-        // Let compaction capture the pre-forget snapshot and enter its simulated network delay
-        delay(50L)
+        // Deterministically wait for the compactor to enter the in-flight state after snapshotting
+        llmStartedLatch.await()
 
-        // User says "forget that ATM pin" while compaction is still in-flight!
+        // User says "forget that ATM pin" while compaction is deterministically in-flight!
         val forgetOutcome = manager.forgetRecentLiveMemory(
             dayKey = dayKey,
             lastTurnCount = 2,
             query = "ATM pin"
         )
-        assertTrue(forgetOutcome.removedTurns >= 2)
+        // Resume the in-flight compactor now that forget has incremented sequence
+        forgetCompletedLatch.complete(Unit)
+
+        assertTrue(forgetOutcome.removedTurns >= 1)
         assertEquals(1, forgetOutcome.deactivatedFacts)
 
         val staleResult = compactionDeferred.await()

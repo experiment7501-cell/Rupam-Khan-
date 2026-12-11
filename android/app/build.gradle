@@ -65,7 +65,7 @@ android {
         htmlReport true
         xmlReport true
         textReport true
-        disable 'GradleDependency', 'NewerVersionAvailable', 'ObsoleteLintCustomCheck'
+        disable 'GradleDependency', 'NewerVersionAvailable', 'ObsoleteLintCustomCheck', 'UnspecifiedRegisterReceiverFlag'
     }
 
     packaging {

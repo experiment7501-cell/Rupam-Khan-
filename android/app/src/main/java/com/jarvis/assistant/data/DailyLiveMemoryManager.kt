@@ -26,10 +26,7 @@ class DailyLiveMemoryManager(
     private val llmCompactorOverride: (suspend (prompt: String) -> JSONObject?)? = null
 ) {
     private val compactionMutex = Mutex()
-    private val forgetSeq = AtomicLong(0L)
-
-    @Volatile
-    private var lastForgetEpochMs: Long = 0L
+    private val memoryMutationSeq = AtomicLong(0L)
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,9 +61,7 @@ class DailyLiveMemoryManager(
         query: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): ForgetOutcome = compactionMutex.withLock {
-        val nextEpoch = maxOf(nowMs, lastForgetEpochMs + 1L)
-        lastForgetEpochMs = nextEpoch
-        forgetSeq.incrementAndGet()
+        val nextSeq = memoryMutationSeq.incrementAndGet()
 
         val removed = vault.softDeleteRecentHubTurnsAndMarkDirty(
             dayKey = dayKey,
@@ -81,7 +76,7 @@ class DailyLiveMemoryManager(
         ForgetOutcome(
             removedTurns = removed,
             deactivatedFacts = deactivated,
-            epochMs = nextEpoch
+            epochMs = nextSeq
         )
     }
 
@@ -96,6 +91,7 @@ class DailyLiveMemoryManager(
     ): Int = compactionMutex.withLock {
         val pendingHubs = vault.getUnrolledPreviousHubs(todayDayKey)
         if (pendingHubs.isEmpty()) return@withLock 0
+        memoryMutationSeq.incrementAndGet()
 
         var rolledCount = 0
         val nowMs = System.currentTimeMillis()
@@ -173,8 +169,7 @@ class DailyLiveMemoryManager(
             val hubSessionId: String,
             val currentState: DailyMemoryState,
             val recentTurns: List<ChatMessageItem>,
-            val seqAtStart: Long,
-            val epochAtStart: Long
+            val snapshotSeq: Long
         )
 
         val snapshot: CompactionSnapshot? = compactionMutex.withLock {
@@ -191,8 +186,7 @@ class DailyLiveMemoryManager(
                 hubSessionId = hub.hubSessionId,
                 currentState = state,
                 recentTurns = msgs.takeLast(14),
-                seqAtStart = forgetSeq.get(),
-                epochAtStart = System.currentTimeMillis()
+                snapshotSeq = memoryMutationSeq.get()
             )
         }
 
@@ -227,7 +221,7 @@ class DailyLiveMemoryManager(
         }
 
         compactionMutex.withLock {
-            if (forgetSeq.get() != snapshot.seqAtStart || lastForgetEpochMs > snapshot.epochAtStart) {
+            if (memoryMutationSeq.get() != snapshot.snapshotSeq) {
                 return@withLock CompactionOutcome(
                     performed = false,
                     usedLlm = usedLlm,

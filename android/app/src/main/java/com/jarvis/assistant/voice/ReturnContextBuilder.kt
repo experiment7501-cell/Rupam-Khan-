@@ -1,5 +1,6 @@
 package com.jarvis.assistant.voice
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -341,6 +342,7 @@ object ReturnContextBuilder {
         }.trim()
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun readBatterySnapshot(context: Context): Pair<Int?, Boolean?> {
         return runCatching {
             val statusIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

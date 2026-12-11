@@ -1725,7 +1725,16 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             val idsToDelete = if (cleanQuery.isNotEmpty()) {
                 val matching = allMsgs.filter { it.text.lowercase(Locale.ROOT).contains(cleanQuery) }
                 if (matching.isNotEmpty()) {
-                    matching.takeLast(lastTurnCount.coerceAtLeast(1)).map { it.id }
+                    val matchedIds = mutableSetOf<String>()
+                    for (i in allMsgs.indices) {
+                        if (allMsgs[i].text.lowercase(Locale.ROOT).contains(cleanQuery)) {
+                            matchedIds.add(allMsgs[i].id)
+                            if (allMsgs[i].role == "user" && i + 1 < allMsgs.size && allMsgs[i + 1].role == "assistant") {
+                                matchedIds.add(allMsgs[i + 1].id)
+                            }
+                        }
+                    }
+                    matchedIds.toList().takeLast(lastTurnCount.coerceAtLeast(1))
                 } else {
                     allMsgs.takeLast(lastTurnCount.coerceIn(1, 4)).map { it.id }
                 }
