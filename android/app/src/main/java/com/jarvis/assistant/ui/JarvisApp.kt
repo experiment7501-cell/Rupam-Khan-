@@ -140,6 +140,7 @@ fun JarvisApp(
     val permissions by viewModel.permissionsHealth.collectAsStateWithLifecycle()
     val autoReplyConfig by viewModel.autoReplyConfig.collectAsStateWithLifecycle()
     val incomingChats by viewModel.recentIncomingChats.collectAsStateWithLifecycle()
+    val autoReplyHistoryState by viewModel.autoReplyHistoryState.collectAsStateWithLifecycle()
     val unbriefedAutoReplySummary by viewModel.unbriefedAutoReplySummary.collectAsStateWithLifecycle()
     val autonomousCommInitialTab by viewModel.autonomousCommInitialTab.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
@@ -799,14 +800,21 @@ fun JarvisApp(
                             onOpenOemPermissionScreen = viewModel::openOemPermissionScreen,
                             onSpeakGreetingPreview = viewModel::speakReply,
                             initialSubTabIndex = autonomousCommInitialTab,
-                            onMsgsTabViewed = viewModel::markAutoReplyBriefingSeen,
+                            onMsgsTabViewed = {
+                                viewModel.markAutoReplyBriefingSeen()
+                                viewModel.loadAutoReplyHistory(reset = true)
+                            },
                             onUpdateBriefingPrefs = { talk, notif, mask ->
                                 viewModel.updateAutoReplyBriefingPreferences(
                                     proactiveTalkBriefingEnabled = talk,
                                     postReplyNotificationEnabled = notif,
                                     hideReplyTextOnLockscreen = mask
                                 )
-                            }
+                            },
+                            historyState = autoReplyHistoryState,
+                            onSelectHistoryFilter = viewModel::selectAutoReplyHistoryFilter,
+                            onLoadMoreHistory = viewModel::loadMoreAutoReplyHistory,
+                            onRebuildHistoryIndex = viewModel::rebuildAutoReplyHistoryIndex
                         )
 
                         ActiveModalSheet.HISTORY,

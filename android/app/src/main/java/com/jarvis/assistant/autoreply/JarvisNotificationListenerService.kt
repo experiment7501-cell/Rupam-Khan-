@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -62,8 +63,25 @@ data class IncomingChatNotification(
     val id: String = UUID.randomUUID().toString(),
     val messageFingerprint: String = "",
     val replySource: String = "", // "gemini" | "cloud" | "local_fallback" | ""
-    val fallbackReason: String = ""
+    val fallbackReason: String = "",
+    val senderKey: String = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName),
+    val decisionStatus: String = "",
+    val matchedStatus: String = "",
+    val activePersonaStatus: String = ""
 ) {
+    val resolvedDecisionStatus: AutoReplyDecisionStatus
+        get() = AutoReplyDecisionStatus.fromWireOrLegacy(
+            decisionStatus = decisionStatus.ifBlank { null },
+            legacyStatus = status,
+            legacyDecision = decision,
+            autoReplied = autoReplied
+        )
+
+    val auditReason: String
+        get() = skipReason.trim()
+            .ifEmpty { triageReason.trim() }
+            .ifEmpty { fallbackReason.trim() }
+
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
             put("id", id)
@@ -72,12 +90,16 @@ data class IncomingChatNotification(
             put("packageName", packageName)
             put("appLabel", appLabel)
             put("senderName", senderName)
+            put("senderKey", senderKey.ifBlank { JarvisAutonomousDatabase.normalizeContactRuleKey(senderName) })
             put("messageText", messageText)
             put("timestampMs", timestampMs)
             put("hasDirectRemoteReply", hasDirectRemoteReply)
             put("autoReplied", autoReplied)
             put("generatedReply", generatedReply)
             put("status", status)
+            put("decisionStatus", resolvedDecisionStatus.wireValue)
+            put("matchedStatus", matchedStatus.ifBlank { status })
+            put("activePersonaStatus", activePersonaStatus)
             put("intent", intent)
             put("urgency", urgency)
             put("relationship", relationship)
@@ -459,7 +481,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             hasDirectRemoteReply = burst.hasDirectRemoteReply,
             status = "received",
             id = UUID.randomUUID().toString(),
-            messageFingerprint = burstFingerprint
+            messageFingerprint = burstFingerprint,
+            senderKey = JarvisAutonomousDatabase.normalizeContactRuleKey(burst.senderName),
+            activePersonaStatus = cfg.availabilityStatus.displayLabel
         )
         upsertRecentMessage(baseEvent, applicationContext)
         emitIncomingEvent(baseEvent)
@@ -2386,18 +2410,40 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             upsertRecentMessage(item, context)
         }
 
+        private const val LOG_TAG = "JarvisNotifListener"
+        private const val IN_MEMORY_RECENT_CAP = JarvisAutonomousDatabase.DEFAULT_HISTORY_PAGE_SIZE
+
         private fun upsertRecentMessage(item: IncomingChatNotification, context: Context? = null) {
-            val normalizedItem = if (item.messageFingerprint.isBlank()) {
-                item.copy(
-                    messageFingerprint = computeMessageFingerprint(
+            val persistCtx = context?.applicationContext ?: instance?.applicationContext
+            val statusBasedDecision = when (item.status.trim().lowercase(Locale.ROOT)) {
+                "auto_sent", "approved_sent", "sent" -> AutoReplyDecisionStatus.SENT
+                "queued_draft", "draft", "held_draft" -> AutoReplyDecisionStatus.HELD_DRAFT
+                "skipped", "failed" -> AutoReplyDecisionStatus.SKIPPED
+                else -> null
+            }
+            val resolvedDecision = (statusBasedDecision ?: item.resolvedDecisionStatus).wireValue
+            val resolvedPersona = item.activePersonaStatus.trim().ifEmpty {
+                persistCtx?.let { ctx ->
+                    runCatching {
+                        UserConfigRepository.getInstance(ctx).currentConfig.availabilityStatus.displayLabel
+                    }.getOrDefault("")
+                }.orEmpty()
+            }
+            val normalizedItem = item.copy(
+                messageFingerprint = item.messageFingerprint.ifBlank {
+                    computeMessageFingerprint(
                         item.packageName,
                         item.senderName,
                         item.messageText
                     )
-                )
-            } else {
-                item
-            }
+                },
+                senderKey = item.senderKey.ifBlank {
+                    JarvisAutonomousDatabase.normalizeContactRuleKey(item.senderName)
+                },
+                decisionStatus = resolvedDecision,
+                matchedStatus = item.status,
+                activePersonaStatus = resolvedPersona
+            )
             synchronized(recentMessages) {
                 val idx = recentMessages.indexOfFirst {
                     it.id == normalizedItem.id ||
@@ -2413,14 +2459,19 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     }
                     recentMessages.add(0, normalizedItem)
                 }
-                while (recentMessages.size > 40) {
+                while (recentMessages.size > IN_MEMORY_RECENT_CAP) {
                     recentMessages.removeAt(recentMessages.lastIndex)
                 }
             }
-            val persistCtx = context?.applicationContext ?: instance?.applicationContext
             if (persistCtx != null && normalizedItem.status != "received") {
-                runCatching {
+                try {
                     JarvisAutonomousDatabase.getInstance(persistCtx).upsertAutoReplyHistory(normalizedItem)
+                } catch (err: Throwable) {
+                    Log.e(
+                        LOG_TAG,
+                        "Failed to persist auto-reply history row (status=${normalizedItem.status}, decision=${normalizedItem.decisionStatus}): ${err.javaClass.simpleName}: ${err.message}",
+                        err
+                    )
                 }
             }
         }
@@ -2430,14 +2481,24 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val appCtx = context.applicationContext
             val db = JarvisAutonomousDatabase.getInstance(appCtx)
             // Hydrate persistent DISMISSED & SENT fingerprints so restarts never re-queue handled drafts
-            val persistedFingerprints = runCatching { db.getAllHandledFingerprints() }.getOrDefault(emptyMap())
+            val persistedFingerprints = try {
+                db.getAllHandledFingerprints()
+            } catch (err: Throwable) {
+                Log.e(LOG_TAG, "Failed to hydrate handled message fingerprints: ${err.javaClass.simpleName}: ${err.message}", err)
+                emptyMap()
+            }
             val now = System.currentTimeMillis()
             for ((fp, st) in persistedFingerprints) {
                 if (st == "DISMISSED") dismissedFingerprints[fp] = now
                 else if (st == "SENT") sentFingerprints[fp] = now
             }
 
-            val fromDb = runCatching { db.getRecentAutoReplyHistory(40) }.getOrDefault(emptyList())
+            val fromDb = try {
+                db.getRecentAutoReplyHistory(IN_MEMORY_RECENT_CAP)
+            } catch (err: Throwable) {
+                Log.e(LOG_TAG, "Failed to load persisted auto-reply history: ${err.javaClass.simpleName}: ${err.message}", err)
+                emptyList()
+            }
             // Hydrate per-thread language continuity cache from persisted history (oldest -> newest so latest turn wins)
             for (item in fromDb.asReversed()) {
                 if (item.language.isNotBlank() && item.status != "received") {
@@ -2458,12 +2519,89 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         }
                     }
                     recentMessages.sortByDescending { it.timestampMs }
-                    while (recentMessages.size > 40) {
+                    while (recentMessages.size > IN_MEMORY_RECENT_CAP) {
                         recentMessages.removeAt(recentMessages.lastIndex)
                     }
                 }
                 return recentMessages.toList()
             }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun loadAutoReplyHistoryPage(
+            context: Context,
+            limit: Int = JarvisAutonomousDatabase.DEFAULT_HISTORY_PAGE_SIZE,
+            offset: Int = 0,
+            filter: AutoReplyHistoryFilter = AutoReplyHistoryFilter.ALL
+        ): AutoReplyHistoryPage {
+            val appCtx = context.applicationContext
+            val db = JarvisAutonomousDatabase.getInstance(appCtx)
+            if (offset == 0) {
+                try {
+                    val persistedFingerprints = db.getAllHandledFingerprints()
+                    val now = System.currentTimeMillis()
+                    for ((fp, st) in persistedFingerprints) {
+                        if (st == "DISMISSED") dismissedFingerprints[fp] = now
+                        else if (st == "SENT") sentFingerprints[fp] = now
+                    }
+                } catch (err: Throwable) {
+                    Log.e(LOG_TAG, "Fingerprint hydration failed during history page load: ${err.javaClass.simpleName}", err)
+                }
+            }
+
+            val page = try {
+                db.getAutoReplyHistoryPage(
+                    limit = limit,
+                    offset = offset,
+                    filter = filter,
+                    allowSilentRepair = true
+                )
+            } catch (err: Throwable) {
+                Log.e(
+                    LOG_TAG,
+                    "Auto-reply history page load failed (filter=${filter.name}, offset=$offset, limit=$limit): ${err.javaClass.simpleName}: ${err.message}",
+                    err
+                )
+                throw err
+            }
+
+            if (offset == 0 && filter == AutoReplyHistoryFilter.ALL) {
+                for (item in page.items.asReversed()) {
+                    if (item.language.isNotBlank() && item.status != "received") {
+                        AutoReplyHyperContextEngine.rememberThreadLanguage(
+                            threadKey = "${item.packageName}|${item.senderName}",
+                            language = item.language
+                        )
+                    }
+                }
+                synchronized(recentMessages) {
+                    recentMessages.clear()
+                    recentMessages.addAll(page.items.take(IN_MEMORY_RECENT_CAP))
+                }
+            }
+            return page
+        }
+
+        @JvmStatic
+        fun rebuildAutoReplyHistoryIndex(context: Context): AutoReplyIndexRecoveryResult {
+            val appCtx = context.applicationContext
+            val db = JarvisAutonomousDatabase.getInstance(appCtx)
+            val result = db.rebuildHistoryIndexOnly()
+            if (result.success) {
+                runCatching {
+                    val refreshed = db.getRecentAutoReplyHistory(IN_MEMORY_RECENT_CAP)
+                    synchronized(recentMessages) {
+                        recentMessages.clear()
+                        recentMessages.addAll(refreshed)
+                    }
+                }.onFailure { err ->
+                    Log.e(LOG_TAG, "Post-rebuild history refresh failed: ${err.javaClass.simpleName}: ${err.message}", err)
+                }
+            } else {
+                Log.e(LOG_TAG, "Auto-reply history index rebuild failed: ${result.errorDiagnostic}")
+            }
+            return result
         }
 
         @JvmStatic
@@ -2712,6 +2850,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     autoReplied = true,
                     generatedReply = finalReply,
                     status = "approved_sent",
+                    decisionStatus = AutoReplyDecisionStatus.SENT.wireValue,
+                    matchedStatus = "approved_sent",
                     skipReason = "",
                     messageFingerprint = fp
                 )
@@ -2777,6 +2917,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
             val updated = target.copy(
                 status = "skipped",
+                decisionStatus = AutoReplyDecisionStatus.SKIPPED.wireValue,
+                matchedStatus = "skipped",
                 skipReason = "Dismissed by user",
                 messageFingerprint = fp
             )
@@ -2791,6 +2933,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     if (item.id == target.id || (item.status == "queued_draft" && itemFp == fp)) {
                         recentMessages[i] = item.copy(
                             status = "skipped",
+                            decisionStatus = AutoReplyDecisionStatus.SKIPPED.wireValue,
+                            matchedStatus = "skipped",
                             skipReason = "Dismissed by user",
                             messageFingerprint = itemFp
                         )
@@ -2834,6 +2978,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         }
                         val updated = item.copy(
                             status = "skipped",
+                            decisionStatus = AutoReplyDecisionStatus.SKIPPED.wireValue,
+                            matchedStatus = "skipped",
                             skipReason = "Dismissed by user",
                             messageFingerprint = fp
                         )

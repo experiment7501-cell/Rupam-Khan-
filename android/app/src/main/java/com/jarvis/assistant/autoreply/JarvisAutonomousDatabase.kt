@@ -3,8 +3,11 @@ package com.jarvis.assistant.autoreply
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
+import android.util.Log
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -84,22 +87,145 @@ data class UnbriefedActivitySummary(
     val isEmpty: Boolean get() = totalCount == 0 && items.isEmpty()
 }
 
+enum class AutoReplyDecisionStatus(val wireValue: String, val displayLabel: String) {
+    SENT("SENT", "Sent"),
+    HELD_DRAFT("HELD_DRAFT", "Held Draft"),
+    SKIPPED("SKIPPED", "Skipped");
+
+    companion object {
+        fun fromWireOrLegacy(
+            decisionStatus: String?,
+            legacyStatus: String? = null,
+            legacyDecision: String? = null,
+            autoReplied: Boolean = false
+        ): AutoReplyDecisionStatus {
+            when (decisionStatus?.trim()?.uppercase(Locale.ROOT)) {
+                "SENT" -> return SENT
+                "HELD_DRAFT" -> return HELD_DRAFT
+                "SKIPPED" -> return SKIPPED
+            }
+            when (legacyStatus?.trim()?.lowercase(Locale.ROOT)) {
+                "auto_sent", "approved_sent", "sent" -> return SENT
+                "queued_draft", "draft", "held_draft" -> return HELD_DRAFT
+                "skipped", "failed", "received" -> return SKIPPED
+            }
+            if (autoReplied) return SENT
+            return when (legacyDecision?.trim()?.uppercase(Locale.ROOT)) {
+                "DRAFT_ONLY" -> HELD_DRAFT
+                "IGNORE" -> SKIPPED
+                else -> SKIPPED
+            }
+        }
+    }
+}
+
+enum class AutoReplyHistoryFilter(
+    val label: String,
+    val decisionStatus: AutoReplyDecisionStatus?
+) {
+    ALL("All", null),
+    SENT("Sent", AutoReplyDecisionStatus.SENT),
+    DRAFTS("Drafts", AutoReplyDecisionStatus.HELD_DRAFT),
+    SKIPPED("Skipped", AutoReplyDecisionStatus.SKIPPED)
+}
+
+data class AutoReplyHistoryCounts(
+    val total: Int = 0,
+    val sent: Int = 0,
+    val drafts: Int = 0,
+    val skipped: Int = 0
+) {
+    fun countFor(filter: AutoReplyHistoryFilter): Int = when (filter) {
+        AutoReplyHistoryFilter.ALL -> total
+        AutoReplyHistoryFilter.SENT -> sent
+        AutoReplyHistoryFilter.DRAFTS -> drafts
+        AutoReplyHistoryFilter.SKIPPED -> skipped
+    }
+}
+
+data class AutoReplyHistoryPage(
+    val items: List<IncomingChatNotification>,
+    val totalForFilter: Int,
+    val counts: AutoReplyHistoryCounts,
+    val offset: Int,
+    val pageSize: Int,
+    val hasMore: Boolean,
+    val recoveredSilently: Boolean = false
+)
+
+data class AutoReplyIndexRecoveryResult(
+    val success: Boolean,
+    val repairedSilently: Boolean,
+    val rebuiltStore: Boolean = false,
+    val salvagedRowCount: Int = 0,
+    val message: String,
+    val errorDiagnostic: String = ""
+)
+
+data class AutoReplyHistoryUiState(
+    val items: List<IncomingChatNotification> = emptyList(),
+    val selectedFilter: AutoReplyHistoryFilter = AutoReplyHistoryFilter.ALL,
+    val counts: AutoReplyHistoryCounts = AutoReplyHistoryCounts(),
+    val totalForFilter: Int = 0,
+    val hasMore: Boolean = false,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val isRebuildingIndex: Boolean = false,
+    val errorMessage: String? = null,
+    val diagnosticDetail: String? = null
+)
+
 /**
- * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v9).
- * - Stores encrypted incoming/auto-replied chat notification logs with 3-tier triage metadata
- *   (decision, confidence, risk_flags, triage_reason).
- * - Stores rolling per-thread 12-turn conversation memory (`thread_conversation_turns`) with
- *   automatic 72-hour TTL & per-thread cap pruning.
+ * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v13).
+ * Strictly isolated from `JarvisVaultDatabase` (Memory Bank, Contacts, Chats) and `JarvisSettingsStore` (API Key).
+ * - Stores encrypted incoming/auto-replied chat notification logs with Phase 3 audit fields
+ *   (`sender_key`, `decision_status`, `matched_status`, `active_persona_status`, `skip_reason`)
+ *   and indexed lookups on `timestamp_ms`, `sender_key`, `package_name`, `decision_status`, and `message_fingerprint`.
+ * - Stores rolling per-thread conversation memory (`thread_conversation_turns`) with 72-hour TTL pruning.
  * - Stores per-contact auto-reply allow/block rules (`contact_autoreply_rules`).
- * - Stores encrypted proactive briefing outcomes (`autoreply_activity_briefing`) with
- *   7-day / 200-row TTL pruning and single-delivery voice/UI seen tracking.
+ * - Stores encrypted proactive briefing outcomes (`autoreply_activity_briefing`) with 7-day / 200-row TTL pruning.
  */
 class JarvisAutonomousDatabase private constructor(private val appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
     private val secretKey: SecretKey by lazy { loadOrGenerateAes256Key() }
 
+    /** Deterministic test hook for simulating index/read failures in unit tests without mutating production flows. */
+    @Volatile
+    internal var simulatedHistoryReadFailure: Throwable? = null
+
+    @Volatile
+    internal var keepSimulatedFailureAfterRepair: Boolean = false
+
     override fun onCreate(db: SQLiteDatabase) {
+        createCoreTablesIfMissing(db)
+        ensureHistorySchemaColumns(db)
+        ensureAllIndexes(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 7) {
+            runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CALLS") }
+            runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CONTACT_LANGUAGE") }
+            runCatching {
+                val legacyDir = File(appContext.filesDir, "call_recordings")
+                if (legacyDir.exists()) {
+                    legacyDir.deleteRecursively()
+                }
+            }
+        }
+        // CRITICAL ORDERING:
+        // 1. Create any missing tables WITHOUT indexes first.
+        // 2. Introspect existing columns via PRAGMA table_info and ALTER TABLE any missing columns.
+        // 3. Backfill legacy rows with normalized decision_status / matched_status / sender_key.
+        // 4. Create all indexes strictly AFTER all target columns are guaranteed to exist.
+        createCoreTablesIfMissing(db)
+        ensureHistorySchemaColumns(db)
+        backfillLegacyHistoryColumns(db)
+        ensureAllIndexes(db)
+    }
+
+    private fun createCoreTablesIfMissing(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE_AUTO_REPLY_HISTORY (
@@ -107,6 +233,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 draft_id TEXT NOT NULL DEFAULT '',
                 sbn_key TEXT NOT NULL DEFAULT '',
                 message_fingerprint TEXT NOT NULL DEFAULT '',
+                sender_key TEXT NOT NULL DEFAULT '',
                 package_name TEXT NOT NULL,
                 app_label TEXT NOT NULL,
                 sender_name_enc TEXT NOT NULL,
@@ -122,16 +249,17 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 language TEXT NOT NULL DEFAULT 'hinglish',
                 skip_reason TEXT NOT NULL DEFAULT '',
                 decision TEXT NOT NULL DEFAULT 'AUTO_SEND',
+                decision_status TEXT NOT NULL DEFAULT 'SKIPPED',
                 confidence REAL NOT NULL DEFAULT 0.85,
                 risk_flags TEXT NOT NULL DEFAULT 'NONE',
                 triage_reason TEXT NOT NULL DEFAULT '',
                 reply_source TEXT NOT NULL DEFAULT '',
-                fallback_reason TEXT NOT NULL DEFAULT ''
+                fallback_reason TEXT NOT NULL DEFAULT '',
+                matched_status TEXT NOT NULL DEFAULT '',
+                active_persona_status TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_ts ON $TABLE_AUTO_REPLY_HISTORY(timestamp_ms DESC)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_fp ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
 
         db.execSQL(
             """
@@ -142,7 +270,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_msg_fingerprints_ts ON $TABLE_MESSAGE_FINGERPRINTS(updated_at_ms DESC)")
 
         db.execSQL(
             """
@@ -156,7 +283,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_thread_turns_lookup ON $TABLE_THREAD_TURNS(thread_key, timestamp_ms DESC)")
 
         db.execSQL(
             """
@@ -186,59 +312,286 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+    }
+
+    private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
+        val cols = HashSet<String>()
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                val colName = if (nameIdx >= 0) c.getString(nameIdx) else c.getString(1)
+                if (!colName.isNullOrBlank()) {
+                    cols.add(colName.lowercase(Locale.ROOT))
+                }
+            }
+        }
+        return cols
+    }
+
+    private fun ensureHistorySchemaColumns(db: SQLiteDatabase) {
+        val existing = readExistingColumns(db, TABLE_AUTO_REPLY_HISTORY)
+        val requiredColumns = listOf(
+            "draft_id" to "TEXT NOT NULL DEFAULT ''",
+            "sbn_key" to "TEXT NOT NULL DEFAULT ''",
+            "message_fingerprint" to "TEXT NOT NULL DEFAULT ''",
+            "sender_key" to "TEXT NOT NULL DEFAULT ''",
+            "generated_reply_enc" to "TEXT NOT NULL DEFAULT ''",
+            "skip_reason" to "TEXT NOT NULL DEFAULT ''",
+            "decision" to "TEXT NOT NULL DEFAULT 'AUTO_SEND'",
+            "decision_status" to "TEXT NOT NULL DEFAULT 'SKIPPED'",
+            "confidence" to "REAL NOT NULL DEFAULT 0.85",
+            "risk_flags" to "TEXT NOT NULL DEFAULT 'NONE'",
+            "triage_reason" to "TEXT NOT NULL DEFAULT ''",
+            "reply_source" to "TEXT NOT NULL DEFAULT ''",
+            "fallback_reason" to "TEXT NOT NULL DEFAULT ''",
+            "matched_status" to "TEXT NOT NULL DEFAULT ''",
+            "active_persona_status" to "TEXT NOT NULL DEFAULT ''"
+        )
+        for ((columnName, ddlSpec) in requiredColumns) {
+            if (columnName.lowercase(Locale.ROOT) !in existing) {
+                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN $columnName $ddlSpec")
+            }
+        }
+    }
+
+    private fun backfillLegacyHistoryColumns(db: SQLiteDatabase) {
+        // Normalize legacy `decision_status` and `matched_status` non-destructively
+        runCatching {
+            db.execSQL(
+                """
+                UPDATE $TABLE_AUTO_REPLY_HISTORY
+                SET decision_status = CASE
+                    WHEN LOWER(status) IN ('auto_sent', 'approved_sent', 'sent') THEN 'SENT'
+                    WHEN LOWER(status) IN ('queued_draft', 'draft', 'held_draft') THEN 'HELD_DRAFT'
+                    ELSE 'SKIPPED'
+                END
+                WHERE decision_status IS NULL
+                   OR TRIM(decision_status) = ''
+                   OR (LOWER(status) IN ('auto_sent', 'approved_sent', 'sent') AND decision_status != 'SENT')
+                   OR (LOWER(status) IN ('queued_draft', 'draft', 'held_draft') AND decision_status != 'HELD_DRAFT')
+                """.trimIndent()
+            )
+        }
+        runCatching {
+            db.execSQL(
+                """
+                UPDATE $TABLE_AUTO_REPLY_HISTORY
+                SET matched_status = status
+                WHERE matched_status IS NULL OR TRIM(matched_status) = ''
+                """.trimIndent()
+            )
+        }
+        // Backfill normalized `sender_key` for legacy rows without exposing raw plaintext in index keys
+        runCatching {
+            val updates = mutableListOf<Pair<String, String>>()
+            db.rawQuery(
+                "SELECT event_key, sender_name_enc FROM $TABLE_AUTO_REPLY_HISTORY WHERE sender_key IS NULL OR TRIM(sender_key) = '' LIMIT $MAX_HISTORY_ROWS",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val eventKey = c.getString(0)?.trim().orEmpty()
+                    val senderEnc = c.getString(1).orEmpty()
+                    if (eventKey.isNotEmpty()) {
+                        val key = normalizeContactRuleKey(decryptField(senderEnc))
+                        if (key.isNotEmpty()) {
+                            updates.add(eventKey to key)
+                        }
+                    }
+                }
+            }
+            if (updates.isNotEmpty()) {
+                val cv = ContentValues(1)
+                for ((eventKey, senderKey) in updates) {
+                    cv.clear()
+                    cv.put("sender_key", senderKey)
+                    db.update(TABLE_AUTO_REPLY_HISTORY, cv, "event_key = ?", arrayOf(eventKey))
+                }
+            }
+        }
+    }
+
+    private fun ensureHistoryIndexes(db: SQLiteDatabase, forceRecreate: Boolean = false) {
+        if (forceRecreate) {
+            for (indexName in HISTORY_INDEX_NAMES) {
+                runCatching { db.execSQL("DROP INDEX IF EXISTS $indexName") }
+            }
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_HISTORY_TS ON $TABLE_AUTO_REPLY_HISTORY(timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_HISTORY_SENDER_KEY ON $TABLE_AUTO_REPLY_HISTORY(sender_key, timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_HISTORY_PACKAGE ON $TABLE_AUTO_REPLY_HISTORY(package_name, timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_HISTORY_DECISION ON $TABLE_AUTO_REPLY_HISTORY(decision_status, timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_HISTORY_FP ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
+    }
+
+    private fun ensureAllIndexes(db: SQLiteDatabase) {
+        ensureHistoryIndexes(db, forceRecreate = false)
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_msg_fingerprints_ts ON $TABLE_MESSAGE_FINGERPRINTS(updated_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_thread_turns_lookup ON $TABLE_THREAD_TURNS(thread_key, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_unbriefed_ts ON $TABLE_ACTIVITY_BRIEFING(is_briefed_voice, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_ts ON $TABLE_ACTIVITY_BRIEFING(timestamp_ms DESC)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 7) {
-            runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CALLS") }
-            runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CONTACT_LANGUAGE") }
-            runCatching {
-                val legacyDir = File(appContext.filesDir, "call_recordings")
-                if (legacyDir.exists()) {
-                    legacyDir.deleteRecursively()
+    @Synchronized
+    fun getHistoryIndexNames(): Set<String> {
+        val out = LinkedHashSet<String>()
+        readableDatabase.rawQuery("PRAGMA index_list($TABLE_AUTO_REPLY_HISTORY)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                val idxName = if (nameIdx >= 0) c.getString(nameIdx) else c.getString(1)
+                if (!idxName.isNullOrBlank()) {
+                    out.add(idxName)
                 }
             }
         }
-        onCreate(db)
-        if (oldVersion < 8) {
-            // Safe non-destructive schema migration for existing v7 installations
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN decision TEXT NOT NULL DEFAULT 'AUTO_SEND'")
+        return out
+    }
+
+    /**
+     * Safely verifies and repairs ONLY the auto-reply history schema and indexes.
+     * Never touches `JarvisVaultDatabase` (Memory Bank, Contacts, Chats) or `JarvisSettingsStore` (API Key).
+     */
+    @Synchronized
+    fun verifyAndRepairHistoryIndexes(forceRecreateIndexes: Boolean = false): AutoReplyIndexRecoveryResult {
+        try {
+            val db = writableDatabase
+            createCoreTablesIfMissing(db)
+            ensureHistorySchemaColumns(db)
+            backfillLegacyHistoryColumns(db)
+            val existingIndexes = readHistoryIndexesLocked(db)
+            val missingAny = HISTORY_INDEX_NAMES.any { it !in existingIndexes }
+            if (forceRecreateIndexes || missingAny) {
+                ensureHistoryIndexes(db, forceRecreate = forceRecreateIndexes)
             }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN confidence REAL NOT NULL DEFAULT 0.85")
+            runCatching { db.execSQL("REINDEX $TABLE_AUTO_REPLY_HISTORY") }
+            // Verify index usability with an ordered probe query
+            db.rawQuery(
+                "SELECT event_key, decision_status FROM $TABLE_AUTO_REPLY_HISTORY ORDER BY timestamp_ms DESC LIMIT 1",
+                null
+            ).use { it.moveToFirst() }
+            if (!keepSimulatedFailureAfterRepair) {
+                simulatedHistoryReadFailure = null
             }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN risk_flags TEXT NOT NULL DEFAULT 'NONE'")
-            }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN triage_reason TEXT NOT NULL DEFAULT ''")
+            return AutoReplyIndexRecoveryResult(
+                success = true,
+                repairedSilently = !forceRecreateIndexes,
+                rebuiltStore = false,
+                message = "Auto-reply history indexes verified and rebuilt cleanly."
+            )
+        } catch (corrupt: SQLiteDatabaseCorruptException) {
+            Log.e(TAG, "Auto-reply SQLite corruption detected during index verification", corrupt)
+            return recoverCorruptedHistoryStoreIsolated(corrupt)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Auto-reply index verification failed (${t.javaClass.simpleName}): ${t.message}", t)
+            return recoverCorruptedHistoryStoreIsolated(t)
+        }
+    }
+
+    /**
+     * Explicit user-triggered "Rebuild History Index" action:
+     * drops and recreates all auto-reply history indexes + runs REINDEX, with isolated corruption fallback.
+     */
+    @Synchronized
+    fun rebuildHistoryIndexOnly(): AutoReplyIndexRecoveryResult {
+        keepSimulatedFailureAfterRepair = false
+        simulatedHistoryReadFailure = null
+        return verifyAndRepairHistoryIndexes(forceRecreateIndexes = true)
+    }
+
+    private fun readHistoryIndexesLocked(db: SQLiteDatabase): Set<String> {
+        val out = HashSet<String>()
+        db.rawQuery("PRAGMA index_list($TABLE_AUTO_REPLY_HISTORY)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                val idxName = if (nameIdx >= 0) c.getString(nameIdx) else c.getString(1)
+                if (!idxName.isNullOrBlank()) out.add(idxName)
             }
         }
-        if (oldVersion < 10) {
-            // Safe non-destructive schema migration for v10 draft UUIDs, sbn_key separation, and fingerprints
+        return out
+    }
+
+    /**
+     * Last-resort isolated recovery when SQLite index/table corruption prevents normal reads.
+     * Step 1: Salvage readable rows, drop & recreate ONLY `autonomous_reply_history` and its indexes.
+     * Step 2: Only if the isolated auto-reply DB file itself cannot open (`SQLiteDatabaseCorruptException`),
+     *         delete ONLY `jarvis_autonomous_calls_encrypted.db` (never Vault/Contacts/Memory/API Key).
+     */
+    private fun recoverCorruptedHistoryStoreIsolated(cause: Throwable): AutoReplyIndexRecoveryResult {
+        val diagnostic = "${cause.javaClass.simpleName}: ${cause.message.orEmpty().take(120)}"
+        try {
+            val db = writableDatabase
+            val salvaged = mutableListOf<IncomingChatNotification>()
             runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN draft_id TEXT NOT NULL DEFAULT ''")
+                db.rawQuery("SELECT * FROM $TABLE_AUTO_REPLY_HISTORY LIMIT $MAX_HISTORY_ROWS", null).use { c ->
+                    while (c.moveToNext()) {
+                        runCatching { readHistoryRow(c) }.getOrNull()?.let { salvaged.add(it) }
+                    }
+                }
             }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN sbn_key TEXT NOT NULL DEFAULT ''")
+            db.beginTransaction()
+            try {
+                for (indexName in HISTORY_INDEX_NAMES) {
+                    runCatching { db.execSQL("DROP INDEX IF EXISTS $indexName") }
+                }
+                db.execSQL("DROP TABLE IF EXISTS $TABLE_AUTO_REPLY_HISTORY")
+                createCoreTablesIfMissing(db)
+                ensureHistorySchemaColumns(db)
+                ensureAllIndexes(db)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN message_fingerprint TEXT NOT NULL DEFAULT ''")
+            for (row in salvaged) {
+                runCatching { upsertAutoReplyHistory(row) }
             }
-            runCatching {
-                db.execSQL("CREATE INDEX IF NOT EXISTS idx_reply_history_fp ON $TABLE_AUTO_REPLY_HISTORY(message_fingerprint)")
+            if (!keepSimulatedFailureAfterRepair) {
+                simulatedHistoryReadFailure = null
             }
-        }
-        if (oldVersion < 12) {
-            // Safe non-destructive schema migration for v12 reply_source & fallback_reason diagnostics
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN reply_source TEXT NOT NULL DEFAULT ''")
-            }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN fallback_reason TEXT NOT NULL DEFAULT ''")
+            Log.w(TAG, "Recovered auto-reply history table in isolation (salvaged ${salvaged.size} rows).")
+            return AutoReplyIndexRecoveryResult(
+                success = true,
+                repairedSilently = false,
+                rebuiltStore = true,
+                salvagedRowCount = salvaged.size,
+                message = "Rebuilt auto-reply history index (${salvaged.size} entries preserved).",
+                errorDiagnostic = diagnostic
+            )
+        } catch (tableErr: Throwable) {
+            Log.e(TAG, "Table-level recovery failed; recreating isolated auto-reply DB file only", tableErr)
+            return try {
+                runCatching { close() }
+                val dbFile = appContext.getDatabasePath(DB_NAME)
+                val deleted = appContext.deleteDatabase(DB_NAME)
+                if (!deleted && dbFile.exists()) {
+                    runCatching { dbFile.delete() }
+                }
+                runCatching { File("${dbFile.path}-wal").delete() }
+                runCatching { File("${dbFile.path}-shm").delete() }
+                runCatching { File("${dbFile.path}-journal").delete() }
+                // Re-open fresh isolated auto-reply store
+                val freshDb = writableDatabase
+                createCoreTablesIfMissing(freshDb)
+                ensureHistorySchemaColumns(freshDb)
+                ensureAllIndexes(freshDb)
+                if (!keepSimulatedFailureAfterRepair) {
+                    simulatedHistoryReadFailure = null
+                }
+                AutoReplyIndexRecoveryResult(
+                    success = true,
+                    repairedSilently = false,
+                    rebuiltStore = true,
+                    salvagedRowCount = 0,
+                    message = "Recreated isolated auto-reply history store cleanly.",
+                    errorDiagnostic = diagnostic
+                )
+            } catch (fatal: Throwable) {
+                Log.e(TAG, "Isolated auto-reply DB recovery failed", fatal)
+                AutoReplyIndexRecoveryResult(
+                    success = false,
+                    repairedSilently = false,
+                    rebuiltStore = false,
+                    message = "Unable to rebuild auto-reply history index.",
+                    errorDiagnostic = "${fatal.javaClass.simpleName}: ${fatal.message.orEmpty().take(120)}"
+                )
             }
         }
     }
@@ -271,12 +624,29 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 messageText = event.messageText
             )
         }
+        val cleanSenderKey = event.senderKey.trim().ifEmpty {
+            normalizeContactRuleKey(event.senderName)
+        }
+        val statusBasedDecision = when (event.status.trim().lowercase(Locale.ROOT)) {
+            "auto_sent", "approved_sent", "sent" -> AutoReplyDecisionStatus.SENT
+            "queued_draft", "draft", "held_draft" -> AutoReplyDecisionStatus.HELD_DRAFT
+            "skipped", "failed" -> AutoReplyDecisionStatus.SKIPPED
+            else -> null
+        }
+        val resolvedDecisionStatus = (statusBasedDecision ?: AutoReplyDecisionStatus.fromWireOrLegacy(
+            decisionStatus = event.decisionStatus,
+            legacyStatus = event.status,
+            legacyDecision = event.decision,
+            autoReplied = event.autoReplied
+        )).wireValue
+        val cleanMatchedStatus = event.matchedStatus.trim().ifEmpty { event.status }
         val riskFlagsWire = event.riskFlags.filter { it.isNotBlank() }.joinToString(",").ifEmpty { "NONE" }
         val values = ContentValues().apply {
             put("event_key", cleanDraftId)
             put("draft_id", cleanDraftId)
             put("sbn_key", cleanSbnKey)
             put("message_fingerprint", cleanFingerprint)
+            put("sender_key", cleanSenderKey)
             put("package_name", event.packageName)
             put("app_label", event.appLabel)
             put("sender_name_enc", encryptField(event.senderName))
@@ -292,25 +662,43 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("language", event.language)
             put("skip_reason", event.skipReason)
             put("decision", event.decision)
+            put("decision_status", resolvedDecisionStatus)
             put("confidence", event.confidence.toDouble())
             put("risk_flags", riskFlagsWire)
             put("triage_reason", event.triageReason)
             put("reply_source", event.replySource)
             put("fallback_reason", event.fallbackReason)
+            put("matched_status", cleanMatchedStatus)
+            put("active_persona_status", event.activePersonaStatus.trim())
         }
-        writableDatabase.insertWithOnConflict(
-            TABLE_AUTO_REPLY_HISTORY,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        try {
+            writableDatabase.insertWithOnConflict(
+                TABLE_AUTO_REPLY_HISTORY,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+        } catch (err: SQLiteException) {
+            Log.e(TAG, "upsertAutoReplyHistory failed (${err.javaClass.simpleName}); running isolated repair & single retry", err)
+            val repaired = verifyAndRepairHistoryIndexes(forceRecreateIndexes = true)
+            if (repaired.success) {
+                writableDatabase.insertWithOnConflict(
+                    TABLE_AUTO_REPLY_HISTORY,
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            } else {
+                throw err
+            }
+        }
         runCatching {
             writableDatabase.execSQL(
                 """
                 DELETE FROM $TABLE_AUTO_REPLY_HISTORY
                 WHERE event_key NOT IN (
                     SELECT event_key FROM $TABLE_AUTO_REPLY_HISTORY
-                    ORDER BY timestamp_ms DESC LIMIT 120
+                    ORDER BY timestamp_ms DESC LIMIT $MAX_HISTORY_ROWS
                 )
                 """.trimIndent()
             )
@@ -319,71 +707,200 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun getRecentAutoReplyHistory(limit: Int = 50): List<IncomingChatNotification> {
+        val safeLimit = limit.coerceIn(1, MAX_HISTORY_ROWS)
+        return getAutoReplyHistoryPage(
+            limit = safeLimit,
+            offset = 0,
+            filter = AutoReplyHistoryFilter.ALL,
+            allowSilentRepair = true
+        ).items
+    }
+
+    /**
+     * Paginated, indexed query for the Msgs tab (default 100 entries/page, up to 300 persisted rows).
+     * Automatically performs silent index repair + single retry if a SQLite/index exception occurs.
+     */
+    @Synchronized
+    fun getAutoReplyHistoryPage(
+        limit: Int = DEFAULT_HISTORY_PAGE_SIZE,
+        offset: Int = 0,
+        filter: AutoReplyHistoryFilter = AutoReplyHistoryFilter.ALL,
+        allowSilentRepair: Boolean = true
+    ): AutoReplyHistoryPage {
+        val safeLimit = limit.coerceIn(1, MAX_HISTORY_ROWS)
+        val safeOffset = offset.coerceAtLeast(0)
+        return try {
+            queryHistoryPageInternal(safeLimit, safeOffset, filter, recoveredSilently = false)
+        } catch (corrupt: SQLiteDatabaseCorruptException) {
+            Log.e(TAG, "Auto-reply history DB corrupt (${corrupt.message}); attempting isolated recovery", corrupt)
+            if (!allowSilentRepair) {
+                throw corrupt
+            }
+            val repair = recoverCorruptedHistoryStoreIsolated(corrupt)
+            if (!repair.success) {
+                throw corrupt
+            }
+            queryHistoryPageInternal(safeLimit, safeOffset, filter, recoveredSilently = true)
+        } catch (err: Throwable) {
+            Log.e(TAG, "Auto-reply history query failed (${err.javaClass.simpleName}): ${err.message}", err)
+            if (!allowSilentRepair) {
+                throw err
+            }
+            val repair = verifyAndRepairHistoryIndexes(forceRecreateIndexes = true)
+            if (!repair.success) {
+                throw err
+            }
+            // Single automatic retry after silent index repair
+            queryHistoryPageInternal(safeLimit, safeOffset, filter, recoveredSilently = true)
+        }
+    }
+
+    private fun queryHistoryPageInternal(
+        safeLimit: Int,
+        safeOffset: Int,
+        filter: AutoReplyHistoryFilter,
+        recoveredSilently: Boolean
+    ): AutoReplyHistoryPage {
+        simulatedHistoryReadFailure?.let { injected ->
+            if (!keepSimulatedFailureAfterRepair) {
+                simulatedHistoryReadFailure = null
+            }
+            throw injected
+        }
+
+        val db = readableDatabase
+        val counts = queryHistoryCountsLocked(db)
+        val filterStatus = filter.decisionStatus?.wireValue
+        val selection = if (filterStatus != null) "decision_status = ?" else null
+        val selectionArgs = if (filterStatus != null) arrayOf(filterStatus) else null
         val list = mutableListOf<IncomingChatNotification>()
-        val cursor = readableDatabase.query(
+        val limitClause = if (safeOffset > 0) "$safeOffset,$safeLimit" else safeLimit.toString()
+
+        val cursor = db.query(
             TABLE_AUTO_REPLY_HISTORY,
             null,
-            null,
-            null,
+            selection,
+            selectionArgs,
             null,
             null,
             "timestamp_ms DESC",
-            limit.coerceIn(1, 120).toString()
+            limitClause
         )
         cursor.use { c ->
-            val draftIdIdx = c.getColumnIndex("draft_id")
-            val sbnKeyIdx = c.getColumnIndex("sbn_key")
-            val fpIdx = c.getColumnIndex("message_fingerprint")
-            val decisionIdx = c.getColumnIndex("decision")
-            val confidenceIdx = c.getColumnIndex("confidence")
-            val riskFlagsIdx = c.getColumnIndex("risk_flags")
-            val triageReasonIdx = c.getColumnIndex("triage_reason")
-            val replySourceIdx = c.getColumnIndex("reply_source")
-            val fallbackReasonIdx = c.getColumnIndex("fallback_reason")
             while (c.moveToNext()) {
-                val storedEventKey = c.getString(c.getColumnIndexOrThrow("event_key"))
-                val storedDraftId = if (draftIdIdx >= 0) c.getString(draftIdIdx).orEmpty().trim() else ""
-                val storedSbnKey = if (sbnKeyIdx >= 0) c.getString(sbnKeyIdx).orEmpty().trim() else ""
-                val storedFp = if (fpIdx >= 0) c.getString(fpIdx).orEmpty().trim() else ""
-                val pkg = c.getString(c.getColumnIndexOrThrow("package_name"))
-                val sender = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc")))
-                val msg = decryptField(c.getString(c.getColumnIndexOrThrow("message_text_enc")))
-                val rawFlags = if (riskFlagsIdx >= 0) c.getString(riskFlagsIdx).orEmpty() else "NONE"
-                val parsedFlags = rawFlags.split(',')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.equals("NONE", ignoreCase = true) }
-                list.add(
-                    IncomingChatNotification(
-                        key = storedSbnKey.ifEmpty { storedEventKey },
-                        packageName = pkg,
-                        appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
-                        senderName = sender,
-                        messageText = msg,
-                        timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
-                        hasDirectRemoteReply = c.getInt(c.getColumnIndexOrThrow("has_direct_reply")) != 0,
-                        autoReplied = c.getInt(c.getColumnIndexOrThrow("auto_replied")) != 0,
-                        generatedReply = decryptField(c.getString(c.getColumnIndexOrThrow("generated_reply_enc"))),
-                        status = c.getString(c.getColumnIndexOrThrow("status")) ?: "received",
-                        intent = c.getString(c.getColumnIndexOrThrow("intent")) ?: "",
-                        urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
-                        relationship = c.getString(c.getColumnIndexOrThrow("relationship")) ?: "unknown",
-                        language = c.getString(c.getColumnIndexOrThrow("language")) ?: "hinglish",
-                        skipReason = c.getString(c.getColumnIndexOrThrow("skip_reason")) ?: "",
-                        decision = if (decisionIdx >= 0) c.getString(decisionIdx) ?: "AUTO_SEND" else "AUTO_SEND",
-                        confidence = if (confidenceIdx >= 0) c.getFloat(confidenceIdx) else 0.85f,
-                        riskFlags = parsedFlags,
-                        triageReason = if (triageReasonIdx >= 0) c.getString(triageReasonIdx) ?: "" else "",
-                        id = storedDraftId.ifEmpty { storedEventKey },
-                        messageFingerprint = storedFp.ifEmpty {
-                            JarvisNotificationListenerService.computeMessageFingerprint(pkg, sender, msg)
-                        },
-                        replySource = if (replySourceIdx >= 0) c.getString(replySourceIdx) ?: "" else "",
-                        fallbackReason = if (fallbackReasonIdx >= 0) c.getString(fallbackReasonIdx) ?: "" else ""
-                    )
-                )
+                list.add(readHistoryRow(c))
             }
         }
-        return list
+        val totalForFilter = counts.countFor(filter)
+        val hasMore = (safeOffset + list.size) < totalForFilter
+        return AutoReplyHistoryPage(
+            items = list,
+            totalForFilter = totalForFilter,
+            counts = counts,
+            offset = safeOffset,
+            pageSize = safeLimit,
+            hasMore = hasMore,
+            recoveredSilently = recoveredSilently
+        )
+    }
+
+    private fun queryHistoryCountsLocked(db: SQLiteDatabase): AutoReplyHistoryCounts {
+        var sent = 0
+        var drafts = 0
+        var skipped = 0
+        db.rawQuery(
+            "SELECT decision_status, COUNT(*) FROM $TABLE_AUTO_REPLY_HISTORY GROUP BY decision_status",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val status = c.getString(0)?.trim()?.uppercase(Locale.ROOT).orEmpty()
+                val count = c.getInt(1).coerceAtLeast(0)
+                when (status) {
+                    AutoReplyDecisionStatus.SENT.wireValue -> sent += count
+                    AutoReplyDecisionStatus.HELD_DRAFT.wireValue -> drafts += count
+                    else -> skipped += count
+                }
+            }
+        }
+        return AutoReplyHistoryCounts(
+            total = sent + drafts + skipped,
+            sent = sent,
+            drafts = drafts,
+            skipped = skipped
+        )
+    }
+
+    private fun readHistoryRow(c: android.database.Cursor): IncomingChatNotification {
+        val draftIdIdx = c.getColumnIndex("draft_id")
+        val sbnKeyIdx = c.getColumnIndex("sbn_key")
+        val fpIdx = c.getColumnIndex("message_fingerprint")
+        val senderKeyIdx = c.getColumnIndex("sender_key")
+        val decisionIdx = c.getColumnIndex("decision")
+        val decisionStatusIdx = c.getColumnIndex("decision_status")
+        val confidenceIdx = c.getColumnIndex("confidence")
+        val riskFlagsIdx = c.getColumnIndex("risk_flags")
+        val triageReasonIdx = c.getColumnIndex("triage_reason")
+        val replySourceIdx = c.getColumnIndex("reply_source")
+        val fallbackReasonIdx = c.getColumnIndex("fallback_reason")
+        val matchedStatusIdx = c.getColumnIndex("matched_status")
+        val personaStatusIdx = c.getColumnIndex("active_persona_status")
+
+        val storedEventKey = c.getString(c.getColumnIndexOrThrow("event_key"))
+        val storedDraftId = if (draftIdIdx >= 0) c.getString(draftIdIdx).orEmpty().trim() else ""
+        val storedSbnKey = if (sbnKeyIdx >= 0) c.getString(sbnKeyIdx).orEmpty().trim() else ""
+        val storedFp = if (fpIdx >= 0) c.getString(fpIdx).orEmpty().trim() else ""
+        val pkg = c.getString(c.getColumnIndexOrThrow("package_name"))
+        val sender = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc")))
+        val msg = decryptField(c.getString(c.getColumnIndexOrThrow("message_text_enc")))
+        val rawStatus = c.getString(c.getColumnIndexOrThrow("status")) ?: "received"
+        val autoReplied = c.getInt(c.getColumnIndexOrThrow("auto_replied")) != 0
+        val rawDecision = if (decisionIdx >= 0) c.getString(decisionIdx) ?: "AUTO_SEND" else "AUTO_SEND"
+        val rawDecisionStatus = if (decisionStatusIdx >= 0) c.getString(decisionStatusIdx) else null
+        val resolvedDecisionStatus = AutoReplyDecisionStatus.fromWireOrLegacy(
+            decisionStatus = rawDecisionStatus,
+            legacyStatus = rawStatus,
+            legacyDecision = rawDecision,
+            autoReplied = autoReplied
+        ).wireValue
+        val storedSenderKey = if (senderKeyIdx >= 0) c.getString(senderKeyIdx).orEmpty().trim() else ""
+        val storedMatchedStatus = if (matchedStatusIdx >= 0) c.getString(matchedStatusIdx).orEmpty().trim() else ""
+        val storedPersonaStatus = if (personaStatusIdx >= 0) c.getString(personaStatusIdx).orEmpty().trim() else ""
+        val rawFlags = if (riskFlagsIdx >= 0) c.getString(riskFlagsIdx).orEmpty() else "NONE"
+        val parsedFlags = rawFlags.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("NONE", ignoreCase = true) }
+
+        return IncomingChatNotification(
+            key = storedSbnKey.ifEmpty { storedEventKey },
+            packageName = pkg,
+            appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
+            senderName = sender,
+            messageText = msg,
+            timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
+            hasDirectRemoteReply = c.getInt(c.getColumnIndexOrThrow("has_direct_reply")) != 0,
+            autoReplied = autoReplied,
+            generatedReply = decryptField(c.getString(c.getColumnIndexOrThrow("generated_reply_enc"))),
+            status = rawStatus,
+            intent = c.getString(c.getColumnIndexOrThrow("intent")) ?: "",
+            urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
+            relationship = c.getString(c.getColumnIndexOrThrow("relationship")) ?: "unknown",
+            language = c.getString(c.getColumnIndexOrThrow("language")) ?: "hinglish",
+            skipReason = c.getString(c.getColumnIndexOrThrow("skip_reason")) ?: "",
+            decision = rawDecision,
+            confidence = if (confidenceIdx >= 0) c.getFloat(confidenceIdx) else 0.85f,
+            riskFlags = parsedFlags,
+            triageReason = if (triageReasonIdx >= 0) c.getString(triageReasonIdx) ?: "" else "",
+            id = storedDraftId.ifEmpty { storedEventKey },
+            messageFingerprint = storedFp.ifEmpty {
+                JarvisNotificationListenerService.computeMessageFingerprint(pkg, sender, msg)
+            },
+            replySource = if (replySourceIdx >= 0) c.getString(replySourceIdx) ?: "" else "",
+            fallbackReason = if (fallbackReasonIdx >= 0) c.getString(fallbackReasonIdx) ?: "" else "",
+            senderKey = storedSenderKey.ifEmpty { normalizeContactRuleKey(sender) },
+            decisionStatus = resolvedDecisionStatus,
+            matchedStatus = storedMatchedStatus.ifEmpty { rawStatus },
+            activePersonaStatus = storedPersonaStatus
+        )
     }
 
     @Synchronized
@@ -485,6 +1002,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         if (cleanId.isEmpty() && cleanFp.isEmpty()) return 0
         val values = ContentValues().apply {
             put("status", "skipped")
+            put("decision_status", AutoReplyDecisionStatus.SKIPPED.wireValue)
+            put("matched_status", "skipped")
             put("skip_reason", "Dismissed by user")
         }
         val updatedRows = if (cleanFp.isNotEmpty() && cleanId.isNotEmpty()) {
@@ -517,9 +1036,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun markAllPendingDraftsDismissed(nowMs: Long = System.currentTimeMillis()): List<IncomingChatNotification> {
-        val pending = getRecentAutoReplyHistory(120).filter { it.status == "queued_draft" }
+        val pending = getRecentAutoReplyHistory(MAX_HISTORY_ROWS).filter { it.status == "queued_draft" }
         val values = ContentValues().apply {
             put("status", "skipped")
+            put("decision_status", AutoReplyDecisionStatus.SKIPPED.wireValue)
+            put("matched_status", "skipped")
             put("skip_reason", "Dismissed by user")
         }
         writableDatabase.beginTransaction()
@@ -560,6 +1081,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         if (cleanFp.isEmpty() && cleanSbn.isEmpty()) return 0
         val values = ContentValues().apply {
             put("status", "skipped")
+            put("decision_status", AutoReplyDecisionStatus.SKIPPED.wireValue)
+            put("matched_status", "skipped")
             put("skip_reason", "Auto-cleared after reply sent")
         }
         val rows = when {
@@ -1112,15 +1635,32 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     companion object {
-        private const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 12
+        private const val TAG = "JarvisAutoReplyDB"
+        const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
+        const val DB_VERSION = 13
+        const val MAX_HISTORY_ROWS = 300
+        const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
         private const val LEGACY_TABLE_CONTACT_LANGUAGE = "contact_language_memory"
-        private const val TABLE_AUTO_REPLY_HISTORY = "autonomous_reply_history"
+        const val TABLE_AUTO_REPLY_HISTORY = "autonomous_reply_history"
         private const val TABLE_THREAD_TURNS = "thread_conversation_turns"
         private const val TABLE_CONTACT_RULES = "contact_autoreply_rules"
         private const val TABLE_ACTIVITY_BRIEFING = "autoreply_activity_briefing"
         private const val TABLE_MESSAGE_FINGERPRINTS = "autoreply_message_fingerprints"
+
+        const val IDX_HISTORY_TS = "idx_reply_history_ts"
+        const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
+        const val IDX_HISTORY_PACKAGE = "idx_reply_history_pkg"
+        const val IDX_HISTORY_DECISION = "idx_reply_history_decision"
+        const val IDX_HISTORY_FP = "idx_reply_history_fp"
+
+        val HISTORY_INDEX_NAMES = listOf(
+            IDX_HISTORY_TS,
+            IDX_HISTORY_SENDER_KEY,
+            IDX_HISTORY_PACKAGE,
+            IDX_HISTORY_DECISION,
+            IDX_HISTORY_FP
+        )
 
         private const val MAX_TURNS_PER_THREAD = 20
         private const val THREAD_TURN_TTL_MS = 72L * 3600_000L // 72 hours

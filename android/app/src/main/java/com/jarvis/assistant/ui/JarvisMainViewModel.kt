@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,9 @@ import com.jarvis.assistant.automation.JarvisSelfAwareness
 import com.jarvis.assistant.automation.NativeDeviceController
 import com.jarvis.assistant.automation.NativeToolExecutor
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
+import com.jarvis.assistant.autoreply.AutoReplyHistoryCounts
+import com.jarvis.assistant.autoreply.AutoReplyHistoryFilter
+import com.jarvis.assistant.autoreply.AutoReplyHistoryUiState
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.autoreply.IncomingChatNotification
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
@@ -331,6 +335,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _recentIncomingChats = MutableStateFlow<List<IncomingChatNotification>>(emptyList())
     val recentIncomingChats: StateFlow<List<IncomingChatNotification>> = _recentIncomingChats.asStateFlow()
+
+    private val _autoReplyHistoryState = MutableStateFlow(AutoReplyHistoryUiState())
+    val autoReplyHistoryState: StateFlow<AutoReplyHistoryUiState> = _autoReplyHistoryState.asStateFlow()
+    private var autoReplyHistoryLoadJob: Job? = null
 
     private val _oemCompatibilityReport = MutableStateFlow(
         OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
@@ -684,6 +692,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             JarvisNotificationListenerService.incomingFlow.collect {
                 _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+                loadAutoReplyHistory(reset = true)
             }
         }
 
@@ -2814,6 +2823,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             settingsStore.resetToDefaults()
             autoReplyConfigRepo.resetToDefaults()
             _recentIncomingChats.value = emptyList()
+            _autoReplyHistoryState.value = AutoReplyHistoryUiState()
             refreshPermissionsHealth()
             showToast("All local app data reset.")
         }
@@ -2822,10 +2832,170 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     // ── Autonomous Message Auto-Reply & Background Permissions ──────────────
 
     fun refreshAutonomousCommData() {
+        loadAutoReplyHistory(reset = true)
         viewModelScope.launch(Dispatchers.IO) {
-            _recentIncomingChats.value = JarvisNotificationListenerService.loadPersistedNotifications(appContext)
             _oemCompatibilityReport.value = OemCompatibilityWizard.inspectDeviceCompatibility(appContext)
             AutoReplyBriefingCoordinator.refreshUnbriefedSummary(appContext)
+        }
+    }
+
+    fun loadAutoReplyHistory(
+        filter: AutoReplyHistoryFilter = _autoReplyHistoryState.value.selectedFilter,
+        reset: Boolean = true
+    ) {
+        val current = _autoReplyHistoryState.value
+        if (!reset && (current.isLoading || current.isLoadingMore || current.isRebuildingIndex || !current.hasMore)) {
+            return
+        }
+        val offset = if (reset) 0 else current.items.size
+        if (reset) {
+            autoReplyHistoryLoadJob?.cancel()
+        }
+        _autoReplyHistoryState.update { state ->
+            state.copy(
+                selectedFilter = filter,
+                isLoading = reset,
+                isLoadingMore = !reset,
+                errorMessage = if (reset) null else state.errorMessage,
+                diagnosticDetail = if (reset) null else state.diagnosticDetail
+            )
+        }
+        autoReplyHistoryLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val page = JarvisNotificationListenerService.loadAutoReplyHistoryPage(
+                    context = appContext,
+                    limit = JarvisAutonomousDatabase.DEFAULT_HISTORY_PAGE_SIZE,
+                    offset = offset,
+                    filter = filter
+                )
+                val mergedItems = if (reset) {
+                    page.items
+                } else {
+                    val existingIds = current.items.mapTo(HashSet(current.items.size)) { it.id }
+                    current.items + page.items.filter { existingIds.add(it.id) }
+                }
+                _autoReplyHistoryState.update { state ->
+                    state.copy(
+                        items = mergedItems,
+                        selectedFilter = filter,
+                        counts = page.counts,
+                        totalForFilter = page.totalForFilter,
+                        hasMore = page.hasMore,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        isRebuildingIndex = false,
+                        errorMessage = null,
+                        diagnosticDetail = null
+                    )
+                }
+                val recent = JarvisNotificationListenerService.getRecentNotifications()
+                if (recent.isNotEmpty() || (reset && filter == AutoReplyHistoryFilter.ALL)) {
+                    _recentIncomingChats.value = recent
+                }
+            } catch (err: Throwable) {
+                Log.e(
+                    "JarvisMainVM",
+                    "Auto-reply history failed even after silent index repair (filter=${filter.name}, offset=$offset): ${err.javaClass.simpleName}: ${err.message}",
+                    err
+                )
+                val safeDiag = "${err.javaClass.simpleName}: ${err.message.orEmpty().take(120)}"
+                _autoReplyHistoryState.update { state ->
+                    state.copy(
+                        selectedFilter = filter,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        isRebuildingIndex = false,
+                        errorMessage = "Auto-reply history index could not be loaded automatically. Tap Rebuild History Index — your Memory Bank, Contacts, and API Key remain untouched.",
+                        diagnosticDetail = safeDiag
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectAutoReplyHistoryFilter(filter: AutoReplyHistoryFilter) {
+        if (_autoReplyHistoryState.value.selectedFilter == filter &&
+            _autoReplyHistoryState.value.errorMessage == null &&
+            !_autoReplyHistoryState.value.isLoading
+        ) {
+            return
+        }
+        loadAutoReplyHistory(filter = filter, reset = true)
+    }
+
+    fun loadMoreAutoReplyHistory() {
+        loadAutoReplyHistory(
+            filter = _autoReplyHistoryState.value.selectedFilter,
+            reset = false
+        )
+    }
+
+    fun rebuildAutoReplyHistoryIndex() {
+        if (_autoReplyHistoryState.value.isRebuildingIndex) return
+        val activeFilter = _autoReplyHistoryState.value.selectedFilter
+        autoReplyHistoryLoadJob?.cancel()
+        _autoReplyHistoryState.update {
+            it.copy(
+                isRebuildingIndex = true,
+                isLoading = true,
+                errorMessage = null,
+                diagnosticDetail = null
+            )
+        }
+        autoReplyHistoryLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            val recovery = JarvisNotificationListenerService.rebuildAutoReplyHistoryIndex(appContext)
+            if (recovery.success) {
+                try {
+                    val page = JarvisNotificationListenerService.loadAutoReplyHistoryPage(
+                        context = appContext,
+                        limit = JarvisAutonomousDatabase.DEFAULT_HISTORY_PAGE_SIZE,
+                        offset = 0,
+                        filter = activeFilter
+                    )
+                    _autoReplyHistoryState.update { state ->
+                        state.copy(
+                            items = page.items,
+                            selectedFilter = activeFilter,
+                            counts = page.counts,
+                            totalForFilter = page.totalForFilter,
+                            hasMore = page.hasMore,
+                            isLoading = false,
+                            isLoadingMore = false,
+                            isRebuildingIndex = false,
+                            errorMessage = null,
+                            diagnosticDetail = null
+                        )
+                    }
+                    _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications()
+                    withContext(Dispatchers.Main) {
+                        showToast(recovery.message)
+                    }
+                } catch (err: Throwable) {
+                    Log.e("JarvisMainVM", "Reload after rebuilding auto-reply history index failed", err)
+                    _autoReplyHistoryState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            isRebuildingIndex = false,
+                            errorMessage = "Index rebuilt, but reloading history failed. Tap Rebuild History Index to retry.",
+                            diagnosticDetail = "${err.javaClass.simpleName}: ${err.message.orEmpty().take(120)}"
+                        )
+                    }
+                }
+            } else {
+                _autoReplyHistoryState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        isRebuildingIndex = false,
+                        errorMessage = recovery.message,
+                        diagnosticDetail = recovery.errorDiagnostic.ifBlank { null }
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    showToast(recovery.message)
+                }
+            }
         }
     }
 
@@ -2883,6 +3053,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 context = appContext
             )
             _recentIncomingChats.value = JarvisNotificationListenerService.getRecentNotifications().toList()
+            loadAutoReplyHistory(reset = true)
             withContext(Dispatchers.Main) {
                 showToast(if (sent) "Reply sent silently." else "Reply could not be dispatched — notification may have expired.")
             }
@@ -2914,6 +3085,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (persisted.isNotEmpty()) {
                 _recentIncomingChats.value = persisted.toList()
             }
+            loadAutoReplyHistory(reset = true)
         }
     }
 
@@ -2934,6 +3106,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (persisted.isNotEmpty()) {
                 _recentIncomingChats.value = persisted.toList()
             }
+            loadAutoReplyHistory(reset = true)
             if (hadPending || clearedCount > 0) {
                 withContext(Dispatchers.Main) {
                     showToast("All pending drafts cleared.")
@@ -2946,6 +3119,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             JarvisNotificationListenerService.clearAutoReplyHistory(appContext)
             _recentIncomingChats.value = emptyList()
+            _autoReplyHistoryState.update { state ->
+                state.copy(
+                    items = emptyList(),
+                    counts = AutoReplyHistoryCounts(),
+                    totalForFilter = 0,
+                    hasMore = false,
+                    isLoading = false,
+                    isLoadingMore = false,
+                    errorMessage = null,
+                    diagnosticDetail = null
+                )
+            }
             withContext(Dispatchers.Main) {
                 showToast("Auto-reply history log cleared.")
             }

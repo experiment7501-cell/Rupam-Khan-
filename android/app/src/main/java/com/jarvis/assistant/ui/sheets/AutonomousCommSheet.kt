@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.autoreply.AutoReplyDecisionStatus
+import com.jarvis.assistant.autoreply.AutoReplyHistoryCounts
+import com.jarvis.assistant.autoreply.AutoReplyHistoryFilter
+import com.jarvis.assistant.autoreply.AutoReplyHistoryUiState
 import com.jarvis.assistant.autoreply.AvailabilityStatus
 import com.jarvis.assistant.autoreply.ContactAutoReplyRule
 import com.jarvis.assistant.autoreply.ContactAutoReplyRuleMode
@@ -126,7 +131,11 @@ fun AutonomousCommSheet(
         proactiveTalkBriefing: Boolean?,
         postReplyNotification: Boolean?,
         hideReplyTextOnLockscreen: Boolean?
-    ) -> Unit = { _, _, _ -> }
+    ) -> Unit = { _, _, _ -> },
+    historyState: AutoReplyHistoryUiState? = null,
+    onSelectHistoryFilter: (AutoReplyHistoryFilter) -> Unit = {},
+    onLoadMoreHistory: () -> Unit = {},
+    onRebuildHistoryIndex: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -171,6 +180,61 @@ fun AutonomousCommSheet(
     val pendingDrafts = remember(incomingChats) {
         incomingChats.filter { it.status == "queued_draft" }
     }
+    var localHistoryFilter by remember { mutableStateOf(AutoReplyHistoryFilter.ALL) }
+    val activeHistoryFilter = historyState?.selectedFilter ?: localHistoryFilter
+
+    val fallbackCounts = remember(incomingChats) {
+        var sent = 0
+        var drafts = 0
+        var skipped = 0
+        for (item in incomingChats) {
+            when (item.resolvedDecisionStatus) {
+                AutoReplyDecisionStatus.SENT -> sent++
+                AutoReplyDecisionStatus.HELD_DRAFT -> drafts++
+                AutoReplyDecisionStatus.SKIPPED -> skipped++
+            }
+        }
+        AutoReplyHistoryCounts(
+            total = incomingChats.size,
+            sent = sent,
+            drafts = drafts,
+            skipped = skipped
+        )
+    }
+    val useFallbackSnapshot = historyState == null ||
+        (historyState.items.isEmpty() &&
+            !historyState.isLoading &&
+            historyState.errorMessage == null &&
+            historyState.counts.total == 0 &&
+            incomingChats.isNotEmpty())
+    val effectiveCounts = if (useFallbackSnapshot || historyState == null) fallbackCounts else historyState.counts
+    val displayedHistory = remember(historyState, incomingChats, activeHistoryFilter, useFallbackSnapshot) {
+        if (!useFallbackSnapshot && historyState != null) {
+            historyState.items
+        } else {
+            val targetDecision = activeHistoryFilter.decisionStatus
+            if (targetDecision == null) {
+                incomingChats
+            } else {
+                incomingChats.filter { it.resolvedDecisionStatus == targetDecision }
+            }
+        }
+    }
+    val totalForCurrentFilter = if (!useFallbackSnapshot && historyState != null) {
+        historyState.totalForFilter
+    } else {
+        displayedHistory.size
+    }
+    val hasMoreHistory = if (!useFallbackSnapshot && historyState != null) {
+        historyState.hasMore
+    } else {
+        false
+    }
+    val isHistoryLoading = historyState?.isLoading == true
+    val isHistoryLoadingMore = historyState?.isLoadingMore == true
+    val isRebuildingHistory = historyState?.isRebuildingIndex == true
+    val historyErrorMessage = historyState?.errorMessage
+    val historyDiagnosticDetail = historyState?.diagnosticDetail
 
     LazyColumn(
         modifier = Modifier
@@ -1158,10 +1222,10 @@ fun AutonomousCommSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ClaySectionLabel(
-                        text = "Auto-Reply History (${incomingChats.size})",
+                        text = "Auto-Reply History (${effectiveCounts.total})",
                         modifier = Modifier.weight(1f)
                     )
-                    if (incomingChats.isNotEmpty()) {
+                    if (effectiveCounts.total > 0 || displayedHistory.isNotEmpty()) {
                         ClayButtonContainer(
                             modifier = Modifier
                                 .height(32.dp)
@@ -1184,7 +1248,157 @@ fun AutonomousCommSheet(
                 }
             }
 
-            if (incomingChats.isEmpty()) {
+            item(key = "comm_history_filter_row") {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("comm_history_filter_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AutoReplyHistoryFilter.entries.forEach { filter ->
+                        val selected = activeHistoryFilter == filter
+                        val count = effectiveCounts.countFor(filter)
+                        ClayButtonContainer(
+                            modifier = Modifier.testTag("comm_history_filter_${filter.name.lowercase(Locale.ROOT)}"),
+                            tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                            cornerRadius = 14.dp,
+                            onClick = {
+                                localHistoryFilter = filter
+                                onSelectHistoryFilter(filter)
+                            }
+                        ) {
+                            Text(
+                                text = "${filter.label} ($count)",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (selected) Color.White else palette.ink,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (historyErrorMessage != null) {
+                item(key = "comm_history_error_card") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comm_history_error_card")
+                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 3.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = "History index error",
+                                tint = palette.terracottaAccentText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Auto-Reply Index Needs Repair",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                        }
+                        Text(
+                            text = historyErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                        if (!historyDiagnosticDetail.isNullOrBlank()) {
+                            Text(
+                                text = historyDiagnosticDetail,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comm_rebuild_history_index_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 14.dp,
+                            enabled = !isRebuildingHistory,
+                            onClick = onRebuildHistoryIndex
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isRebuildingHistory) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Rebuild history index",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isRebuildingHistory) "Rebuilding History Index..." else "Rebuild History Index",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isHistoryLoading && displayedHistory.isEmpty() && historyErrorMessage == null) {
+                item(key = "comm_history_loading") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comm_history_loading")
+                            .clayInset(palette, cornerRadius = 20.dp)
+                            .padding(horizontal = 16.dp, vertical = 22.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            color = palette.tealAccentText,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.size(12.dp))
+                        Text(
+                            text = "Loading auto-reply activity history...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            } else if (displayedHistory.isEmpty() && historyErrorMessage == null) {
+                val emptyTitle = when (activeHistoryFilter) {
+                    AutoReplyHistoryFilter.ALL -> "No autonomous messages yet"
+                    AutoReplyHistoryFilter.SENT -> "No sent auto-replies yet"
+                    AutoReplyHistoryFilter.DRAFTS -> "No held drafts logged"
+                    AutoReplyHistoryFilter.SKIPPED -> "No skipped messages logged"
+                }
+                val emptySubtitle = when (activeHistoryFilter) {
+                    AutoReplyHistoryFilter.ALL -> "Enable one or more apps under Rules -> Monitored Messaging Apps. Background auto-replies persist here even across restarts."
+                    AutoReplyHistoryFilter.SENT -> "Replies sent automatically or approved by you will appear here."
+                    AutoReplyHistoryFilter.DRAFTS -> "Messages held for your approval or financial review will appear here."
+                    AutoReplyHistoryFilter.SKIPPED -> "Blocked contacts, quiet-hours skips, and ignored messages will appear here."
+                }
                 item(key = "comm_empty_msgs") {
                     Column(
                         modifier = Modifier
@@ -1208,20 +1422,20 @@ fun AutonomousCommSheet(
                             )
                         }
                         Text(
-                            text = "No autonomous messages yet",
+                            text = emptyTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
                         )
                         Text(
-                            text = "Enable one or more apps under Rules -> Monitored Messaging Apps. Background auto-replies persist here even across restarts.",
+                            text = emptySubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
                         )
                     }
                 }
-            } else {
-                items(incomingChats.take(40), key = { "hist_${it.id}" }) { chat ->
+            } else if (displayedHistory.isNotEmpty()) {
+                items(displayedHistory, key = { "hist_${it.id}" }) { chat ->
                     val statusLabel: String
                     val statusTextColor: Color
                     val statusBgColor: Color
@@ -1237,7 +1451,7 @@ fun AutonomousCommSheet(
                             statusBgColor = palette.tealMid.copy(alpha = 0.16f)
                         }
                         "queued_draft" -> {
-                            statusLabel = "Pending Draft"
+                            statusLabel = "Held Draft"
                             statusTextColor = palette.terracottaAccentText
                             statusBgColor = palette.terracottaMid.copy(alpha = 0.16f)
                         }
@@ -1252,7 +1466,7 @@ fun AutonomousCommSheet(
                             statusBgColor = palette.terracottaMid.copy(alpha = 0.14f)
                         }
                         else -> {
-                            statusLabel = "Received"
+                            statusLabel = chat.resolvedDecisionStatus.displayLabel
                             statusTextColor = palette.inkSecondary
                             statusBgColor = palette.insetTop
                         }
@@ -1387,20 +1601,67 @@ fun AutonomousCommSheet(
                                 color = palette.terracottaAccentText
                             )
                         }
-                        val effectiveReason = chat.skipReason.ifBlank {
-                            if (chat.status == "skipped") chat.triageReason else ""
+                        val effectiveReason = chat.auditReason.takeIf { reason ->
+                            reason.isNotBlank() && reason != chat.fallbackReason.trim()
                         }
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),
+                            chat.activePersonaStatus.takeIf { it.isNotBlank() }?.let { "Mode: $it" },
                             if (confPct > 0) "$confPct% conf" else null,
                             chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
-                            effectiveReason.takeIf { it.isNotBlank() }?.let { "Reason: $it" }
+                            effectiveReason?.let { "Reason: $it" }
                         ).joinToString(" · ")
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             color = palette.inkMuted
                         )
+                    }
+                }
+
+                if (hasMoreHistory) {
+                    item(key = "comm_history_load_more") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Showing ${displayedHistory.size} of $totalForCurrentFilter entries",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("comm_load_more_history_button"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 14.dp,
+                                enabled = !isHistoryLoadingMore,
+                                onClick = onLoadMoreHistory
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (isHistoryLoadingMore) {
+                                        CircularProgressIndicator(
+                                            color = palette.tealAccentText,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isHistoryLoadingMore) "Loading more..." else "Load more",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.tealAccentText
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
