@@ -1430,7 +1430,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             hyperContext: AutoReplyHyperContext,
             deterministicFlags: List<String>,
             threadTurns: List<ThreadConversationTurn>,
-            apiKey: String
+            apiKey: String,
+            context: Context? = null
         ): Pair<MessageAnalysisResult?, String> {
             if (apiKey.isBlank()) {
                 return null to "No Gemini API key configured"
@@ -1817,7 +1818,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         hyperContext = hyperContext,
                         deterministicFlags = deterministicFlags,
                         threadTurns = threadTurns,
-                        apiKey = apiKey
+                        apiKey = apiKey,
+                        context = ctx
                     )
                     if (direct != null) {
                         return direct
