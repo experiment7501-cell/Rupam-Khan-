@@ -3,6 +3,7 @@ package com.jarvis.assistant.qa
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -45,6 +46,7 @@ class LiveVoiceMuteParityComposeTest {
             LiveSessionUiState(
                 connectionState = LiveConnectionState.LISTENING,
                 isMuted = false,
+                screenVisionActive = true,
                 sessionStartedAtMs = System.currentTimeMillis() - 3_000L
             )
         )
@@ -54,7 +56,7 @@ class LiveVoiceMuteParityComposeTest {
                 val level = remember { mutableFloatStateOf(0.25f) }
                 LiveVoiceScreen(
                     liveState = stateHolder.value,
-                    screenVisionState = ScreenVisionState(),
+                    screenVisionState = ScreenVisionState(active = true, framesStreamed = 55),
                     language = AssistantLanguage.ENGLISH,
                     audioLevelState = level,
                     onStartLive = {},
@@ -72,6 +74,8 @@ class LiveVoiceMuteParityComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Listening to your voice...").assertIsDisplayed()
         composeRule.onNodeWithText("Mute").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_screen_vision_badge").assertDoesNotExist()
+        composeRule.onNodeWithTag("screen_share_incognito_pill").assertDoesNotExist()
 
         // Tap Mute -> switches to Web v87 muted state ("Microphone muted" + "Unmute")
         composeRule.onNodeWithTag("live_mute_button").performClick()
@@ -107,6 +111,7 @@ class LiveVoiceMuteParityComposeTest {
             LiveSessionUiState(
                 connectionState = LiveConnectionState.LISTENING,
                 isMuted = true,
+                screenVisionActive = true,
                 sessionStartedAtMs = System.currentTimeMillis() - 5_000L
             )
         )
@@ -121,7 +126,7 @@ class LiveVoiceMuteParityComposeTest {
                     liveState = stateHolder.value,
                     audioLevelState = level,
                     companionStatus = CompanionStatus(),
-                    screenVisionState = ScreenVisionState(),
+                    screenVisionState = ScreenVisionState(active = true, framesStreamed = 55),
                     pendingRemindersCount = 0,
                     memoriesCount = 0,
                     contactsCount = 0,
@@ -146,6 +151,7 @@ class LiveVoiceMuteParityComposeTest {
         composeRule.onNodeWithText("Live Voice muted — tap orb to unmute").assertIsDisplayed()
         composeRule.onNodeWithText("Muted").assertIsDisplayed()
         composeRule.onNodeWithTag("home_live_mute_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_incognito_toggle_button").assertDoesNotExist()
 
         // Tapping companion mute toggle unmutes live voice immediately
         composeRule.onNodeWithTag("home_live_mute_toggle_button").performClick()

@@ -379,8 +379,7 @@ fun JarvisApp(
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
                                     unbriefedAutoReplySummary = unbriefedAutoReplySummary,
                                     onOpenAutoReplyMsgs = viewModel::openAutonomousCommMsgs,
-                                    onToggleLiveMute = viewModel::toggleLiveMute,
-                                    onToggleIncognito = viewModel::toggleIncognitoLive
+                                    onToggleLiveMute = viewModel::toggleLiveMute
                                 )
                             } else {
                                 val resolvedChatHeaderTitle = remember(activeSession) {

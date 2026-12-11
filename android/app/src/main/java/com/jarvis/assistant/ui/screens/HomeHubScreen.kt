@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.HorizontalDivider
@@ -144,8 +143,7 @@ fun HomeHubScreen(
     onOpenSession: (String) -> Unit = {},
     unbriefedAutoReplySummary: UnbriefedActivitySummary = UnbriefedActivitySummary(),
     onOpenAutoReplyMsgs: () -> Unit = {},
-    onToggleLiveMute: () -> Unit = {},
-    onToggleIncognito: () -> Unit = {}
+    onToggleLiveMute: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -343,30 +341,6 @@ fun HomeHubScreen(
                                 contentDescription = if (liveState.isMuted) "Unmute microphone" else "Mute microphone",
                                 tint = if (liveState.isMuted) Color.White else palette.ink,
                                 modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    if (liveState.isActive || liveState.screenVisionActive || screenVisionState.active) {
-                        ClayButtonContainer(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("home_incognito_toggle_button"),
-                            tone = if (liveState.isIncognitoLive) ClayTone.PRIMARY else ClayTone.SOFT,
-                            cornerRadius = 24.dp,
-                            enforceMinTouchTarget = true,
-                            enabled = showSecondaryUi,
-                            onClick = onToggleIncognito
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VisibilityOff,
-                                contentDescription = if (liveState.isIncognitoLive) {
-                                    "Disable Incognito Live Mode"
-                                } else {
-                                    "Enable Incognito Live Mode"
-                                },
-                                tint = if (liveState.isIncognitoLive) Color.White else palette.ink,
-                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

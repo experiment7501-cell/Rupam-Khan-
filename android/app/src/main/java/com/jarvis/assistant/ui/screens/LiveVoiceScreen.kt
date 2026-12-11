@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,14 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -51,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -391,92 +387,6 @@ fun LiveVoiceScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = screenVisionState.active || (liveState.screenVisionActive && screenVisionGateState.isPaused),
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    val isVisionPaused = screenVisionGateState.isPaused
-                    val pauseReason = screenVisionGateState.activeReasons.firstOrNull().orEmpty()
-                    val badgeLabel = if (isVisionPaused) {
-                        if (pauseReason.isNotBlank()) "Vision Paused · $pauseReason" else "Vision Paused"
-                    } else {
-                        "Screen Vision Active · ${screenVisionState.framesStreamed} frames"
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(top = 8.dp)
-                                .claySoftSurface(palette, cornerRadius = 14.dp)
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                                .testTag("live_screen_vision_badge"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isVisionPaused) palette.terracottaAccentText else palette.tealMid
-                                    )
-                            )
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = if (isVisionPaused) palette.terracottaAccentText else palette.tealAccentText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        ClayButtonContainer(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("screen_share_incognito_pill"),
-                            tone = if (liveState.isIncognitoLive) ClayTone.PRIMARY else ClayTone.SOFT,
-                            cornerRadius = 18.dp,
-                            enforceMinTouchTarget = true,
-                            onClick = onToggleIncognito
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.VisibilityOff,
-                                    contentDescription = if (liveState.isIncognitoLive) {
-                                        "Disable Incognito Screen Share Mode"
-                                    } else {
-                                        "Enable Incognito Screen Share Mode"
-                                    },
-                                    tint = if (liveState.isIncognitoLive) Color.White else palette.terracottaAccentText,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (liveState.isIncognitoLive) {
-                                        "Incognito Screen Share · Not Saved"
-                                    } else {
-                                        "Shield Private Screen (Incognito)"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (liveState.isIncognitoLive) Color.White else palette.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
                     }
                 }
 
