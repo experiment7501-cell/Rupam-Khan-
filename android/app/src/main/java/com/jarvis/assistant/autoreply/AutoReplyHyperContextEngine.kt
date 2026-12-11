@@ -1571,7 +1571,13 @@ object AutoReplyHyperContextEngine {
         }
 
         val fgPkg = runCatching {
-            JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty().trim()
+            val livePkg = JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty().trim()
+            if (livePkg.isNotEmpty()) {
+                livePkg
+            } else {
+                com.jarvis.assistant.context.JarvisContextEngine.getInstance(context)
+                    .contextSnapshot.value.activeAppPackage.trim()
+            }
         }.getOrDefault("")
 
         val fgCategory = classifyForegroundActivity(fgPkg, isScreenOn, isLocked)

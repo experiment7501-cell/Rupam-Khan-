@@ -80,7 +80,8 @@ object AssistantPersonality {
         autoReplyBriefingBlock: String = "",
         dailyLiveMemoryBlock: String = "",
         returnAwarenessBlock: String = "",
-        webSearchEnabled: Boolean = true
+        webSearchEnabled: Boolean = true,
+        unifiedContextBlock: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -227,6 +228,12 @@ object AssistantPersonality {
             ""
         }
 
+        val liveContextBlock = if (unifiedContextBlock.isNotBlank()) {
+            "\n\n$unifiedContextBlock"
+        } else {
+            ""
+        }
+
         return """
             $langRule
 
@@ -244,7 +251,7 @@ object AssistantPersonality {
             $webSearchPolicyBlock
 
             USER LONG-TERM MEMORY BANK:
-            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock
+            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock$liveContextBlock
 
             $finalLanguageLockReminder
         """.trimIndent()

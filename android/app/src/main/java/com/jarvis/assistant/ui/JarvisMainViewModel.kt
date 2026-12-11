@@ -30,6 +30,7 @@ import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.context.JarvisContextEngine
 import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
@@ -729,6 +730,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 cameraVisionActive = withCamera,
                                 screenVisionActive = _liveState.value.screenVisionActive
                             )
+                            val unifiedLiveContext = runCatching {
+                                JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
+                                    queryHint = "",
+                                    includeMemories = s.memoryEnabled,
+                                    maxMemories = 4,
+                                    maxGuides = 3
+                                )
+                            }.getOrDefault("")
                             val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
                                 language = newLang,
                                 userName = autoCfg.userName,
@@ -741,7 +750,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 pcCompanionConnected = pc.connected,
                                 pcTools = pc.tools,
                                 selfAwarenessSnapshot = selfSnapshot,
-                                webSearchEnabled = s.webSearchEnabled
+                                webSearchEnabled = s.webSearchEnabled,
+                                unifiedContextBlock = unifiedLiveContext
                             )
                             val declarations = AssistantPersonality.buildFunctionDeclarations(
                                 hardwareToolsEnabled = s.hardwareToolsEnabled,
@@ -1376,6 +1386,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             cameraVisionActive = withCamera,
             screenVisionActive = _liveState.value.screenVisionActive
         )
+        val unifiedLiveContext = runCatching {
+            JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
+                queryHint = "",
+                includeMemories = currentSettings.memoryEnabled && !wasIncognito,
+                maxMemories = 4,
+                maxGuides = 3
+            )
+        }.getOrDefault("")
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
             language = returnContext.resolvedLanguage,
             userName = autoCfg.userName,
@@ -1391,7 +1409,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             autoReplyBriefingBlock = if (!wasIncognito) briefingPayload?.systemContextBlock.orEmpty() else "",
             dailyLiveMemoryBlock = budgetedMemoryBlock,
             returnAwarenessBlock = budgetedReentryDirective,
-            webSearchEnabled = currentSettings.webSearchEnabled
+            webSearchEnabled = currentSettings.webSearchEnabled,
+            unifiedContextBlock = unifiedLiveContext
         )
         // Always declare perform_web_search in Live setup (no mid-call reconnects needed; Kotlin gate enforces toggle)
         val declarations = AssistantPersonality.buildFunctionDeclarations(
@@ -1805,6 +1824,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             // Direct-Intent Bypass: submitting a Chat prompt immediately suppresses any pending opening
             greetingSegmentGuard.markDirectIntentBypass()
 
+            val unifiedLiveContext = runCatching {
+                JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
+                    queryHint = effectivePrompt,
+                    includeMemories = currentSettings.memoryEnabled,
+                    maxMemories = 4,
+                    maxGuides = 3
+                )
+            }.getOrDefault("")
             val systemPrompt = AssistantPersonality.buildSystemInstruction(
                 language = currentSettings.language,
                 userName = autoCfg.userName,
@@ -1818,7 +1845,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 recallQuery = effectivePrompt,
                 selfAwarenessSnapshot = selfSnapshot,
                 autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty(),
-                webSearchEnabled = currentSettings.webSearchEnabled
+                webSearchEnabled = currentSettings.webSearchEnabled,
+                unifiedContextBlock = unifiedLiveContext
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,

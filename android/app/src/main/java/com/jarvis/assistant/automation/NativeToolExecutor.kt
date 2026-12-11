@@ -4,6 +4,7 @@ import android.content.Context
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.context.JarvisContextEngine
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
@@ -564,7 +565,7 @@ class NativeToolExecutor(
                         )
                     }
                 } else {
-                    ScreenVisionGate.withAutomationGate("UI action: $screenAct") {
+                    val actionResult = ScreenVisionGate.withAutomationGate("UI action: $screenAct") {
                         withContext(automationDispatcher) {
                             deviceController.executeScreenAction(
                                 action = screenAct,
@@ -578,10 +579,29 @@ class NativeToolExecutor(
                             )
                         }
                     }
+                    if (screenAct.equals("inspect", ignoreCase = true)) {
+                        runCatching {
+                            actionResult.put(
+                                "unifiedContext",
+                                JarvisContextEngine.getInstance(appContext)
+                                    .getCompactContextJson(queryHint = targetArg.ifBlank { textArg })
+                            )
+                        }
+                    }
+                    actionResult
                 }
             }
 
-            "get_device_status" -> deviceController.getDeviceStatusJson()
+            "get_device_status" -> {
+                val base = deviceController.getDeviceStatusJson()
+                runCatching {
+                    val unified = JarvisContextEngine.getInstance(appContext).getCompactContextJson()
+                    base.put("unifiedContext", unified)
+                    base.put("userPresenceState", unified.optString("userPresenceState", ""))
+                    base.put("activeAppName", unified.optString("activeAppName", ""))
+                }
+                base
+            }
 
             "get_jarvis_self_status" -> JarvisSelfAwareness.buildStatusJson(
                 appContext = appContext,

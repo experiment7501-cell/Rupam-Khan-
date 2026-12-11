@@ -19,6 +19,7 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.jarvis.assistant.JarvisAccessibilityService
+import com.jarvis.assistant.context.JarvisContextEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -520,6 +521,27 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             upsertRecentMessage(quietSkipped, applicationContext)
             emitIncomingEvent(quietSkipped)
+            return
+        }
+
+        // Phase 1 Active-Chat Auto-Reply Guard: skip replying if user already has this exact chat open
+        // (covers ACTIVELY_TYPING_IN_CHAT, ACTIVELY_USING_PHONE, and PASSIVE_VIEWING while unlocked).
+        val userActivelyInChat = runCatching {
+            JarvisContextEngine.getInstance(applicationContext).shouldSkipAutoReplyForActiveChat(
+                incomingPackage = burst.packageName,
+                incomingSenderName = burst.senderName
+            )
+        }.getOrDefault(false)
+        if (userActivelyInChat) {
+            val activeChatSkipped = baseEvent.copy(
+                status = "skipped",
+                decision = "IGNORE",
+                confidence = 1.0f,
+                triageReason = "User actively in chat",
+                skipReason = "User actively in chat"
+            )
+            upsertRecentMessage(activeChatSkipped, applicationContext)
+            emitIncomingEvent(activeChatSkipped)
             return
         }
 

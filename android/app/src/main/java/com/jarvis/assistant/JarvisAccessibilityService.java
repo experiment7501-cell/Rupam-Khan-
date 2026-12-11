@@ -31,6 +31,10 @@ import androidx.annotation.RequiresApi;
 
 import com.jarvis.assistant.automation.AccessibilityHealthState;
 import com.jarvis.assistant.automation.AccessibilityServiceHealth;
+import com.jarvis.assistant.context.ContextPrivacyFilter;
+import com.jarvis.assistant.context.JarvisContextEngine;
+import com.jarvis.assistant.context.RawScreenCapture;
+import com.jarvis.assistant.context.ScreenTextItem;
 import com.jarvis.assistant.vision.ScreenVisionGate;
 
 import java.io.ByteArrayOutputStream;
@@ -541,6 +545,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             instance = this;
             AccessibilityServiceHealth.markBound(true);
             AccessibilityServiceHealth.clearDiagnostic(this);
+            JarvisContextEngine.onAccessibilityBound(getApplicationContext(), true);
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onServiceConnected", t);
         }
@@ -549,6 +554,33 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         try {
+            // Phase 1 Unified Context Engine: non-blocking O(1) signal; tree walk runs debounced (400 ms) off main thread.
+            try {
+                if (event != null) {
+                    int evtType = event.getEventType();
+                    CharSequence evtPkgSeq = event.getPackageName();
+                    String evtPkg = evtPkgSeq != null ? evtPkgSeq.toString() : "";
+                    boolean isTextChanged = evtType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
+                    boolean isEditableSource = isTextChanged;
+                    if (!isEditableSource && evtType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+                        CharSequence clsSeq = event.getClassName();
+                        if (clsSeq != null && clsSeq.toString().toLowerCase(Locale.ROOT).contains("edittext")) {
+                            isEditableSource = true;
+                        }
+                    }
+                    JarvisContextEngine.onAccessibilityEventSignal(
+                        getApplicationContext(),
+                        evtType,
+                        evtPkg,
+                        isEditableSource,
+                        isTextChanged,
+                        this::captureLightweightContextScreen
+                    );
+                }
+            } catch (Throwable ignored) {
+                // Never interfere with Accessibility event pipeline
+            }
+
             if (!whatsAppAutoSendArmed && !youTubeAutoPlayArmed && !instagramAutoSendArmed && !telegramAutoSendArmed) {
                 return;
             }
@@ -660,6 +692,237 @@ public class JarvisAccessibilityService extends AccessibilityService {
         } finally {
             safeRecycle(root);
         }
+    }
+
+    /**
+     * Bounded, privacy-aware lightweight screen capture invoked strictly on
+     * `JarvisContextEngine`'s background daemon thread (never on the main thread).
+     */
+    @Nullable
+    private RawScreenCapture captureLightweightContextScreen() {
+        if (ScreenVisionGate.isPaused()) {
+            return null;
+        }
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+        } catch (Throwable ignored) {
+            return null;
+        }
+        if (root == null) return null;
+
+        long now = System.currentTimeMillis();
+        try {
+            CharSequence pkgSeq = root.getPackageName();
+            String pkg = pkgSeq != null ? pkgSeq.toString() : "";
+            if (pkg.isEmpty()) return null;
+
+            // Strict privacy shield: skip walking child nodes inside banking/UPI/auth apps
+            if (ContextPrivacyFilter.isSensitivePackageOrApp(pkg, "")) {
+                return new RawScreenCapture(
+                    pkg,
+                    "",
+                    Collections.emptyList(),
+                    "",
+                    false,
+                    false,
+                    now
+                );
+            }
+
+            int[] size = getRealScreenSize();
+            int sw = Math.max(1, size[0]);
+            int sh = Math.max(1, size[1]);
+            boolean isMessaging = ContextPrivacyFilter.isMessagingAppPackage(pkg);
+
+            List<ScreenTextItem> snippets = new ArrayList<>(22);
+            String[] chatHeaderHolder = new String[]{""};
+            boolean[] flags = new boolean[]{false, false}; // [0]=hasFocusedEditable, [1]=hasBottomComposer
+            int[] visited = new int[]{0};
+            Rect scratch = new Rect();
+
+            collectLightweightContextNodes(
+                root,
+                root,
+                sw,
+                sh,
+                isMessaging,
+                snippets,
+                chatHeaderHolder,
+                flags,
+                0,
+                visited,
+                scratch
+            );
+
+            boolean openThread = isMessaging && (flags[1] || flags[0] || !chatHeaderHolder[0].isEmpty());
+            return new RawScreenCapture(
+                pkg,
+                "",
+                snippets,
+                chatHeaderHolder[0],
+                flags[0],
+                openThread,
+                now
+            );
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    private void collectLightweightContextNodes(
+        AccessibilityNodeInfo node,
+        AccessibilityNodeInfo root,
+        int sw,
+        int sh,
+        boolean isMessaging,
+        List<ScreenTextItem> snippets,
+        String[] chatHeaderHolder,
+        boolean[] flags,
+        int depth,
+        int[] visited,
+        Rect scratch
+    ) {
+        if (node == null || depth > 14 || visited[0] >= 90) {
+            return;
+        }
+        visited[0]++;
+
+        try {
+            if (node.isVisibleToUser()) {
+                node.getBoundsInScreen(scratch);
+                boolean onScreen =
+                    scratch.width() >= 4 &&
+                    scratch.height() >= 4 &&
+                    scratch.right > 0 &&
+                    scratch.bottom > 0 &&
+                    scratch.left < sw &&
+                    scratch.top < sh;
+
+                if (onScreen) {
+                    boolean editable = node.isEditable();
+                    boolean focused = node.isFocused();
+                    boolean isPassword = node.isPassword();
+                    String shortId = extractShortId(node.getViewIdResourceName());
+                    String shortIdLower = shortId.toLowerCase(Locale.ROOT);
+
+                    if (editable && focused) {
+                        flags[0] = true;
+                    }
+                    if (isMessaging && editable && scratch.top >= (int) (sh * 0.45f)) {
+                        flags[1] = true;
+                    }
+                    if (isMessaging && !flags[1] && (
+                        "entry".equals(shortIdLower) ||
+                        "send".equals(shortIdLower) ||
+                        "voice_note_btn".equals(shortIdLower) ||
+                        shortIdLower.contains("composer_edittext") ||
+                        shortIdLower.contains("compose_message") ||
+                        shortIdLower.contains("message_edit_text")
+                    )) {
+                        flags[1] = true;
+                    }
+
+                    String txt = isPassword ? "" : cleanSnippet(node.getText(), 90);
+                    String desc = isPassword ? "" : cleanSnippet(node.getContentDescription(), 90);
+
+                    if (isMessaging && chatHeaderHolder[0].isEmpty() && !isPassword && !editable) {
+                        boolean isKnownHeaderId =
+                            "conversation_contact_name".equals(shortIdLower) ||
+                            "header_title".equals(shortIdLower) ||
+                            "thread_title".equals(shortIdLower) ||
+                            "chat_title".equals(shortIdLower) ||
+                            "peer_name".equals(shortIdLower) ||
+                            "recipient_name".equals(shortIdLower) ||
+                            "action_bar_title".equals(shortIdLower) ||
+                            "toolbar_title".equals(shortIdLower) ||
+                            "contact_name".equals(shortIdLower);
+                        boolean inTopHeaderBand = scratch.top >= 0 && scratch.bottom <= (int) (sh * 0.16f);
+                        if (isKnownHeaderId || inTopHeaderBand) {
+                            String candidate = !txt.isEmpty() ? txt : (isKnownHeaderId ? desc : "");
+                            if (isLikelyChatThreadHeaderTitle(candidate)) {
+                                chatHeaderHolder[0] = candidate;
+                            }
+                        }
+                    }
+
+                    if (snippets.size() < 22) {
+                        if (isPassword) {
+                            snippets.add(new ScreenTextItem("", true, shortId, ""));
+                        } else {
+                            String chosen = !txt.isEmpty() ? txt : desc;
+                            if (!chosen.isEmpty() && !(editable && isEditableNodeEffectivelyEmpty(node))) {
+                                snippets.add(new ScreenTextItem(chosen, false, shortId, desc));
+                            }
+                        }
+                    }
+                }
+            }
+
+            int childCount = node.getChildCount();
+            for (int i = 0; i < childCount && visited[0] < 90; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child == null) continue;
+                try {
+                    collectLightweightContextNodes(
+                        child,
+                        root,
+                        sw,
+                        sh,
+                        isMessaging,
+                        snippets,
+                        chatHeaderHolder,
+                        flags,
+                        depth + 1,
+                        visited,
+                        scratch
+                    );
+                } finally {
+                    safeRecycleIfNotRoot(child, root);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean isLikelyChatThreadHeaderTitle(@Nullable String raw) {
+        if (raw == null) return false;
+        String clean = raw.trim();
+        if (clean.length() < 2 || clean.length() > 60) return false;
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.equals("whatsapp") ||
+            lower.equals("whatsapp business") ||
+            lower.equals("instagram") ||
+            lower.equals("telegram") ||
+            lower.equals("messages") ||
+            lower.equals("messenger") ||
+            lower.equals("chats") ||
+            lower.equals("direct") ||
+            lower.equals("inbox") ||
+            lower.equals("search") ||
+            lower.equals("ask meta ai or search") ||
+            lower.equals("calls") ||
+            lower.equals("updates") ||
+            lower.equals("status") ||
+            lower.equals("communities") ||
+            lower.equals("unread") ||
+            lower.equals("all") ||
+            lower.equals("groups") ||
+            lower.equals("online") ||
+            lower.equals("typing...") ||
+            lower.equals("back") ||
+            lower.equals("navigate up") ||
+            lower.equals("more options") ||
+            lower.equals("video call") ||
+            lower.equals("voice call") ||
+            lower.equals("audio call") ||
+            lower.startsWith("last seen") ||
+            lower.startsWith("active ")) {
+            return false;
+        }
+        return true;
     }
 
     public int[] getRealScreenSize() {
@@ -11872,10 +12135,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 instance = null;
             }
             AccessibilityServiceHealth.markBound(false);
+            JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
             return super.onUnbind(intent);
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onUnbind", t);
             AccessibilityServiceHealth.markBound(false);
+            JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
             return false;
         }
     }
@@ -11893,6 +12158,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 instance = null;
             }
             AccessibilityServiceHealth.markBound(false);
+            JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
             mainHandler.removeCallbacksAndMessages(null);
             eventWorkerExecutor.shutdownNow();
             screenshotExecutor.shutdownNow();
@@ -11900,6 +12166,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onDestroy", t);
             AccessibilityServiceHealth.markBound(false);
+            JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
         }
     }
 
