@@ -112,8 +112,10 @@ data class UserPersonalizationConfig(
     val hideReplyTextOnLockscreen: Boolean = true,
     val sensorFusedAwarenessEnabled: Boolean = true,
     val mediaReelsHandlingMode: MediaReelsHandlingMode = MediaReelsHandlingMode.IGNORE,
-    val maxTurnsPerSenderWindow: Int = 2,
-    val turnCapWindowMinutes: Int = 15
+    val maxTurnsPerSenderWindow: Int = 8,
+    val turnCapWindowMinutes: Int = 15,
+    val proactiveVoiceRemindersEnabled: Boolean = true,
+    val proactiveReminderLeadMinutes: Int = 0
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -209,8 +211,10 @@ data class UserPersonalizationConfig(
             put("hideReplyTextOnLockscreen", hideReplyTextOnLockscreen)
             put("sensorFusedAwarenessEnabled", sensorFusedAwarenessEnabled)
             put("mediaReelsHandlingMode", mediaReelsHandlingMode.wireValue)
-            put("maxTurnsPerSenderWindow", maxTurnsPerSenderWindow.coerceIn(1, 5))
+            put("maxTurnsPerSenderWindow", maxTurnsPerSenderWindow.coerceIn(1, 8))
             put("turnCapWindowMinutes", turnCapWindowMinutes.coerceIn(5, 60))
+            put("proactiveVoiceRemindersEnabled", proactiveVoiceRemindersEnabled)
+            put("proactiveReminderLeadMinutes", if (proactiveReminderLeadMinutes >= 5) 5 else 0)
             put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -288,6 +292,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val MEDIA_REELS_HANDLING_MODE = stringPreferencesKey("media_reels_handling_mode")
         val MAX_TURNS_PER_SENDER_WINDOW = intPreferencesKey("max_turns_per_sender_window")
         val TURN_CAP_WINDOW_MINUTES = intPreferencesKey("turn_cap_window_minutes")
+        val PROACTIVE_VOICE_REMINDERS_ENABLED = booleanPreferencesKey("proactive_voice_reminders_enabled")
+        val PROACTIVE_REMINDER_LEAD_MINUTES = intPreferencesKey("proactive_reminder_lead_minutes")
     }
 
     private val stateLock = Any()
@@ -366,9 +372,14 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                                 ?.let { MediaReelsHandlingMode.fromWire(it) }
                                 ?: cur.mediaReelsHandlingMode,
                             maxTurnsPerSenderWindow = (prefs[Keys.MAX_TURNS_PER_SENDER_WINDOW]
-                                ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 5),
+                                ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 8),
                             turnCapWindowMinutes = (prefs[Keys.TURN_CAP_WINDOW_MINUTES]
-                                ?: cur.turnCapWindowMinutes).coerceIn(5, 60)
+                                ?: cur.turnCapWindowMinutes).coerceIn(5, 60),
+                            proactiveVoiceRemindersEnabled = prefs[Keys.PROACTIVE_VOICE_REMINDERS_ENABLED]
+                                ?: cur.proactiveVoiceRemindersEnabled,
+                            proactiveReminderLeadMinutes = if ((prefs[Keys.PROACTIVE_REMINDER_LEAD_MINUTES]
+                                    ?: cur.proactiveReminderLeadMinutes) >= 5
+                            ) 5 else 0
                         )
                         _configFlow.value = loaded
                         appliedSnapshot = loaded
@@ -417,8 +428,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 mediaReelsHandlingMode = MediaReelsHandlingMode.fromWire(
                     syncPrefs.getString("media_reels_handling_mode", MediaReelsHandlingMode.IGNORE.wireValue)
                 ),
-                maxTurnsPerSenderWindow = syncPrefs.getInt("max_turns_per_sender_window", 2).coerceIn(1, 5),
-                turnCapWindowMinutes = syncPrefs.getInt("turn_cap_window_minutes", 15).coerceIn(5, 60)
+                maxTurnsPerSenderWindow = syncPrefs.getInt("max_turns_per_sender_window", 8).coerceIn(1, 8),
+                turnCapWindowMinutes = syncPrefs.getInt("turn_cap_window_minutes", 15).coerceIn(5, 60),
+                proactiveVoiceRemindersEnabled = syncPrefs.getBoolean("proactive_voice_reminders_enabled", true),
+                proactiveReminderLeadMinutes = if (syncPrefs.getInt("proactive_reminder_lead_minutes", 0) >= 5) 5 else 0
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -452,8 +465,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("hide_reply_text_on_lockscreen", cfg.hideReplyTextOnLockscreen)
                 .putBoolean("sensor_fused_awareness_enabled", cfg.sensorFusedAwarenessEnabled)
                 .putString("media_reels_handling_mode", cfg.mediaReelsHandlingMode.wireValue)
-                .putInt("max_turns_per_sender_window", cfg.maxTurnsPerSenderWindow.coerceIn(1, 5))
+                .putInt("max_turns_per_sender_window", cfg.maxTurnsPerSenderWindow.coerceIn(1, 8))
                 .putInt("turn_cap_window_minutes", cfg.turnCapWindowMinutes.coerceIn(5, 60))
+                .putBoolean("proactive_voice_reminders_enabled", cfg.proactiveVoiceRemindersEnabled)
+                .putInt("proactive_reminder_lead_minutes", if (cfg.proactiveReminderLeadMinutes >= 5) 5 else 0)
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -532,7 +547,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         sensorFusedAwarenessEnabled: Boolean? = null,
         mediaReelsHandlingMode: MediaReelsHandlingMode? = null,
         maxTurnsPerSenderWindow: Int? = null,
-        turnCapWindowMinutes: Int? = null
+        turnCapWindowMinutes: Int? = null,
+        proactiveVoiceRemindersEnabled: Boolean? = null,
+        proactiveReminderLeadMinutes: Int? = null
     ) {
         var statusChanged = false
         val nextCfg = synchronized(stateLock) {
@@ -554,8 +571,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val nextHideLockscreen = hideReplyTextOnLockscreen ?: cur.hideReplyTextOnLockscreen
             val nextSensorAware = sensorFusedAwarenessEnabled ?: cur.sensorFusedAwarenessEnabled
             val nextMediaMode = mediaReelsHandlingMode ?: cur.mediaReelsHandlingMode
-            val nextMaxTurns = (maxTurnsPerSenderWindow ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 5)
+            val nextMaxTurns = (maxTurnsPerSenderWindow ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 8)
             val nextTurnWindowMin = (turnCapWindowMinutes ?: cur.turnCapWindowMinutes).coerceIn(5, 60)
+            val nextProactiveReminders = proactiveVoiceRemindersEnabled ?: cur.proactiveVoiceRemindersEnabled
+            val nextLeadMinutes = if ((proactiveReminderLeadMinutes ?: cur.proactiveReminderLeadMinutes) >= 5) 5 else 0
 
             cur.copy(
                 quietHoursEnabled = nextQuiet,
@@ -573,7 +592,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 sensorFusedAwarenessEnabled = nextSensorAware,
                 mediaReelsHandlingMode = nextMediaMode,
                 maxTurnsPerSenderWindow = nextMaxTurns,
-                turnCapWindowMinutes = nextTurnWindowMin
+                turnCapWindowMinutes = nextTurnWindowMin,
+                proactiveVoiceRemindersEnabled = nextProactiveReminders,
+                proactiveReminderLeadMinutes = nextLeadMinutes
             ).also { _configFlow.value = it }
         }
         if (statusChanged) {
@@ -600,6 +621,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         prefs[Keys.MEDIA_REELS_HANDLING_MODE] = nextCfg.mediaReelsHandlingMode.wireValue
                         prefs[Keys.MAX_TURNS_PER_SENDER_WINDOW] = nextCfg.maxTurnsPerSenderWindow
                         prefs[Keys.TURN_CAP_WINDOW_MINUTES] = nextCfg.turnCapWindowMinutes
+                        prefs[Keys.PROACTIVE_VOICE_REMINDERS_ENABLED] = nextCfg.proactiveVoiceRemindersEnabled
+                        prefs[Keys.PROACTIVE_REMINDER_LEAD_MINUTES] = nextCfg.proactiveReminderLeadMinutes
                     }
                 }
             } finally {

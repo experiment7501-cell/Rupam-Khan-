@@ -50,10 +50,43 @@ object UrgencyClassifier {
     @Volatile
     internal var emergencyNotificationHookForTesting: ((senderName: String, appLabel: String, snippet: String) -> Unit)? = null
 
+    @Volatile
+    private var lastEmergencyEscalationAtMs: Long = 0L
+
+    private const val EMERGENCY_PREEMPT_WINDOW_MS = 15_000L
+
+    fun isEmergencyAlertActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = lastEmergencyEscalationAtMs
+        return last > 0L && (nowMs - last) in 0L..EMERGENCY_PREEMPT_WINDOW_MS
+    }
+
+    fun markEmergencyAlertActiveForTesting(nowMs: Long = System.currentTimeMillis()) {
+        lastEmergencyEscalationAtMs = nowMs
+    }
+
     fun clearForTesting() {
         urgentPingHistoryBySender.clear()
         emergencyAudioHookForTesting = null
         emergencyNotificationHookForTesting = null
+        lastEmergencyEscalationAtMs = 0L
+    }
+
+    /**
+     * Calm, reassuring immediate acknowledgment dispatched on EMERGENCY bypassing
+     * typing delay and per-sender turn cap (still honoring Block Auto-Reply).
+     */
+    @JvmStatic
+    fun buildEmergencyInstantAck(userTitle: String, incomingText: String): String {
+        val title = userTitle.trim().ifEmpty { "Sir" }
+        val lower = incomingText.lowercase(Locale.ROOT)
+        val hasBengali = incomingText.any { it in '\u0980'..'\u09FF' }
+        val isBenglish = hasBengali || Regex("\\b(khub\\s+joruri|taratari|bhorti|bipod|ekhoni|dhoro)\\b").containsMatchIn(lower)
+        val isHinglish = Regex("\\b(bahut\\s+urgent|bohot\\s+urgent|jaldi|turant|musibat|uthao|abhi\\s+call)\\b").containsMatchIn(lower)
+        return when {
+            isBenglish -> "Ami eta urgent hishebe mark kore $title-ke ekhoni alert kore diyechi. Unni shiggiri jogajog korben."
+            isHinglish -> "Maine is message ko urgent mark karke $title ko abhi alert kar diya hai. Wo turant aapse contact karenge."
+            else -> "I've flagged this as urgent and alerted $title right now."
+        }
     }
 
     private val HARD_EMERGENCY_PATTERNS = listOf(
@@ -164,6 +197,7 @@ object UrgencyClassifier {
         messageText: String,
         isOnCall: Boolean
     ) {
+        lastEmergencyEscalationAtMs = System.currentTimeMillis()
         val cleanSender = AutoReplyHyperContextEngine.sanitizeSenderDisplayName(
             rawName = senderName,
             context = context

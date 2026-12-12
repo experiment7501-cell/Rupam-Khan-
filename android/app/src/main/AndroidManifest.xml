@@ -276,6 +276,35 @@
             </intent-filter>
         </receiver>
 
+        <!-- Phase 3 Ultra: Proactive Commitment Voice Reminder Short-Lived Playback FGS -->
+        <service
+            android:name=".autoreply.CommitmentReminderPlaybackService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Phase 3 Ultra: Commitment Alarm Fire & Interactive Notification Action Receiver -->
+        <receiver
+            android:name=".autoreply.CommitmentReminderReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- Phase 3 Ultra: Direct-Boot Safe Commitment Reschedule Receiver (Boot, Update, Clock, Timezone) -->
+        <receiver
+            android:name=".autoreply.CommitmentReminderRescheduleReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -185,11 +185,30 @@ data class PendingFollowUp(
     val dueHint: String = "",
     val urgency: String = "normal",
     val createdAtMs: Long,
-    val resolved: Boolean = false
+    val resolved: Boolean = false,
+    val sourceMessageId: String = "",
+    val sourceOrigin: String = "incoming",
+    val timingType: CommitmentTimingType = CommitmentTimingType.UNTIMED,
+    val triggerAtMillis: Long? = null,
+    val reminderStatus: CommitmentReminderStatus = CommitmentReminderStatus.PENDING,
+    val snoozeCount: Int = 0,
+    val intentFingerprint: String = ""
+) {
+    val isActive: Boolean
+        get() = !resolved &&
+            reminderStatus != CommitmentReminderStatus.RESOLVED &&
+            reminderStatus != CommitmentReminderStatus.CANCELLED
+}
+
+data class CommitmentMutationResult(
+    val action: CommitmentMutationAction,
+    val followUp: PendingFollowUp? = null,
+    val cancelledIds: List<String> = emptyList(),
+    val mergedIntoExisting: Boolean = false
 )
 
 /**
- * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v13).
+ * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v14).
  * Strictly isolated from `JarvisVaultDatabase` (Memory Bank, Contacts, Chats) and `JarvisSettingsStore` (API Key).
  * - Stores encrypted incoming/auto-replied chat notification logs with Phase 3 audit fields
  *   (`sender_key`, `decision_status`, `matched_status`, `active_persona_status`, `skip_reason`)
@@ -197,6 +216,7 @@ data class PendingFollowUp(
  * - Stores rolling per-thread conversation memory (`thread_conversation_turns`) with 72-hour TTL pruning.
  * - Stores per-contact auto-reply allow/block rules (`contact_autoreply_rules`).
  * - Stores encrypted proactive briefing outcomes (`autoreply_activity_briefing`) with 7-day / 200-row TTL pruning.
+ * - Stores encrypted dual-source commitments & proactive voice reminder schedules (`pending_follow_ups`, v14).
  */
 class JarvisAutonomousDatabase private constructor(private val appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
@@ -213,6 +233,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     override fun onCreate(db: SQLiteDatabase) {
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
+        ensurePendingFollowUpsSchemaColumns(db)
         ensureAllIndexes(db)
     }
 
@@ -230,12 +251,15 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         // CRITICAL ORDERING:
         // 1. Create any missing tables WITHOUT indexes first.
         // 2. Introspect existing columns via PRAGMA table_info and ALTER TABLE any missing columns.
-        // 3. Backfill legacy rows with normalized decision_status / matched_status / sender_key.
+        // 3. Backfill legacy rows with normalized decision_status / matched_status / sender_key / reminder_status.
         // 4. Create all indexes strictly AFTER all target columns are guaranteed to exist.
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
+        ensurePendingFollowUpsSchemaColumns(db)
         backfillLegacyHistoryColumns(db)
+        backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
+        supplementalSchemaEnsured = true
     }
 
     private fun createCoreTablesIfMissing(db: SQLiteDatabase) {
@@ -339,7 +363,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 due_hint_enc TEXT NOT NULL DEFAULT '',
                 urgency TEXT NOT NULL DEFAULT 'normal',
                 created_at_ms INTEGER NOT NULL,
-                resolved INTEGER NOT NULL DEFAULT 0
+                resolved INTEGER NOT NULL DEFAULT 0,
+                source_message_id TEXT NOT NULL DEFAULT '',
+                source_origin TEXT NOT NULL DEFAULT 'incoming',
+                timing_type TEXT NOT NULL DEFAULT 'UNTIMED',
+                trigger_at_millis INTEGER,
+                reminder_status TEXT NOT NULL DEFAULT 'PENDING',
+                snooze_count INTEGER NOT NULL DEFAULT 0,
+                intent_fingerprint TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -386,6 +417,48 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    private fun ensurePendingFollowUpsSchemaColumns(db: SQLiteDatabase) {
+        val existing = readExistingColumns(db, TABLE_PENDING_FOLLOW_UPS)
+        val requiredColumns = listOf(
+            "source_message_id" to "TEXT NOT NULL DEFAULT ''",
+            "source_origin" to "TEXT NOT NULL DEFAULT 'incoming'",
+            "timing_type" to "TEXT NOT NULL DEFAULT 'UNTIMED'",
+            "trigger_at_millis" to "INTEGER",
+            "reminder_status" to "TEXT NOT NULL DEFAULT 'PENDING'",
+            "snooze_count" to "INTEGER NOT NULL DEFAULT 0",
+            "intent_fingerprint" to "TEXT NOT NULL DEFAULT ''"
+        )
+        for ((columnName, ddlSpec) in requiredColumns) {
+            if (columnName.lowercase(Locale.ROOT) !in existing) {
+                db.execSQL("ALTER TABLE $TABLE_PENDING_FOLLOW_UPS ADD COLUMN $columnName $ddlSpec")
+            }
+        }
+    }
+
+    private fun backfillLegacyFollowUpColumns(db: SQLiteDatabase) {
+        runCatching {
+            db.execSQL(
+                """
+                UPDATE $TABLE_PENDING_FOLLOW_UPS
+                SET reminder_status = 'RESOLVED'
+                WHERE resolved != 0 AND (reminder_status IS NULL OR reminder_status = 'PENDING' OR TRIM(reminder_status) = '')
+                """.trimIndent()
+            )
+        }
+        runCatching {
+            db.execSQL(
+                """
+                UPDATE $TABLE_PENDING_FOLLOW_UPS
+                SET timing_type = CASE
+                    WHEN trigger_at_millis IS NOT NULL AND trigger_at_millis > 0 THEN 'TIMED'
+                    ELSE 'UNTIMED'
+                END
+                WHERE timing_type IS NULL OR TRIM(timing_type) = ''
+                """.trimIndent()
+            )
+        }
+    }
+
     @Volatile
     private var supplementalSchemaEnsured = false
 
@@ -393,8 +466,13 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         if (supplementalSchemaEnsured) return
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
+        ensurePendingFollowUpsSchemaColumns(db)
+        backfillLegacyFollowUpColumns(db)
         runCatching {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SCHEDULE ON $TABLE_PENDING_FOLLOW_UPS(reminder_status, timing_type, trigger_at_millis)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SOURCE_MSG ON $TABLE_PENDING_FOLLOW_UPS(source_message_id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SENDER_FP ON $TABLE_PENDING_FOLLOW_UPS(sender_key, intent_fingerprint, resolved)")
         }
         supplementalSchemaEnsured = true
     }
@@ -475,6 +553,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_unbriefed_ts ON $TABLE_ACTIVITY_BRIEFING(is_briefed_voice, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_ts ON $TABLE_ACTIVITY_BRIEFING(timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SCHEDULE ON $TABLE_PENDING_FOLLOW_UPS(reminder_status, timing_type, trigger_at_millis)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SOURCE_MSG ON $TABLE_PENDING_FOLLOW_UPS(source_message_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SENDER_FP ON $TABLE_PENDING_FOLLOW_UPS(sender_key, intent_fingerprint, resolved)")
     }
 
     @Synchronized
@@ -1642,18 +1723,90 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     // =========================================================================
-    // Extracted Pending Follow-Ups & Commitments (AES-256-GCM Encrypted)
+    // Extracted Pending Follow-Ups & Commitments (AES-256-GCM Encrypted, v14)
     // =========================================================================
 
+    private fun readFollowUpCursorRow(c: android.database.Cursor): PendingFollowUp {
+        val triggerIdx = c.getColumnIndex("trigger_at_millis")
+        val triggerAt = if (triggerIdx >= 0 && !c.isNull(triggerIdx)) c.getLong(triggerIdx) else null
+        val timingIdx = c.getColumnIndex("timing_type")
+        val statusIdx = c.getColumnIndex("reminder_status")
+        val srcMsgIdx = c.getColumnIndex("source_message_id")
+        val srcOriginIdx = c.getColumnIndex("source_origin")
+        val snoozeIdx = c.getColumnIndex("snooze_count")
+        val fpIdx = c.getColumnIndex("intent_fingerprint")
+        val resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) != 0
+        val parsedTiming = if (timingIdx >= 0) {
+            CommitmentTimingType.fromWire(c.getString(timingIdx))
+        } else {
+            if (triggerAt != null && triggerAt > 0L) CommitmentTimingType.TIMED else CommitmentTimingType.UNTIMED
+        }
+        val parsedStatus = if (statusIdx >= 0) {
+            CommitmentReminderStatus.fromWire(c.getString(statusIdx))
+        } else {
+            if (resolved) CommitmentReminderStatus.RESOLVED else CommitmentReminderStatus.PENDING
+        }
+        return PendingFollowUp(
+            id = c.getString(c.getColumnIndexOrThrow("id")),
+            senderName = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc"))),
+            senderKey = c.getString(c.getColumnIndexOrThrow("sender_key")),
+            appPackage = c.getString(c.getColumnIndexOrThrow("app_package")),
+            appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
+            summary = decryptField(c.getString(c.getColumnIndexOrThrow("summary_enc"))),
+            dueHint = decryptField(c.getString(c.getColumnIndexOrThrow("due_hint_enc"))),
+            urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
+            createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at_ms")),
+            resolved = resolved,
+            sourceMessageId = if (srcMsgIdx >= 0) c.getString(srcMsgIdx).orEmpty() else "",
+            sourceOrigin = if (srcOriginIdx >= 0) c.getString(srcOriginIdx).orEmpty().ifBlank { "incoming" } else "incoming",
+            timingType = parsedTiming,
+            triggerAtMillis = triggerAt,
+            reminderStatus = parsedStatus,
+            snoozeCount = if (snoozeIdx >= 0) c.getInt(snoozeIdx).coerceAtLeast(0) else 0,
+            intentFingerprint = if (fpIdx >= 0) c.getString(fpIdx).orEmpty() else ""
+        )
+    }
+
+    private fun urgencyRank(urgency: String): Int = when (urgency.trim().lowercase(Locale.ROOT)) {
+        "emergency" -> 3
+        "high" -> 2
+        else -> 1
+    }
+
+    private fun mergeOrigins(existing: String, incoming: String): String {
+        val a = existing.trim().lowercase(Locale.ROOT).ifEmpty { "incoming" }
+        val b = incoming.trim().lowercase(Locale.ROOT).ifEmpty { "incoming" }
+        return if (a == b) a else "both"
+    }
+
+    private fun pruneFollowUpsLocked() {
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_PENDING_FOLLOW_UPS
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_PENDING_FOLLOW_UPS
+                    ORDER BY
+                        CASE WHEN resolved = 0 AND timing_type = 'TIMED' THEN 0 WHEN resolved = 0 THEN 1 ELSE 2 END ASC,
+                        created_at_ms DESC
+                    LIMIT $MAX_FOLLOW_UP_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     @Synchronized
-    fun upsertPendingFollowUp(
+    @JvmOverloads
+    fun applyExtractedCommitment(
         senderName: String,
         appPackage: String,
         appLabel: String,
         commitment: ExtractedCommitment,
         createdAtMs: Long = System.currentTimeMillis(),
+        sourceMessageId: String = "",
         id: String = UUID.randomUUID().toString()
-    ): PendingFollowUp {
+    ): CommitmentMutationResult {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val cleanSender = senderName.trim().ifEmpty { "Contact" }
         val senderKey = normalizeContactRuleKey(cleanSender)
@@ -1662,6 +1815,162 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val cleanSummary = commitment.summary.trim().take(180)
         val cleanDue = commitment.dueHint.trim().take(48)
         val cleanUrgency = commitment.urgency.trim().ifEmpty { "normal" }
+        val cleanSourceMsgId = sourceMessageId.trim().take(128)
+        val cleanOrigin = commitment.sourceOrigin.trim().ifEmpty { "incoming" }
+        val fingerprint = commitment.intentFingerprint.trim().ifEmpty {
+            CommitmentExtractor.buildIntentFingerprint(senderKey, commitment.categoryKey, commitment.triggerAtMillis)
+        }
+        val effectiveTiming = if (commitment.triggerAtMillis != null && commitment.timingType == CommitmentTimingType.TIMED) {
+            CommitmentTimingType.TIMED
+        } else {
+            CommitmentTimingType.UNTIMED
+        }
+        val effectiveTrigger = if (effectiveTiming == CommitmentTimingType.TIMED) commitment.triggerAtMillis else null
+
+        val activeForSender = queryActiveFollowUpsForSenderLocked(senderKey)
+
+        when (commitment.mutationAction) {
+            CommitmentMutationAction.CANCEL -> {
+                val matching = activeForSender.filter { candidate ->
+                    candidate.intentFingerprint == fingerprint ||
+                        (commitment.categoryKey.isNotBlank() &&
+                            commitment.categoryKey != "followup" &&
+                            candidate.intentFingerprint.contains(":${commitment.categoryKey}:"))
+                }.ifEmpty {
+                    activeForSender.take(1)
+                }
+                val cancelledIds = mutableListOf<String>()
+                for (row in matching) {
+                    val cv = ContentValues().apply {
+                        put("resolved", 1)
+                        put("reminder_status", CommitmentReminderStatus.CANCELLED.wireValue)
+                    }
+                    if (writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(row.id)) > 0) {
+                        cancelledIds.add(row.id)
+                    }
+                }
+                return CommitmentMutationResult(
+                    action = CommitmentMutationAction.CANCEL,
+                    followUp = null,
+                    cancelledIds = cancelledIds,
+                    mergedIntoExisting = cancelledIds.isNotEmpty()
+                )
+            }
+
+            CommitmentMutationAction.RESCHEDULE -> {
+                val target = activeForSender.firstOrNull { candidate ->
+                    candidate.intentFingerprint == fingerprint ||
+                        (commitment.categoryKey.isNotBlank() &&
+                            commitment.categoryKey != "followup" &&
+                            candidate.intentFingerprint.contains(":${commitment.categoryKey}:"))
+                } ?: activeForSender.firstOrNull()
+
+                if (target != null) {
+                    val updatedSummary = if (cleanSummary.length >= target.summary.length &&
+                        !cleanSummary.startsWith("Reschedule", ignoreCase = true)
+                    ) {
+                        cleanSummary
+                    } else {
+                        target.summary
+                    }
+                    val updatedDue = cleanDue.ifBlank { target.dueHint }
+                    val updatedOrigin = mergeOrigins(target.sourceOrigin, cleanOrigin)
+                    val updatedSourceMsg = cleanSourceMsgId.ifBlank { target.sourceMessageId }
+                    val updatedUrgency = if (urgencyRank(cleanUrgency) > urgencyRank(target.urgency)) cleanUrgency else target.urgency
+                    val cv = ContentValues().apply {
+                        put("summary_enc", encryptField(updatedSummary))
+                        put("due_hint_enc", encryptField(updatedDue))
+                        put("urgency", updatedUrgency)
+                        put("source_message_id", updatedSourceMsg)
+                        put("source_origin", updatedOrigin)
+                        put("timing_type", effectiveTiming.wireValue)
+                        if (effectiveTrigger != null) {
+                            put("trigger_at_millis", effectiveTrigger)
+                        } else {
+                            putNull("trigger_at_millis")
+                        }
+                        put("reminder_status", CommitmentReminderStatus.PENDING.wireValue)
+                        put("resolved", 0)
+                        put("intent_fingerprint", fingerprint)
+                    }
+                    writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(target.id))
+                    val updated = target.copy(
+                        summary = updatedSummary,
+                        dueHint = updatedDue,
+                        urgency = updatedUrgency,
+                        sourceMessageId = updatedSourceMsg,
+                        sourceOrigin = updatedOrigin,
+                        timingType = effectiveTiming,
+                        triggerAtMillis = effectiveTrigger,
+                        reminderStatus = CommitmentReminderStatus.PENDING,
+                        resolved = false,
+                        intentFingerprint = fingerprint
+                    )
+                    return CommitmentMutationResult(
+                        action = CommitmentMutationAction.RESCHEDULE,
+                        followUp = updated,
+                        mergedIntoExisting = true
+                    )
+                }
+                // Fall through to insert a fresh row if no prior active commitment existed for this sender
+            }
+
+            CommitmentMutationAction.CREATE_OR_MERGE -> {
+                val mergeCandidate = activeForSender.firstOrNull { candidate ->
+                    (fingerprint.isNotBlank() && candidate.intentFingerprint == fingerprint) ||
+                        (cleanSourceMsgId.isNotBlank() && candidate.sourceMessageId == cleanSourceMsgId) ||
+                        (kotlin.math.abs(createdAtMs - candidate.createdAtMs) <= DUAL_SOURCE_MERGE_WINDOW_MS)
+                }
+                if (mergeCandidate != null) {
+                    val upgradedTrigger = effectiveTrigger ?: mergeCandidate.triggerAtMillis
+                    val upgradedTiming = if (upgradedTrigger != null) CommitmentTimingType.TIMED else CommitmentTimingType.UNTIMED
+                    val mergedSummary = if (cleanSummary.length > mergeCandidate.summary.length) cleanSummary else mergeCandidate.summary
+                    val mergedDue = cleanDue.ifBlank { mergeCandidate.dueHint }
+                    val mergedOrigin = mergeOrigins(mergeCandidate.sourceOrigin, cleanOrigin)
+                    val mergedSourceMsg = mergeCandidate.sourceMessageId.ifBlank { cleanSourceMsgId }
+                    val mergedUrgency = if (urgencyRank(cleanUrgency) > urgencyRank(mergeCandidate.urgency)) {
+                        cleanUrgency
+                    } else {
+                        mergeCandidate.urgency
+                    }
+                    val mergedFp = if (upgradedTrigger != null) fingerprint else mergeCandidate.intentFingerprint.ifBlank { fingerprint }
+                    val cv = ContentValues().apply {
+                        put("summary_enc", encryptField(mergedSummary))
+                        put("due_hint_enc", encryptField(mergedDue))
+                        put("urgency", mergedUrgency)
+                        put("source_message_id", mergedSourceMsg)
+                        put("source_origin", mergedOrigin)
+                        put("timing_type", upgradedTiming.wireValue)
+                        if (upgradedTrigger != null) {
+                            put("trigger_at_millis", upgradedTrigger)
+                        } else {
+                            putNull("trigger_at_millis")
+                        }
+                        put("reminder_status", CommitmentReminderStatus.PENDING.wireValue)
+                        put("resolved", 0)
+                        put("intent_fingerprint", mergedFp)
+                    }
+                    writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(mergeCandidate.id))
+                    val merged = mergeCandidate.copy(
+                        summary = mergedSummary,
+                        dueHint = mergedDue,
+                        urgency = mergedUrgency,
+                        sourceMessageId = mergedSourceMsg,
+                        sourceOrigin = mergedOrigin,
+                        timingType = upgradedTiming,
+                        triggerAtMillis = upgradedTrigger,
+                        reminderStatus = CommitmentReminderStatus.PENDING,
+                        resolved = false,
+                        intentFingerprint = mergedFp
+                    )
+                    return CommitmentMutationResult(
+                        action = CommitmentMutationAction.CREATE_OR_MERGE,
+                        followUp = merged,
+                        mergedIntoExisting = true
+                    )
+                }
+            }
+        }
 
         val values = ContentValues().apply {
             put("id", id)
@@ -1674,6 +1983,17 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("urgency", cleanUrgency)
             put("created_at_ms", createdAtMs)
             put("resolved", 0)
+            put("source_message_id", cleanSourceMsgId)
+            put("source_origin", cleanOrigin)
+            put("timing_type", effectiveTiming.wireValue)
+            if (effectiveTrigger != null) {
+                put("trigger_at_millis", effectiveTrigger)
+            } else {
+                putNull("trigger_at_millis")
+            }
+            put("reminder_status", CommitmentReminderStatus.PENDING.wireValue)
+            put("snooze_count", 0)
+            put("intent_fingerprint", fingerprint)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_PENDING_FOLLOW_UPS,
@@ -1681,18 +2001,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             values,
             SQLiteDatabase.CONFLICT_REPLACE
         )
-        runCatching {
-            writableDatabase.execSQL(
-                """
-                DELETE FROM $TABLE_PENDING_FOLLOW_UPS
-                WHERE id NOT IN (
-                    SELECT id FROM $TABLE_PENDING_FOLLOW_UPS
-                    ORDER BY created_at_ms DESC LIMIT $MAX_FOLLOW_UP_ROWS
-                )
-                """.trimIndent()
-            )
-        }
-        return PendingFollowUp(
+        pruneFollowUpsLocked()
+        val inserted = PendingFollowUp(
             id = id,
             senderName = cleanSender,
             senderKey = senderKey,
@@ -1702,15 +2012,113 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             dueHint = cleanDue,
             urgency = cleanUrgency,
             createdAtMs = createdAtMs,
-            resolved = false
+            resolved = false,
+            sourceMessageId = cleanSourceMsgId,
+            sourceOrigin = cleanOrigin,
+            timingType = effectiveTiming,
+            triggerAtMillis = effectiveTrigger,
+            reminderStatus = CommitmentReminderStatus.PENDING,
+            snoozeCount = 0,
+            intentFingerprint = fingerprint
         )
+        return CommitmentMutationResult(
+            action = commitment.mutationAction,
+            followUp = inserted,
+            mergedIntoExisting = false
+        )
+    }
+
+    private fun queryActiveFollowUpsForSenderLocked(senderKey: String): List<PendingFollowUp> {
+        val list = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "sender_key = ? AND resolved = 0 AND reminder_status NOT IN ('RESOLVED', 'CANCELLED')",
+            arrayOf(senderKey),
+            null,
+            null,
+            "created_at_ms DESC",
+            "12"
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readFollowUpCursorRow(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    @JvmOverloads
+    fun upsertPendingFollowUp(
+        senderName: String,
+        appPackage: String,
+        appLabel: String,
+        commitment: ExtractedCommitment,
+        createdAtMs: Long = System.currentTimeMillis(),
+        id: String = UUID.randomUUID().toString(),
+        sourceMessageId: String = ""
+    ): PendingFollowUp {
+        val result = applyExtractedCommitment(
+            senderName = senderName,
+            appPackage = appPackage,
+            appLabel = appLabel,
+            commitment = commitment,
+            createdAtMs = createdAtMs,
+            sourceMessageId = sourceMessageId,
+            id = id
+        )
+        return result.followUp ?: PendingFollowUp(
+            id = id,
+            senderName = senderName.trim().ifEmpty { "Contact" },
+            senderKey = normalizeContactRuleKey(senderName),
+            appPackage = appPackage.trim(),
+            appLabel = appLabel.trim().ifEmpty { "Messages" },
+            summary = commitment.summary.trim().take(180),
+            dueHint = commitment.dueHint.trim().take(48),
+            urgency = commitment.urgency.trim().ifEmpty { "normal" },
+            createdAtMs = createdAtMs,
+            resolved = commitment.mutationAction == CommitmentMutationAction.CANCEL,
+            sourceMessageId = sourceMessageId.trim(),
+            sourceOrigin = commitment.sourceOrigin,
+            timingType = commitment.timingType,
+            triggerAtMillis = commitment.triggerAtMillis,
+            reminderStatus = if (commitment.mutationAction == CommitmentMutationAction.CANCEL) {
+                CommitmentReminderStatus.CANCELLED
+            } else {
+                CommitmentReminderStatus.PENDING
+            },
+            intentFingerprint = commitment.intentFingerprint
+        )
+    }
+
+    @Synchronized
+    fun getPendingFollowUpById(id: String): PendingFollowUp? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return null
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "id = ?",
+            arrayOf(cleanId),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readFollowUpCursorRow(c) else null
+        }
     }
 
     @Synchronized
     @JvmOverloads
     fun getPendingFollowUps(includeResolved: Boolean = false, limit: Int = 25): List<PendingFollowUp> {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val selection = if (includeResolved) null else "resolved = 0"
+        val selection = if (includeResolved) {
+            null
+        } else {
+            "resolved = 0 AND reminder_status NOT IN ('RESOLVED', 'CANCELLED')"
+        }
         val results = mutableListOf<PendingFollowUp>()
         readableDatabase.query(
             TABLE_PENDING_FOLLOW_UPS,
@@ -1723,33 +2131,252 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             limit.coerceIn(1, MAX_FOLLOW_UP_ROWS).toString()
         ).use { c ->
             while (c.moveToNext()) {
-                results.add(
-                    PendingFollowUp(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
-                        senderName = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc"))),
-                        senderKey = c.getString(c.getColumnIndexOrThrow("sender_key")),
-                        appPackage = c.getString(c.getColumnIndexOrThrow("app_package")),
-                        appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
-                        summary = decryptField(c.getString(c.getColumnIndexOrThrow("summary_enc"))),
-                        dueHint = decryptField(c.getString(c.getColumnIndexOrThrow("due_hint_enc"))),
-                        urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
-                        createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at_ms")),
-                        resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) != 0
-                    )
-                )
+                results.add(readFollowUpCursorRow(c))
             }
         }
         return results
     }
 
+    /** Phase 4 Repository Selector: Upcoming active TIMED commitments ordered earliest first. */
     @Synchronized
-    fun markFollowUpResolved(id: String): Int {
+    @JvmOverloads
+    fun getUpcomingTimedCommitments(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 50
+    ): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "resolved = 0 AND timing_type = ? AND reminder_status IN ('PENDING', 'SNOOZED', 'DEFERRED') AND trigger_at_millis IS NOT NULL AND trigger_at_millis >= ?",
+            arrayOf(CommitmentTimingType.TIMED.wireValue, nowMs.toString()),
+            null,
+            null,
+            "trigger_at_millis ASC",
+            limit.coerceIn(1, MAX_FOLLOW_UP_ROWS).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(readFollowUpCursorRow(c))
+            }
+        }
+        return results
+    }
+
+    /** Phase 4 Repository Selector: Overdue active TIMED commitments (either explicitly marked OVERDUE or past trigger time). */
+    @Synchronized
+    @JvmOverloads
+    fun getOverdueCommitments(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 50
+    ): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "resolved = 0 AND timing_type = ? AND (reminder_status = 'OVERDUE' OR (reminder_status IN ('PENDING', 'SNOOZED', 'DEFERRED') AND trigger_at_millis IS NOT NULL AND trigger_at_millis < ?))",
+            arrayOf(CommitmentTimingType.TIMED.wireValue, nowMs.toString()),
+            null,
+            null,
+            "trigger_at_millis ASC",
+            limit.coerceIn(1, MAX_FOLLOW_UP_ROWS).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(readFollowUpCursorRow(c))
+            }
+        }
+        return results
+    }
+
+    /** Phase 4 Repository Selector: Active UNTIMED commitments (never scheduled with fake alarms). */
+    @Synchronized
+    @JvmOverloads
+    fun getUntimedCommitments(limit: Int = 50): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "resolved = 0 AND timing_type = ? AND reminder_status NOT IN ('RESOLVED', 'CANCELLED')",
+            arrayOf(CommitmentTimingType.UNTIMED.wireValue),
+            null,
+            null,
+            "created_at_ms DESC",
+            limit.coerceIn(1, MAX_FOLLOW_UP_ROWS).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(readFollowUpCursorRow(c))
+            }
+        }
+        return results
+    }
+
+    /** Active TIMED commitments due within the recent catch-up window (default 30 minutes). */
+    @Synchronized
+    @JvmOverloads
+    fun getActiveDueCommitmentsWithinWindow(
+        nowMs: Long = System.currentTimeMillis(),
+        windowMs: Long = 30L * 60_000L
+    ): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val lowerBound = nowMs - windowMs.coerceAtLeast(60_000L)
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "resolved = 0 AND timing_type = ? AND reminder_status IN ('PENDING', 'SNOOZED', 'DEFERRED') AND trigger_at_millis IS NOT NULL AND trigger_at_millis <= ? AND trigger_at_millis >= ?",
+            arrayOf(CommitmentTimingType.TIMED.wireValue, nowMs.toString(), lowerBound.toString()),
+            null,
+            null,
+            "trigger_at_millis ASC",
+            "25"
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(readFollowUpCursorRow(c))
+            }
+        }
+        return results
+    }
+
+    /** Active TIMED commitments that are stale (>2 hours past trigger time) and should be silently marked OVERDUE. */
+    @Synchronized
+    @JvmOverloads
+    fun getStaleUnspokenCommitments(
+        nowMs: Long = System.currentTimeMillis(),
+        staleThresholdMs: Long = 2L * 3600_000L
+    ): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cutoff = nowMs - staleThresholdMs.coerceAtLeast(60_000L)
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            "resolved = 0 AND timing_type = ? AND reminder_status IN ('PENDING', 'SNOOZED', 'DEFERRED') AND trigger_at_millis IS NOT NULL AND trigger_at_millis < ?",
+            arrayOf(CommitmentTimingType.TIMED.wireValue, cutoff.toString()),
+            null,
+            null,
+            "trigger_at_millis ASC",
+            "50"
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(readFollowUpCursorRow(c))
+            }
+        }
+        return results
+    }
+
+    /** Phase 4 Repository Selector: Mark commitment resolved (clears inline Msgs badge and active reminders). */
+    @Synchronized
+    fun resolveCommitment(id: String): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val cleanId = id.trim()
         if (cleanId.isEmpty()) return 0
-        val cv = ContentValues().apply { put("resolved", 1) }
+        val cv = ContentValues().apply {
+            put("resolved", 1)
+            put("reminder_status", CommitmentReminderStatus.RESOLVED.wireValue)
+        }
         return writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(cleanId))
     }
+
+    @Synchronized
+    fun cancelCommitment(id: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply {
+            put("resolved", 1)
+            put("reminder_status", CommitmentReminderStatus.CANCELLED.wireValue)
+        }
+        return writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    /** Phase 4 Repository Selector: Snooze commitment by deltaMillis (e.g., 10m or 30m). */
+    @Synchronized
+    @JvmOverloads
+    fun snoozeCommitment(
+        id: String,
+        deltaMillis: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): PendingFollowUp? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val existing = getPendingFollowUpById(id) ?: return null
+        val safeDelta = deltaMillis.coerceAtLeast(60_000L)
+        val nextTrigger = nowMs + safeDelta
+        val nextSnoozeCount = existing.snoozeCount + 1
+        val snoozeMins = (safeDelta / 60_000L).coerceAtLeast(1L)
+        val dueLabel = "Snoozed +${snoozeMins}m"
+        val cv = ContentValues().apply {
+            put("timing_type", CommitmentTimingType.TIMED.wireValue)
+            put("trigger_at_millis", nextTrigger)
+            put("due_hint_enc", encryptField(dueLabel))
+            put("reminder_status", CommitmentReminderStatus.SNOOZED.wireValue)
+            put("snooze_count", nextSnoozeCount)
+            put("resolved", 0)
+        }
+        writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(existing.id))
+        return existing.copy(
+            timingType = CommitmentTimingType.TIMED,
+            triggerAtMillis = nextTrigger,
+            dueHint = dueLabel,
+            reminderStatus = CommitmentReminderStatus.SNOOZED,
+            snoozeCount = nextSnoozeCount,
+            resolved = false
+        )
+    }
+
+    /** Upgrade an UNTIMED follow-up (or reschedule an existing one) to a concrete trigger time from Msgs quick picker. */
+    @Synchronized
+    fun updateCommitmentSchedule(
+        id: String,
+        triggerAtMillis: Long,
+        dueHint: String
+    ): PendingFollowUp? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val existing = getPendingFollowUpById(id) ?: return null
+        val cleanHint = dueHint.trim().take(48)
+        val cv = ContentValues().apply {
+            put("timing_type", CommitmentTimingType.TIMED.wireValue)
+            put("trigger_at_millis", triggerAtMillis)
+            put("due_hint_enc", encryptField(cleanHint))
+            put("reminder_status", CommitmentReminderStatus.PENDING.wireValue)
+            put("resolved", 0)
+        }
+        writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(existing.id))
+        return existing.copy(
+            timingType = CommitmentTimingType.TIMED,
+            triggerAtMillis = triggerAtMillis,
+            dueHint = cleanHint,
+            reminderStatus = CommitmentReminderStatus.PENDING,
+            resolved = false
+        )
+    }
+
+    @Synchronized
+    @JvmOverloads
+    fun updateCommitmentStatus(
+        id: String,
+        status: CommitmentReminderStatus,
+        nextTriggerAtMillis: Long? = null
+    ): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply {
+            put("reminder_status", status.wireValue)
+            if (status == CommitmentReminderStatus.RESOLVED || status == CommitmentReminderStatus.CANCELLED) {
+                put("resolved", 1)
+            }
+            if (nextTriggerAtMillis != null) {
+                put("timing_type", CommitmentTimingType.TIMED.wireValue)
+                put("trigger_at_millis", nextTriggerAtMillis)
+            }
+        }
+        return writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun markFollowUpResolved(id: String): Int = resolveCommitment(id)
 
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
@@ -1801,7 +2428,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 13
+        const val DB_VERSION = 14
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -1811,13 +2438,16 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val TABLE_CONTACT_RULES = "contact_autoreply_rules"
         private const val TABLE_ACTIVITY_BRIEFING = "autoreply_activity_briefing"
         private const val TABLE_MESSAGE_FINGERPRINTS = "autoreply_message_fingerprints"
-        private const val TABLE_PENDING_FOLLOW_UPS = "pending_follow_ups"
+        const val TABLE_PENDING_FOLLOW_UPS = "pending_follow_ups"
 
         const val IDX_HISTORY_TS = "idx_reply_history_ts"
         const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
         const val IDX_HISTORY_PACKAGE = "idx_reply_history_pkg"
         const val IDX_HISTORY_DECISION = "idx_reply_history_decision"
         const val IDX_HISTORY_FP = "idx_reply_history_fp"
+        const val IDX_FOLLOW_UPS_SCHEDULE = "idx_pending_follow_ups_schedule"
+        const val IDX_FOLLOW_UPS_SOURCE_MSG = "idx_pending_follow_ups_source_msg"
+        const val IDX_FOLLOW_UPS_SENDER_FP = "idx_pending_follow_ups_sender_fp"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,
@@ -1834,6 +2464,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val MAX_FINGERPRINT_ROWS = 1500
         private const val FINGERPRINT_TTL_MS = 14L * 24L * 3600_000L // 14 days
         private const val MAX_FOLLOW_UP_ROWS = 80
+        private const val DUAL_SOURCE_MERGE_WINDOW_MS = 5L * 60_000L
 
         @Volatile
         private var INSTANCE: JarvisAutonomousDatabase? = null

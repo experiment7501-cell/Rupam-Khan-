@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
+import com.jarvis.assistant.autoreply.CommitmentReminderNotificationHelper
 import com.jarvis.assistant.autoreply.JarvisAutoReplyService
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.macro.MacroNotificationController
@@ -162,9 +163,14 @@ class MainActivity : ComponentActivity() {
             targetIntent.removeExtra(MacroNotificationController.EXTRA_OPEN_MACRO_CONFIRMATION)
             viewModel.openMacroConfirmationFromNotification()
         }
-        if (targetIntent?.getStringExtra("jarvis_open_sheet") == "reminders") {
-            targetIntent.removeExtra("jarvis_open_sheet")
+        val openSheet = targetIntent?.getStringExtra(CommitmentReminderNotificationHelper.EXTRA_OPEN_SHEET)
+        if (openSheet == "reminders") {
+            targetIntent.removeExtra(CommitmentReminderNotificationHelper.EXTRA_OPEN_SHEET)
             viewModel.openSheet(com.jarvis.assistant.ui.ActiveModalSheet.REMINDERS)
+        } else if (openSheet == CommitmentReminderNotificationHelper.SHEET_AUTONOMOUS_COMM) {
+            targetIntent.removeExtra(CommitmentReminderNotificationHelper.EXTRA_OPEN_SHEET)
+            targetIntent.removeExtra(CommitmentReminderNotificationHelper.EXTRA_COMM_TAB)
+            viewModel.openAutonomousCommMsgs()
         }
     }
 

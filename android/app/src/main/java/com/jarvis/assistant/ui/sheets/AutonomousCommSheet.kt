@@ -22,18 +22,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +64,10 @@ import com.jarvis.assistant.autoreply.AutoReplyHistoryCounts
 import com.jarvis.assistant.autoreply.AutoReplyHistoryFilter
 import com.jarvis.assistant.autoreply.AutoReplyHistoryUiState
 import com.jarvis.assistant.autoreply.AvailabilityStatus
+import com.jarvis.assistant.autoreply.CommitmentReminderScheduler
+import com.jarvis.assistant.autoreply.CommitmentReminderStatus
+import com.jarvis.assistant.autoreply.CommitmentScheduleOutcome
+import com.jarvis.assistant.autoreply.CommitmentTimingType
 import com.jarvis.assistant.autoreply.ContactAutoReplyRule
 import com.jarvis.assistant.autoreply.ContactAutoReplyRuleMode
 import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
@@ -151,8 +160,14 @@ fun AutonomousCommSheet(
         )
     }
     val pendingFollowUps = remember { mutableStateListOf<PendingFollowUp>() }
+    var quickTimePickerTarget by remember { mutableStateOf<PendingFollowUp?>(null) }
+    var exactAlarmGranted by remember {
+        mutableStateOf(CommitmentReminderScheduler.canScheduleExactAlarms(context.applicationContext))
+    }
+    var testVoiceStatusBanner by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeSubTab) {
+        exactAlarmGranted = CommitmentReminderScheduler.canScheduleExactAlarms(context.applicationContext)
         if (activeSubTab == AutonomousCommSubTab.MSGS) {
             onMsgsTabViewed()
             val loadedFollowUps = withContext(Dispatchers.IO) {
@@ -989,14 +1004,231 @@ fun AutonomousCommSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Anti-Chatbot Cap: ${config.maxTurnsPerSenderWindow} replies / ${config.turnCapWindowMinutes}m",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Uniform for VIP & standard · 1-Time Boundary & Zero-Leak ON",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = palette.inkMuted
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("comm_turn_cap_minus"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 8.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    val next = (config.maxTurnsPerSenderWindow - 1).coerceIn(1, 8)
+                                    coroutineScope.launch {
+                                        UserConfigRepository.getInstance(context.applicationContext)
+                                            .updateAutoReplySettings(maxTurnsPerSenderWindow = next)
+                                    }
+                                }
+                            ) {
+                                Text("-", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                            }
+                            Text(
+                                text = "${config.maxTurnsPerSenderWindow}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = palette.tealAccentText
+                            )
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("comm_turn_cap_plus"),
+                                tone = ClayTone.SOFT,
+                                cornerRadius = 8.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    val next = (config.maxTurnsPerSenderWindow + 1).coerceIn(1, 8)
+                                    coroutineScope.launch {
+                                        UserConfigRepository.getInstance(context.applicationContext)
+                                            .updateAutoReplySettings(maxTurnsPerSenderWindow = next)
+                                    }
+                                }
+                            ) {
+                                Text("+", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4c. Proactive Voice Reminders & Commitment Scheduler Card (Android 14-16)
+            item(key = "comm_proactive_voice_reminders_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp)
+                        .testTag("comm_proactive_voice_reminders_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Proactive Voice Reminders",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "Automatically speak timed chat commitments aloud — respects active calls, DND, Quiet Hours & lockscreen privacy",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = config.proactiveVoiceRemindersEnabled,
+                            modifier = Modifier.testTag("comm_proactive_voice_reminders_switch"),
+                            onCheckedChange = { enabled ->
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(proactiveVoiceRemindersEnabled = enabled)
+                                }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = palette.divider)
+
+                    Text(
+                        text = "Spoken Lead Time",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    ClaySegmentedBar(
+                        items = listOf(0, 5),
+                        selected = if (config.proactiveReminderLeadMinutes >= 5) 5 else 0,
+                        modifier = Modifier.testTag("comm_proactive_lead_time_bar"),
+                        onSelect = { leadMins ->
+                            coroutineScope.launch {
+                                UserConfigRepository.getInstance(context.applicationContext)
+                                    .updateAutoReplySettings(proactiveReminderLeadMinutes = leadMins)
+                            }
+                        },
+                        activeLabelColor = palette.tealAccentText,
+                        labelProvider = { if (it == 0) "Exact Time" else "5m Before" }
+                    )
+
+                    if (!exactAlarmGranted) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clayInset(palette, cornerRadius = 14.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("comm_exact_alarm_prompt_card"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Exact Alarms Recommended",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.terracottaAccentText
+                                )
+                                Text(
+                                    text = "Grant Alarms & Reminders permission so spoken follow-ups fire on time during Doze.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = palette.inkMuted
+                                )
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("comm_grant_exact_alarm_button"),
+                                tone = ClayTone.PRIMARY,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            CommitmentReminderScheduler.buildExactAlarmSettingsIntent(context)
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "Allow",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comm_test_voice_reminder_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 14.dp,
+                        onClick = {
+                            coroutineScope.launch {
+                                val outcome = withContext(Dispatchers.IO) {
+                                    CommitmentReminderScheduler.schedule5SecondTestReminder(
+                                        context.applicationContext
+                                    ).second
+                                }
+                                exactAlarmGranted = CommitmentReminderScheduler.canScheduleExactAlarms(
+                                    context.applicationContext
+                                )
+                                testVoiceStatusBanner = when (outcome) {
+                                    CommitmentScheduleOutcome.EXACT_SCHEDULED ->
+                                        "5-second voice test scheduled (Exact Alarm) — listen or lock screen now."
+                                    CommitmentScheduleOutcome.INEXACT_FALLBACK_WITH_WORKER ->
+                                        "5-second voice test scheduled (Fallback mode) — allow Exact Alarms for instant timing."
+                                    else ->
+                                        "Could not schedule test voice reminder on this device."
+                                }
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "Test 5-second voice reminder",
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "5-Second Test Voice Reminder",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.tealAccentText
+                            )
+                        }
+                    }
+
+                    if (!testVoiceStatusBanner.isNullOrBlank()) {
                         Text(
-                            text = "Anti-Chatbot Cap: ${config.maxTurnsPerSenderWindow} replies / ${config.turnCapWindowMinutes}m · Injection & Zero-Leak ON",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = palette.inkSecondary
+                            text = testVoiceStatusBanner.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = palette.tealAccentText
                         )
                     }
                 }
@@ -1356,16 +1588,24 @@ fun AutonomousCommSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(end = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = followUp.summary,
                                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                         color = palette.ink
                                     )
+                                    val scheduleTag = if (followUp.timingType == CommitmentTimingType.TIMED &&
+                                        followUp.triggerAtMillis != null
+                                    ) {
+                                        "⏰ ${CommitmentReminderScheduler.formatCompactTriggerTime(followUp.triggerAtMillis)}"
+                                    } else {
+                                        "Untimed · Tap Set Time"
+                                    }
                                     val followMeta = listOfNotNull(
                                         followUp.appLabel.takeIf { it.isNotBlank() },
-                                        followUp.dueHint.takeIf { it.isNotBlank() }?.let { "Due: $it" },
+                                        scheduleTag,
+                                        followUp.dueHint.takeIf { it.isNotBlank() && !scheduleTag.contains(it) },
                                         followUp.urgency.takeIf { it == "urgent" || it == "emergency" }
                                             ?.uppercase(Locale.ROOT)
                                     ).joinToString(" · ")
@@ -1373,7 +1613,9 @@ fun AutonomousCommSheet(
                                         Text(
                                             text = followMeta,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = if (followUp.urgency == "emergency") {
+                                            color = if (followUp.urgency == "emergency" ||
+                                                followUp.reminderStatus == CommitmentReminderStatus.OVERDUE
+                                            ) {
                                                 palette.terracottaAccentText
                                             } else {
                                                 palette.inkMuted
@@ -1381,31 +1623,58 @@ fun AutonomousCommSheet(
                                         )
                                     }
                                 }
-                                ClayButtonContainer(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .testTag("comm_resolve_followup_${followUp.id}"),
-                                    tone = ClayTone.TEAL,
-                                    cornerRadius = 10.dp,
-                                    enforceMinTouchTarget = false,
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    JarvisAutonomousDatabase.getInstance(context.applicationContext)
-                                                        .markFollowUpResolved(followUp.id)
-                                                }
-                                            }
-                                            pendingFollowUps.removeAll { it.id == followUp.id }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (followUp.timingType == CommitmentTimingType.UNTIMED) {
+                                        ClayButtonContainer(
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("comm_set_time_followup_${followUp.id}"),
+                                            tone = ClayTone.SOFT,
+                                            cornerRadius = 10.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = { quickTimePickerTarget = followUp }
+                                        ) {
+                                            Text(
+                                                text = "Set Time",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = palette.tealAccentText,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
                                         }
                                     }
-                                ) {
-                                    Text(
-                                        text = "Resolve",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    )
+                                    ClayButtonContainer(
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("comm_resolve_followup_${followUp.id}"),
+                                        tone = ClayTone.TEAL,
+                                        cornerRadius = 10.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                                            .resolveCommitment(followUp.id)
+                                                        CommitmentReminderScheduler.cancelFollowUp(
+                                                            context.applicationContext,
+                                                            followUp.id
+                                                        )
+                                                    }
+                                                }
+                                                pendingFollowUps.removeAll { it.id == followUp.id }
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "Resolve",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1685,7 +1954,24 @@ fun AutonomousCommSheet(
                             palette.terracottaAccentText,
                             palette.terracottaMid.copy(alpha = 0.18f)
                         )
+                        "deterministic_boundary" -> Triple(
+                            "Boundary Guard",
+                            palette.terracottaAccentText,
+                            palette.terracottaMid.copy(alpha = 0.16f)
+                        )
+                        "deterministic_emergency_ack" -> Triple(
+                            "Emergency Ack",
+                            palette.terracottaAccentText,
+                            palette.terracottaMid.copy(alpha = 0.22f)
+                        )
                         else -> null
+                    }
+                    val linkedFollowUp = pendingFollowUps.firstOrNull { fu ->
+                        fu.isActive && fu.sourceMessageId.isNotBlank() && fu.sourceMessageId == chat.id
+                    } ?: pendingFollowUps.firstOrNull { fu ->
+                        fu.isActive && fu.sourceMessageId.isBlank() &&
+                            fu.senderKey == JarvisAutonomousDatabase.normalizeContactRuleKey(chat.senderName) &&
+                            kotlin.math.abs(fu.createdAtMs - chat.timestampMs) <= 5L * 60_000L
                     }
                     val confPct = (chat.confidence.coerceIn(0f, 1f) * 100).toInt()
                     Column(
@@ -1810,6 +2096,110 @@ fun AutonomousCommSheet(
                             chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
                             effectiveReason?.let { "Reason: $it" }
                         ).joinToString(" · ")
+                        if (linkedFollowUp != null) {
+                            val isTimed = linkedFollowUp.timingType == CommitmentTimingType.TIMED &&
+                                linkedFollowUp.triggerAtMillis != null
+                            val isOverdue = linkedFollowUp.reminderStatus == CommitmentReminderStatus.OVERDUE ||
+                                (isTimed && (linkedFollowUp.triggerAtMillis ?: Long.MAX_VALUE) < System.currentTimeMillis())
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clayInset(palette, cornerRadius = 12.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("comm_hist_followup_pill_${chat.id}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isTimed) Icons.Filled.Alarm else Icons.Filled.Schedule,
+                                        contentDescription = "Linked follow-up commitment",
+                                        tint = if (isOverdue) palette.terracottaAccentText else palette.tealAccentText,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (isTimed) {
+                                            val timeText = CommitmentReminderScheduler.formatCompactTriggerTime(
+                                                linkedFollowUp.triggerAtMillis ?: System.currentTimeMillis()
+                                            )
+                                            "Follow-Up · ⏰ $timeText"
+                                        } else {
+                                            "Follow-Up · Untimed"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.5.sp
+                                        ),
+                                        color = if (isOverdue) palette.terracottaAccentText else palette.tealAccentText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!isTimed) {
+                                        ClayButtonContainer(
+                                            modifier = Modifier
+                                                .height(28.dp)
+                                                .testTag("comm_hist_set_time_${chat.id}"),
+                                            tone = ClayTone.SOFT,
+                                            cornerRadius = 8.dp,
+                                            enforceMinTouchTarget = false,
+                                            onClick = { quickTimePickerTarget = linkedFollowUp }
+                                        ) {
+                                            Text(
+                                                text = "Set Time",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = palette.tealAccentText,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
+                                        }
+                                    }
+                                    ClayButtonContainer(
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .testTag("comm_hist_resolve_followup_${chat.id}"),
+                                        tone = ClayTone.TEAL,
+                                        cornerRadius = 8.dp,
+                                        enforceMinTouchTarget = false,
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                                            .resolveCommitment(linkedFollowUp.id)
+                                                        CommitmentReminderScheduler.cancelFollowUp(
+                                                            context.applicationContext,
+                                                            linkedFollowUp.id
+                                                        )
+                                                    }
+                                                }
+                                                pendingFollowUps.removeAll { it.id == linkedFollowUp.id }
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "Done",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
@@ -2240,10 +2630,228 @@ fun AutonomousCommSheet(
                 }
             }
 
+            item(key = "comm_proactive_alarm_device_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp)
+                        .testTag("comm_proactive_alarm_device_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Proactive Commitment Voice Engine",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Exact Alarm Schedule (Android 14–16)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (exactAlarmGranted) {
+                                    "On-time RTC_WAKEUP delivery active even in Doze"
+                                } else {
+                                    "Using WorkManager fallback — allow Exact Alarms for instant timing"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = palette.inkMuted
+                            )
+                        }
+                        if (exactAlarmGranted) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.tealMid.copy(alpha = 0.14f))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Ready",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.tealAccentText
+                                )
+                            }
+                        } else {
+                            ClayButtonContainer(
+                                modifier = Modifier.height(34.dp),
+                                tone = ClayTone.PRIMARY,
+                                cornerRadius = 11.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            CommitmentReminderScheduler.buildExactAlarmSettingsIntent(context)
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "Allow",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comm_device_test_voice_reminder_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 14.dp,
+                        onClick = {
+                            coroutineScope.launch {
+                                val outcome = withContext(Dispatchers.IO) {
+                                    CommitmentReminderScheduler.schedule5SecondTestReminder(
+                                        context.applicationContext
+                                    ).second
+                                }
+                                exactAlarmGranted = CommitmentReminderScheduler.canScheduleExactAlarms(
+                                    context.applicationContext
+                                )
+                                testVoiceStatusBanner = if (outcome == CommitmentScheduleOutcome.EXACT_SCHEDULED) {
+                                    "5-second voice test armed (Exact Alarm)."
+                                } else {
+                                    "5-second voice test armed (Fallback mode)."
+                                }
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = "Run 5-second test voice reminder",
+                                tint = palette.tealAccentText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Run 5-Second Test Voice Reminder",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.tealAccentText
+                            )
+                        }
+                    }
+
+                    if (!testVoiceStatusBanner.isNullOrBlank()) {
+                        Text(
+                            text = testVoiceStatusBanner.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = palette.tealAccentText
+                        )
+                    }
+                }
+            }
+
         }
 
         item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    val targetForTimePicker = quickTimePickerTarget
+    if (targetForTimePicker != null) {
+        val nowMs = System.currentTimeMillis()
+        val tonightCal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 20)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= nowMs + 10L * 60_000L) {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 9)
+            }
+        }
+        val eveningLabel = if (tonightCal.get(java.util.Calendar.HOUR_OF_DAY) == 20) {
+            "Tonight 8:00 PM"
+        } else {
+            "Tomorrow 9:00 AM"
+        }
+        val presets = listOf(
+            Triple("In 15 mins", nowMs + 15L * 60_000L, "In 15m"),
+            Triple("In 30 mins", nowMs + 30L * 60_000L, "In 30m"),
+            Triple("In 1 hour", nowMs + 60L * 60_000L, "In 1h"),
+            Triple(eveningLabel, tonightCal.timeInMillis, eveningLabel)
+        )
+        AlertDialog(
+            onDismissRequest = { quickTimePickerTarget = null },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.inkSecondary,
+            title = {
+                Text(
+                    text = "Set Reminder Time",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = targetForTimePicker.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary
+                    )
+                    presets.forEach { (label, triggerMs, hint) ->
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comm_quick_time_preset_${hint.lowercase(Locale.ROOT).replace(' ', '_')}"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 12.dp,
+                            onClick = {
+                                val targetId = targetForTimePicker.id
+                                quickTimePickerTarget = null
+                                coroutineScope.launch {
+                                    val updated = withContext(Dispatchers.IO) {
+                                        val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                        val saved = db.updateCommitmentSchedule(targetId, triggerMs, hint)
+                                        if (saved != null) {
+                                            CommitmentReminderScheduler.scheduleFollowUp(
+                                                context = context.applicationContext,
+                                                followUp = saved,
+                                                config = config
+                                            )
+                                        }
+                                        saved
+                                    }
+                                    if (updated != null) {
+                                        val idx = pendingFollowUps.indexOfFirst { it.id == updated.id }
+                                        if (idx >= 0) {
+                                            pendingFollowUps[idx] = updated
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "⏰ $label",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.tealAccentText,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { quickTimePickerTarget = null }) {
+                    Text("Cancel", color = palette.inkMuted)
+                }
+            }
+        )
     }
 }
 

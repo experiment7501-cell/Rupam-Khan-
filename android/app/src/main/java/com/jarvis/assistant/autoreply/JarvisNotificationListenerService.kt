@@ -470,6 +470,49 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun persistAndScheduleCommitments(
+        burst: PendingConversationBurst,
+        cfg: UserPersonalizationConfig,
+        mergedIncoming: String,
+        jarvisReplyText: String,
+        urgencyLevel: MessageUrgencyLevel,
+        sourceMessageId: String,
+        nowMs: Long
+    ) {
+        val extracted = CommitmentExtractor.extractFromConversationTurn(
+            senderName = burst.senderName,
+            incomingMessage = mergedIncoming,
+            jarvisReplyText = jarvisReplyText,
+            urgencyLevel = urgencyLevel
+        ) ?: return
+        runCatching {
+            val db = JarvisAutonomousDatabase.getInstance(applicationContext)
+            val mutation = db.applyExtractedCommitment(
+                senderName = burst.senderName,
+                appPackage = burst.packageName,
+                appLabel = burst.appLabel,
+                commitment = extracted,
+                createdAtMs = nowMs,
+                sourceMessageId = sourceMessageId
+            )
+            for (cancelledId in mutation.cancelledIds) {
+                CommitmentReminderScheduler.cancelFollowUp(applicationContext, cancelledId)
+            }
+            val activeFollowUp = mutation.followUp
+            if (activeFollowUp != null &&
+                activeFollowUp.timingType == CommitmentTimingType.TIMED &&
+                activeFollowUp.triggerAtMillis != null
+            ) {
+                CommitmentReminderScheduler.scheduleFollowUp(
+                    context = applicationContext,
+                    followUp = activeFollowUp,
+                    config = cfg,
+                    nowMs = nowMs
+                )
+            }
+        }
+    }
+
     private suspend fun processCoalescedConversationBurst(burst: PendingConversationBurst) {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
         val filteredLines = coalesceMeaningfulBurstLines(burst.messages)
@@ -593,44 +636,109 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Deterministic Prompt-Injection Firewall BEFORE LLM / emergency bypass
-        val injectionScan = AutoReplyGuardrailEngine.detectPromptInjection(mergedIncoming)
-        if (injectionScan.isSuspicious) {
-            val injectionSkipped = baseEvent.copy(
-                status = "skipped",
-                decision = "IGNORE",
-                confidence = 1.0f,
-                riskFlags = listOf("PROMPT_INJECTION"),
-                triageReason = injectionScan.reason,
-                skipReason = injectionScan.reason
-            )
-            upsertRecentMessage(injectionSkipped, applicationContext)
-            emitIncomingEvent(injectionSkipped)
-            return
+        // Deterministic Prompt-Injection & AI-Probing Firewall BEFORE LLM / emergency bypass
+        // Decision 2: Send one brief polite boundary reply per sender per 15m window, then silently skip.
+        when (val probingDecision = AutoReplyGuardrailEngine.evaluatePromptInjectionOrProbing(
+            packageName = burst.packageName,
+            senderName = burst.senderName,
+            rawMessage = mergedIncoming,
+            config = cfg,
+            nowMs = now
+        )) {
+            is ProbingBoundaryDecision.SendBoundaryReplyOnce -> {
+                val boundaryReply = probingDecision.boundaryReply
+                var boundarySent = false
+                if (cfg.effectiveAutoReplyActive &&
+                    cfg.effectiveMessagingMode != MessagingAutoReplyMode.ASK_BEFORE_REPLYING &&
+                    CallerIntelligencePipeline.isSafeOutgoingReplyText(boundaryReply)
+                ) {
+                    val bToken = preRegisterOutgoingReplyEchoGuard(
+                        sbnKey = burst.latestSbnKey,
+                        convKey = burst.convKey,
+                        packageName = burst.packageName,
+                        senderName = burst.senderName,
+                        repliedToMessage = mergedIncoming,
+                        replyText = boundaryReply
+                    )
+                    if (cachedReplyActions[burst.latestSbnKey]?.actionIntent == null) {
+                        runCatching { syncActiveNotificationsFromBinder() }
+                    }
+                    val canDirect = burst.hasDirectRemoteReply ||
+                        (cachedReplyActions[burst.latestSbnKey]?.actionIntent != null &&
+                            !cachedReplyActions[burst.latestSbnKey]?.remoteInputs.isNullOrEmpty())
+                    if (canDirect) {
+                        boundarySent = sendDirectRemoteReply(burst.latestSbnKey, boundaryReply)
+                    }
+                    if (!boundarySent) {
+                        rollbackPreRegisteredReplyEchoGuard(
+                            sbnKey = burst.latestSbnKey,
+                            convKey = burst.convKey,
+                            packageName = burst.packageName,
+                            token = bToken
+                        )
+                    }
+                }
+                val boundaryEvent = if (boundarySent) {
+                    recordSentReplyHistory(burst.convKey, cfg.assistantName, boundaryReply, applicationContext)
+                    recordSentFingerprint(burstFingerprint, applicationContext, now)
+                    baseEvent.copy(
+                        autoReplied = true,
+                        generatedReply = boundaryReply,
+                        status = "auto_sent",
+                        decision = "AUTO_SEND",
+                        confidence = 1.0f,
+                        riskFlags = listOf("PROMPT_INJECTION_BOUNDARY"),
+                        triageReason = probingDecision.reason,
+                        replySource = "deterministic_boundary"
+                    )
+                } else {
+                    baseEvent.copy(
+                        status = "skipped",
+                        decision = "IGNORE",
+                        confidence = 1.0f,
+                        riskFlags = listOf("PROMPT_INJECTION"),
+                        triageReason = probingDecision.reason,
+                        skipReason = probingDecision.reason
+                    )
+                }
+                upsertRecentMessage(boundaryEvent, applicationContext)
+                emitIncomingEvent(boundaryEvent)
+                return
+            }
+
+            is ProbingBoundaryDecision.SilentSkip -> {
+                val injectionSkipped = baseEvent.copy(
+                    status = "skipped",
+                    decision = "IGNORE",
+                    confidence = 1.0f,
+                    riskFlags = listOf("PROMPT_INJECTION"),
+                    triageReason = probingDecision.reason,
+                    skipReason = probingDecision.reason
+                )
+                upsertRecentMessage(injectionSkipped, applicationContext)
+                emitIncomingEvent(injectionSkipped)
+                return
+            }
+
+            ProbingBoundaryDecision.Allow -> Unit
         }
 
-        // Multi-lingual urgency & emergency classification + actionable commitment extraction
+        // Multi-lingual urgency & emergency classification + incoming commitment extraction & scheduling
         val urgencyAssessment = UrgencyClassifier.classify(
             packageName = burst.packageName,
             senderName = burst.senderName,
             messageText = mergedIncoming,
             nowMs = now
         )
-        CommitmentExtractor.extract(
-            senderName = burst.senderName,
-            incomingMessage = mergedIncoming,
-            urgencyLevel = urgencyAssessment.level
-        )?.let { commitment ->
-            runCatching {
-                JarvisAutonomousDatabase.getInstance(applicationContext).upsertPendingFollowUp(
-                    senderName = burst.senderName,
-                    appPackage = burst.packageName,
-                    appLabel = burst.appLabel,
-                    commitment = commitment,
-                    createdAtMs = now
-                )
-            }
-        }
+        persistAndScheduleCommitments(
+            burst = burst,
+            cfg = cfg,
+            mergedIncoming = mergedIncoming,
+            jarvisReplyText = "",
+            urgencyLevel = urgencyAssessment.level,
+            sourceMessageId = baseEvent.id,
+            nowMs = now
+        )
 
         if (urgencyAssessment.shouldTriggerEmergencyAlert) {
             UrgencyClassifier.triggerEmergencyEscalation(
@@ -640,6 +748,81 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 messageText = mergedIncoming,
                 isOnCall = sensorSnapshot.deviceAudioState == SensorDeviceAudioState.ON_VOICE_OR_VOIP_CALL
             )
+            // Decision 3: Instant calm Emergency Ack for any non-blocked sender — bypasses typing delay, Quiet Hours & turn cap
+            if (urgencyAssessment.level == MessageUrgencyLevel.EMERGENCY &&
+                cfg.effectiveAutoReplyActive &&
+                cfg.effectiveMessagingMode != MessagingAutoReplyMode.ASK_BEFORE_REPLYING
+            ) {
+                val emergencyAck = UrgencyClassifier.buildEmergencyInstantAck(
+                    userTitle = cfg.formattedUserTitle,
+                    incomingText = mergedIncoming
+                )
+                val emToken = preRegisterOutgoingReplyEchoGuard(
+                    sbnKey = burst.latestSbnKey,
+                    convKey = burst.convKey,
+                    packageName = burst.packageName,
+                    senderName = burst.senderName,
+                    repliedToMessage = mergedIncoming,
+                    replyText = emergencyAck
+                )
+                if (cachedReplyActions[burst.latestSbnKey]?.actionIntent == null) {
+                    runCatching { syncActiveNotificationsFromBinder() }
+                }
+                val canDirect = burst.hasDirectRemoteReply ||
+                    (cachedReplyActions[burst.latestSbnKey]?.actionIntent != null &&
+                        !cachedReplyActions[burst.latestSbnKey]?.remoteInputs.isNullOrEmpty())
+                val emergencySent = if (canDirect) {
+                    sendDirectRemoteReply(burst.latestSbnKey, emergencyAck)
+                } else {
+                    false
+                }
+                if (emergencySent) {
+                    recordSentReplyHistory(burst.convKey, cfg.assistantName, emergencyAck, applicationContext)
+                    recordSentFingerprint(burstFingerprint, applicationContext, now)
+                    val emergencySentEvent = baseEvent.copy(
+                        autoReplied = true,
+                        generatedReply = emergencyAck,
+                        status = "auto_sent",
+                        intent = "emergency",
+                        urgency = MessageUrgencyLevel.EMERGENCY.wireValue,
+                        decision = "AUTO_SEND",
+                        confidence = 1.0f,
+                        riskFlags = listOf("EMERGENCY_INSTANT_ACK"),
+                        triageReason = "Emergency Instant Ack (bypassed typing delay & turn cap)",
+                        replySource = "deterministic_emergency_ack"
+                    )
+                    upsertRecentMessage(emergencySentEvent, applicationContext)
+                    emitIncomingEvent(emergencySentEvent)
+                    AutoReplyBriefingCoordinator.recordConfirmedAutoSent(
+                        context = applicationContext,
+                        id = emergencySentEvent.id,
+                        appPackage = emergencySentEvent.packageName,
+                        appLabel = emergencySentEvent.appLabel,
+                        senderName = emergencySentEvent.senderName,
+                        threadKey = burst.convKey,
+                        incomingSnippet = mergedIncoming,
+                        sentReplyText = emergencyAck,
+                        timestampMs = emergencySentEvent.timestampMs
+                    )
+                    persistAndScheduleCommitments(
+                        burst = burst,
+                        cfg = cfg,
+                        mergedIncoming = mergedIncoming,
+                        jarvisReplyText = emergencyAck,
+                        urgencyLevel = urgencyAssessment.level,
+                        sourceMessageId = emergencySentEvent.id,
+                        nowMs = now
+                    )
+                    return
+                } else {
+                    rollbackPreRegisteredReplyEchoGuard(
+                        sbnKey = burst.latestSbnKey,
+                        convKey = burst.convKey,
+                        packageName = burst.packageName,
+                        token = emToken
+                    )
+                }
+            }
         }
 
         if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) &&
@@ -941,6 +1124,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 incomingSnippet = mergedIncoming,
                 sentReplyText = analysis.replyText,
                 timestampMs = sentEvent.timestampMs
+            )
+            // Decisions 4 & 5: Dual-source commitment merge (incoming + JARVIS outgoing reply) + Alarm scheduling
+            persistAndScheduleCommitments(
+                burst = burst,
+                cfg = cfg,
+                mergedIncoming = mergedIncoming,
+                jarvisReplyText = analysis.replyText,
+                urgencyLevel = urgencyAssessment.level,
+                sourceMessageId = sentEvent.id,
+                nowMs = System.currentTimeMillis()
             )
         } else {
             rollbackPreRegisteredReplyEchoGuard(

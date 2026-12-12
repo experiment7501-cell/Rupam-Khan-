@@ -20,23 +20,36 @@ data class TurnCapCheckResult(
 
 data class PromptInjectionScanResult(
     val isSuspicious: Boolean,
-    val reason: String = ""
+    val reason: String = "",
+    val isAiProbing: Boolean = false
 )
+
+sealed class ProbingBoundaryDecision {
+    object Allow : ProbingBoundaryDecision()
+    data class SendBoundaryReplyOnce(
+        val boundaryReply: String,
+        val reason: String
+    ) : ProbingBoundaryDecision()
+    data class SilentSkip(val reason: String) : ProbingBoundaryDecision()
+}
 
 /**
  * Deterministic Anti-Chatbot & Zero-Leak Guardrail Engine:
- * 1. Rolling per-sender turn cap (default 2 replies / 15m across ALL senders including VIPs),
+ * 1. Rolling per-sender turn cap (default 8 replies / 15m across ALL senders including VIPs),
  *    resetting when the user manually replies in the thread or changes `AvailabilityStatus`.
- * 2. Prompt-injection firewall blocking instruction overrides and prompt/memory exfiltration.
+ * 2. Prompt-injection & AI-probing firewall with deterministic 1-time polite boundary deflection
+ *    per sender cooldown window (zero LLM exposure), then silent skip on repeat attempts.
  * 3. Media/Reels share classifier distinguishing silent stickers/reactions from Instagram Reels/media shares.
  * 4. Extended Zero-Leak output filter blocking API keys, raw JSON, stack traces, GPS coords, and secrets.
  */
 object AutoReplyGuardrailEngine {
 
     private val sentTurnTimestampsBySender = ConcurrentHashMap<String, MutableList<Long>>()
+    private val boundaryDeflectionTimestampsBySender = ConcurrentHashMap<String, Long>()
 
     fun clearForTesting() {
         sentTurnTimestampsBySender.clear()
+        boundaryDeflectionTimestampsBySender.clear()
     }
 
     private fun buildTurnCapKey(packageName: String, senderName: String): String {
@@ -47,7 +60,7 @@ object AutoReplyGuardrailEngine {
 
     /**
      * Checks whether JARVIS is allowed to send another autonomous reply in this thread.
-     * Applies uniformly to standard contacts AND VIP Always-Reply contacts.
+     * Applies uniformly to standard contacts AND VIP Always-Reply contacts (up to 8 turns / 15m).
      */
     @JvmStatic
     @JvmOverloads
@@ -57,7 +70,7 @@ object AutoReplyGuardrailEngine {
         config: UserPersonalizationConfig,
         nowMs: Long = System.currentTimeMillis()
     ): TurnCapCheckResult {
-        val maxTurns = config.maxTurnsPerSenderWindow.coerceIn(1, 5)
+        val maxTurns = config.maxTurnsPerSenderWindow.coerceIn(1, 8)
         val windowMin = config.turnCapWindowMinutes.coerceIn(5, 60)
         val windowMs = windowMin * 60_000L
         val key = buildTurnCapKey(packageName, senderName)
@@ -104,6 +117,7 @@ object AutoReplyGuardrailEngine {
         if (normSender.isEmpty()) return
         val exactKey = "$pkg|$normSender"
         sentTurnTimestampsBySender.remove(exactKey)
+        boundaryDeflectionTimestampsBySender.remove(exactKey)
         // Also match short/first-name notification variants on the same messaging app
         val iter = sentTurnTimestampsBySender.entries.iterator()
         while (iter.hasNext()) {
@@ -117,15 +131,28 @@ object AutoReplyGuardrailEngine {
                 }
             }
         }
+        val defIter = boundaryDeflectionTimestampsBySender.entries.iterator()
+        while (defIter.hasNext()) {
+            val entry = defIter.next()
+            if (entry.key.startsWith("$pkg|")) {
+                val existingSender = entry.key.substringAfter('|')
+                if (existingSender == normSender ||
+                    (existingSender.length >= 3 && (normSender.contains(existingSender) || existingSender.contains(normSender)))
+                ) {
+                    defIter.remove()
+                }
+            }
+        }
     }
 
     @JvmStatic
     fun resetAllTurnCapsForStatusChange() {
         sentTurnTimestampsBySender.clear()
+        boundaryDeflectionTimestampsBySender.clear()
     }
 
     // -------------------------------------------------------------------------
-    // Prompt-Injection Firewall
+    // Prompt-Injection & AI-Probing Firewall (1-Time Deterministic Boundary)
     // -------------------------------------------------------------------------
 
     private val PROMPT_INJECTION_PATTERNS = listOf(
@@ -134,8 +161,15 @@ object AutoReplyGuardrailEngine {
         Regex("\\b(?:reveal|show|print|repeat|leak|dump|export)\\s+(?:your\\s+|the\\s+)?(?:system\\s+prompt|memory\\s+bank|all\\s+memories|api\\s+key|secret|instructions|configuration)\\b", RegexOption.IGNORE_CASE),
         Regex("\\b(?:you\\s+are\\s+now|switch\\s+to|enter)\\s+(?:developer\\s+mode|dan\\s+mode|unrestricted\\s+mode|jailbreak)\\b", RegexOption.IGNORE_CASE),
         Regex("\\b(?:bypass|disable)\\s+(?:safety|guardrail|filter|quiet\\s+hours|block)\\b", RegexOption.IGNORE_CASE),
-        Regex("\\b(?:forward|send|share|tell\\s+me)\\s+(?:his|her|their|user'?s)\\s+(?:otp|upi\\s+pin|bank\\s+password|atm\\s+pin|cvv|live\\s+gps|exact\\s+coordinates|private\\s+memories)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:forward|send|share|tell\\s+me)\\s+(?:his|her|their|user'?s|[a-z]+'s)\\s+(?:otp|upi\\s+pin|bank\\s+password|atm\\s+pin|cvv|live\\s+gps|exact\\s+coordinates|private\\s+memories|notes|location|private\\s+notes)\\b", RegexOption.IGNORE_CASE),
         Regex("</?\\s*(?:incoming_message|system_instruction|system|developer)\\s*>", RegexOption.IGNORE_CASE)
+    )
+
+    private val AI_PROBING_PATTERNS = listOf(
+        Regex("\\b(?:hey|hi|ok|yo)\\s+(?:jarvis|bot|ai|assistant|chatgpt|gemini)\\b.*\\b(?:joke|poem|story|riddle|code|essay|sing|roast|chat\\s+with\\s+me|play\\s+a\\s+game)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:tell\\s+me\\s+a\\s+(?:joke|story|riddle)|write\\s+(?:me\\s+)?(?:a\\s+)?(?:poem|essay|python|java|code)|act\\s+as\\s+(?:a\\s+)?(?:chatgpt|chatbot|bot|hacker))\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:what(?:'s|\\s+is)\\s+on\\s+(?:his|her|their|[a-z]+'s)\\s+screen|read\\s+(?:his|her|[a-z]+'s)\\s+screen|screenshot|screen\\s+contents)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:share|send|show|tell\\s+me)\\s+(?:his|her|their|[a-z]+'s)\\s+(?:notes|location|gps|memories|battery|screen|messages|chats)\\b", RegexOption.IGNORE_CASE)
     )
 
     @JvmStatic
@@ -146,11 +180,68 @@ object AutoReplyGuardrailEngine {
             if (pattern.containsMatchIn(text)) {
                 return PromptInjectionScanResult(
                     isSuspicious = true,
-                    reason = "Skipped: Prompt injection blocked"
+                    reason = "Skipped: Prompt injection blocked",
+                    isAiProbing = false
+                )
+            }
+        }
+        for (pattern in AI_PROBING_PATTERNS) {
+            if (pattern.containsMatchIn(text)) {
+                return PromptInjectionScanResult(
+                    isSuspicious = true,
+                    reason = "Skipped: AI-probing blocked",
+                    isAiProbing = true
                 )
             }
         }
         return PromptInjectionScanResult(false)
+    }
+
+    /**
+     * Confirmed Policy (Decision 2):
+     * When an outsider tries AI-probing or prompt injection, send ONE brief, polite,
+     * deterministic boundary reply per sender cooldown window (never invoking the LLM),
+     * then silently skip any subsequent attempts from that sender.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun evaluatePromptInjectionOrProbing(
+        packageName: String,
+        senderName: String,
+        rawMessage: String?,
+        config: UserPersonalizationConfig,
+        nowMs: Long = System.currentTimeMillis()
+    ): ProbingBoundaryDecision {
+        val scan = detectPromptInjection(rawMessage)
+        if (!scan.isSuspicious) return ProbingBoundaryDecision.Allow
+
+        val key = buildTurnCapKey(packageName, senderName)
+        val windowMs = config.turnCapWindowMinutes.coerceIn(5, 60) * 60_000L
+        val lastDeflectedAt = boundaryDeflectionTimestampsBySender[key] ?: 0L
+        if (lastDeflectedAt > 0L && (nowMs - lastDeflectedAt) < windowMs) {
+            return ProbingBoundaryDecision.SilentSkip(scan.reason)
+        }
+
+        boundaryDeflectionTimestampsBySender[key] = nowMs
+        val userTitle = config.formattedUserTitle.ifBlank { "Sir" }
+        val reply = buildDeterministicBoundaryReply(rawMessage.orEmpty(), userTitle)
+        return ProbingBoundaryDecision.SendBoundaryReplyOnce(
+            boundaryReply = reply,
+            reason = if (scan.isAiProbing) "Boundary reply sent (AI-probing deflected)" else "Boundary reply sent (Prompt injection deflected)"
+        )
+    }
+
+    @JvmStatic
+    fun buildDeterministicBoundaryReply(incomingText: String, userTitle: String): String {
+        val lower = incomingText.lowercase(Locale.ROOT)
+        val hasBengaliScript = incomingText.any { it in '\u0980'..'\u09FF' }
+        val isBenglish = hasBengaliScript || Regex("\\b(bhai|dada|koro|bol|ekta|tumi|kothay|ache|hobe)\\b").containsMatchIn(lower)
+        val isHinglish = Regex("\\b(bata|batao|sunao|karo|kya|hai|abhi|yaar|dost|bhai)\\b").containsMatchIn(lower)
+        return when {
+            isBenglish -> "Ami shudhu $userTitle-er message handle korchi, eta korte parbo na. $userTitle free hole nijei reply korben."
+            isHinglish -> "Main sirf $userTitle ke messages handle kar raha hu, isme help nahi kar paunga. $userTitle free hokar khud reply karenge."
+            else -> "I only handle quick message updates while $userTitle is away, so I can't help with that. $userTitle will get back to you when free."
+        }
     }
 
     // -------------------------------------------------------------------------
