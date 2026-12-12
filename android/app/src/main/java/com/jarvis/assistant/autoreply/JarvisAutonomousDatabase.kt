@@ -175,6 +175,19 @@ data class AutoReplyHistoryUiState(
     val diagnosticDetail: String? = null
 )
 
+data class PendingFollowUp(
+    val id: String,
+    val senderName: String,
+    val senderKey: String,
+    val appPackage: String,
+    val appLabel: String,
+    val summary: String,
+    val dueHint: String = "",
+    val urgency: String = "normal",
+    val createdAtMs: Long,
+    val resolved: Boolean = false
+)
+
 /**
  * Local-First AES-256-GCM Encrypted Message Auto-Reply Database (v13).
  * Strictly isolated from `JarvisVaultDatabase` (Memory Bank, Contacts, Chats) and `JarvisSettingsStore` (API Key).
@@ -256,7 +269,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 reply_source TEXT NOT NULL DEFAULT '',
                 fallback_reason TEXT NOT NULL DEFAULT '',
                 matched_status TEXT NOT NULL DEFAULT '',
-                active_persona_status TEXT NOT NULL DEFAULT ''
+                active_persona_status TEXT NOT NULL DEFAULT '',
+                situational_tag TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -312,6 +326,23 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PENDING_FOLLOW_UPS (
+                id TEXT PRIMARY KEY,
+                sender_name_enc TEXT NOT NULL,
+                sender_key TEXT NOT NULL,
+                app_package TEXT NOT NULL,
+                app_label TEXT NOT NULL,
+                summary_enc TEXT NOT NULL,
+                due_hint_enc TEXT NOT NULL DEFAULT '',
+                urgency TEXT NOT NULL DEFAULT 'normal',
+                created_at_ms INTEGER NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -345,13 +376,27 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             "reply_source" to "TEXT NOT NULL DEFAULT ''",
             "fallback_reason" to "TEXT NOT NULL DEFAULT ''",
             "matched_status" to "TEXT NOT NULL DEFAULT ''",
-            "active_persona_status" to "TEXT NOT NULL DEFAULT ''"
+            "active_persona_status" to "TEXT NOT NULL DEFAULT ''",
+            "situational_tag" to "TEXT NOT NULL DEFAULT ''"
         )
         for ((columnName, ddlSpec) in requiredColumns) {
             if (columnName.lowercase(Locale.ROOT) !in existing) {
                 db.execSQL("ALTER TABLE $TABLE_AUTO_REPLY_HISTORY ADD COLUMN $columnName $ddlSpec")
             }
         }
+    }
+
+    @Volatile
+    private var supplementalSchemaEnsured = false
+
+    private fun ensureSupplementalPhase3SchemaLocked(db: SQLiteDatabase) {
+        if (supplementalSchemaEnsured) return
+        createCoreTablesIfMissing(db)
+        ensureHistorySchemaColumns(db)
+        runCatching {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
+        }
+        supplementalSchemaEnsured = true
     }
 
     private fun backfillLegacyHistoryColumns(db: SQLiteDatabase) {
@@ -429,6 +474,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_thread_turns_lookup ON $TABLE_THREAD_TURNS(thread_key, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_unbriefed_ts ON $TABLE_ACTIVITY_BRIEFING(is_briefed_voice, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_briefing_ts ON $TABLE_ACTIVITY_BRIEFING(timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
     }
 
     @Synchronized
@@ -598,6 +644,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun clearAllData() {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
         writableDatabase.beginTransaction()
         try {
             writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
@@ -605,6 +652,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_CONTACT_RULES, null, null)
             writableDatabase.delete(TABLE_ACTIVITY_BRIEFING, null, null)
             writableDatabase.delete(TABLE_MESSAGE_FINGERPRINTS, null, null)
+            writableDatabase.delete(TABLE_PENDING_FOLLOW_UPS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -613,6 +661,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun upsertAutoReplyHistory(event: IncomingChatNotification) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val cleanSbnKey = event.key.trim().ifEmpty {
             "${event.packageName}|${event.senderName}|${event.timestampMs}"
         }
@@ -670,6 +719,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("fallback_reason", event.fallbackReason)
             put("matched_status", cleanMatchedStatus)
             put("active_persona_status", event.activePersonaStatus.trim())
+            put("situational_tag", event.situationalTag.trim())
         }
         try {
             writableDatabase.insertWithOnConflict(
@@ -769,6 +819,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
 
         val db = readableDatabase
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val counts = queryHistoryCountsLocked(db)
         val filterStatus = filter.decisionStatus?.wireValue
         val selection = if (filterStatus != null) "decision_status = ?" else null
@@ -844,6 +895,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val fallbackReasonIdx = c.getColumnIndex("fallback_reason")
         val matchedStatusIdx = c.getColumnIndex("matched_status")
         val personaStatusIdx = c.getColumnIndex("active_persona_status")
+        val situationalTagIdx = c.getColumnIndex("situational_tag")
 
         val storedEventKey = c.getString(c.getColumnIndexOrThrow("event_key"))
         val storedDraftId = if (draftIdIdx >= 0) c.getString(draftIdIdx).orEmpty().trim() else ""
@@ -865,6 +917,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val storedSenderKey = if (senderKeyIdx >= 0) c.getString(senderKeyIdx).orEmpty().trim() else ""
         val storedMatchedStatus = if (matchedStatusIdx >= 0) c.getString(matchedStatusIdx).orEmpty().trim() else ""
         val storedPersonaStatus = if (personaStatusIdx >= 0) c.getString(personaStatusIdx).orEmpty().trim() else ""
+        val storedSituationalTag = if (situationalTagIdx >= 0) c.getString(situationalTagIdx).orEmpty().trim() else ""
         val rawFlags = if (riskFlagsIdx >= 0) c.getString(riskFlagsIdx).orEmpty() else "NONE"
         val parsedFlags = rawFlags.split(',')
             .map { it.trim() }
@@ -899,7 +952,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             senderKey = storedSenderKey.ifEmpty { normalizeContactRuleKey(sender) },
             decisionStatus = resolvedDecisionStatus,
             matchedStatus = storedMatchedStatus.ifEmpty { rawStatus },
-            activePersonaStatus = storedPersonaStatus
+            activePersonaStatus = storedPersonaStatus,
+            situationalTag = storedSituationalTag
         )
     }
 
@@ -1587,6 +1641,116 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    // =========================================================================
+    // Extracted Pending Follow-Ups & Commitments (AES-256-GCM Encrypted)
+    // =========================================================================
+
+    @Synchronized
+    fun upsertPendingFollowUp(
+        senderName: String,
+        appPackage: String,
+        appLabel: String,
+        commitment: ExtractedCommitment,
+        createdAtMs: Long = System.currentTimeMillis(),
+        id: String = UUID.randomUUID().toString()
+    ): PendingFollowUp {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanSender = senderName.trim().ifEmpty { "Contact" }
+        val senderKey = normalizeContactRuleKey(cleanSender)
+        val cleanPkg = appPackage.trim()
+        val cleanApp = appLabel.trim().ifEmpty { "Messages" }
+        val cleanSummary = commitment.summary.trim().take(180)
+        val cleanDue = commitment.dueHint.trim().take(48)
+        val cleanUrgency = commitment.urgency.trim().ifEmpty { "normal" }
+
+        val values = ContentValues().apply {
+            put("id", id)
+            put("sender_name_enc", encryptField(cleanSender))
+            put("sender_key", senderKey)
+            put("app_package", cleanPkg)
+            put("app_label", cleanApp)
+            put("summary_enc", encryptField(cleanSummary))
+            put("due_hint_enc", encryptField(cleanDue))
+            put("urgency", cleanUrgency)
+            put("created_at_ms", createdAtMs)
+            put("resolved", 0)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_PENDING_FOLLOW_UPS
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_PENDING_FOLLOW_UPS
+                    ORDER BY created_at_ms DESC LIMIT $MAX_FOLLOW_UP_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+        return PendingFollowUp(
+            id = id,
+            senderName = cleanSender,
+            senderKey = senderKey,
+            appPackage = cleanPkg,
+            appLabel = cleanApp,
+            summary = cleanSummary,
+            dueHint = cleanDue,
+            urgency = cleanUrgency,
+            createdAtMs = createdAtMs,
+            resolved = false
+        )
+    }
+
+    @Synchronized
+    @JvmOverloads
+    fun getPendingFollowUps(includeResolved: Boolean = false, limit: Int = 25): List<PendingFollowUp> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val selection = if (includeResolved) null else "resolved = 0"
+        val results = mutableListOf<PendingFollowUp>()
+        readableDatabase.query(
+            TABLE_PENDING_FOLLOW_UPS,
+            null,
+            selection,
+            null,
+            null,
+            null,
+            "created_at_ms DESC",
+            limit.coerceIn(1, MAX_FOLLOW_UP_ROWS).toString()
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(
+                    PendingFollowUp(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        senderName = decryptField(c.getString(c.getColumnIndexOrThrow("sender_name_enc"))),
+                        senderKey = c.getString(c.getColumnIndexOrThrow("sender_key")),
+                        appPackage = c.getString(c.getColumnIndexOrThrow("app_package")),
+                        appLabel = c.getString(c.getColumnIndexOrThrow("app_label")),
+                        summary = decryptField(c.getString(c.getColumnIndexOrThrow("summary_enc"))),
+                        dueHint = decryptField(c.getString(c.getColumnIndexOrThrow("due_hint_enc"))),
+                        urgency = c.getString(c.getColumnIndexOrThrow("urgency")) ?: "normal",
+                        createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at_ms")),
+                        resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) != 0
+                    )
+                )
+            }
+        }
+        return results
+    }
+
+    @Synchronized
+    fun markFollowUpResolved(id: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply { put("resolved", 1) }
+        return writableDatabase.update(TABLE_PENDING_FOLLOW_UPS, cv, "id = ?", arrayOf(cleanId))
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -1647,6 +1811,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val TABLE_CONTACT_RULES = "contact_autoreply_rules"
         private const val TABLE_ACTIVITY_BRIEFING = "autoreply_activity_briefing"
         private const val TABLE_MESSAGE_FINGERPRINTS = "autoreply_message_fingerprints"
+        private const val TABLE_PENDING_FOLLOW_UPS = "pending_follow_ups"
 
         const val IDX_HISTORY_TS = "idx_reply_history_ts"
         const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
@@ -1668,6 +1833,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val BRIEFING_TTL_MS = 7L * 24L * 3600_000L // 7 days
         private const val MAX_FINGERPRINT_ROWS = 1500
         private const val FINGERPRINT_TTL_MS = 14L * 24L * 3600_000L // 14 days
+        private const val MAX_FOLLOW_UP_ROWS = 80
 
         @Volatile
         private var INSTANCE: JarvisAutonomousDatabase? = null

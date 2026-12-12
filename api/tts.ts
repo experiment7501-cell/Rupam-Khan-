@@ -197,7 +197,6 @@ export async function POST(request: Request): Promise<Response> {
     const ttsModels = [
       'gemini-3.8-flash-lite-tts',
       'gemini-3.8-flash-tts',
-      'gemini-2.5-flash-preview-tts',
     ] as const;
 
     const synthesizeWithModel = async (

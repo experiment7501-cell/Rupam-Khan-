@@ -1909,7 +1909,7 @@ export interface AutomationExecutionResult {
 export interface AutomationExecutionCallbacks {
   onScheduleTimer?: (durationSeconds: number, label: string) => void;
   onOpenContacts?: (query?: string) => void;
-  onGroundingSources?: (sources: Array<{ uri: string; title: string }>) => void;
+  onGroundingSources?: (sources: Array<{ uri: string; title: string }>, queries?: string[]) => void;
   webSearchEnabled?: boolean;
   userUtterance?: string;
 }
@@ -7372,8 +7372,8 @@ async function executeAutomationActionInternal(
         };
       }
 
-      if (searchResult.sources.length > 0 && callbacks?.onGroundingSources) {
-        callbacks.onGroundingSources(searchResult.sources);
+      if ((searchResult.sources.length > 0 || (searchResult.webSearchQueries?.length ?? 0) > 0) && callbacks?.onGroundingSources) {
+        callbacks.onGroundingSources(searchResult.sources, searchResult.webSearchQueries);
       }
 
       return {
@@ -7385,6 +7385,7 @@ async function executeAutomationActionInternal(
           query,
           answer: searchResult.answer,
           sources: searchResult.sources,
+          webSearchQueries: searchResult.webSearchQueries ?? [],
           grounded: searchResult.grounded,
           replyHonestyDirective:
             'Deliver the verified web search answer concisely and naturally in your ACTIVE LOCKED LANGUAGE right away.',

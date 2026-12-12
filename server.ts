@@ -1205,7 +1205,9 @@ function parseRetryDelayMs(err: unknown, fallbackMs = 45000): number {
 }
 
 const CHAT_MODEL_CHAIN = [
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -1415,7 +1417,12 @@ async function startServer() {
       return;
     }
 
-    const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+    const searchModels = [
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+    ] as const;
     let lastError = 'Web search failed across available models.';
 
     for (const key of keysToTry) {
@@ -1435,9 +1442,9 @@ async function startServer() {
               'NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly.',
             ].join('\n'),
           };
-          if (model === 'gemini-3.1-flash-lite') {
+          if (model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite') {
             cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
-          } else if (model === 'gemini-4-hydrogen') {
+          } else if (model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash') {
             cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
           }
 
@@ -1451,16 +1458,28 @@ async function startServer() {
           const answer = (response.text || '').trim();
           const sources: Array<{ uri: string; title: string }> = [];
           const seen = new Set<string>();
-          const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+          const groundingMeta = response.candidates?.[0]?.groundingMetadata as
+            | { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>; webSearchQueries?: string[] }
+            | undefined;
+          const chunks = groundingMeta?.groundingChunks;
           if (Array.isArray(chunks)) {
             for (const c of chunks) {
-              const web = (c as { web?: { uri?: string; title?: string } }).web;
+              const web = c.web;
               if (web?.uri && !seen.has(web.uri)) {
                 seen.add(web.uri);
                 sources.push({ uri: web.uri, title: web.title || web.uri });
               }
             }
           }
+          const webSearchQueries = Array.isArray(groundingMeta?.webSearchQueries)
+            ? Array.from(
+                new Set(
+                  groundingMeta.webSearchQueries
+                    .map((q) => (typeof q === 'string' ? q.trim() : ''))
+                    .filter(Boolean)
+                )
+              )
+            : [];
 
           if (answer) {
             res.json({
@@ -1468,7 +1487,8 @@ async function startServer() {
               query,
               answer,
               sources: sources.slice(0, 8),
-              grounded: sources.length > 0,
+              webSearchQueries,
+              grounded: sources.length > 0 || webSearchQueries.length > 0,
               model,
             });
             return;
@@ -1477,6 +1497,7 @@ async function startServer() {
         } catch (err) {
           clearTimeout(timeout);
           const msg = err instanceof Error ? err.message : String(err);
+          console.error(`[server /api/web-search] Model ${model} failed:`, msg);
           lastError =
             msg.includes('AbortError') || msg.includes('aborted')
               ? 'Web search timed out.'
@@ -1651,12 +1672,9 @@ async function startServer() {
 
       const searchToggleEnabled = Boolean(enableSearch);
       const buildChatConfig = (model: string, useBuiltinSearch: boolean): Record<string, unknown> => {
-        const isHydrogen = model === 'gemini-4-hydrogen';
-        const isFlashLite = model === 'gemini-3.1-flash-lite';
+        const isHydrogen = model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash';
+        const isFlashLite = model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite';
         const tools: Array<Record<string, unknown>> = [];
-        if (searchToggleEnabled && useBuiltinSearch) {
-          tools.push({ googleSearch: {} });
-        }
         const baseDeclarations = enableHardwareTools
           ? automationToolDeclarations
           : languageOnlyToolDeclarations;
@@ -1669,7 +1687,12 @@ async function startServer() {
               ]
           : baseDeclarations.filter((t) => t.name !== 'web_search');
 
-        tools.push({ functionDeclarations: activeDeclarations });
+        // NEVER combine googleSearch with custom functionDeclarations or JSON output
+        if (activeDeclarations.length > 0) {
+          tools.push({ functionDeclarations: activeDeclarations });
+        } else if (searchToggleEnabled && useBuiltinSearch) {
+          tools.push({ googleSearch: {} });
+        }
 
         const cfg: Record<string, unknown> = {
           systemInstruction: buildSystemInstruction(
@@ -1687,9 +1710,6 @@ async function startServer() {
         }
         if (tools.length > 0) {
           cfg.tools = tools;
-        }
-        if (searchToggleEnabled && useBuiltinSearch) {
-          cfg.toolConfig = { includeServerSideToolInvocations: true };
         }
         return cfg;
       };
@@ -1726,6 +1746,8 @@ async function startServer() {
 
         const groundingUrls: Array<{ uri: string; title: string }> = [];
         const seenUris = new Set<string>();
+        const webSearchQueries: string[] = [];
+        const seenQueries = new Set<string>();
         const pendingCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> = [];
         const seenCallKeys = new Set<string>();
         const accumulatedModelParts: unknown[] = [];
@@ -1794,13 +1816,25 @@ async function startServer() {
               }
             }
 
-            const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
+            const groundingMeta = chunk.candidates?.[0]?.groundingMetadata as
+              | { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>; webSearchQueries?: string[] }
+              | undefined;
+            const chunks = groundingMeta?.groundingChunks;
             if (Array.isArray(chunks)) {
               for (const c of chunks) {
-                const web = (c as { web?: { uri?: string; title?: string } }).web;
+                const web = c.web;
                 if (web?.uri && !seenUris.has(web.uri)) {
                   seenUris.add(web.uri);
                   groundingUrls.push({ uri: web.uri, title: web.title || web.uri });
+                }
+              }
+            }
+            if (Array.isArray(groundingMeta?.webSearchQueries)) {
+              for (const q of groundingMeta.webSearchQueries) {
+                const clean = typeof q === 'string' ? q.trim() : '';
+                if (clean && !seenQueries.has(clean)) {
+                  seenQueries.add(clean);
+                  webSearchQueries.push(clean);
                 }
               }
             }
@@ -1818,8 +1852,8 @@ async function startServer() {
           return { completed: true };
         }
 
-        if (groundingUrls.length > 0) {
-          writeEvent('grounding', { urls: groundingUrls });
+        if (groundingUrls.length > 0 || webSearchQueries.length > 0) {
+          writeEvent('grounding', { urls: groundingUrls, queries: webSearchQueries });
         }
 
         if (pendingCalls.length > 0) {
@@ -1861,11 +1895,12 @@ async function startServer() {
             return;
           } catch (err) {
             lastErr = err;
+            const errMsg = err instanceof Error ? err.message : String(err);
+            console.error(`[server /api/chat] Model ${model} failed:`, errMsg);
             if ((err as { __emittedDelta?: boolean })?.__emittedDelta) {
               throw err;
             }
 
-            const errMsg = err instanceof Error ? err.message : String(err);
             const isTimeout = errMsg.includes('STREAM_TIMEOUT');
             const isInvalidArg = errMsg.includes('400') || errMsg.includes('INVALID_ARGUMENT');
 
@@ -2578,9 +2613,8 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     const ai = createGeminiClient(customKey);
     const candidateModels = [
       { model: 'gemini-3.8-flash', thinkingLevel: ThinkingLevel.LOW },
-      { model: 'gemini-2.5-flash', thinkingLevel: undefined },
-      { model: 'gemini-2.5-flash-lite', thinkingLevel: undefined },
       { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
       { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
     ];
     let lastError: unknown = null;
@@ -2613,6 +2647,7 @@ ${compactElements || '(none exposed by OEM skin)'}`;
       } catch (err) {
         lastError = err;
         const msg = err instanceof Error ? err.message : String(err || '');
+        console.error(`[AutoReply] Candidate model ${candidate.model} failed:`, msg);
         if (/401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
           break;
         }

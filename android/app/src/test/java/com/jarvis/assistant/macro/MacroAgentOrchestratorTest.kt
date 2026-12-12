@@ -109,6 +109,62 @@ class MacroAgentOrchestratorTest {
     }
 
     @Test
+    fun twoStepMacroWebGrounding_fetchesPlainTextFactsFirstAndInjectsIntoJsonRequest() = runBlocking {
+        var resolvedQueries = 0
+        var capturedRequest: MacroPlanningRequest? = null
+
+        val fakePlannerProvider = object : MacroPlannerProvider {
+            override val providerId: String = "test_two_step_provider"
+            override suspend fun generatePlanJson(request: MacroPlanningRequest): MacroPlanningResponse {
+                capturedRequest = request
+                val json = """
+                    {
+                      "summary": "Send Kolkata weather update to Rahul",
+                      "steps": [
+                        {
+                          "stepId": "step_1",
+                          "targetApp": "WhatsApp",
+                          "actionType": "DRAFT_MESSAGE",
+                          "targetQuery": "Rahul",
+                          "payload": "Kolkata weather today is 29C and clear.",
+                          "requiresUserConfirmation": false,
+                          "expectedPostCondition": "Draft ready"
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                return MacroPlanningResponse(
+                    rawJson = json,
+                    providerId = providerId,
+                    modelId = "gemini-3.8-flash",
+                    succeeded = true
+                )
+            }
+        }
+
+        val planner = MacroTaskPlanner(
+            appContext = context,
+            plannerProvider = fakePlannerProvider,
+            webFactResolver = { q ->
+                resolvedQueries++
+                "Kolkata live temperature is 29C for query: $q"
+            }
+        )
+
+        // Fresh-info command triggers Step 1 web facts before Step 2 JSON planning
+        val plan = planner.planCommand("Check Kolkata weather today and draft WhatsApp message to Rahul")
+        assertEquals(1, resolvedQueries)
+        assertNotNull(capturedRequest)
+        assertTrue(capturedRequest!!.webFacts.contains("Kolkata live temperature is 29C"))
+        assertTrue(capturedRequest!!.userPrompt.contains("VERIFIED LIVE WEB FACTS:"))
+        assertEquals(1, plan.steps.size)
+
+        // Non-web command skips Step 1 web pre-fetch completely
+        planner.planCommand("Open YouTube and search Lo-Fi beats")
+        assertEquals(1, resolvedQueries)
+    }
+
+    @Test
     fun deterministicFallbackPlan_parsesCompoundHinglishCommandSafely() {
         val plan = MacroPromptContract.buildDeterministicFallbackPlan(
             originalCommand = "WhatsApp par Rahul ko message draft karo, phir YouTube khol kar Lo-Fi chalao, aur Notes me kal ka task likh do",

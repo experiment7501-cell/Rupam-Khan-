@@ -17,21 +17,22 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Local-first session title generator, chronological history bucketer, and optional
- * non-blocking Gemini 2.5 Flash Lite title refiner.
+ * non-blocking Gemini Flash Lite title refiner.
  *
  * Guarantees:
  * - Instant offline title available on the first message (zero network latency).
- * - Optional online refinement fails silently on offline/rate-limit without ever
+ * - Optional online refinement logs diagnostic warnings on failure without ever
  *   throwing or blocking chat streaming.
  * - Deterministic chronological grouping: Pinned -> Today -> Yesterday -> Previous 7 Days -> Older.
  */
 object SessionTitleGenerator {
 
     private val GEMINI_TITLE_MODEL_CANDIDATES = listOf(
+        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
+        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.PRIMARY_MODEL,
         com.jarvis.assistant.voice.AssistantPersonality.PRIMARY_CHAT_MODEL,
-        com.jarvis.assistant.voice.AssistantPersonality.FALLBACK_CHAT_MODEL,
-        "gemini-2.5-flash-lite"
-    )
+        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
+    ).distinct()
     private const val MAX_TITLE_CHARS = 52
     private const val MAX_PREVIEW_CHARS = 140
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -157,10 +158,18 @@ object SessionTitleGenerator {
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
 
-            val refined = runCatching {
+            val refined = try {
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        runCatching {
+                            android.util.Log.w(
+                                "SessionTitleGenerator",
+                                "Title refine failed on $modelId: HTTP ${resp.code}, body=${body.take(400)}"
+                            )
+                        }
+                        return@use null
+                    }
                     if (body.isBlank()) return@use null
                     val root = JSONObject(body)
                     val candidates = root.optJSONArray("candidates") ?: return@use null
@@ -174,7 +183,12 @@ object SessionTitleGenerator {
                     val candidate = normalizeTitleCandidate(sb.toString())
                     candidate.takeIf { it.length >= 3 }
                 }
-            }.getOrNull()
+            } catch (e: Exception) {
+                runCatching {
+                    android.util.Log.w("SessionTitleGenerator", "Title refine exception on $modelId: ${e.message}")
+                }
+                null
+            }
             if (!refined.isNullOrBlank()) return@withContext refined
         }
         null

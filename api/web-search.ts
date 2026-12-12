@@ -10,9 +10,10 @@ export const config = {
 };
 
 const SEARCH_MODEL_CHAIN = [
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
 ] as const;
 
 const NATIVE_CAPACITOR_ORIGINS = new Set([
@@ -129,9 +130,9 @@ export default async function handler(request: Request): Promise<Response> {
             'NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly.',
           ].join('\n'),
         };
-        if (model === 'gemini-3.1-flash-lite') {
+        if (model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite') {
           cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
-        } else if (model === 'gemini-4-hydrogen') {
+        } else if (model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash') {
           cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
         }
 
@@ -146,16 +147,28 @@ export default async function handler(request: Request): Promise<Response> {
         const answer = (response.text || '').trim();
         const sources: Array<{ uri: string; title: string }> = [];
         const seen = new Set<string>();
-        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+        const groundingMeta = response.candidates?.[0]?.groundingMetadata as
+          | { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>; webSearchQueries?: string[] }
+          | undefined;
+        const chunks = groundingMeta?.groundingChunks;
         if (Array.isArray(chunks)) {
           for (const c of chunks) {
-            const web = (c as { web?: { uri?: string; title?: string } }).web;
+            const web = c.web;
             if (web?.uri && !seen.has(web.uri)) {
               seen.add(web.uri);
               sources.push({ uri: web.uri, title: web.title || web.uri });
             }
           }
         }
+        const webSearchQueries = Array.isArray(groundingMeta?.webSearchQueries)
+          ? Array.from(
+              new Set(
+                groundingMeta.webSearchQueries
+                  .map((q) => (typeof q === 'string' ? q.trim() : ''))
+                  .filter(Boolean)
+              )
+            )
+          : [];
 
         if (answer) {
           return new Response(
@@ -164,7 +177,8 @@ export default async function handler(request: Request): Promise<Response> {
               query,
               answer,
               sources: sources.slice(0, 8),
-              grounded: sources.length > 0,
+              webSearchQueries,
+              grounded: sources.length > 0 || webSearchQueries.length > 0,
               model,
             }),
             {
@@ -177,6 +191,7 @@ export default async function handler(request: Request): Promise<Response> {
       } catch (err) {
         clearTimeout(timeout);
         const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[api/web-search] Model ${model} failed:`, msg);
         lastErrorMessage =
           msg.includes('AbortError') || msg.includes('aborted')
             ? 'Web search timed out.'

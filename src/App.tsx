@@ -1949,6 +1949,7 @@ function JarvisShell() {
 
       let accumulatedText = '';
       let groundingUrls: GroundingSource[] = [];
+      let webSearchQueries: string[] = [];
       let activeSpeechSession: StreamingSpeechSession | null = null;
       let deltaRafId: number | null = null;
 
@@ -2113,10 +2114,40 @@ function JarvisShell() {
                 activeSpeechSession.pushStreamingText(accumulatedText);
               }
             },
-            onGrounding: (urls) => {
-              groundingUrls = urls;
+            onGrounding: (urls, queries) => {
+              if (urls.length > 0) {
+                const seen = new Set(groundingUrls.map((u) => u.uri));
+                const nextUrls = [...groundingUrls];
+                for (const u of urls) {
+                  if (u.uri && !seen.has(u.uri)) {
+                    seen.add(u.uri);
+                    nextUrls.push(u);
+                  }
+                }
+                groundingUrls = nextUrls;
+              }
+              if (Array.isArray(queries) && queries.length > 0) {
+                const seenQ = new Set(webSearchQueries);
+                const nextQueries = [...webSearchQueries];
+                for (const q of queries) {
+                  const clean = typeof q === 'string' ? q.trim() : '';
+                  if (clean && !seenQ.has(clean)) {
+                    seenQ.add(clean);
+                    nextQueries.push(clean);
+                  }
+                }
+                webSearchQueries = nextQueries;
+              }
               setMessages((prev) =>
-                prev.map((m) => (m.id === aiMessageId ? { ...m, groundingUrls: urls } : m))
+                prev.map((m) =>
+                  m.id === aiMessageId
+                    ? {
+                        ...m,
+                        groundingUrls: groundingUrls.length ? groundingUrls : m.groundingUrls,
+                        webSearchQueries: webSearchQueries.length ? webSearchQueries : m.webSearchQueries,
+                      }
+                    : m
+                )
               );
             },
             onToolCall: (calls, modelContent) => {
@@ -2239,8 +2270,8 @@ function JarvisShell() {
               onScheduleTimer: handleScheduleTimer,
               onOpenContacts: handleOpenContacts,
               webSearchEnabled: settingsRef.current.webSearch,
-              onGroundingSources: (sources) => {
-                if (!sources.length) return;
+              onGroundingSources: (sources, queries) => {
+                if (!sources.length && (!queries || !queries.length)) return;
                 const seen = new Set(groundingUrls.map((u) => u.uri));
                 const nextSources = [...groundingUrls];
                 for (const s of sources) {
@@ -2250,9 +2281,27 @@ function JarvisShell() {
                   }
                 }
                 groundingUrls = nextSources;
+                if (Array.isArray(queries) && queries.length > 0) {
+                  const seenQ = new Set(webSearchQueries);
+                  const nextQueries = [...webSearchQueries];
+                  for (const q of queries) {
+                    const clean = typeof q === 'string' ? q.trim() : '';
+                    if (clean && !seenQ.has(clean)) {
+                      seenQ.add(clean);
+                      nextQueries.push(clean);
+                    }
+                  }
+                  webSearchQueries = nextQueries;
+                }
                 setMessages((prev) =>
                   prev.map((m) =>
-                    m.id === aiMessageId ? { ...m, groundingUrls: nextSources } : m
+                    m.id === aiMessageId
+                      ? {
+                          ...m,
+                          groundingUrls: nextSources.length ? nextSources : m.groundingUrls,
+                          webSearchQueries: webSearchQueries.length ? webSearchQueries : m.webSearchQueries,
+                        }
+                      : m
                   )
                 );
               },
@@ -2409,6 +2458,7 @@ function JarvisShell() {
                       ? Date.now() + retryAfterSeconds * 1000
                       : undefined,
                     groundingUrls: groundingUrls.length ? groundingUrls : undefined,
+                    webSearchQueries: webSearchQueries.length ? webSearchQueries : undefined,
                   }
                 : m
             )

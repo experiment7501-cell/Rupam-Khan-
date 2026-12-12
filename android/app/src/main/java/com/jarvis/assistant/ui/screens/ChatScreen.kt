@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -1458,47 +1459,79 @@ private fun ChatBubbleRow(
                         }
                     )
 
-                    // Web Search Grounding Citation Chips (matching ChatPanel.tsx sources row)
-                    if (message.groundingSources.isNotEmpty()) {
+                    // Web Search Grounding Queries & Citation Chips (groundingMetadata)
+                    if (message.webSearchQueries.isNotEmpty() || message.groundingSources.isNotEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             HorizontalDivider(thickness = 0.7.dp, color = palette.divider)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                message.groundingSources.forEach { source ->
-                                    Row(
-                                        modifier = Modifier
-                                            .claySoftSurface(palette, cornerRadius = 11.dp)
-                                            .clayTactileClickable(cornerRadius = 11.dp) {
-                                                runCatching { uriHandler.openUri(source.url) }
-                                            }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Public,
-                                            contentDescription = null,
-                                            tint = palette.tealAccentText,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = source.title.take(26),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                            color = palette.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                            contentDescription = null,
-                                            tint = palette.inkMuted,
-                                            modifier = Modifier.size(10.dp)
-                                        )
+                            if (message.webSearchQueries.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    message.webSearchQueries.take(4).forEach { queryText ->
+                                        Row(
+                                            modifier = Modifier
+                                                .clayInset(palette, cornerRadius = 11.dp)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Search,
+                                                contentDescription = "Web search query",
+                                                tint = palette.inkMuted,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = queryText.take(38),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = palette.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (message.groundingSources.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    message.groundingSources.forEach { source ->
+                                        Row(
+                                            modifier = Modifier
+                                                .claySoftSurface(palette, cornerRadius = 11.dp)
+                                                .clayTactileClickable(cornerRadius = 11.dp) {
+                                                    runCatching { uriHandler.openUri(source.url) }
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Public,
+                                                contentDescription = "Open source link",
+                                                tint = palette.tealAccentText,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = source.title.take(26),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                color = palette.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = null,
+                                                tint = palette.inkMuted,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

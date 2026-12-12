@@ -1958,6 +1958,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 timestampMs = System.currentTimeMillis(),
                 toolLogs = toolLogs,
                 groundingSources = result.groundingSources,
+                webSearchQueries = result.webSearchQueries,
                 sessionId = targetSessionId
             )
             // Persist assistant reply only if the session still exists (wasn't deleted while streaming)

@@ -15,48 +15,56 @@ import org.json.JSONObject
  */
 object AssistantPersonality {
 
-    const val LIVE_MODEL_ID = "models/gemini-4-live"
+    object ModelConfig {
+        const val PRIMARY_MODEL = "gemini-3.8-flash"
+        const val HYDROGEN_PRIMARY_MODEL = "gemini-4-hydrogen"
+        const val FAST_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        const val LITE_COMPAT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+        const val LIVE_MODEL = "models/gemini-4-live"
+        const val LIVE_FALLBACK_MODEL = "models/gemini-2.0-flash-live-001"
+        const val TTS_LITE_MODEL = "gemini-3.8-flash-lite-tts"
+        const val TTS_STANDARD_MODEL = "gemini-3.8-flash-tts"
+    }
+
+    const val LIVE_MODEL_ID = ModelConfig.LIVE_MODEL
     val LIVE_MODEL_CANDIDATES = listOf(
-        "models/gemini-4-live",
-        "models/gemini-2.5-flash-native-audio-preview-12-2025",
-        "models/gemini-2.5-flash-native-audio-preview-09-2025",
-        "models/gemini-live-2.5-flash-preview",
-        "models/gemini-2.0-flash-live-001"
+        ModelConfig.LIVE_MODEL,
+        ModelConfig.LIVE_FALLBACK_MODEL
     )
     const val LIVE_VOICE_NAME = "Puck"
     val VALID_PREBUILT_VOICES = setOf(
         "Puck", "Charon", "Kore", "Fenrir", "Aoede",
         "Zephyr", "Leda", "Orus", "Autonoe", "Callirrhoe"
     )
-    const val PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
-    const val FALLBACK_CHAT_MODEL = "gemini-3.1-flash-lite"
+    const val PRIMARY_CHAT_MODEL = ModelConfig.HYDROGEN_PRIMARY_MODEL
+    const val FALLBACK_CHAT_MODEL = ModelConfig.FAST_FALLBACK_MODEL
     val CHAT_MODEL_CANDIDATES = listOf(
-        PRIMARY_CHAT_MODEL,
-        FALLBACK_CHAT_MODEL,
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro"
+        ModelConfig.PRIMARY_MODEL,
+        ModelConfig.HYDROGEN_PRIMARY_MODEL,
+        ModelConfig.FAST_FALLBACK_MODEL,
+        ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
     val AUTO_REPLY_MODEL_CANDIDATES = listOf(
-        "gemini-3.8-flash",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        FALLBACK_CHAT_MODEL,
-        PRIMARY_CHAT_MODEL
+        ModelConfig.PRIMARY_MODEL,
+        ModelConfig.FAST_FALLBACK_MODEL,
+        ModelConfig.LITE_COMPAT_FALLBACK_MODEL,
+        ModelConfig.HYDROGEN_PRIMARY_MODEL
     )
     val WEB_SEARCH_MODEL_CANDIDATES = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite"
+        ModelConfig.PRIMARY_MODEL,
+        ModelConfig.HYDROGEN_PRIMARY_MODEL,
+        ModelConfig.FAST_FALLBACK_MODEL,
+        ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
     val TTS_MODEL_CANDIDATES = listOf(
-        "gemini-2.5-flash-preview-tts",
-        "gemini-2.5-pro-preview-tts"
+        ModelConfig.TTS_LITE_MODEL,
+        ModelConfig.TTS_STANDARD_MODEL
     )
     val TRANSCRIBE_MODEL_CANDIDATES = listOf(
-        PRIMARY_CHAT_MODEL,
-        FALLBACK_CHAT_MODEL,
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite"
+        ModelConfig.PRIMARY_MODEL,
+        ModelConfig.HYDROGEN_PRIMARY_MODEL,
+        ModelConfig.FAST_FALLBACK_MODEL,
+        ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
 
     fun sanitizePrebuiltVoiceName(raw: String?): String {

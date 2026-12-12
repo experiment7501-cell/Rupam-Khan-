@@ -50,7 +50,7 @@ class LiveWebSearchEngineTest {
     }
 
     private fun newEngine(
-        models: List<String> = listOf("gemini-2.5-flash"),
+        models: List<String> = listOf("gemini-3.8-flash"),
         maxCacheEntries: Int = 20,
         cacheTtlMs: Long = LiveWebSearchEngine.DEFAULT_CACHE_TTL_MS
     ): LiveWebSearchEngine {
@@ -73,10 +73,15 @@ class LiveWebSearchEngineTest {
         )
     }
 
-    private fun groundedResponseJson(text: String, vararg sources: Pair<String, String>): String {
+    private fun groundedResponseJson(
+        text: String,
+        vararg sources: Pair<String, String>,
+        queries: List<String> = emptyList()
+    ): String {
         val chunks = sources.joinToString(",") { (title, url) ->
             """{"web":{"title":"$title","uri":"$url"}}"""
         }
+        val queryJson = queries.joinToString(",") { q -> "\"$q\"" }
         return """
             {
               "candidates": [
@@ -85,6 +90,7 @@ class LiveWebSearchEngineTest {
                     "parts": [{"text": "$text"}]
                   },
                   "groundingMetadata": {
+                    "webSearchQueries": [$queryJson],
                     "groundingChunks": [$chunks]
                   }
                 }
@@ -132,7 +138,8 @@ class LiveWebSearchEngineTest {
                         "Kolkata is 29C and partly cloudy today.",
                         "IMD Weather" to "https://mausam.imd.gov.in/kolkata",
                         "IMD Duplicate" to "https://mausam.imd.gov.in/kolkata",
-                        "AccuWeather" to "https://accuweather.com/kolkata"
+                        "AccuWeather" to "https://accuweather.com/kolkata",
+                        queries = listOf("Kolkata weather today", "Kolkata weather today", "Kolkata humidity")
                     )
                 )
         )
@@ -151,13 +158,15 @@ class LiveWebSearchEngineTest {
         assertEquals(SearchDepth.QUICK, success.depth)
         assertEquals("Kolkata is 29C and partly cloudy today.", success.summary)
         assertEquals(2, success.sources.size)
+        assertEquals(listOf("Kolkata weather today", "Kolkata humidity"), success.webSearchQueries)
         assertEquals("https://mausam.imd.gov.in/kolkata", success.sources[0].url)
         assertEquals("https://accuweather.com/kolkata", success.sources[1].url)
+        assertEquals(2, success.toToolJson("Kolkata weather").getJSONArray("web_search_queries").length())
         assertEquals("SUCCESS", LiveWebSearchEngine.lastResultCode.value)
 
         // Inspect exact HTTP payload sent to Gemini Flash
         val recorded = server.takeRequest(1, TimeUnit.SECONDS)!!
-        assertTrue(recorded.path!!.contains("/v1beta/models/gemini-2.5-flash:generateContent"))
+        assertTrue(recorded.path!!.contains("/v1beta/models/gemini-3.8-flash:generateContent"))
         val bodyJson = JSONObject(recorded.body.readUtf8())
         assertTrue(bodyJson.has("contents"))
         assertTrue(bodyJson.has("tools"))

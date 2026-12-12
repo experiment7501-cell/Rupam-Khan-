@@ -41,7 +41,7 @@ export interface StreamChatOptions {
   forceDirect?: boolean;
   signal?: AbortSignal;
   onDelta: (textChunk: string) => void;
-  onGrounding?: (urls: GroundingSource[]) => void;
+  onGrounding?: (urls: GroundingSource[], queries?: string[]) => void;
   onToolCall?: (calls: ToolCallItem[], modelContent: ChatContentTurn | null) => void;
 }
 
@@ -196,8 +196,14 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
         if (eventName === 'delta' && typeof payload.text === 'string') {
           emittedAnyOutput = true;
           options.onDelta(payload.text);
-        } else if (eventName === 'grounding' && Array.isArray(payload.urls)) {
-          options.onGrounding?.(payload.urls);
+        } else if (
+          eventName === 'grounding' &&
+          (Array.isArray(payload.urls) || Array.isArray(payload.queries))
+        ) {
+          options.onGrounding?.(
+            Array.isArray(payload.urls) ? payload.urls : [],
+            Array.isArray(payload.queries) ? payload.queries : undefined
+          );
         } else if (eventName === 'tool_call' && Array.isArray(payload.calls)) {
           emittedAnyOutput = true;
           options.onToolCall?.(payload.calls, payload.modelContent || null);
@@ -1843,10 +1849,16 @@ export async function executeWebSearch(query: string): Promise<WebSearchExecutio
           query: cleanQuery,
           answer: json.answer.trim(),
           sources: Array.isArray(json.sources) ? json.sources : [],
-          grounded: Boolean(json.grounded || (Array.isArray(json.sources) && json.sources.length > 0)),
+          webSearchQueries: Array.isArray(json.webSearchQueries) ? json.webSearchQueries : [],
+          grounded: Boolean(
+            json.grounded ||
+              (Array.isArray(json.sources) && json.sources.length > 0) ||
+              (Array.isArray(json.webSearchQueries) && json.webSearchQueries.length > 0)
+          ),
           model: json.model,
         };
       }
+      console.error(`[executeWebSearch] Server /api/web-search failed (${res.status}):`, json);
       serverErrMsg =
         typeof json.error === 'string' && json.error.trim()
           ? json.error.trim()

@@ -23,14 +23,15 @@ data class ChatStreamResult(
     val finalText: String,
     val toolLogs: List<ToolLogEntry>,
     val groundingSources: List<GroundingSource> = emptyList(),
+    val webSearchQueries: List<String> = emptyList(),
     val modelUsed: String,
     val error: String? = null
 )
 
 /**
- * Direct OkHttp SSE Streaming Chat Client (`gemini-2.5-flash` with automatic fallback to
- * `gemini-2.5-flash-lite` and `gemini-2.5-pro`), supporting multi-turn conversation, multimodal
- * JPEG input, Gemini 2.5 thought-part filtering + `thoughtSignature` preservation for iterative
+ * Direct OkHttp SSE Streaming Chat Client (`gemini-3.8-flash` / `gemini-4-hydrogen` with automatic
+ * fallback to `gemini-3.5-flash-lite`), supporting multi-turn conversation, multimodal
+ * JPEG input, thought-part filtering + `thoughtSignature` preservation for iterative
  * native Android / PC Companion function-calling rounds, isolated Google Search Grounding
  * (`executeWebSearch`), and stream cancellation.
  */
@@ -196,6 +197,7 @@ class GeminiChatClient(
 
         val accumulatedLogs = mutableListOf<ToolLogEntry>()
         val accumulatedSources = linkedMapOf<String, GroundingSource>()
+        val accumulatedQueries = linkedSetOf<String>()
         val accumulatedText = StringBuilder()
         var modelUsed = AssistantPersonality.PRIMARY_CHAT_MODEL
 
@@ -226,6 +228,9 @@ class GeminiChatClient(
                     res.groundingSources.forEach { src ->
                         if (src.url.isNotBlank()) accumulatedSources[src.url] = src
                     }
+                    res.webSearchQueries.forEach { q ->
+                        if (q.isNotBlank()) accumulatedQueries.add(q)
+                    }
                     break
                 } else {
                     lastError = res.error
@@ -234,6 +239,7 @@ class GeminiChatClient(
                             finalText = accumulatedText.toString(),
                             toolLogs = accumulatedLogs,
                             groundingSources = accumulatedSources.values.toList(),
+                            webSearchQueries = accumulatedQueries.toList(),
                             modelUsed = candidateModel,
                             error = lastError
                         )
@@ -245,6 +251,7 @@ class GeminiChatClient(
                             finalText = accumulatedText.toString().trim(),
                             toolLogs = accumulatedLogs,
                             groundingSources = accumulatedSources.values.toList(),
+                            webSearchQueries = accumulatedQueries.toList(),
                             modelUsed = candidateModel,
                             error = lastError
                         )
@@ -257,6 +264,7 @@ class GeminiChatClient(
                     finalText = accumulatedText.toString(),
                     toolLogs = accumulatedLogs,
                     groundingSources = accumulatedSources.values.toList(),
+                    webSearchQueries = accumulatedQueries.toList(),
                     modelUsed = modelUsed,
                     error = lastError.ifBlank { "Unable to reach Gemini right now." }
                 )
@@ -267,6 +275,7 @@ class GeminiChatClient(
                     finalText = accumulatedText.toString().trim(),
                     toolLogs = accumulatedLogs,
                     groundingSources = accumulatedSources.values.toList(),
+                    webSearchQueries = accumulatedQueries.toList(),
                     modelUsed = modelUsed
                 )
             }
@@ -308,6 +317,9 @@ class GeminiChatClient(
                         searchOutcome.sources.forEach { src ->
                             if (src.url.isNotBlank()) accumulatedSources[src.url] = src
                         }
+                        searchOutcome.webSearchQueries.forEach { q ->
+                            if (q.isNotBlank()) accumulatedQueries.add(q)
+                        }
                         searchOutcome.json
                     } else {
                         executeTool(fc.name, fc.args)
@@ -316,7 +328,7 @@ class GeminiChatClient(
                     JSONObject().put("ok", false).put("error", e.message ?: "Tool execution failed")
                 }
 
-                // Also extract any grounding sources returned inside resultObj
+                // Also extract any grounding sources and webSearchQueries returned inside resultObj
                 val embeddedSources = resultObj.optJSONArray("sources")
                 if (embeddedSources != null) {
                     for (i in 0 until embeddedSources.length()) {
@@ -326,6 +338,13 @@ class GeminiChatClient(
                         if (url.isNotBlank()) {
                             accumulatedSources[url] = GroundingSource(title = title.ifBlank { url }, url = url)
                         }
+                    }
+                }
+                val embeddedQueries = resultObj.optJSONArray("webSearchQueries")
+                if (embeddedQueries != null) {
+                    for (i in 0 until embeddedQueries.length()) {
+                        val q = embeddedQueries.optString(i, "").trim()
+                        if (q.isNotEmpty()) accumulatedQueries.add(q)
                     }
                 }
 
@@ -369,6 +388,7 @@ class GeminiChatClient(
             finalText = accumulatedText.toString().trim(),
             toolLogs = accumulatedLogs,
             groundingSources = accumulatedSources.values.toList(),
+            webSearchQueries = accumulatedQueries.toList(),
             modelUsed = modelUsed
         )
     }
@@ -395,16 +415,18 @@ class GeminiChatClient(
             locationHint = locationHint,
             depth = depth
         )
-        val sources = (result as? SearchResult.Success)?.sources ?: emptyList()
+        val success = result as? SearchResult.Success
         return WebSearchOutcome(
             json = result.toToolJson(query.trim()),
-            sources = sources
+            sources = success?.sources ?: emptyList(),
+            webSearchQueries = success?.webSearchQueries ?: emptyList()
         )
     }
 
     data class WebSearchOutcome(
         val json: JSONObject,
-        val sources: List<GroundingSource>
+        val sources: List<GroundingSource>,
+        val webSearchQueries: List<String> = emptyList()
     )
 
     private data class ParsedFnCall(
@@ -418,6 +440,7 @@ class GeminiChatClient(
         val emittedText: String = "",
         val functionCalls: List<ParsedFnCall> = emptyList(),
         val groundingSources: List<GroundingSource> = emptyList(),
+        val webSearchQueries: List<String> = emptyList(),
         val httpStatus: Int = 200,
         val error: String? = null,
         val isAuthError: Boolean = false
@@ -473,6 +496,11 @@ class GeminiChatClient(
                 val code = response.code
                 if (!response.isSuccessful) {
                     val errText = response.body?.string()?.take(800).orEmpty()
+                    runCatching {
+                        val safeBody = com.jarvis.assistant.automation.AccessibilityServiceHealth
+                            .sanitizeDiagnosticText(errText, 600)
+                        android.util.Log.e(TAG, "Chat SSE failed on $model: HTTP $code, body=$safeBody")
+                    }
                     val lowerErr = errText.lowercase()
                     val isAuthErr = code in listOf(401, 403) ||
                         (code == 400 && (
@@ -492,6 +520,7 @@ class GeminiChatClient(
                     ?: return SingleRoundOutcome(httpStatus = code, error = "Empty response stream")
                 val calls = mutableListOf<ParsedFnCall>()
                 val sources = linkedMapOf<String, GroundingSource>()
+                val queries = linkedSetOf<String>()
                 val roundText = StringBuilder()
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     var line: String?
@@ -509,6 +538,9 @@ class GeminiChatClient(
                         if (errObj != null) {
                             val errCode = errObj.optInt("code", code)
                             val errMsg = errObj.optString("message", "Stream error")
+                            runCatching {
+                                android.util.Log.e(TAG, "Chat SSE chunk error on $model: HTTP $errCode, message=${errMsg.take(400)}")
+                            }
                             val lowerErr = errMsg.lowercase()
                             val isAuthErr = errCode in listOf(401, 403) ||
                                 lowerErr.contains("api_key_invalid") ||
@@ -524,6 +556,9 @@ class GeminiChatClient(
                         val first = candidates.optJSONObject(0) ?: continue
                         extractGroundingSources(first).forEach { src ->
                             if (src.url.isNotBlank()) sources[src.url] = src
+                        }
+                        extractWebSearchQueries(first).forEach { q ->
+                            if (q.isNotBlank()) queries.add(q)
                         }
                         val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: continue
                         for (i in 0 until parts.length()) {
@@ -559,10 +594,12 @@ class GeminiChatClient(
                     emittedText = roundText.toString(),
                     functionCalls = calls,
                     groundingSources = sources.values.toList(),
+                    webSearchQueries = queries.toList(),
                     httpStatus = code
                 )
             }
         } catch (e: Exception) {
+            runCatching { android.util.Log.e(TAG, "Chat SSE exception on $model: ${e.message}") }
             SingleRoundOutcome(httpStatus = 0, error = e.message ?: "Network error")
         } finally {
             activeCallRef.compareAndSet(call, null)
@@ -582,6 +619,17 @@ class GeminiChatClient(
             }
         }
         return out
+    }
+
+    private fun extractWebSearchQueries(candidate: JSONObject): List<String> {
+        val meta = candidate.optJSONObject("groundingMetadata") ?: return emptyList()
+        val queriesArr = meta.optJSONArray("webSearchQueries") ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        for (i in 0 until queriesArr.length()) {
+            val q = queriesArr.optString(i, "").trim()
+            if (q.isNotEmpty()) out.add(q)
+        }
+        return out.toList()
     }
 
     private fun uploadMediaToGeminiFilesApi(
@@ -665,6 +713,7 @@ class GeminiChatClient(
     }
 
     companion object {
+        private const val TAG = "GeminiChatClient"
         private const val MAX_INLINE_MEDIA_BYTES = 8L * 1024L * 1024L
     }
 }

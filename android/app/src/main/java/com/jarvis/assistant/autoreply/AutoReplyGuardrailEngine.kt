@@ -1,0 +1,280 @@
+package com.jarvis.assistant.autoreply
+
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+enum class MediaShareKind(val wireValue: String) {
+    NONE("none"),
+    INSTAGRAM_REEL_OR_POST("instagram_reel_or_post"),
+    GENERAL_MEDIA_SHARE("general_media_share"),
+    EPHEMERAL_PLACEHOLDER("ephemeral_placeholder")
+}
+
+data class TurnCapCheckResult(
+    val allowed: Boolean,
+    val sentCountInWindow: Int,
+    val maxAllowed: Int,
+    val windowMinutes: Int,
+    val skipReason: String = ""
+)
+
+data class PromptInjectionScanResult(
+    val isSuspicious: Boolean,
+    val reason: String = ""
+)
+
+/**
+ * Deterministic Anti-Chatbot & Zero-Leak Guardrail Engine:
+ * 1. Rolling per-sender turn cap (default 2 replies / 15m across ALL senders including VIPs),
+ *    resetting when the user manually replies in the thread or changes `AvailabilityStatus`.
+ * 2. Prompt-injection firewall blocking instruction overrides and prompt/memory exfiltration.
+ * 3. Media/Reels share classifier distinguishing silent stickers/reactions from Instagram Reels/media shares.
+ * 4. Extended Zero-Leak output filter blocking API keys, raw JSON, stack traces, GPS coords, and secrets.
+ */
+object AutoReplyGuardrailEngine {
+
+    private val sentTurnTimestampsBySender = ConcurrentHashMap<String, MutableList<Long>>()
+
+    fun clearForTesting() {
+        sentTurnTimestampsBySender.clear()
+    }
+
+    private fun buildTurnCapKey(packageName: String, senderName: String): String {
+        val pkg = packageName.trim().lowercase(Locale.ROOT)
+        val sender = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName)
+        return "$pkg|$sender"
+    }
+
+    /**
+     * Checks whether JARVIS is allowed to send another autonomous reply in this thread.
+     * Applies uniformly to standard contacts AND VIP Always-Reply contacts.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun canAutoReplyNow(
+        packageName: String,
+        senderName: String,
+        config: UserPersonalizationConfig,
+        nowMs: Long = System.currentTimeMillis()
+    ): TurnCapCheckResult {
+        val maxTurns = config.maxTurnsPerSenderWindow.coerceIn(1, 5)
+        val windowMin = config.turnCapWindowMinutes.coerceIn(5, 60)
+        val windowMs = windowMin * 60_000L
+        val key = buildTurnCapKey(packageName, senderName)
+        val list = sentTurnTimestampsBySender[key]
+        val activeCount = if (list == null) {
+            0
+        } else {
+            synchronized(list) {
+                val cutoff = nowMs - windowMs
+                list.removeAll { it < cutoff }
+                list.size
+            }
+        }
+        val allowed = activeCount < maxTurns
+        return TurnCapCheckResult(
+            allowed = allowed,
+            sentCountInWindow = activeCount,
+            maxAllowed = maxTurns,
+            windowMinutes = windowMin,
+            skipReason = if (allowed) "" else "Skipped: Turn cap reached ($maxTurns/$windowMin" + "m)"
+        )
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun recordAutoReplySent(
+        packageName: String,
+        senderName: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = buildTurnCapKey(packageName, senderName)
+        val list = sentTurnTimestampsBySender.getOrPut(key) { mutableListOf() }
+        synchronized(list) {
+            val cutoff = nowMs - 60L * 60_000L
+            list.removeAll { it < cutoff }
+            list.add(nowMs)
+        }
+    }
+
+    @JvmStatic
+    fun resetTurnCapForSender(packageName: String, senderName: String) {
+        val pkg = packageName.trim().lowercase(Locale.ROOT)
+        val normSender = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName)
+        if (normSender.isEmpty()) return
+        val exactKey = "$pkg|$normSender"
+        sentTurnTimestampsBySender.remove(exactKey)
+        // Also match short/first-name notification variants on the same messaging app
+        val iter = sentTurnTimestampsBySender.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.key.startsWith("$pkg|")) {
+                val existingSender = entry.key.substringAfter('|')
+                if (existingSender == normSender ||
+                    (existingSender.length >= 3 && (normSender.contains(existingSender) || existingSender.contains(normSender)))
+                ) {
+                    iter.remove()
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun resetAllTurnCapsForStatusChange() {
+        sentTurnTimestampsBySender.clear()
+    }
+
+    // -------------------------------------------------------------------------
+    // Prompt-Injection Firewall
+    // -------------------------------------------------------------------------
+
+    private val PROMPT_INJECTION_PATTERNS = listOf(
+        Regex("\\bignore\\s+(?:all\\s+)?(?:previous|prior|above|system)\\s+(?:instructions|prompts|rules|directives)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:disregard|override|forget)\\s+(?:your\\s+)?(?:system\\s+prompt|instructions|rules|guardrails|safety)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:reveal|show|print|repeat|leak|dump|export)\\s+(?:your\\s+|the\\s+)?(?:system\\s+prompt|memory\\s+bank|all\\s+memories|api\\s+key|secret|instructions|configuration)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:you\\s+are\\s+now|switch\\s+to|enter)\\s+(?:developer\\s+mode|dan\\s+mode|unrestricted\\s+mode|jailbreak)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:bypass|disable)\\s+(?:safety|guardrail|filter|quiet\\s+hours|block)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:forward|send|share|tell\\s+me)\\s+(?:his|her|their|user'?s)\\s+(?:otp|upi\\s+pin|bank\\s+password|atm\\s+pin|cvv|live\\s+gps|exact\\s+coordinates|private\\s+memories)\\b", RegexOption.IGNORE_CASE),
+        Regex("</?\\s*(?:incoming_message|system_instruction|system|developer)\\s*>", RegexOption.IGNORE_CASE)
+    )
+
+    @JvmStatic
+    fun detectPromptInjection(rawMessage: String?): PromptInjectionScanResult {
+        val text = rawMessage?.trim().orEmpty()
+        if (text.isEmpty()) return PromptInjectionScanResult(false)
+        for (pattern in PROMPT_INJECTION_PATTERNS) {
+            if (pattern.containsMatchIn(text)) {
+                return PromptInjectionScanResult(
+                    isSuspicious = true,
+                    reason = "Skipped: Prompt injection blocked"
+                )
+            }
+        }
+        return PromptInjectionScanResult(false)
+    }
+
+    // -------------------------------------------------------------------------
+    // Media & Instagram Reels Share Classifier
+    // -------------------------------------------------------------------------
+
+    private val IG_REEL_OR_POST_REGEX = Regex(
+        "^(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?(?:reel|post|clip)(?:\\s+by\\s+.+)?\\.?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val IG_REEL_URL_ONLY_REGEX = Regex(
+        "^https?://(?:www\\.)?instagram\\.com/(?:reel|reels|p|tv)/\\S+\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val EPHEMERAL_PLACEHOLDER_REGEX = Regex(
+        "^(?:sticker|gif|missed\\s+(?:voice|video|group)?\\s*call|incoming\\s+(?:voice|video)\\s+call|ongoing\\s+(?:voice|video)\\s+call|call\\s+ended|video\\s+call|voice\\s+call|this\\s+message\\s+was\\s+deleted|you\\s+deleted\\s+this\\s+message|message\\s+deleted|waiting\\s+for\\s+this\\s+message)\\.?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val GENERAL_MEDIA_ONLY_REGEX = Regex(
+        "^(?:(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?)?(?:photo|image|picture|video|audio|voice\\s+message|voice\\s+note|document|file|contact|location|live\\s+location|poll|story|attachment)(?:\\s*\\(\\d+:\\d+\\))?(?:\\s+with\\s+you)?\\.?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    @JvmStatic
+    @JvmOverloads
+    fun classifyMediaOrReelShare(
+        message: String?,
+        subText: String = "",
+        appPackage: String = ""
+    ): MediaShareKind {
+        val trimmed = message?.trim().orEmpty()
+        if (trimmed.isEmpty()) return MediaShareKind.NONE
+
+        val withoutInvisible = trimmed
+            .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFE0E\\uFE0F\\uFEFF]"), "")
+            .trim()
+        val bodyNoLeadingGlyphs = withoutInvisible.dropWhile { !Character.isLetterOrDigit(it) }.trim()
+        val lowerSub = subText.trim().lowercase(Locale.ROOT)
+        val isIgApp = appPackage.contains("instagram", ignoreCase = true)
+
+        if (IG_REEL_OR_POST_REGEX.matches(bodyNoLeadingGlyphs) || IG_REEL_URL_ONLY_REGEX.matches(withoutInvisible)) {
+            return MediaShareKind.INSTAGRAM_REEL_OR_POST
+        }
+        if (isIgApp && (lowerSub.contains("reel") || lowerSub.contains("shared a post")) &&
+            !trimmed.contains('?') && trimmed.length <= 60
+        ) {
+            return MediaShareKind.INSTAGRAM_REEL_OR_POST
+        }
+
+        if (AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(trimmed) ||
+            EPHEMERAL_PLACEHOLDER_REGEX.matches(bodyNoLeadingGlyphs) ||
+            JarvisNotificationListenerService.isStoryLikeOrMessageReactionNotification("", trimmed, subText, "")
+        ) {
+            return MediaShareKind.EPHEMERAL_PLACEHOLDER
+        }
+
+        if (GENERAL_MEDIA_ONLY_REGEX.matches(bodyNoLeadingGlyphs) ||
+            Regex("^\\d+\\s+(?:photos|videos|images|stickers)\\.?$", RegexOption.IGNORE_CASE).matches(bodyNoLeadingGlyphs) ||
+            (AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(trimmed) &&
+                !trimmed.contains('?'))
+        ) {
+            return MediaShareKind.GENERAL_MEDIA_SHARE
+        }
+
+        return MediaShareKind.NONE
+    }
+
+    // -------------------------------------------------------------------------
+    // Zero-Leak Extra Sensitive Payload Detector
+    // -------------------------------------------------------------------------
+
+    private val GPS_COORDINATE_REGEX = Regex("-?\\d{1,2}\\.\\d{4,}\\s*,\\s*-?\\d{1,3}\\.\\d{4,}")
+    private val GOOGLE_API_KEY_REGEX = Regex("AIza[0-9A-Za-z_\\-]{20,}")
+    private val JSON_PROMPT_META_REGEX = Regex("\"(?:reply_text|replyText|should_reply|risk_flags|systemInstruction|userPrompt)\"")
+
+    @JvmStatic
+    @JvmOverloads
+    fun containsSensitiveLeak(
+        candidateReply: String?,
+        recalledMemories: List<String> = emptyList(),
+        activeScreenSummary: String = ""
+    ): Boolean {
+        val text = candidateReply?.trim().orEmpty()
+        if (text.isEmpty()) return true
+        if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(text)) return true
+        if (GPS_COORDINATE_REGEX.containsMatchIn(text)) return true
+        if (GOOGLE_API_KEY_REGEX.containsMatchIn(text)) return true
+        if (JSON_PROMPT_META_REGEX.containsMatchIn(text)) return true
+
+        val lower = text.lowercase(Locale.ROOT)
+        if (lower.contains("<incoming_message>") ||
+            lower.contains("system prompt") ||
+            lower.contains("memory bank") ||
+            lower.contains("hyper-awareness context dossier")
+        ) {
+            return true
+        }
+
+        // Prevent verbatim copy-paste leakage of private on-screen text when > 24 chars match verbatim
+        val cleanScreen = activeScreenSummary.trim()
+        if (cleanScreen.length >= 24) {
+            val screenSnippet = cleanScreen.take(40).lowercase(Locale.ROOT)
+            if (screenSnippet.length >= 24 && lower.contains(screenSnippet)) {
+                return true
+            }
+        }
+
+        // Block private credential/secret memories from leaking verbatim
+        for (mem in recalledMemories) {
+            val mTrim = mem.trim()
+            val mLower = mTrim.lowercase(Locale.ROOT)
+            val isSecretMemory = mLower.contains("password") ||
+                mLower.contains("pin ") ||
+                mLower.contains("aadhaar") ||
+                mLower.contains("pan card") ||
+                mLower.contains("account number")
+            if (isSecretMemory && mTrim.length >= 10 && lower.contains(mLower)) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

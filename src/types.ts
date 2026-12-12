@@ -143,6 +143,7 @@ export interface Message {
   attachments?: ChatMediaAttachment[];
   embedding?: number[];
   groundingUrls?: GroundingSource[];
+  webSearchQueries?: string[];
   automationLogs?: AutomationLogEntry[];
   isError?: boolean;
   isRateLimited?: boolean;

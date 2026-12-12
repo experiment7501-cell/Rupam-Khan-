@@ -2,8 +2,10 @@ package com.jarvis.assistant.macro
 
 import android.content.Context
 import android.util.Log
+import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.voice.AssistantPersonality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,8 +26,11 @@ internal object DefaultMacroPlannerBinding {
 }
 
 /**
- * Gemini REST implementation of `MacroPlannerProvider` (`gemini-2.5-flash` -> `gemini-2.5-flash-lite`).
+ * Gemini REST implementation of `MacroPlannerProvider`
+ * (`gemini-3.8-flash` / `gemini-4-hydrogen` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`).
  *
+ * Strictly sends `responseMimeType: "application/json"` + `responseSchema` WITHOUT attaching
+ * `googleSearch` (any live facts are fetched in Step 1 via plain-text search).
  * All Gemini-specific transport, REST URLs, API key resolution, and response envelope parsing
  * are strictly isolated to this class so swapping in a future offline `Gemma4MacroPlannerProvider`
  * (LiteRT-LM) requires zero changes to the Orchestrator, SafetyGate, StepExecutor, or UI.
@@ -87,7 +92,10 @@ class GeminiMacroPlannerProvider(
                         val rawBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || rawBody.isBlank()) {
                             lastError = "HTTP ${resp.code} from $model"
-                            Log.w(TAG, "Plan request failed on $model: HTTP ${resp.code}")
+                            val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(rawBody, 550)
+                            runCatching {
+                                Log.e(TAG, "Plan request failed on $model: HTTP ${resp.code}, rawBody=$safeBody")
+                            }
                             return@use
                         }
                         val extracted = extractCandidateText(rawBody)
@@ -103,7 +111,7 @@ class GeminiMacroPlannerProvider(
                     }
                 } catch (e: Exception) {
                     lastError = e.message ?: "network error"
-                    Log.w(TAG, "Plan request error on $model: $lastError")
+                    runCatching { Log.e(TAG, "Plan request error on $model: $lastError") }
                 }
             }
 
@@ -153,7 +161,13 @@ class GeminiMacroPlannerProvider(
                 try {
                     httpClient.newCall(httpReq).execute().use { resp ->
                         val raw = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful || raw.isBlank()) return@use
+                        if (!resp.isSuccessful || raw.isBlank()) {
+                            val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(raw, 500)
+                            runCatching {
+                                Log.e(TAG, "Vision fallback failed on $model: HTTP ${resp.code}, rawBody=$safeBody")
+                            }
+                            return@use
+                        }
                         val candidateText = extractCandidateText(raw)
                         if (candidateText.isNotBlank()) {
                             return@withContext MacroPromptContract.parseVisionResponseJson(
@@ -163,7 +177,7 @@ class GeminiMacroPlannerProvider(
                         }
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Vision fallback error on $model: ${e.message}")
+                    runCatching { Log.e(TAG, "Vision fallback error on $model: ${e.message}") }
                 }
             }
             MacroVisionResponse(found = false, providerId = providerId)
@@ -173,9 +187,11 @@ class GeminiMacroPlannerProvider(
         private const val TAG = "GeminiMacroPlanner"
 
         val DEFAULT_MODEL_CANDIDATES = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
-        )
+            AssistantPersonality.ModelConfig.PRIMARY_MODEL,
+            AssistantPersonality.PRIMARY_CHAT_MODEL,
+            AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
+            AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
+        ).distinct()
 
         private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)

@@ -69,7 +69,8 @@ data class IncomingChatNotification(
     val senderKey: String = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName),
     val decisionStatus: String = "",
     val matchedStatus: String = "",
-    val activePersonaStatus: String = ""
+    val activePersonaStatus: String = "",
+    val situationalTag: String = ""
 ) {
     val resolvedDecisionStatus: AutoReplyDecisionStatus
         get() = AutoReplyDecisionStatus.fromWireOrLegacy(
@@ -102,6 +103,7 @@ data class IncomingChatNotification(
             put("decisionStatus", resolvedDecisionStatus.wireValue)
             put("matchedStatus", matchedStatus.ifBlank { status })
             put("activePersonaStatus", activePersonaStatus)
+            put("situationalTag", situationalTag)
             put("intent", intent)
             put("urgency", urgency)
             put("relationship", relationship)
@@ -186,6 +188,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val seenMessageHashes: MutableSet<String> = LinkedHashSet(),
         var historyLines: List<String> = emptyList(),
         var isGroupConversation: Boolean = false,
+        var subText: String = "",
         var job: Job? = null
     )
 
@@ -268,7 +271,18 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val hasDirectReply = remoteInputs != null && remoteInputs.isNotEmpty() && actionIntent != null
 
         // SAFEGUARD 2: Strict MessagingStyle & fallback self-sender extraction (returns null on self-sent messages)
-        val extracted = extractMessagingStyleOrFallback(notification, cfg) ?: return
+        val extracted = extractMessagingStyleOrFallback(notification, cfg)
+        if (extracted == null) {
+            handlePotentialSelfReplyTurnReset(
+                notification = notification,
+                sbnKey = sbnKey,
+                pkg = pkg,
+                remoteInputHistory = remoteInputHistory,
+                cfg = cfg,
+                nowMs = now
+            )
+            return
+        }
         val senderName = extracted.senderName
         val messageText = extracted.latestMessage
         val historyLines = extracted.historyLines
@@ -321,14 +335,20 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         // Smart skip unmentioned group chatter, promos, bots/AI/official accounts, OTPs, pure emojis,
-        // short low-signal acks, stickers/reactions/media-only alerts, and story/status likes BEFORE thread history or AI invocation.
+        // short low-signal acks, ephemeral placeholders (stickers/calls/deleted), and story/status likes
+        // BEFORE thread history or AI invocation. Instagram Reels & media shares proceed to burst audit.
+        val incomingMediaKind = AutoReplyGuardrailEngine.classifyMediaOrReelShare(
+            message = messageText,
+            subText = extracted.subText,
+            appPackage = pkg
+        )
         if ((extracted.isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(messageText, cfg)) ||
             notification.category == Notification.CATEGORY_PROMO ||
             AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(senderName) ||
             isAutomatedBotOrOtpNotification(senderName, messageText) ||
             AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(messageText) ||
             AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(messageText) ||
-            AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(messageText) ||
+            incomingMediaKind == MediaShareKind.EPHEMERAL_PLACEHOLDER ||
             isStoryLikeOrMessageReactionNotification(
                 sender = senderName,
                 message = messageText,
@@ -408,6 +428,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 target.historyLines = historyLines
             }
             target.isGroupConversation = target.isGroupConversation || extracted.isGroupConversation
+            if (extracted.subText.isNotBlank()) {
+                target.subText = extracted.subText
+            }
             target.job?.cancel()
             target.job = scope.launch {
                 delay(debounceWindowMs)
@@ -450,18 +473,38 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     private suspend fun processCoalescedConversationBurst(burst: PendingConversationBurst) {
         val cfg = UserConfigRepository.getInstance(applicationContext).currentConfig
         val filteredLines = coalesceMeaningfulBurstLines(burst.messages)
-        val mergedIncoming = filteredLines.joinToString("\n").trim()
+        val rawMediaFallbackLines = if (filteredLines.isEmpty()) {
+            burst.messages.map { it.trim() }.filter { line ->
+                line.isNotEmpty() &&
+                    AutoReplyGuardrailEngine.classifyMediaOrReelShare(
+                        message = line,
+                        subText = burst.subText,
+                        appPackage = burst.packageName
+                    ).let {
+                        it == MediaShareKind.INSTAGRAM_REEL_OR_POST || it == MediaShareKind.GENERAL_MEDIA_SHARE
+                    }
+            }
+        } else {
+            emptyList()
+        }
+        val effectiveLines = if (filteredLines.isNotEmpty()) filteredLines else rawMediaFallbackLines
+        val mergedIncoming = effectiveLines.joinToString("\n").trim()
         if (mergedIncoming.isEmpty()) return
 
         val now = System.currentTimeMillis()
         val burstFingerprint = computeMessageFingerprint(burst.packageName, burst.senderName, mergedIncoming)
+        val preMediaKind = AutoReplyGuardrailEngine.classifyMediaOrReelShare(
+            message = mergedIncoming,
+            subText = burst.subText,
+            appPackage = burst.packageName
+        )
 
         // Defense-in-depth re-check before generating any reply or logging to inbox
         if (isFingerprintHandled(burstFingerprint, applicationContext) ||
             AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(burst.senderName) ||
             AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(mergedIncoming) ||
             AutoReplyHyperContextEngine.isShortLowSignalAcknowledgement(mergedIncoming) ||
-            AutoReplyHyperContextEngine.isMediaStickerOrCallPlaceholder(mergedIncoming) ||
+            preMediaKind == MediaShareKind.EPHEMERAL_PLACEHOLDER ||
             (burst.isGroupConversation && !AutoReplyHyperContextEngine.isGroupMessageAddressingUser(mergedIncoming, cfg)) ||
             isSelfSender(
                 senderName = burst.senderName,
@@ -482,6 +525,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
+        // On-demand ~360ms sensor-fusion burst (never continuous polling); empty tag when toggle is off
+        val sensorSnapshot = DeviceSensorContextSampler.sampleOnDemand(
+            context = applicationContext,
+            enabled = cfg.sensorFusedAwarenessEnabled,
+            nowMs = now
+        )
+
         val baseEvent = IncomingChatNotification(
             key = burst.latestSbnKey,
             packageName = burst.packageName,
@@ -494,7 +544,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             id = UUID.randomUUID().toString(),
             messageFingerprint = burstFingerprint,
             senderKey = JarvisAutonomousDatabase.normalizeContactRuleKey(burst.senderName),
-            activePersonaStatus = cfg.availabilityStatus.displayLabel
+            activePersonaStatus = cfg.availabilityStatus.displayLabel,
+            situationalTag = sensorSnapshot.situationalTag
         )
         upsertRecentMessage(baseEvent, applicationContext)
         emitIncomingEvent(baseEvent)
@@ -503,7 +554,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Check per-contact Auto-Reply rule (BLOCK vs ALWAYS_ALLOW)
+        // Check per-contact Auto-Reply rule (BLOCK vs ALWAYS_ALLOW) strictly BEFORE escalation or reply
         val contactRule = runCatching {
             JarvisAutonomousDatabase.getInstance(applicationContext).getRuleForSender(burst.senderName)
         }.getOrNull()
@@ -520,12 +571,85 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
+        // Media / Instagram Reels filter BEFORE LLM/turn-cap/urgency
+        if ((preMediaKind == MediaShareKind.INSTAGRAM_REEL_OR_POST || preMediaKind == MediaShareKind.GENERAL_MEDIA_SHARE) &&
+            (cfg.mediaReelsHandlingMode == MediaReelsHandlingMode.IGNORE || cfg.availabilityStatus == AvailabilityStatus.AVAILABLE)
+        ) {
+            val mediaSkipReason = if (preMediaKind == MediaShareKind.INSTAGRAM_REEL_OR_POST) {
+                "Skipped: Instagram Reel/Media filter"
+            } else {
+                "Skipped: Media share filter"
+            }
+            val mediaSkipped = baseEvent.copy(
+                status = "skipped",
+                decision = "IGNORE",
+                confidence = 1.0f,
+                riskFlags = listOf("MEDIA_ONLY"),
+                triageReason = mediaSkipReason,
+                skipReason = mediaSkipReason
+            )
+            upsertRecentMessage(mediaSkipped, applicationContext)
+            emitIncomingEvent(mediaSkipped)
+            return
+        }
+
+        // Deterministic Prompt-Injection Firewall BEFORE LLM / emergency bypass
+        val injectionScan = AutoReplyGuardrailEngine.detectPromptInjection(mergedIncoming)
+        if (injectionScan.isSuspicious) {
+            val injectionSkipped = baseEvent.copy(
+                status = "skipped",
+                decision = "IGNORE",
+                confidence = 1.0f,
+                riskFlags = listOf("PROMPT_INJECTION"),
+                triageReason = injectionScan.reason,
+                skipReason = injectionScan.reason
+            )
+            upsertRecentMessage(injectionSkipped, applicationContext)
+            emitIncomingEvent(injectionSkipped)
+            return
+        }
+
+        // Multi-lingual urgency & emergency classification + actionable commitment extraction
+        val urgencyAssessment = UrgencyClassifier.classify(
+            packageName = burst.packageName,
+            senderName = burst.senderName,
+            messageText = mergedIncoming,
+            nowMs = now
+        )
+        CommitmentExtractor.extract(
+            senderName = burst.senderName,
+            incomingMessage = mergedIncoming,
+            urgencyLevel = urgencyAssessment.level
+        )?.let { commitment ->
+            runCatching {
+                JarvisAutonomousDatabase.getInstance(applicationContext).upsertPendingFollowUp(
+                    senderName = burst.senderName,
+                    appPackage = burst.packageName,
+                    appLabel = burst.appLabel,
+                    commitment = commitment,
+                    createdAtMs = now
+                )
+            }
+        }
+
+        if (urgencyAssessment.shouldTriggerEmergencyAlert) {
+            UrgencyClassifier.triggerEmergencyEscalation(
+                context = applicationContext,
+                senderName = burst.senderName,
+                appLabel = burst.appLabel,
+                messageText = mergedIncoming,
+                isOnCall = sensorSnapshot.deviceAudioState == SensorDeviceAudioState.ON_VOICE_OR_VOIP_CALL
+            )
+        }
+
         if (cfg.isWithinQuietHours(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) &&
-            contactRule?.ruleMode != ContactAutoReplyRuleMode.ALWAYS_ALLOW
+            contactRule?.ruleMode != ContactAutoReplyRuleMode.ALWAYS_ALLOW &&
+            !urgencyAssessment.shouldBypassQuietHours
         ) {
             val quietSkipped = baseEvent.copy(
                 status = "skipped",
                 decision = "IGNORE",
+                urgency = urgencyAssessment.level.wireValue,
                 triageReason = "Quiet hours active",
                 skipReason = "Quiet hours active"
             )
@@ -547,11 +671,33 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 status = "skipped",
                 decision = "IGNORE",
                 confidence = 1.0f,
+                urgency = urgencyAssessment.level.wireValue,
                 triageReason = "User actively in chat",
                 skipReason = "User actively in chat"
             )
             upsertRecentMessage(activeChatSkipped, applicationContext)
             emitIncomingEvent(activeChatSkipped)
+            return
+        }
+
+        // Uniform Anti-Chatbot Per-Sender Turn Cap (applies to ALL contacts including VIP Always-Reply)
+        val turnCapCheck = AutoReplyGuardrailEngine.canAutoReplyNow(
+            packageName = burst.packageName,
+            senderName = burst.senderName,
+            config = cfg,
+            nowMs = now
+        )
+        if (!turnCapCheck.allowed) {
+            val turnCapSkipped = baseEvent.copy(
+                status = "skipped",
+                decision = "IGNORE",
+                confidence = 1.0f,
+                urgency = urgencyAssessment.level.wireValue,
+                triageReason = turnCapCheck.skipReason,
+                skipReason = turnCapCheck.skipReason
+            )
+            upsertRecentMessage(turnCapSkipped, applicationContext)
+            emitIncomingEvent(turnCapSkipped)
             return
         }
 
@@ -593,7 +739,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             screenContext = screenContextLines,
             isGroupConversation = burst.isGroupConversation,
             context = applicationContext,
-            threadTurns = persistedTurns
+            threadTurns = persistedTurns,
+            sensorContext = sensorSnapshot,
+            urgencyAssessment = urgencyAssessment
         )
 
         if (analysis.shouldSkip || analysis.decision == "IGNORE" || analysis.replyText.isBlank()) {
@@ -616,8 +764,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // ZERO-LEAK ERROR GUARD: Never send any reply that fails safety validation
-        if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(analysis.replyText)) {
+        // ZERO-LEAK ERROR GUARD: Never send any reply that fails safety or sensitive-data validation
+        if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(analysis.replyText) ||
+            AutoReplyGuardrailEngine.containsSensitiveLeak(
+                candidateReply = analysis.replyText,
+                activeScreenSummary = screenContextLines.joinToString(" ")
+            )
+        ) {
             val unsafeSkipped = baseEvent.copy(
                 status = "skipped",
                 intent = analysis.intent,
@@ -680,15 +833,42 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Optional human-paced natural typing delay (1.5s - 4.0s scaled by reply length)
+        // Optional human-paced natural typing delay (1.5s - 4.0s) with mid-delay user intervention watch
         if (cfg.naturalDelayEnabled) {
             val typingDelayMs = (1_500L + (analysis.replyText.length * 18L)).coerceIn(1_500L, 4_000L)
-            delay(typingDelayMs)
-            // If the sender sent another message during our typing delay, yield to the newer burst
-            val newerBurstPending = synchronized(pendingBursts) {
-                pendingBursts.containsKey(burst.convKey)
-            }
-            if (newerBurstPending) {
+            val watchResult = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
+                context = applicationContext,
+                packageName = burst.packageName,
+                senderName = burst.senderName,
+                delayMs = typingDelayMs,
+                hasNewerBurst = {
+                    synchronized(pendingBursts) {
+                        pendingBursts.containsKey(burst.convKey)
+                    }
+                }
+            )
+            if (watchResult.aborted) {
+                if (watchResult.reason != TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST) {
+                    val reasonText = watchResult.auditSkipReason.ifBlank {
+                        MidDelayInterventionMonitor.AUDIT_SKIP_USER_INTERVENED
+                    }
+                    val intervenedSkipped = baseEvent.copy(
+                        status = "skipped",
+                        intent = analysis.intent,
+                        urgency = analysis.urgency,
+                        relationship = analysis.relationship,
+                        language = analysis.detectedLanguage,
+                        skipReason = reasonText,
+                        decision = "IGNORE",
+                        confidence = 1.0f,
+                        riskFlags = analysis.riskFlags,
+                        triageReason = reasonText,
+                        replySource = analysis.replySource,
+                        fallbackReason = analysis.fallbackReason
+                    )
+                    upsertRecentMessage(intervenedSkipped, applicationContext)
+                    emitIncomingEvent(intervenedSkipped)
+                }
                 return
             }
         }
@@ -722,6 +902,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (sent) {
+            AutoReplyGuardrailEngine.recordAutoReplySent(
+                packageName = burst.packageName,
+                senderName = burst.senderName,
+                nowMs = System.currentTimeMillis()
+            )
             recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText, applicationContext)
             recordSentFingerprint(burstFingerprint, applicationContext, now)
             prunePendingDraftsForSentMessage(
@@ -1085,6 +1270,125 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     private fun cleanSenderTitle(raw: String): String {
         return raw.replace(Regex("\\s*\\(\\d+\\s+(?:new\\s+)?messages?\\)$", RegexOption.IGNORE_CASE), "").trim()
+    }
+
+    /**
+     * Detects when the human user manually replied in a monitored messaging app notification
+     * (MessagingStyle person == null/self or "You: ..." prefix) without matching JARVIS's own
+     * recently sent auto-reply echoes, and resets the sender's anti-chatbot turn cap.
+     */
+    private fun handlePotentialSelfReplyTurnReset(
+        notification: Notification,
+        sbnKey: String,
+        pkg: String,
+        remoteInputHistory: List<String>,
+        cfg: UserPersonalizationConfig,
+        nowMs: Long
+    ) {
+        val extras = notification.extras ?: return
+        val extraSelfDisplayName = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim() ?: ""
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+        val rawBigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
+
+        var peerName = ""
+        var selfText = ""
+
+        runCatching {
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+            if (style != null && style.messages.isNotEmpty()) {
+                val styleUserName = style.user.name?.toString()?.trim() ?: ""
+                val styleUserKey = style.user.key?.trim() ?: ""
+                val validMsgs = style.messages.filter { !(it.text?.toString()?.trim().isNullOrEmpty()) }
+                if (validMsgs.isNotEmpty()) {
+                    val lastMsg = validMsgs.last()
+                    val lastPerson = lastMsg.person
+                    val lastSender = lastPerson?.name?.toString()?.trim() ?: ""
+                    val lastSenderKey = lastPerson?.key?.trim() ?: ""
+                    val lastText = lastMsg.text?.toString()?.trim() ?: ""
+                    val isLastSelf = lastPerson == null ||
+                        lastSender.isEmpty() ||
+                        isSelfSender(
+                            senderName = lastSender,
+                            senderKey = lastSenderKey,
+                            styleUserKey = styleUserKey,
+                            extraSelfDisplayName = extraSelfDisplayName,
+                            styleUserName = styleUserName,
+                            cfg = cfg
+                        ) ||
+                        hasSelfPrefixedMessageBody(lastText, extraSelfDisplayName, styleUserName, cfg)
+
+                    if (isLastSelf) {
+                        selfText = lastText
+                        val convTitle = style.conversationTitle?.toString()?.trim() ?: ""
+                        val candidateFromConv = cleanSenderTitle(convTitle)
+                        val candidateFromPeerMsg = validMsgs.lastOrNull { msg ->
+                            val p = msg.person ?: return@lastOrNull false
+                            val name = p.name?.toString()?.trim() ?: ""
+                            name.isNotEmpty() && !isSelfSender(
+                                senderName = name,
+                                senderKey = p.key?.trim(),
+                                styleUserKey = styleUserKey,
+                                extraSelfDisplayName = extraSelfDisplayName,
+                                styleUserName = styleUserName,
+                                cfg = cfg
+                            )
+                        }?.person?.name?.toString()?.trim()?.let(::cleanSenderTitle).orEmpty()
+                        val candidateFromTitle = cleanSenderTitle(rawTitle)
+
+                        peerName = listOf(candidateFromPeerMsg, candidateFromConv, candidateFromTitle)
+                            .firstOrNull { cand ->
+                                cand.isNotEmpty() && !isSelfSender(
+                                    senderName = cand,
+                                    senderKey = null,
+                                    styleUserKey = styleUserKey,
+                                    extraSelfDisplayName = extraSelfDisplayName,
+                                    styleUserName = styleUserName,
+                                    cfg = cfg
+                                )
+                            }.orEmpty()
+                    }
+                }
+            }
+        }
+
+        if (peerName.isEmpty() && rawTitle.isNotEmpty()) {
+            val fallbackBody = rawBigText.ifEmpty { rawText }
+            val cleanTitle = cleanSenderTitle(rawTitle)
+            if (fallbackBody.isNotEmpty() &&
+                hasSelfPrefixedMessageBody(fallbackBody, extraSelfDisplayName, null, cfg) &&
+                !isSelfSender(cleanTitle, null, null, extraSelfDisplayName, null, cfg)
+            ) {
+                peerName = cleanTitle
+                selfText = fallbackBody
+            }
+        }
+
+        if (peerName.isEmpty() || selfText.isEmpty()) return
+        val convKey = "$pkg|$peerName"
+        if (isRemoteInputEchoUpdate(
+                remoteInputHistory = remoteInputHistory,
+                latestMessage = selfText,
+                senderName = peerName,
+                rawText = rawText,
+                rawBigText = rawBigText,
+                sbnKey = sbnKey,
+                convKey = convKey,
+                packageName = pkg,
+                nowMs = nowMs
+            ) || isRecentlySentReplyEcho(
+                sbnKey = sbnKey,
+                convKey = convKey,
+                packageName = pkg,
+                senderName = peerName,
+                incomingText = selfText,
+                nowMs = nowMs
+            )
+        ) {
+            return
+        }
+
+        AutoReplyGuardrailEngine.resetTurnCapForSender(pkg, peerName)
     }
 
     private fun isIgnoredSystemOrOngoingBanner(title: String, text: String): Boolean {
@@ -2962,6 +3266,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 } else {
                     "JARVIS"
                 }
+                AutoReplyGuardrailEngine.resetTurnCapForSender(target.packageName, target.senderName)
                 recordSentReplyHistory(convKey, assistantName, finalReply, ctx)
                 recordSentFingerprint(fp, ctx)
                 prunePendingDraftsForSentMessage(fp, sbnKey, ctx)

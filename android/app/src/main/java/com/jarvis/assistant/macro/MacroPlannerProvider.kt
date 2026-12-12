@@ -17,7 +17,8 @@ data class MacroPlanningRequest(
     val systemPrompt: String,
     val userPrompt: String,
     val jsonSchema: JSONObject,
-    val maxSteps: Int = MacroPromptContract.MAX_MACRO_STEPS
+    val maxSteps: Int = MacroPromptContract.MAX_MACRO_STEPS,
+    val webFacts: String = ""
 )
 
 /**
@@ -59,7 +60,7 @@ data class MacroVisionResponse(
 /**
  * Decoupled LLM & Vision planning provider contract for the Macro Agent.
  *
- * Current default: `GeminiMacroPlannerProvider` (`gemini-2.5-flash` -> `gemini-2.5-flash-lite`).
+ * Current default: `GeminiMacroPlannerProvider` (`gemini-3.8-flash` / `gemini-4-hydrogen` -> `gemini-3.5-flash-lite`).
  * Future drop-in: local offline `Gemma4MacroPlannerProvider` (LiteRT-LM) with zero changes to
  * `MacroTaskPlanner`, `MacroAgentOrchestrator`, `MacroSafetyGate`, `MacroStepExecutor`, or UI.
  */
@@ -127,9 +128,13 @@ object MacroPromptContract {
     fun buildUserPrompt(
         command: String,
         unifiedContextBlock: String,
-        contactHints: String
+        contactHints: String,
+        webFacts: String = ""
     ): String = buildString {
         append("USER COMMAND:\n").append(command.trim()).append("\n\n")
+        if (webFacts.isNotBlank()) {
+            append("VERIFIED LIVE WEB FACTS:\n").append(webFacts.trim()).append("\n\n")
+        }
         if (unifiedContextBlock.isNotBlank()) {
             append(unifiedContextBlock.trim()).append("\n\n")
         }

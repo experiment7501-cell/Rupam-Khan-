@@ -390,6 +390,9 @@ function readLegacyMessagesFromLocalStorage(): Message[] {
           ? { attachments: item.attachments as ChatMediaAttachment[] }
           : {}),
         ...(Array.isArray(item.groundingUrls) ? { groundingUrls: item.groundingUrls } : {}),
+        ...(Array.isArray(item.webSearchQueries)
+          ? { webSearchQueries: item.webSearchQueries.filter((q): q is string => typeof q === 'string') }
+          : {}),
         ...(Array.isArray(item.automationLogs) ? { automationLogs: item.automationLogs } : {}),
         ...(typeof item.isError === 'boolean' ? { isError: item.isError } : {}),
       }))

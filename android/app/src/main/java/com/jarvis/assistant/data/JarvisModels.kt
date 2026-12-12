@@ -404,6 +404,7 @@ data class ChatMessageItem(
     val attachmentBase64: String? = null,
     val toolLogs: List<ToolLogEntry> = emptyList(),
     val groundingSources: List<GroundingSource> = emptyList(),
+    val webSearchQueries: List<String> = emptyList(),
     val isArchivedFromChat: Boolean = false,
     val sessionId: String = "",
     val mediaUri: String? = null,

@@ -67,6 +67,21 @@ enum class AvailabilityStatus(
     }
 }
 
+enum class MediaReelsHandlingMode(val wireValue: String, val displayLabel: String) {
+    IGNORE("ignore", "Ignore Reels/Media"),
+    SHORT_ACK_WHEN_BUSY("short_ack_when_busy", "Short Ack when Busy");
+
+    companion object {
+        fun fromWire(raw: String?): MediaReelsHandlingMode {
+            return if (raw.equals("short_ack_when_busy", ignoreCase = true)) {
+                SHORT_ACK_WHEN_BUSY
+            } else {
+                IGNORE
+            }
+        }
+    }
+}
+
 data class MonitoredMessagingAppSpec(
     val packageName: String,
     val displayName: String
@@ -94,7 +109,11 @@ data class UserPersonalizationConfig(
     val confidenceThreshold: Float = 0.78f,
     val proactiveTalkBriefingEnabled: Boolean = true,
     val postReplyNotificationEnabled: Boolean = true,
-    val hideReplyTextOnLockscreen: Boolean = true
+    val hideReplyTextOnLockscreen: Boolean = true,
+    val sensorFusedAwarenessEnabled: Boolean = true,
+    val mediaReelsHandlingMode: MediaReelsHandlingMode = MediaReelsHandlingMode.IGNORE,
+    val maxTurnsPerSenderWindow: Int = 2,
+    val turnCapWindowMinutes: Int = 15
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -188,6 +207,10 @@ data class UserPersonalizationConfig(
             put("proactiveTalkBriefingEnabled", proactiveTalkBriefingEnabled)
             put("postReplyNotificationEnabled", postReplyNotificationEnabled)
             put("hideReplyTextOnLockscreen", hideReplyTextOnLockscreen)
+            put("sensorFusedAwarenessEnabled", sensorFusedAwarenessEnabled)
+            put("mediaReelsHandlingMode", mediaReelsHandlingMode.wireValue)
+            put("maxTurnsPerSenderWindow", maxTurnsPerSenderWindow.coerceIn(1, 5))
+            put("turnCapWindowMinutes", turnCapWindowMinutes.coerceIn(5, 60))
             put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -261,6 +284,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val PROACTIVE_TALK_BRIEFING_ENABLED = booleanPreferencesKey("proactive_talk_briefing_enabled")
         val POST_REPLY_NOTIFICATION_ENABLED = booleanPreferencesKey("post_reply_notification_enabled")
         val HIDE_REPLY_TEXT_ON_LOCKSCREEN = booleanPreferencesKey("hide_reply_text_on_lockscreen")
+        val SENSOR_FUSED_AWARENESS_ENABLED = booleanPreferencesKey("sensor_fused_awareness_enabled")
+        val MEDIA_REELS_HANDLING_MODE = stringPreferencesKey("media_reels_handling_mode")
+        val MAX_TURNS_PER_SENDER_WINDOW = intPreferencesKey("max_turns_per_sender_window")
+        val TURN_CAP_WINDOW_MINUTES = intPreferencesKey("turn_cap_window_minutes")
     }
 
     private val stateLock = Any()
@@ -332,7 +359,16 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                             postReplyNotificationEnabled = prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED]
                                 ?: cur.postReplyNotificationEnabled,
                             hideReplyTextOnLockscreen = prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN]
-                                ?: cur.hideReplyTextOnLockscreen
+                                ?: cur.hideReplyTextOnLockscreen,
+                            sensorFusedAwarenessEnabled = prefs[Keys.SENSOR_FUSED_AWARENESS_ENABLED]
+                                ?: cur.sensorFusedAwarenessEnabled,
+                            mediaReelsHandlingMode = prefs[Keys.MEDIA_REELS_HANDLING_MODE]
+                                ?.let { MediaReelsHandlingMode.fromWire(it) }
+                                ?: cur.mediaReelsHandlingMode,
+                            maxTurnsPerSenderWindow = (prefs[Keys.MAX_TURNS_PER_SENDER_WINDOW]
+                                ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 5),
+                            turnCapWindowMinutes = (prefs[Keys.TURN_CAP_WINDOW_MINUTES]
+                                ?: cur.turnCapWindowMinutes).coerceIn(5, 60)
                         )
                         _configFlow.value = loaded
                         appliedSnapshot = loaded
@@ -376,7 +412,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 confidenceThreshold = syncPrefs.getFloat("confidence_threshold", 0.78f).coerceIn(0.55f, 0.95f),
                 proactiveTalkBriefingEnabled = syncPrefs.getBoolean("proactive_talk_briefing_enabled", true),
                 postReplyNotificationEnabled = syncPrefs.getBoolean("post_reply_notification_enabled", true),
-                hideReplyTextOnLockscreen = syncPrefs.getBoolean("hide_reply_text_on_lockscreen", true)
+                hideReplyTextOnLockscreen = syncPrefs.getBoolean("hide_reply_text_on_lockscreen", true),
+                sensorFusedAwarenessEnabled = syncPrefs.getBoolean("sensor_fused_awareness_enabled", true),
+                mediaReelsHandlingMode = MediaReelsHandlingMode.fromWire(
+                    syncPrefs.getString("media_reels_handling_mode", MediaReelsHandlingMode.IGNORE.wireValue)
+                ),
+                maxTurnsPerSenderWindow = syncPrefs.getInt("max_turns_per_sender_window", 2).coerceIn(1, 5),
+                turnCapWindowMinutes = syncPrefs.getInt("turn_cap_window_minutes", 15).coerceIn(5, 60)
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -408,6 +450,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("proactive_talk_briefing_enabled", cfg.proactiveTalkBriefingEnabled)
                 .putBoolean("post_reply_notification_enabled", cfg.postReplyNotificationEnabled)
                 .putBoolean("hide_reply_text_on_lockscreen", cfg.hideReplyTextOnLockscreen)
+                .putBoolean("sensor_fused_awareness_enabled", cfg.sensorFusedAwarenessEnabled)
+                .putString("media_reels_handling_mode", cfg.mediaReelsHandlingMode.wireValue)
+                .putInt("max_turns_per_sender_window", cfg.maxTurnsPerSenderWindow.coerceIn(1, 5))
+                .putInt("turn_cap_window_minutes", cfg.turnCapWindowMinutes.coerceIn(5, 60))
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -482,8 +528,13 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         confidenceThreshold: Float? = null,
         proactiveTalkBriefingEnabled: Boolean? = null,
         postReplyNotificationEnabled: Boolean? = null,
-        hideReplyTextOnLockscreen: Boolean? = null
+        hideReplyTextOnLockscreen: Boolean? = null,
+        sensorFusedAwarenessEnabled: Boolean? = null,
+        mediaReelsHandlingMode: MediaReelsHandlingMode? = null,
+        maxTurnsPerSenderWindow: Int? = null,
+        turnCapWindowMinutes: Int? = null
     ) {
+        var statusChanged = false
         val nextCfg = synchronized(stateLock) {
             hasExplicitMutation.set(true)
             pendingWrites.incrementAndGet()
@@ -493,6 +544,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
             val nextBusy = customBusyMessage?.trim() ?: cur.customBusyMessage
             val nextStatus = availabilityStatus ?: cur.availabilityStatus
+            statusChanged = (availabilityStatus != null && availabilityStatus != cur.availabilityStatus)
             val nextReturn = returnTimeNote?.trim() ?: cur.returnTimeNote
             val nextDebounce = (burstDebounceSeconds ?: cur.burstDebounceSeconds).coerceIn(2, 12)
             val nextNaturalDelay = naturalDelayEnabled ?: cur.naturalDelayEnabled
@@ -500,6 +552,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val nextProactiveBriefing = proactiveTalkBriefingEnabled ?: cur.proactiveTalkBriefingEnabled
             val nextPostReplyNotif = postReplyNotificationEnabled ?: cur.postReplyNotificationEnabled
             val nextHideLockscreen = hideReplyTextOnLockscreen ?: cur.hideReplyTextOnLockscreen
+            val nextSensorAware = sensorFusedAwarenessEnabled ?: cur.sensorFusedAwarenessEnabled
+            val nextMediaMode = mediaReelsHandlingMode ?: cur.mediaReelsHandlingMode
+            val nextMaxTurns = (maxTurnsPerSenderWindow ?: cur.maxTurnsPerSenderWindow).coerceIn(1, 5)
+            val nextTurnWindowMin = (turnCapWindowMinutes ?: cur.turnCapWindowMinutes).coerceIn(5, 60)
 
             cur.copy(
                 quietHoursEnabled = nextQuiet,
@@ -513,8 +569,15 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 confidenceThreshold = nextThreshold,
                 proactiveTalkBriefingEnabled = nextProactiveBriefing,
                 postReplyNotificationEnabled = nextPostReplyNotif,
-                hideReplyTextOnLockscreen = nextHideLockscreen
+                hideReplyTextOnLockscreen = nextHideLockscreen,
+                sensorFusedAwarenessEnabled = nextSensorAware,
+                mediaReelsHandlingMode = nextMediaMode,
+                maxTurnsPerSenderWindow = nextMaxTurns,
+                turnCapWindowMinutes = nextTurnWindowMin
             ).also { _configFlow.value = it }
+        }
+        if (statusChanged) {
+            AutoReplyGuardrailEngine.resetAllTurnCapsForStatusChange()
         }
         scope.launch {
             try {
@@ -533,6 +596,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         prefs[Keys.PROACTIVE_TALK_BRIEFING_ENABLED] = nextCfg.proactiveTalkBriefingEnabled
                         prefs[Keys.POST_REPLY_NOTIFICATION_ENABLED] = nextCfg.postReplyNotificationEnabled
                         prefs[Keys.HIDE_REPLY_TEXT_ON_LOCKSCREEN] = nextCfg.hideReplyTextOnLockscreen
+                        prefs[Keys.SENSOR_FUSED_AWARENESS_ENABLED] = nextCfg.sensorFusedAwarenessEnabled
+                        prefs[Keys.MEDIA_REELS_HANDLING_MODE] = nextCfg.mediaReelsHandlingMode.wireValue
+                        prefs[Keys.MAX_TURNS_PER_SENDER_WINDOW] = nextCfg.maxTurnsPerSenderWindow
+                        prefs[Keys.TURN_CAP_WINDOW_MINUTES] = nextCfg.turnCapWindowMinutes
                     }
                 }
             } finally {

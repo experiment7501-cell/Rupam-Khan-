@@ -719,6 +719,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 timestampMs = storedItem.timestampMs
             )
 
+            val mergedMetadataJson = buildMessageMetadataJson(storedItem)
             val values = ContentValues().apply {
                 put("id", storedItem.id)
                 put("session_id", effectiveSessionId)
@@ -726,7 +727,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 put("text", storedItem.text)
                 put("timestamp_ms", storedItem.timestampMs)
                 if (storedItem.mediaUri != null) put("media_uri", storedItem.mediaUri) else putNull("media_uri")
-                if (storedItem.metadataJson != null) put("metadata_json", storedItem.metadataJson) else putNull("metadata_json")
+                if (mergedMetadataJson != null) put("metadata_json", mergedMetadataJson) else putNull("metadata_json")
                 put("tool_logs_json", serializeToolLogs(storedItem.toolLogs))
                 put("archived_from_chat", if (storedItem.isArchivedFromChat) 1 else 0)
             }
@@ -1079,6 +1080,37 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         put("updated_at", s.updatedAtMs)
     }
 
+    private fun buildMessageMetadataJson(item: ChatMessageItem): String? {
+        if (item.metadataJson.isNullOrBlank() &&
+            item.groundingSources.isEmpty() &&
+            item.webSearchQueries.isEmpty()
+        ) {
+            return null
+        }
+        val obj = runCatching {
+            val raw = item.metadataJson?.trim().orEmpty()
+            if (raw.startsWith("{")) JSONObject(raw) else JSONObject()
+        }.getOrElse { JSONObject() }
+
+        if (item.groundingSources.isNotEmpty()) {
+            val arr = JSONArray()
+            item.groundingSources.forEach { src ->
+                if (src.url.isNotBlank()) {
+                    arr.put(JSONObject().put("title", src.title).put("url", src.url))
+                }
+            }
+            if (arr.length() > 0) obj.put("groundingSources", arr)
+        }
+        if (item.webSearchQueries.isNotEmpty()) {
+            val qArr = JSONArray()
+            item.webSearchQueries.forEach { q ->
+                if (q.isNotBlank()) qArr.put(q)
+            }
+            if (qArr.length() > 0) obj.put("webSearchQueries", qArr)
+        }
+        return if (obj.length() > 0) obj.toString() else null
+    }
+
     private fun readMessageCursor(c: android.database.Cursor): ChatMessageItem {
         val archivedIdx = c.getColumnIndex("archived_from_chat")
         val sessionIdx = c.getColumnIndex("session_id")
@@ -1089,12 +1121,38 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val sessionId = if (sessionIdx >= 0) c.getString(sessionIdx).orEmpty() else ""
         val mediaUri = if (mediaIdx >= 0 && !c.isNull(mediaIdx)) c.getString(mediaIdx) else null
         val metaJson = if (metaIdx >= 0 && !c.isNull(metaIdx)) c.getString(metaIdx) else null
+        val metaObj = runCatching {
+            val raw = metaJson?.trim().orEmpty()
+            if (raw.startsWith("{")) JSONObject(raw) else null
+        }.getOrNull()
+        val parsedSources = buildList {
+            val arr = metaObj?.optJSONArray("groundingSources")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val url = s.optString("url", "").trim()
+                    val title = s.optString("title", url).trim()
+                    if (url.isNotEmpty()) add(GroundingSource(title = title.ifBlank { url }, url = url))
+                }
+            }
+        }
+        val parsedQueries = buildList {
+            val qArr = metaObj?.optJSONArray("webSearchQueries")
+            if (qArr != null) {
+                for (i in 0 until qArr.length()) {
+                    val q = qArr.optString(i, "").trim()
+                    if (q.isNotEmpty()) add(q)
+                }
+            }
+        }
         return ChatMessageItem(
             id = c.getString(c.getColumnIndexOrThrow("id")),
             role = c.getString(c.getColumnIndexOrThrow("role")),
             text = c.getString(c.getColumnIndexOrThrow("text")),
             timestampMs = c.getLong(c.getColumnIndexOrThrow("timestamp_ms")),
             toolLogs = parseToolLogs(logsJson),
+            groundingSources = parsedSources,
+            webSearchQueries = parsedQueries,
             isArchivedFromChat = archived,
             sessionId = sessionId,
             mediaUri = mediaUri,

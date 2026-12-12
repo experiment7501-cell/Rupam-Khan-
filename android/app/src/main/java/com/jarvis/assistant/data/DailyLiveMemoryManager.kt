@@ -462,9 +462,10 @@ class DailyLiveMemoryManager(
             )
         }
         val candidates = listOf(
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-            AssistantPersonality.FALLBACK_CHAT_MODEL
+            AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
+            AssistantPersonality.ModelConfig.PRIMARY_MODEL,
+            AssistantPersonality.PRIMARY_CHAT_MODEL,
+            AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
         ).distinct()
 
         for (modelId in candidates) {
@@ -474,10 +475,25 @@ class DailyLiveMemoryManager(
                 .url(url)
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            val response = runCatching { httpClient.newCall(req).execute() }.getOrNull() ?: continue
+            val response = try {
+                httpClient.newCall(req).execute()
+            } catch (e: Exception) {
+                runCatching {
+                    android.util.Log.w("DailyLiveMemory", "Compaction request error on $cleanModel: ${e.message}")
+                }
+                continue
+            }
             response.use { resp ->
-                if (!resp.isSuccessful) return@use
                 val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    runCatching {
+                        android.util.Log.e(
+                            "DailyLiveMemory",
+                            "Compaction request failed on $cleanModel: HTTP ${resp.code}, body=${body.take(500)}"
+                        )
+                    }
+                    return@use
+                }
                 val text = runCatching {
                     JSONObject(body)
                         .optJSONArray("candidates")

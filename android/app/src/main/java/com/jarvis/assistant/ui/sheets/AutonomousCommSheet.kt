@@ -60,10 +60,13 @@ import com.jarvis.assistant.autoreply.AutoReplyHistoryUiState
 import com.jarvis.assistant.autoreply.AvailabilityStatus
 import com.jarvis.assistant.autoreply.ContactAutoReplyRule
 import com.jarvis.assistant.autoreply.ContactAutoReplyRuleMode
+import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
 import com.jarvis.assistant.autoreply.IncomingChatNotification
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.MediaReelsHandlingMode
 import com.jarvis.assistant.autoreply.MessagingAutoReplyMode
 import com.jarvis.assistant.autoreply.OemCompatibilityReport
+import com.jarvis.assistant.autoreply.PendingFollowUp
 import com.jarvis.assistant.autoreply.UserConfigRepository
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
@@ -146,9 +149,18 @@ fun AutonomousCommSheet(
             AutonomousCommSubTab.entries.getOrElse(initialSubTabIndex) { AutonomousCommSubTab.RULES }
         )
     }
+    val pendingFollowUps = remember { mutableStateListOf<PendingFollowUp>() }
+
     LaunchedEffect(activeSubTab) {
         if (activeSubTab == AutonomousCommSubTab.MSGS) {
             onMsgsTabViewed()
+            val loadedFollowUps = withContext(Dispatchers.IO) {
+                runCatching {
+                    JarvisAutonomousDatabase.getInstance(context.applicationContext).getPendingFollowUps()
+                }.getOrDefault(emptyList())
+            }
+            pendingFollowUps.clear()
+            pendingFollowUps.addAll(loadedFollowUps)
         }
     }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
@@ -889,6 +901,92 @@ fun AutonomousCommSheet(
                 }
             }
 
+            // 4b. Hyper-Awareness Sensor Fusion, Reels/Media & Anti-Chatbot Guardrails Card
+            item(key = "comm_hyper_awareness_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp)
+                        .testTag("comm_hyper_awareness_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Sensor-Fused Hyper-Awareness",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "On-demand ~360ms motion, pocket & call telemetry only when messages arrive (zero polling)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = config.sensorFusedAwarenessEnabled,
+                            modifier = Modifier.testTag("comm_sensor_fused_awareness_switch"),
+                            onCheckedChange = { enabled ->
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(sensorFusedAwarenessEnabled = enabled)
+                                }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = palette.divider)
+
+                    Text(
+                        text = "Instagram Reels & Media Shares",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = "Prevent robotic replies to shared Reels, photos, or audio notes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+                    ClaySegmentedBar(
+                        items = MediaReelsHandlingMode.entries,
+                        selected = config.mediaReelsHandlingMode,
+                        modifier = Modifier.testTag("comm_media_reels_handling_bar"),
+                        onSelect = { mode ->
+                            coroutineScope.launch {
+                                UserConfigRepository.getInstance(context.applicationContext)
+                                    .updateAutoReplySettings(mediaReelsHandlingMode = mode)
+                            }
+                        },
+                        activeLabelColor = palette.tealAccentText,
+                        labelProvider = { it.displayLabel }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Anti-Chatbot Cap: ${config.maxTurnsPerSenderWindow} replies / ${config.turnCapWindowMinutes}m · Injection & Zero-Leak ON",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            }
+
             // 5. Per-Contact Auto-Reply Allow / Block Rules Card
             item(key = "comm_per_contact_rules_card") {
                 Column(
@@ -1208,6 +1306,91 @@ fun AutonomousCommSheet(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Text("Approve & Send", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingFollowUps.isNotEmpty()) {
+                item(key = "comm_pending_followups_card") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .claySurface(palette, cornerRadius = 20.dp, elevationDp = 3.dp)
+                            .padding(14.dp)
+                            .testTag("comm_pending_followups_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Extracted Follow-Ups (${pendingFollowUps.size})",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        pendingFollowUps.forEach { followUp ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clayInset(palette, cornerRadius = 14.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = followUp.summary,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = palette.ink
+                                    )
+                                    val followMeta = listOfNotNull(
+                                        followUp.appLabel.takeIf { it.isNotBlank() },
+                                        followUp.dueHint.takeIf { it.isNotBlank() }?.let { "Due: $it" },
+                                        followUp.urgency.takeIf { it == "urgent" || it == "emergency" }
+                                            ?.uppercase(Locale.ROOT)
+                                    ).joinToString(" · ")
+                                    if (followMeta.isNotEmpty()) {
+                                        Text(
+                                            text = followMeta,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = if (followUp.urgency == "emergency") {
+                                                palette.terracottaAccentText
+                                            } else {
+                                                palette.inkMuted
+                                            }
+                                        )
+                                    }
+                                }
+                                ClayButtonContainer(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("comm_resolve_followup_${followUp.id}"),
+                                    tone = ClayTone.TEAL,
+                                    cornerRadius = 10.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                                                        .markFollowUpResolved(followUp.id)
+                                                }
+                                            }
+                                            pendingFollowUps.removeAll { it.id == followUp.id }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Resolve",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
                                 }
                             }
                         }
@@ -1607,6 +1790,7 @@ fun AutonomousCommSheet(
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),
                             chat.activePersonaStatus.takeIf { it.isNotBlank() }?.let { "Mode: $it" },
+                            chat.situationalTag.takeIf { it.isNotBlank() }?.let { "Sensor: $it" },
                             if (confPct > 0) "$confPct% conf" else null,
                             chat.riskFlags.takeIf { it.isNotEmpty() }?.let { "Flags: ${it.joinToString(", ")}" },
                             effectiveReason?.let { "Reason: $it" }
@@ -1970,6 +2154,72 @@ fun AutonomousCommSheet(
                             if (idx < report.checks.lastIndex) {
                                 HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
                             }
+                        }
+                    }
+                }
+            }
+
+            item(key = "comm_sensor_fusion_device_card") {
+                val sensorCaps = remember {
+                    DeviceSensorContextSampler.inspectHardwareCapabilities(context.applicationContext)
+                }
+                val sensorRows = listOf(
+                    "Accelerometer (pickup & flat-desk motion)" to sensorCaps.hasAccelerometer,
+                    "Proximity Sensor (pocket / face-down)" to sensorCaps.hasProximity,
+                    "Ambient Light (dark resting state)" to sensorCaps.hasLight,
+                    "Linear Acceleration (movement variance)" to sensorCaps.hasLinearAcceleration,
+                    "Step Detector (walking burst hint)" to sensorCaps.hasStepDetector,
+                    "OS Telemetry (call, Bluetooth audio, lock)" to true
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .padding(14.dp)
+                        .testTag("comm_sensor_fusion_device_card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Sensor-Fused Context Hardware",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = "${sensorCaps.activeSensorCount}/5 hardware sensors detected · Sampled strictly in ~360ms bursts on incoming messages",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+                    sensorRows.forEachIndexed { idx, (label, ready) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.ink,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (ready) palette.tealMid.copy(alpha = 0.14f) else palette.insetTop
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (ready) "Ready" else "Unavailable",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (ready) palette.tealAccentText else palette.inkMuted
+                                )
+                            }
+                        }
+                        if (idx < sensorRows.lastIndex) {
+                            HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
                         }
                     }
                 }

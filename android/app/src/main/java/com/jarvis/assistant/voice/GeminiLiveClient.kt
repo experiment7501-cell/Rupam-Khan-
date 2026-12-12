@@ -44,7 +44,7 @@ interface GeminiLiveCallbacks {
  * Implements a finite connection state machine:
  * - Immediate `AUTH_ERROR` on empty/short/401/403 API keys (zero infinite reconnect loops).
  * - Immediate `QUOTA_ERROR` on 429 / RESOURCE_EXHAUSTED responses.
- * - Automatic Live model ID fallback across `AssistantPersonality.LIVE_MODEL_CANDIDATES` (`models/gemini-2.5-flash-native-audio-preview-12-2025` -> fallback snapshots) if a model is rejected on setup.
+ * - Automatic Live model ID fallback across `AssistantPersonality.LIVE_MODEL_CANDIDATES` (`models/gemini-4-live` -> fallback) if a model is rejected on setup.
  * - Bounded exponential backoff (`1s -> 2s -> 4s -> 8s`, max 4 attempts) for transient network drops, transitioning to `NETWORK_ERROR`.
  */
 class GeminiLiveClient(

@@ -19,7 +19,9 @@ const NATIVE_CAPACITOR_ORIGINS = new Set([
 ]);
 
 const CHAT_MODEL_CHAIN = [
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -1279,12 +1281,9 @@ export async function POST(request: Request): Promise<Response> {
   );
 
   const buildChatConfig = (model: string, useBuiltinSearch: boolean): Record<string, unknown> => {
-    const isHydrogen = model === 'gemini-4-hydrogen';
-    const isFlashLite = model === 'gemini-3.1-flash-lite';
+    const isHydrogen = model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash';
+    const isFlashLite = model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite';
     const tools: Array<Record<string, unknown>> = [];
-    if (enableSearch && useBuiltinSearch) {
-      tools.push({ googleSearch: {} });
-    }
     const baseDeclarations = enableHardwareTools
       ? automationToolDeclarations
       : languageOnlyToolDeclarations;
@@ -1297,7 +1296,14 @@ export async function POST(request: Request): Promise<Response> {
           ]
       : baseDeclarations.filter((t) => t.name !== 'web_search');
 
-    tools.push({ functionDeclarations: activeDeclarations });
+    // NEVER attach googleSearch in the same request as custom functionDeclarations
+    // or responseMimeType: "application/json". When custom declarations are active,
+    // `web_search` handles Google Search grounding via the isolated /api/web-search endpoint.
+    if (activeDeclarations.length > 0) {
+      tools.push({ functionDeclarations: activeDeclarations });
+    } else if (enableSearch && useBuiltinSearch) {
+      tools.push({ googleSearch: {} });
+    }
 
     const cfg: Record<string, unknown> = {
       systemInstruction: buildSystemInstruction(localTime, memoryContext, language, enableSearch),
@@ -1310,9 +1316,6 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (tools.length > 0) {
       cfg.tools = tools;
-    }
-    if (enableSearch && useBuiltinSearch) {
-      cfg.toolConfig = { includeServerSideToolInvocations: true };
     }
     return cfg;
   };
@@ -1376,6 +1379,8 @@ export async function POST(request: Request): Promise<Response> {
 
         const groundingUrls: Array<{ uri: string; title: string }> = [];
         const seenUris = new Set<string>();
+        const webSearchQueries: string[] = [];
+        const seenQueries = new Set<string>();
         const pendingCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> = [];
         const seenCallKeys = new Set<string>();
         const accumulatedModelParts: unknown[] = [];
@@ -1440,13 +1445,25 @@ export async function POST(request: Request): Promise<Response> {
               }
             }
 
-            const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
+            const groundingMeta = chunk.candidates?.[0]?.groundingMetadata as
+              | { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>; webSearchQueries?: string[] }
+              | undefined;
+            const chunks = groundingMeta?.groundingChunks;
             if (Array.isArray(chunks)) {
               for (const c of chunks) {
-                const web = (c as { web?: { uri?: string; title?: string } }).web;
+                const web = c.web;
                 if (web?.uri && !seenUris.has(web.uri)) {
                   seenUris.add(web.uri);
                   groundingUrls.push({ uri: web.uri, title: web.title || web.uri });
+                }
+              }
+            }
+            if (Array.isArray(groundingMeta?.webSearchQueries)) {
+              for (const q of groundingMeta.webSearchQueries) {
+                const clean = typeof q === 'string' ? q.trim() : '';
+                if (clean && !seenQueries.has(clean)) {
+                  seenQueries.add(clean);
+                  webSearchQueries.push(clean);
                 }
               }
             }
@@ -1462,8 +1479,8 @@ export async function POST(request: Request): Promise<Response> {
 
         if (request.signal.aborted) return;
 
-        if (groundingUrls.length > 0) {
-          writeEvent('grounding', { urls: groundingUrls });
+        if (groundingUrls.length > 0 || webSearchQueries.length > 0) {
+          writeEvent('grounding', { urls: groundingUrls, queries: webSearchQueries });
         }
 
         if (pendingCalls.length > 0) {
@@ -1502,10 +1519,11 @@ export async function POST(request: Request): Promise<Response> {
             return;
           } catch (err) {
             lastErr = err;
+            const errMsg = err instanceof Error ? err.message : String(err);
+            console.error(`[api/chat] Model ${model} failed:`, errMsg);
             if ((err as { __emittedDelta?: boolean })?.__emittedDelta) {
               throw err;
             }
-            const errMsg = err instanceof Error ? err.message : String(err);
             const isTimeout = errMsg.includes('STREAM_TIMEOUT');
             const isInvalidArg = errMsg.includes('400') || errMsg.includes('INVALID_ARGUMENT');
 

@@ -71,7 +71,8 @@ data class LiveDeviceSituation(
     val foregroundActivityCategory: String = "idle",
     val localTimeLabel: String = "",
     val circadianPhase: String = "daytime",
-    val derivedSituationHint: String = ""
+    val derivedSituationHint: String = "",
+    val sensorContext: SensorContextSnapshot? = null
 )
 
 data class PersonalScheduleAndDirectives(
@@ -153,8 +154,19 @@ data class AutoReplyHyperContext(
             } else if (deviceSituation.isDeviceLocked) {
                 safeLiveCues.add("User is currently away from phone")
             }
+            val sensorHint = if (allowPersonalContext) {
+                deviceSituation.sensorContext?.toSoftPromptHint().orEmpty()
+            } else {
+                ""
+            }
+            if (sensorHint.isNotBlank()) {
+                safeLiveCues.add(sensorHint)
+            }
             if (safeLiveCues.isNotEmpty()) {
                 append("- Live Device Situation: ${safeLiveCues.joinToString("; ")}\n")
+            }
+            if (config.availabilityStatus == AvailabilityStatus.CUSTOM && config.customBusyMessage.isBlank()) {
+                append("- Custom Mode Neutrality Rule: Custom status note is empty — keep status neutral ('away from the phone') and NEVER invent meetings, sleeping, or driving.\n")
             }
 
             // Layer 3: Contact Relationship & Linguistic Style Profile
@@ -1465,9 +1477,10 @@ object AutoReplyHyperContextEngine {
         conversationHistory: List<String> = emptyList(),
         previousJarvisReplies: List<String> = emptyList(),
         threadTurns: List<ThreadConversationTurn> = emptyList(),
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sensorContext: SensorContextSnapshot? = null
     ): AutoReplyHyperContext {
-        val deviceSituation = captureLiveDeviceSituation(context, nowMs)
+        val deviceSituation = captureLiveDeviceSituation(context, nowMs, sensorContext)
         val scheduleAndDirectives = captureScheduleDirectivesAndMemories(
             context = context,
             senderName = senderName,
@@ -1498,7 +1511,11 @@ object AutoReplyHyperContextEngine {
         )
     }
 
-    private fun captureLiveDeviceSituation(context: Context?, nowMs: Long): LiveDeviceSituation {
+    private fun captureLiveDeviceSituation(
+        context: Context?,
+        nowMs: Long,
+        sensorContext: SensorContextSnapshot? = null
+    ): LiveDeviceSituation {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val circadianPhase = when (hour) {
@@ -1513,7 +1530,8 @@ object AutoReplyHyperContextEngine {
         if (context == null) {
             return LiveDeviceSituation(
                 localTimeLabel = localTimeLabel,
-                circadianPhase = circadianPhase
+                circadianPhase = circadianPhase,
+                sensorContext = sensorContext
             )
         }
 
@@ -1603,7 +1621,8 @@ object AutoReplyHyperContextEngine {
             foregroundActivityCategory = fgCategory,
             localTimeLabel = localTimeLabel,
             circadianPhase = circadianPhase,
-            derivedSituationHint = hint
+            derivedSituationHint = hint,
+            sensorContext = sensorContext
         )
     }
 

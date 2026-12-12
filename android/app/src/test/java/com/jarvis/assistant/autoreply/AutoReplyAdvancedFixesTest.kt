@@ -832,9 +832,10 @@ class AutoReplyAdvancedFixesTest {
 
     @Test
     fun replySourceAndFallbackReason_persistAcrossDatabaseRoundTripAndModelCascadeStartsWithGemini38Flash() {
-        // Model cascade must start with gemini-3.8-flash while keeping legacy chat constants intact
+        // Model cascade must start with gemini-3.8-flash and fall back to gemini-3.5-flash-lite (zero gemini-2.5)
         assertEquals("gemini-3.8-flash", AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.first())
-        assertTrue(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.contains("gemini-2.5-flash"))
+        assertTrue(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.contains("gemini-3.5-flash-lite"))
+        assertFalse(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.any { it.contains("gemini-2.5") })
 
         val db = JarvisAutonomousDatabase.getInstance(context)
         val event = IncomingChatNotification(

@@ -17,7 +17,9 @@ import {
 import { buildRichLocalTimeContext } from './reminderStore';
 
 const CHAT_MODEL_CHAIN = [
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -1134,7 +1136,7 @@ export interface DirectStreamChatOptions {
   language?: AssistantLanguage;
   signal?: AbortSignal;
   onDelta: (textChunk: string) => void;
-  onGrounding?: (urls: GroundingSource[]) => void;
+  onGrounding?: (urls: GroundingSource[], queries?: string[]) => void;
   onToolCall?: (calls: ToolCallItem[], modelContent: ChatContentTurn | null) => void;
 }
 
@@ -1177,10 +1179,9 @@ export async function streamChatDirect(
         );
       });
 
-    const isHydrogen = model === 'gemini-4-hydrogen';
-    const isFlashLite = model === 'gemini-3.1-flash-lite';
+    const isHydrogen = model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash';
+    const isFlashLite = model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite';
     const tools: Array<Record<string, unknown>> = [];
-    if (options.enableSearch && attemptSearch) tools.push({ googleSearch: {} });
 
     const baseDeclarations = options.enableHardwareTools
       ? automationToolDeclarations
@@ -1193,7 +1194,13 @@ export async function streamChatDirect(
             ...automationToolDeclarations.filter((t) => t.name === 'web_search'),
           ]
       : baseDeclarations.filter((t) => t.name !== 'web_search');
-    tools.push({ functionDeclarations: activeDeclarations });
+
+    // NEVER mix googleSearch with custom functionDeclarations or JSON output
+    if (activeDeclarations.length > 0) {
+      tools.push({ functionDeclarations: activeDeclarations });
+    } else if (options.enableSearch && attemptSearch) {
+      tools.push({ googleSearch: {} });
+    }
 
     const cfg: Record<string, unknown> = {
       systemInstruction: buildChatSystemInstruction(
@@ -1209,13 +1216,12 @@ export async function streamChatDirect(
       cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     }
     if (tools.length > 0) cfg.tools = tools;
-    if (options.enableSearch && attemptSearch) {
-      cfg.toolConfig = { includeServerSideToolInvocations: true };
-    }
 
     let emittedAnyDelta = false;
     const groundingUrls: GroundingSource[] = [];
     const seenUris = new Set<string>();
+    const webSearchQueries: string[] = [];
+    const seenQueries = new Set<string>();
     const pendingCalls: ToolCallItem[] = [];
     const seenCallKeys = new Set<string>();
     const accumulatedModelParts: unknown[] = [];
@@ -1285,20 +1291,36 @@ export async function streamChatDirect(
           }
         }
 
-        const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
+        const groundingMeta = chunk.candidates?.[0]?.groundingMetadata as
+          | {
+              groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+              webSearchQueries?: string[];
+            }
+          | undefined;
+        const chunks = groundingMeta?.groundingChunks;
         if (Array.isArray(chunks)) {
           for (const c of chunks) {
-            const web = (c as { web?: { uri?: string; title?: string } }).web;
+            const web = c.web;
             if (web?.uri && !seenUris.has(web.uri)) {
               seenUris.add(web.uri);
               groundingUrls.push({ uri: web.uri, title: web.title || web.uri });
             }
           }
         }
+        const queries = groundingMeta?.webSearchQueries;
+        if (Array.isArray(queries)) {
+          for (const q of queries) {
+            const cleanQ = typeof q === 'string' ? q.trim() : '';
+            if (cleanQ && !seenQueries.has(cleanQ)) {
+              seenQueries.add(cleanQ);
+              webSearchQueries.push(cleanQ);
+            }
+          }
+        }
       }
 
-      if (groundingUrls.length > 0) {
-        options.onGrounding?.(groundingUrls);
+      if (groundingUrls.length > 0 || webSearchQueries.length > 0) {
+        options.onGrounding?.(groundingUrls, webSearchQueries);
       }
       if (pendingCalls.length > 0) {
         options.onToolCall?.(
@@ -1309,6 +1331,9 @@ export async function streamChatDirect(
         );
       }
     } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        console.error(`[directGemini] streamChatDirect (${model}) failed:`, err);
+      }
       if (emittedAnyDelta && err && typeof err === 'object') {
         (err as { __emittedDelta?: boolean }).__emittedDelta = true;
       }
@@ -1548,6 +1573,7 @@ export interface DirectWebSearchResult {
   query: string;
   answer: string;
   sources: GroundingSource[];
+  webSearchQueries?: string[];
   grounded: boolean;
   error?: string;
   model?: string;
@@ -1555,7 +1581,7 @@ export interface DirectWebSearchResult {
 
 /**
  * Isolated client-side grounded Google Web Search using ONLY { googleSearch: {} }
- * (zero custom functionDeclarations collision). Used when a custom Gemini API key is saved.
+ * (zero custom functionDeclarations or responseMimeType collision). Used when a custom Gemini API key is saved.
  */
 export async function runDirectWebSearch(
   apiKey: string,
@@ -1569,13 +1595,19 @@ export async function runDirectWebSearch(
       query: cleanQuery,
       answer: '',
       sources: [],
+      webSearchQueries: [],
       grounded: false,
       error: 'Missing search query.',
     };
   }
 
   const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
-  const searchModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+  const searchModels = [
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+  ] as const;
   const nowStr = localTime || new Date().toLocaleString();
   let lastError = 'Web search failed across available models.';
 
@@ -1594,9 +1626,9 @@ export async function runDirectWebSearch(
           'NEVER fabricate facts. If Google Search returns no relevant live result, state that clearly.',
         ].join('\n'),
       };
-      if (model === 'gemini-3.1-flash-lite') {
+      if (model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite') {
         cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
-      } else if (model === 'gemini-4-hydrogen') {
+      } else if (model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash') {
         cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
       }
 
@@ -1610,16 +1642,28 @@ export async function runDirectWebSearch(
       const answer = (response.text || '').trim();
       const sources: GroundingSource[] = [];
       const seen = new Set<string>();
-      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      const groundingMeta = response.candidates?.[0]?.groundingMetadata as
+        | { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>; webSearchQueries?: string[] }
+        | undefined;
+      const chunks = groundingMeta?.groundingChunks;
       if (Array.isArray(chunks)) {
         for (const c of chunks) {
-          const web = (c as { web?: { uri?: string; title?: string } }).web;
+          const web = c.web;
           if (web?.uri && !seen.has(web.uri)) {
             seen.add(web.uri);
             sources.push({ uri: web.uri, title: web.title || web.uri });
           }
         }
       }
+      const webSearchQueries = Array.isArray(groundingMeta?.webSearchQueries)
+        ? Array.from(
+            new Set(
+              groundingMeta.webSearchQueries
+                .map((q) => (typeof q === 'string' ? q.trim() : ''))
+                .filter(Boolean)
+            )
+          )
+        : [];
 
       if (answer) {
         return {
@@ -1627,7 +1671,8 @@ export async function runDirectWebSearch(
           query: cleanQuery,
           answer,
           sources: sources.slice(0, 8),
-          grounded: sources.length > 0,
+          webSearchQueries,
+          grounded: sources.length > 0 || webSearchQueries.length > 0,
           model,
         };
       }
@@ -1635,6 +1680,7 @@ export async function runDirectWebSearch(
     } catch (err) {
       window.clearTimeout(timer);
       const raw = err instanceof Error ? err.message : String(err);
+      console.error(`[directGemini runDirectWebSearch] Model ${model} failed:`, raw);
       lastError =
         raw.includes('AbortError') || raw.includes('aborted')
           ? 'Web search timed out.'

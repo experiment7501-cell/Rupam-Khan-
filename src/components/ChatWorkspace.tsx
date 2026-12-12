@@ -30,6 +30,7 @@ import {
   History,
   Pin,
   Plus,
+  Search,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -268,6 +269,18 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
       [msg.groundingUrls]
     );
 
+    const safeQueries = useMemo(
+      () =>
+        Array.from(
+          new Set(
+            (msg.webSearchQueries || [])
+              .map((q) => q.trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 6),
+      [msg.webSearchQueries]
+    );
+
     const msgAttachments = msg.attachments || [];
 
     const handleCopyReply = () => {
@@ -469,26 +482,48 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                   </div>
                 )}
 
-                {safeSources.length > 0 && (
-                  <div className="mt-3.5 pt-3 border-t border-[#1F1B18]/[0.08] dark:border-[#F4EEE6]/[0.1]">
-                    <div className="text-[11px] font-medium text-[#6B6259] dark:text-[#A89C8E] mb-2 flex items-center gap-1.5">
-                      <Globe size={12} />
-                      <span>Sources</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {safeSources.map((url, idx) => (
-                        <a
-                          key={idx}
-                          href={url.uri}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center px-3 py-1.5 rounded-xl clay-btn-soft text-xs font-medium text-[#2C6769] dark:text-[#63BEB9] max-w-full"
-                          title={url.title}
-                        >
-                          <span className="truncate max-w-[220px]">{url.title || url.uri}</span>
-                        </a>
-                      ))}
-                    </div>
+                {(safeQueries.length > 0 || safeSources.length > 0) && (
+                  <div className="mt-3.5 pt-3 border-t border-[#1F1B18]/[0.08] dark:border-[#F4EEE6]/[0.1] space-y-2.5">
+                    {safeQueries.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-medium text-[#6B6259] dark:text-[#A89C8E] mb-1.5 flex items-center gap-1.5">
+                          <Search size={12} />
+                          <span>Searched</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {safeQueries.map((query, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EDE6DA]/80 dark:bg-[#1E1A16]/80 border border-[#1F1B18]/[0.06] dark:border-[#F4EEE6]/[0.08] text-[11px] font-medium text-[#5A5148] dark:text-[#C5B9AB]"
+                            >
+                              {query}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {safeSources.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-medium text-[#6B6259] dark:text-[#A89C8E] mb-2 flex items-center gap-1.5">
+                          <Globe size={12} />
+                          <span>Sources</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {safeSources.map((url, idx) => (
+                            <a
+                              key={idx}
+                              href={url.uri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center px-3 py-1.5 rounded-xl clay-btn-soft text-xs font-medium text-[#2C6769] dark:text-[#63BEB9] max-w-full"
+                              title={url.title}
+                            >
+                              <span className="truncate max-w-[220px]">{url.title || url.uri}</span>
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

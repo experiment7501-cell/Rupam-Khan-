@@ -1,24 +1,35 @@
 package com.jarvis.assistant.macro
 
 import android.content.Context
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.context.JarvisContextEngine
 import com.jarvis.assistant.data.ContactAliasRecord
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
+import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisVaultDatabase
+import com.jarvis.assistant.voice.LiveWebSearchEngine
+import com.jarvis.assistant.voice.SearchDepth
+import com.jarvis.assistant.voice.SearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.util.Locale
 
 /**
  * Provider-agnostic Sequential Macro Task Planner.
  *
  * Depends ONLY on `MacroPlannerProvider`, `MacroPromptContract`, `JarvisContextEngine`,
  * and `JarvisVaultDatabase` — zero direct dependency on Gemini SDKs or transport details.
+ *
+ * When a macro command asks for fresh real-time facts (weather, live scores, prices, news),
+ * runs a lightweight Step 1 plain-text web search (`tools: [{ googleSearch: {} }]`, NO JSON mime type),
+ * then passes those facts into Step 2 (`MacroPlannerProvider.generatePlanJson` with strict JSON schema).
  */
 class MacroTaskPlanner(
     private val appContext: Context,
-    private val plannerProvider: MacroPlannerProvider = MacroPlannerProviderRegistry.resolve(appContext)
+    private val plannerProvider: MacroPlannerProvider = MacroPlannerProviderRegistry.resolve(appContext),
+    private val webFactResolver: (suspend (String) -> String)? = null
 ) {
 
     suspend fun planCommand(
@@ -53,6 +64,20 @@ class MacroTaskPlanner(
                 )
         }.getOrDefault("")
 
+        // Two-step web grounding: fetch fresh facts via plain-text googleSearch first,
+        // never mixing googleSearch into the JSON schema planner request.
+        val webFacts = if (needsFreshWebInfo(cleanCommand)) {
+            runCatching {
+                webFactResolver?.invoke(cleanCommand) ?: fetchLiveWebFactsForMacro(cleanCommand)
+            }.onFailure { err ->
+                runCatching {
+                    android.util.Log.w("MacroTaskPlanner", "Macro Step 1 web search failed: ${err.message}")
+                }
+            }.getOrDefault("")
+        } else {
+            ""
+        }
+
         val contactHints = buildRelevantContactHints(cleanCommand, contacts, aliases)
         val request = MacroPlanningRequest(
             command = cleanCommand,
@@ -60,10 +85,12 @@ class MacroTaskPlanner(
             userPrompt = MacroPromptContract.buildUserPrompt(
                 command = cleanCommand,
                 unifiedContextBlock = contextBlock,
-                contactHints = contactHints
+                contactHints = contactHints,
+                webFacts = webFacts
             ),
             jsonSchema = MacroPromptContract.buildStructuredSchemaJson(),
-            maxSteps = MacroPromptContract.MAX_MACRO_STEPS
+            maxSteps = MacroPromptContract.MAX_MACRO_STEPS,
+            webFacts = webFacts
         )
 
         val response = runCatching { plannerProvider.generatePlanJson(request) }.getOrNull()
@@ -84,6 +111,44 @@ class MacroTaskPlanner(
             contacts = contacts,
             aliases = aliases
         )
+    }
+
+    private suspend fun fetchLiveWebFactsForMacro(command: String): String {
+        val settings = runCatching {
+            JarvisVaultDatabase.getInstance(appContext).settings.value
+        }.getOrNull() ?: return ""
+        if (!settings.webSearchEnabled) return ""
+        val apiKey = JarvisSettings.sanitizeGeminiApiKey(
+            CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
+        )
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(apiKey)) return ""
+
+        val engine = LiveWebSearchEngine(appContext = appContext)
+        val result = engine.search(
+            query = command,
+            apiKey = apiKey,
+            isEnabled = true,
+            depth = SearchDepth.QUICK
+        )
+        return when (result) {
+            is SearchResult.Success -> buildString {
+                append(result.summary.trim())
+                if (result.sources.isNotEmpty()) {
+                    append("\nSources: ")
+                    append(result.sources.take(3).joinToString(", ") { it.title })
+                }
+            }
+            is SearchResult.HttpFailure -> {
+                runCatching {
+                    android.util.Log.e(
+                        "MacroTaskPlanner",
+                        "Macro Step 1 web search HTTP ${result.httpCode}: ${result.message}"
+                    )
+                }
+                ""
+            }
+            else -> ""
+        }
     }
 
     private fun buildRelevantContactHints(
@@ -113,6 +178,18 @@ class MacroTaskPlanner(
 
     companion object {
         const val MAX_MACRO_STEPS = MacroPromptContract.MAX_MACRO_STEPS
+
+        private val FRESH_WEB_CUE_REGEX = Regex(
+            pattern = "\\b(weather|forecast|temperature|rain|score|match|ipl|cricket|football|news|headline|latest|today|live|price|rate|stock|nifty|sensex|crypto|bitcoin|btc|gold|petrol|diesel|train|flight|status|release|update|schedule|timing|aaj|kal\\s+ka\\s+mausam|taaza|khabar)\\b",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        @JvmStatic
+        fun needsFreshWebInfo(command: String): Boolean {
+            val trimmed = command.trim()
+            if (trimmed.length < 4) return false
+            return FRESH_WEB_CUE_REGEX.containsMatchIn(trimmed)
+        }
 
         @JvmStatic
         fun parsePlanFromJson(

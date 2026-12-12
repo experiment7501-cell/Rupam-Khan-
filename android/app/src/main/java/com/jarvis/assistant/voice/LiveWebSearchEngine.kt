@@ -47,6 +47,7 @@ sealed class SearchResult(val diagnosticCode: String) {
     data class Success(
         val summary: String,
         val sources: List<GroundingSource>,
+        val webSearchQueries: List<String> = emptyList(),
         val fromCache: Boolean = false,
         val modelUsed: String = "",
         val depth: SearchDepth = SearchDepth.QUICK
@@ -92,6 +93,8 @@ sealed class SearchResult(val diagnosticCode: String) {
                 sources.forEach { src ->
                     sourcesArr.put(JSONObject().put("title", src.title).put("url", src.url))
                 }
+                val queriesArr = JSONArray()
+                webSearchQueries.forEach { q -> queriesArr.put(q) }
                 JSONObject().apply {
                     put("ok", true)
                     put("status", diagnosticCode)
@@ -100,6 +103,7 @@ sealed class SearchResult(val diagnosticCode: String) {
                     put("query", query)
                     put("answer", summary)
                     put("sources", sourcesArr)
+                    put("webSearchQueries", queriesArr)
                     put(
                         "message",
                         if (fromCache) {
@@ -196,6 +200,7 @@ class LiveWebSearchEngine(
         val storedAtMs: Long,
         val summary: String,
         val sources: List<GroundingSource>,
+        val webSearchQueries: List<String> = emptyList(),
         val modelUsed: String
     )
 
@@ -251,6 +256,7 @@ class LiveWebSearchEngine(
                         SearchResult.Success(
                             summary = existing.summary,
                             sources = existing.sources,
+                            webSearchQueries = existing.webSearchQueries,
                             fromCache = true,
                             modelUsed = existing.modelUsed,
                             depth = depth
@@ -295,6 +301,7 @@ class LiveWebSearchEngine(
                                 storedAtMs = nowMsProvider(),
                                 summary = attemptResult.summary,
                                 sources = attemptResult.sources,
+                                webSearchQueries = attemptResult.webSearchQueries,
                                 modelUsed = attemptResult.modelUsed
                             )
                         }
@@ -366,17 +373,22 @@ class LiveWebSearchEngine(
             okHttpClient.newCall(req).execute().use { resp ->
                 val rawBody = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    val sanitizedRaw = AccessibilityServiceHealth.sanitizeDiagnosticText(rawBody, 550)
                     val sanitizedErr = extractSanitizedErrorMessage(rawBody)
-                    logSanitizedError("HTTP ${resp.code} from $model: $sanitizedErr")
+                    logSanitizedError("HTTP ${resp.code} from $model: rawBody=$sanitizedRaw")
                     return classifyHttpError(resp.code, sanitizedErr)
                 }
 
                 if (rawBody.isBlank()) {
+                    logSanitizedError("HTTP ${resp.code} from $model returned empty response body")
                     return SearchResult.EmptyResults()
                 }
                 val root = JSONObject(rawBody)
                 val firstCandidate = root.optJSONArray("candidates")?.optJSONObject(0)
-                    ?: return SearchResult.EmptyResults()
+                    ?: run {
+                        logSanitizedError("HTTP ${resp.code} from $model had zero candidates: ${AccessibilityServiceHealth.sanitizeDiagnosticText(rawBody, 400)}")
+                        return SearchResult.EmptyResults()
+                    }
                 val parts = firstCandidate.optJSONObject("content")?.optJSONArray("parts")
                 val answerSb = StringBuilder()
                 if (parts != null) {
@@ -389,6 +401,7 @@ class LiveWebSearchEngine(
                 }
                 val summary = answerSb.toString().trim()
                 val sources = parseGroundingSources(firstCandidate)
+                val queries = parseWebSearchQueries(firstCandidate)
                 if (summary.isEmpty() && sources.isEmpty()) {
                     return SearchResult.EmptyResults()
                 }
@@ -397,6 +410,7 @@ class LiveWebSearchEngine(
                         sources.take(3).joinToString("; ") { it.title }
                     },
                     sources = sources,
+                    webSearchQueries = queries,
                     fromCache = false,
                     modelUsed = model,
                     depth = depth
@@ -443,7 +457,7 @@ class LiveWebSearchEngine(
     }
 
     private fun logSanitizedError(message: String) {
-        val clean = AccessibilityServiceHealth.sanitizeDiagnosticText(message, 180)
+        val clean = AccessibilityServiceHealth.sanitizeDiagnosticText(message, 600)
         runCatching { Log.e(TAG, clean) }
     }
 
@@ -459,10 +473,7 @@ class LiveWebSearchEngine(
         const val DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000L
         const val DEFAULT_MAX_CACHE_ENTRIES = 20
 
-        val DEFAULT_SEARCH_MODELS = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
-        )
+        val DEFAULT_SEARCH_MODELS = AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val LOCAL_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.US)
@@ -557,6 +568,17 @@ class LiveWebSearchEngine(
                 }
             }
             return out.values.toList()
+        }
+
+        fun parseWebSearchQueries(candidate: JSONObject): List<String> {
+            val metadata = candidate.optJSONObject("groundingMetadata") ?: return emptyList()
+            val queriesArr = metadata.optJSONArray("webSearchQueries") ?: return emptyList()
+            val out = LinkedHashSet<String>()
+            for (i in 0 until queriesArr.length()) {
+                val q = queriesArr.optString(i, "").trim()
+                if (q.isNotEmpty()) out.add(q)
+            }
+            return out.toList()
         }
     }
 }
