@@ -157,7 +157,15 @@ data class AutoReplyHyperContext(
             val sensorHint = if (allowPersonalContext) {
                 deviceSituation.sensorContext?.toSoftPromptHint().orEmpty()
             } else {
-                ""
+                val snap = deviceSituation.sensorContext
+                if (snap != null &&
+                    snap.enabled &&
+                    snap.deviceAudioState == SensorDeviceAudioState.ON_VOICE_OR_VOIP_CALL
+                ) {
+                    "Soft hardware telemetry (unconfirmed hint only; NEVER overrides configured AvailabilityStatus): Phone/VoIP call audio active"
+                } else {
+                    ""
+                }
             }
             if (sensorHint.isNotBlank()) {
                 safeLiveCues.add(sensorHint)
@@ -165,8 +173,12 @@ data class AutoReplyHyperContext(
             if (safeLiveCues.isNotEmpty()) {
                 append("- Live Device Situation: ${safeLiveCues.joinToString("; ")}\n")
             }
-            if (config.availabilityStatus == AvailabilityStatus.CUSTOM && config.customBusyMessage.isBlank()) {
-                append("- Custom Mode Neutrality Rule: Custom status note is empty — keep status neutral ('away from the phone') and NEVER invent meetings, sleeping, or driving.\n")
+            if (config.availabilityStatus == AvailabilityStatus.CUSTOM) {
+                if (config.customBusyMessage.isBlank()) {
+                    append("- Custom Mode Neutrality Rule: Custom status note is empty — keep status neutral ('away from the phone') and NEVER invent meetings, sleeping, or driving.\n")
+                } else {
+                    append("- Custom Mode Neutrality Rule: Keep strictly to the user's custom status note ('${config.customBusyMessage.trim()}') and NEVER invent or override it with meetings, sleeping, or driving.\n")
+                }
             }
 
             // Layer 3: Contact Relationship & Linguistic Style Profile

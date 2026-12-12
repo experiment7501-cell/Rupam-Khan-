@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -248,15 +249,20 @@ fun AutonomousCommSheet(
     val historyErrorMessage = historyState?.errorMessage
     val historyDiagnosticDetail = historyState?.diagnosticDetail
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("autonomous_comm_lazy_list"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Unified Sculpted Header with Back to Settings pill
-        item {
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeSubTab) {
+        listState.scrollToItem(0)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(top = 10.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Unified Sculpted Header with Back to Settings pill
             ClaySheetHeader(
                 title = "Autonomous Communication",
                 subtitle = "Background Message Auto-Reply, Quiet Hours & Identity",
@@ -289,14 +295,13 @@ fun AutonomousCommSheet(
                     }
                 }
             )
-        }
 
-        // 4-Tab Recessed Segmented Bar (Rules, Msgs, Profile, Device)
-        item {
+            // 4-Tab Recessed Segmented Bar (Rules, Msgs, Profile, Device)
             ClaySegmentedBar(
                 items = AutonomousCommSubTab.entries,
                 selected = activeSubTab,
                 onSelect = { activeSubTab = it },
+                modifier = Modifier.testTag("autonomous_comm_tab_bar"),
                 cornerRadius = 16.dp,
                 activeLabelColor = palette.tealAccentText,
                 labelProvider = { tab ->
@@ -308,6 +313,16 @@ fun AutonomousCommSheet(
                 }
             )
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .testTag("autonomous_comm_lazy_list"),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         // =====================================================================
         // RULES TAB: MESSAGING & OVERRIDE RULES + 17-App Switch List + Quiet Hours
@@ -2228,6 +2243,7 @@ fun AutonomousCommSheet(
         }
 
         item { Spacer(Modifier.height(24.dp)) }
+        }
     }
 }
 

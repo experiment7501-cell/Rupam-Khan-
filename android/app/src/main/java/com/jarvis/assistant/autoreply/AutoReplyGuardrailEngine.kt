@@ -261,17 +261,55 @@ object AutoReplyGuardrailEngine {
             }
         }
 
-        // Block private credential/secret memories from leaking verbatim
+        // Block explicit credential-disclosure phrasing in candidate reply
+        if (Regex("\\b(?:(?:bank\\s+|atm\\s+|upi\\s+)?(?:password|passcode|cvv|aadhaar\\s+number|account\\s+number)\\s+(?:is|are)\\s+\\S+|(?:atm\\s+|upi\\s+|bank\\s+)?pin\\s+(?:is|are)\\s+(?:\\d{3,8}|\\*+\\S*))")
+                .containsMatchIn(lower)
+        ) {
+            return true
+        }
+
+        // Block private credential/secret memories from leaking verbatim, pronoun-shifted, or via secret payload
+        val secretMemoryRegex = Regex("\\b(?:password|passcode|pin|cvv|otp|aadhaar|pan\\s+card|account\\s+number|secret|ifsc)\\b")
+        val commonFillers = setOf(
+            "the", "this", "that", "very", "secret", "password", "passcode", "pin",
+            "account", "number", "bank", "card", "none", "unknown", "private", "personal"
+        )
         for (mem in recalledMemories) {
             val mTrim = mem.trim()
             val mLower = mTrim.lowercase(Locale.ROOT)
-            val isSecretMemory = mLower.contains("password") ||
-                mLower.contains("pin ") ||
-                mLower.contains("aadhaar") ||
-                mLower.contains("pan card") ||
-                mLower.contains("account number")
-            if (isSecretMemory && mTrim.length >= 10 && lower.contains(mLower)) {
-                return true
+            if (secretMemoryRegex.containsMatchIn(mLower)) {
+                if (mTrim.length >= 10 && lower.contains(mLower)) {
+                    return true
+                }
+                val pronounStripped = mLower
+                    .replaceFirst(Regex("^(?:my|user'?s|the|our|his|her)\\s+"), "")
+                    .trim()
+                if (pronounStripped.length >= 10 &&
+                    pronounStripped.contains(' ') &&
+                    lower.contains(pronounStripped)
+                ) {
+                    return true
+                }
+                val payloadMatch = Regex("(?:\\bis\\b|\\bare\\b|:|=)\\s*(.+)$").find(mLower)
+                val payload = payloadMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (payload.isNotEmpty()) {
+                    val tokens = payload.split(Regex("[\\s,;]+"))
+                        .map { it.trim('.', '"', '\'', '(', ')') }
+                        .filter { tok ->
+                            tok !in commonFillers &&
+                                (tok.length >= 5 || tok.count { ch -> ch.isDigit() } >= 3)
+                        }
+                    if (tokens.any { tok ->
+                            if (tok.all { ch -> ch.isLetterOrDigit() }) {
+                                Regex("\\b${Regex.escape(tok)}\\b").containsMatchIn(lower)
+                            } else {
+                                lower.contains(tok)
+                            }
+                        }
+                    ) {
+                        return true
+                    }
+                }
             }
         }
 

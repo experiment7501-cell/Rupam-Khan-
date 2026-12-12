@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -532,6 +533,9 @@ class Phase3UltraAutonomousEngineTest {
         // 2. Switch to Msgs tab -> verify Extracted Follow-Ups & Sensor tag transparency
         composeRule.onNodeWithText("Msgs", substring = true).performClick()
         composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag("comm_pending_followups_card").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("autonomous_comm_lazy_list")
             .performScrollToNode(hasTestTag("comm_pending_followups_card"))
         composeRule.onNodeWithTag("comm_pending_followups_card").assertIsDisplayed()
