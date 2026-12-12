@@ -155,7 +155,7 @@ object ReminderAlarmScheduler {
             reminderId = reminder.id,
             triggerEpochMs = dueAtMs,
             isLeadAlert = false
-        )
+        ) ?: return false
         scheduleExactOrFallback(alarmManager, appCtx, mainTriggerMs, mainFirePi, reminder.id)
 
         // Schedule optional gentle visual Lead Alert strictly before main time
@@ -167,7 +167,9 @@ object ReminderAlarmScheduler {
                 triggerEpochMs = leadEpochMs,
                 isLeadAlert = true
             )
-            scheduleExactOrFallback(alarmManager, appCtx, leadEpochMs, leadPi, "${reminder.id}_lead")
+            if (leadPi != null) {
+                scheduleExactOrFallback(alarmManager, appCtx, leadEpochMs, leadPi, "${reminder.id}_lead")
+            }
         }
 
         return true

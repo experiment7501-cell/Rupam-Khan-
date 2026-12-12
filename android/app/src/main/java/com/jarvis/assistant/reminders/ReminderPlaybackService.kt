@@ -204,10 +204,11 @@ class ReminderPlaybackService : Service() {
             var savedVolume: Int? = null
             var focusRequest: AudioFocusRequest? = null
 
+            val am = audioManager
             return try {
                 focusRequest = requestTransientFocus(attrs)
-                if (liftVolumeForUrgent && audioManager != null) {
-                    savedVolume = temporarilyLiftVolume(audioManager, streamType)
+                if (liftVolumeForUrgent && am != null) {
+                    savedVolume = temporarilyLiftVolume(am, streamType)
                 }
 
                 val completed = withTimeoutOrNull(22_000L) {
@@ -241,8 +242,9 @@ class ReminderPlaybackService : Service() {
                 } ?: false
                 completed
             } finally {
-                if (savedVolume != null && audioManager != null) {
-                    runCatching { audioManager.setStreamVolume(streamType, savedVolume, 0) }
+                val restoreVol = savedVolume
+                if (restoreVol != null && am != null) {
+                    runCatching { am.setStreamVolume(streamType, restoreVol, 0) }
                 }
                 abandonTransientFocus(focusRequest)
             }
