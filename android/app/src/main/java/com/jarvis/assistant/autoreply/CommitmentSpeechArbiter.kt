@@ -120,7 +120,7 @@ object CommitmentSpeechArbiter {
 
         val jarvisVoiceActive = JarvisLiveForegroundService.running ||
             JarvisLiveForegroundService.liveVoiceSessionActive ||
-            JarvisVoiceService.isRunning()
+            JarvisVoiceService.isServiceRunning()
 
         val sleeping = config.availabilityStatus == AvailabilityStatus.SLEEPING
         val currentHour24 = java.util.Calendar.getInstance().apply {

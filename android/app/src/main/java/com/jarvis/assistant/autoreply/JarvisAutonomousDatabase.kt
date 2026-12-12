@@ -1818,7 +1818,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val cleanSourceMsgId = sourceMessageId.trim().take(128)
         val cleanOrigin = commitment.sourceOrigin.trim().ifEmpty { "incoming" }
         val fingerprint = commitment.intentFingerprint.trim().ifEmpty {
-            CommitmentExtractor.buildIntentFingerprint(senderKey, commitment.categoryKey, commitment.triggerAtMillis)
+            CommitmentExtractor.buildIntentFingerprint(senderKey, commitment.categoryKey)
         }
         val effectiveTiming = if (commitment.triggerAtMillis != null && commitment.timingType == CommitmentTimingType.TIMED) {
             CommitmentTimingType.TIMED
@@ -1834,8 +1834,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 val matching = activeForSender.filter { candidate ->
                     candidate.intentFingerprint == fingerprint ||
                         (commitment.categoryKey.isNotBlank() &&
+                            commitment.categoryKey != "any" &&
                             commitment.categoryKey != "followup" &&
-                            candidate.intentFingerprint.contains(":${commitment.categoryKey}:"))
+                            (candidate.intentFingerprint.endsWith("|${commitment.categoryKey}") ||
+                                candidate.intentFingerprint.contains(":${commitment.categoryKey}:")))
                 }.ifEmpty {
                     activeForSender.take(1)
                 }
@@ -1861,8 +1863,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 val target = activeForSender.firstOrNull { candidate ->
                     candidate.intentFingerprint == fingerprint ||
                         (commitment.categoryKey.isNotBlank() &&
+                            commitment.categoryKey != "any" &&
                             commitment.categoryKey != "followup" &&
-                            candidate.intentFingerprint.contains(":${commitment.categoryKey}:"))
+                            (candidate.intentFingerprint.endsWith("|${commitment.categoryKey}") ||
+                                candidate.intentFingerprint.contains(":${commitment.categoryKey}:")))
                 } ?: activeForSender.firstOrNull()
 
                 if (target != null) {
