@@ -161,7 +161,7 @@ class LiveWebSearchEngineTest {
         assertEquals(listOf("Kolkata weather today", "Kolkata humidity"), success.webSearchQueries)
         assertEquals("https://mausam.imd.gov.in/kolkata", success.sources[0].url)
         assertEquals("https://accuweather.com/kolkata", success.sources[1].url)
-        assertEquals(2, success.toToolJson("Kolkata weather").getJSONArray("web_search_queries").length())
+        assertEquals(2, success.toToolJson("Kolkata weather").getJSONArray("webSearchQueries").length())
         assertEquals("SUCCESS", LiveWebSearchEngine.lastResultCode.value)
 
         // Inspect exact HTTP payload sent to Gemini Flash

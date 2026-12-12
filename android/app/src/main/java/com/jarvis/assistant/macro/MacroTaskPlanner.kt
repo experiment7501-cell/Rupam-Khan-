@@ -7,6 +7,7 @@ import com.jarvis.assistant.data.ContactAliasRecord
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.SearchDepth
@@ -114,10 +115,10 @@ class MacroTaskPlanner(
     }
 
     private suspend fun fetchLiveWebFactsForMacro(command: String): String {
-        val settings = runCatching {
-            JarvisVaultDatabase.getInstance(appContext).settings.value
-        }.getOrNull() ?: return ""
-        if (!settings.webSearchEnabled) return ""
+        val webSearchEnabled = runCatching {
+            JarvisSettingsStore.getInstance(appContext).webSearchEnabled.value
+        }.getOrDefault(false)
+        if (!webSearchEnabled) return ""
         val apiKey = JarvisSettings.sanitizeGeminiApiKey(
             CallerIntelligencePipeline.resolveConfiguredGeminiApiKey(appContext)
         )
@@ -138,13 +139,25 @@ class MacroTaskPlanner(
                     append(result.sources.take(3).joinToString(", ") { it.title })
                 }
             }
-            is SearchResult.HttpFailure -> {
+            is SearchResult.BadRequestOrModel -> {
                 runCatching {
                     android.util.Log.e(
                         "MacroTaskPlanner",
                         "Macro Step 1 web search HTTP ${result.httpCode}: ${result.message}"
                     )
                 }
+                ""
+            }
+            is SearchResult.QuotaExceeded -> {
+                runCatching { android.util.Log.w("MacroTaskPlanner", result.message) }
+                ""
+            }
+            is SearchResult.InvalidApiKey -> {
+                runCatching { android.util.Log.w("MacroTaskPlanner", result.message) }
+                ""
+            }
+            is SearchResult.UnexpectedError -> {
+                runCatching { android.util.Log.e("MacroTaskPlanner", result.message) }
                 ""
             }
             else -> ""
