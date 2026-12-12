@@ -72,10 +72,14 @@ import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.data.SessionTitleGenerator
+import com.jarvis.assistant.hyperawareness.ProactiveBriefingDigest
+import com.jarvis.assistant.hyperawareness.ProactiveWhisperCard
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.components.BootIntroPhase
+import com.jarvis.assistant.ui.components.CompanionWhisperClayCard
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.JarvisClayOrb
+import com.jarvis.assistant.ui.components.ProactiveBriefingDigestClayCard
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
@@ -138,7 +142,14 @@ fun HomeHubScreen(
     onOpenSession: (String) -> Unit = {},
     unbriefedAutoReplySummary: UnbriefedActivitySummary = UnbriefedActivitySummary(),
     onOpenAutoReplyMsgs: () -> Unit = {},
-    onToggleLiveMute: () -> Unit = {}
+    onToggleLiveMute: () -> Unit = {},
+    activeWhisperCard: ProactiveWhisperCard? = null,
+    onReplyWhisperCard: () -> Unit = {},
+    onDismissWhisperCard: () -> Unit = {},
+    onMuteCompanionToday: () -> Unit = {},
+    activeBriefingDigest: ProactiveBriefingDigest? = null,
+    onSpeakBriefingAgain: () -> Unit = {},
+    onMarkBriefingBriefed: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -573,6 +584,28 @@ fun HomeHubScreen(
                         alpha = captionAlpha
                         translationY = captionOffsetY.dp.toPx()
                     }
+                )
+            }
+        }
+
+        // 3a. Phase 4 Companion Whisper Card & Proactive Catch-Up Briefing Digest Card
+        if (showSecondaryUi && activeWhisperCard != null) {
+            item(key = "home_companion_whisper_card_item") {
+                CompanionWhisperClayCard(
+                    card = activeWhisperCard,
+                    onReply = onReplyWhisperCard,
+                    onDismiss = onDismissWhisperCard,
+                    onMuteToday = onMuteCompanionToday
+                )
+            }
+        }
+        if (showSecondaryUi && activeBriefingDigest != null) {
+            item(key = "home_proactive_briefing_digest_item") {
+                ProactiveBriefingDigestClayCard(
+                    digest = activeBriefingDigest,
+                    onSpeakAgain = onSpeakBriefingAgain,
+                    onOpenMsgs = onOpenAutoReplyMsgs,
+                    onMarkBriefed = onMarkBriefingBriefed
                 )
             }
         }

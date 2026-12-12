@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.data.LiveSessionUiState
+import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
+import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessState
 import com.jarvis.assistant.ui.components.JarvisClayOrb
 import com.jarvis.assistant.ui.theme.BricolageFontFamily
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
@@ -95,7 +97,9 @@ fun LiveVoiceScreen(
     onExitToHome: () -> Unit = onMinimize,
     onOpenSettings: () -> Unit = {},
     screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState(),
-    onToggleIncognito: () -> Unit = {}
+    onToggleIncognito: () -> Unit = {},
+    voiceAwareness: LiveVoiceAwarenessSnapshot = LiveVoiceAwarenessSnapshot(),
+    onResumeFromHold: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -334,12 +338,15 @@ fun LiveVoiceScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                val isPausedInHyperAwareness = voiceAwareness.state == LiveVoiceAwarenessState.SILENT_HOLD ||
+                    voiceAwareness.state == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD
                 JarvisClayOrb(
                     connectionState = liveState.connectionState,
                     audioLevelState = audioLevelState,
                     onClick = {
                         when {
                             liveState.connectionState == LiveConnectionState.AUTH_ERROR -> onOpenSettings()
+                            liveState.isActive && isPausedInHyperAwareness -> onResumeFromHold()
                             liveState.isActive -> onToggleMute()
                             else -> onStartLive()
                         }
@@ -352,11 +359,59 @@ fun LiveVoiceScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Text(
-                    text = orbCaption,
+                    text = when {
+                        liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.SILENT_HOLD ->
+                            "Silent Hold · Say \"Jarvis\" or tap orb to resume"
+                        liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD ->
+                            "Human Chat Guard · Staying quiet until you call JARVIS"
+                        liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL ->
+                            "Paused for active phone / VoIP call"
+                        else -> orbCaption
+                    },
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
                     color = if (liveState.connectionState.isTerminalError) palette.dangerMid else palette.inkSecondary,
                     textAlign = TextAlign.Center
                 )
+
+                AnimatedVisibility(
+                    visible = liveState.isActive,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val pillTone = when (voiceAwareness.state) {
+                        LiveVoiceAwarenessState.ACTIVE_DIALOGUE -> ClayTone.SOFT
+                        LiveVoiceAwarenessState.SILENT_HOLD -> ClayTone.PRIMARY
+                        LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD -> ClayTone.TEAL
+                        LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL -> ClayTone.ESPRESSO
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .height(34.dp)
+                            .testTag("live_hyperawareness_state_pill"),
+                        tone = pillTone,
+                        cornerRadius = 999.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            if (isPausedInHyperAwareness) onResumeFromHold()
+                        }
+                    ) {
+                        Text(
+                            text = if (isPausedInHyperAwareness) {
+                                "${voiceAwareness.state.badgeLabel} · Tap to Resume"
+                            } else {
+                                "Hyper-Aware · ${voiceAwareness.state.badgeLabel}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (pillTone == ClayTone.SOFT) palette.tealAccentText else Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                }
 
                 AnimatedVisibility(
                     visible = liveState.isIncognitoLive && !(screenVisionState.active || liveState.screenVisionActive),

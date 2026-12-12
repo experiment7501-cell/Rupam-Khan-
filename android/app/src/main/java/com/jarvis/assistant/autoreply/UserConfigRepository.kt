@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -82,6 +83,24 @@ enum class MediaReelsHandlingMode(val wireValue: String, val displayLabel: Strin
     }
 }
 
+enum class AutonomousCompanionMode(
+    val wireValue: String,
+    val displayLabel: String,
+    val maxDailySpokenCap: Int
+) {
+    OFF("off", "Off", 0),
+    WHISPER_CARDS_ONLY("whisper_cards_only", "Whisper", 0),
+    BALANCED("balanced", "Balanced", 5),
+    ALIVE("alive", "Alive", 8);
+
+    companion object {
+        fun fromWire(raw: String?): AutonomousCompanionMode {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.wireValue.equals(clean, ignoreCase = true) } ?: ALIVE
+        }
+    }
+}
+
 data class MonitoredMessagingAppSpec(
     val packageName: String,
     val displayName: String
@@ -115,7 +134,19 @@ data class UserPersonalizationConfig(
     val maxTurnsPerSenderWindow: Int = 8,
     val turnCapWindowMinutes: Int = 15,
     val proactiveVoiceRemindersEnabled: Boolean = true,
-    val proactiveReminderLeadMinutes: Int = 0
+    val proactiveReminderLeadMinutes: Int = 0,
+    // Phase 4: Hyper-Aware Live Voice & Autonomous Companion Brain (Confirmed Decision 1: Alive default)
+    val companionMode: AutonomousCompanionMode = AutonomousCompanionMode.ALIVE,
+    val publicSpeakerGuardEnabled: Boolean = true,
+    val companionIdleWindowMinutes: Int = 90,
+    val socialReceptivityScore: Int = 60,
+    val companionBackoffUntilMs: Long = 0L,
+    val companionMutedUntilMs: Long = 0L,
+    val dailyProactiveSpokenCount: Int = 0,
+    val dailyProactiveCountDate: String = "",
+    val liveVoiceHyperAwarenessEnabled: Boolean = true,
+    val thinkingPauseExtensionEnabled: Boolean = true,
+    val antiSelfEchoShieldEnabled: Boolean = true
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -215,6 +246,17 @@ data class UserPersonalizationConfig(
             put("turnCapWindowMinutes", turnCapWindowMinutes.coerceIn(5, 60))
             put("proactiveVoiceRemindersEnabled", proactiveVoiceRemindersEnabled)
             put("proactiveReminderLeadMinutes", if (proactiveReminderLeadMinutes >= 5) 5 else 0)
+            put("companionMode", companionMode.wireValue)
+            put("publicSpeakerGuardEnabled", publicSpeakerGuardEnabled)
+            put("companionIdleWindowMinutes", companionIdleWindowMinutes)
+            put("socialReceptivityScore", socialReceptivityScore.coerceIn(0, 100))
+            put("companionBackoffUntilMs", companionBackoffUntilMs)
+            put("companionMutedUntilMs", companionMutedUntilMs)
+            put("dailyProactiveSpokenCount", dailyProactiveSpokenCount)
+            put("dailyProactiveCountDate", dailyProactiveCountDate)
+            put("liveVoiceHyperAwarenessEnabled", liveVoiceHyperAwarenessEnabled)
+            put("thinkingPauseExtensionEnabled", thinkingPauseExtensionEnabled)
+            put("antiSelfEchoShieldEnabled", antiSelfEchoShieldEnabled)
             put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -294,6 +336,17 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val TURN_CAP_WINDOW_MINUTES = intPreferencesKey("turn_cap_window_minutes")
         val PROACTIVE_VOICE_REMINDERS_ENABLED = booleanPreferencesKey("proactive_voice_reminders_enabled")
         val PROACTIVE_REMINDER_LEAD_MINUTES = intPreferencesKey("proactive_reminder_lead_minutes")
+        val COMPANION_MODE = stringPreferencesKey("phase4_companion_mode")
+        val PUBLIC_SPEAKER_GUARD_ENABLED = booleanPreferencesKey("phase4_public_speaker_guard")
+        val COMPANION_IDLE_WINDOW_MINUTES = intPreferencesKey("phase4_companion_idle_window_min")
+        val SOCIAL_RECEPTIVITY_SCORE = intPreferencesKey("phase4_social_receptivity_score")
+        val COMPANION_BACKOFF_UNTIL_MS = longPreferencesKey("phase4_companion_backoff_until_ms")
+        val COMPANION_MUTED_UNTIL_MS = longPreferencesKey("phase4_companion_muted_until_ms")
+        val DAILY_PROACTIVE_SPOKEN_COUNT = intPreferencesKey("phase4_daily_proactive_spoken_count")
+        val DAILY_PROACTIVE_COUNT_DATE = stringPreferencesKey("phase4_daily_proactive_count_date")
+        val LIVE_VOICE_HYPER_AWARENESS_ENABLED = booleanPreferencesKey("phase4_live_voice_hyper_awareness")
+        val THINKING_PAUSE_EXTENSION_ENABLED = booleanPreferencesKey("phase4_thinking_pause_extension")
+        val ANTI_SELF_ECHO_SHIELD_ENABLED = booleanPreferencesKey("phase4_anti_self_echo_shield")
     }
 
     private val stateLock = Any()
@@ -379,7 +432,29 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                                 ?: cur.proactiveVoiceRemindersEnabled,
                             proactiveReminderLeadMinutes = if ((prefs[Keys.PROACTIVE_REMINDER_LEAD_MINUTES]
                                     ?: cur.proactiveReminderLeadMinutes) >= 5
-                            ) 5 else 0
+                            ) 5 else 0,
+                            companionMode = prefs[Keys.COMPANION_MODE]?.let { AutonomousCompanionMode.fromWire(it) }
+                                ?: cur.companionMode,
+                            publicSpeakerGuardEnabled = prefs[Keys.PUBLIC_SPEAKER_GUARD_ENABLED]
+                                ?: cur.publicSpeakerGuardEnabled,
+                            companionIdleWindowMinutes = (prefs[Keys.COMPANION_IDLE_WINDOW_MINUTES]
+                                ?: cur.companionIdleWindowMinutes).coerceIn(15, 360),
+                            socialReceptivityScore = (prefs[Keys.SOCIAL_RECEPTIVITY_SCORE]
+                                ?: cur.socialReceptivityScore).coerceIn(0, 100),
+                            companionBackoffUntilMs = prefs[Keys.COMPANION_BACKOFF_UNTIL_MS]
+                                ?: cur.companionBackoffUntilMs,
+                            companionMutedUntilMs = prefs[Keys.COMPANION_MUTED_UNTIL_MS]
+                                ?: cur.companionMutedUntilMs,
+                            dailyProactiveSpokenCount = (prefs[Keys.DAILY_PROACTIVE_SPOKEN_COUNT]
+                                ?: cur.dailyProactiveSpokenCount).coerceAtLeast(0),
+                            dailyProactiveCountDate = prefs[Keys.DAILY_PROACTIVE_COUNT_DATE]
+                                ?: cur.dailyProactiveCountDate,
+                            liveVoiceHyperAwarenessEnabled = prefs[Keys.LIVE_VOICE_HYPER_AWARENESS_ENABLED]
+                                ?: cur.liveVoiceHyperAwarenessEnabled,
+                            thinkingPauseExtensionEnabled = prefs[Keys.THINKING_PAUSE_EXTENSION_ENABLED]
+                                ?: cur.thinkingPauseExtensionEnabled,
+                            antiSelfEchoShieldEnabled = prefs[Keys.ANTI_SELF_ECHO_SHIELD_ENABLED]
+                                ?: cur.antiSelfEchoShieldEnabled
                         )
                         _configFlow.value = loaded
                         appliedSnapshot = loaded
@@ -431,7 +506,20 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 maxTurnsPerSenderWindow = syncPrefs.getInt("max_turns_per_sender_window", 8).coerceIn(1, 8),
                 turnCapWindowMinutes = syncPrefs.getInt("turn_cap_window_minutes", 15).coerceIn(5, 60),
                 proactiveVoiceRemindersEnabled = syncPrefs.getBoolean("proactive_voice_reminders_enabled", true),
-                proactiveReminderLeadMinutes = if (syncPrefs.getInt("proactive_reminder_lead_minutes", 0) >= 5) 5 else 0
+                proactiveReminderLeadMinutes = if (syncPrefs.getInt("proactive_reminder_lead_minutes", 0) >= 5) 5 else 0,
+                companionMode = AutonomousCompanionMode.fromWire(
+                    syncPrefs.getString("phase4_companion_mode", AutonomousCompanionMode.ALIVE.wireValue)
+                ),
+                publicSpeakerGuardEnabled = syncPrefs.getBoolean("phase4_public_speaker_guard", true),
+                companionIdleWindowMinutes = syncPrefs.getInt("phase4_companion_idle_window_min", 90).coerceIn(15, 360),
+                socialReceptivityScore = syncPrefs.getInt("phase4_social_receptivity_score", 60).coerceIn(0, 100),
+                companionBackoffUntilMs = syncPrefs.getLong("phase4_companion_backoff_until_ms", 0L),
+                companionMutedUntilMs = syncPrefs.getLong("phase4_companion_muted_until_ms", 0L),
+                dailyProactiveSpokenCount = syncPrefs.getInt("phase4_daily_proactive_spoken_count", 0).coerceAtLeast(0),
+                dailyProactiveCountDate = syncPrefs.getString("phase4_daily_proactive_count_date", "") ?: "",
+                liveVoiceHyperAwarenessEnabled = syncPrefs.getBoolean("phase4_live_voice_hyper_awareness", true),
+                thinkingPauseExtensionEnabled = syncPrefs.getBoolean("phase4_thinking_pause_extension", true),
+                antiSelfEchoShieldEnabled = syncPrefs.getBoolean("phase4_anti_self_echo_shield", true)
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -469,6 +557,17 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putInt("turn_cap_window_minutes", cfg.turnCapWindowMinutes.coerceIn(5, 60))
                 .putBoolean("proactive_voice_reminders_enabled", cfg.proactiveVoiceRemindersEnabled)
                 .putInt("proactive_reminder_lead_minutes", if (cfg.proactiveReminderLeadMinutes >= 5) 5 else 0)
+                .putString("phase4_companion_mode", cfg.companionMode.wireValue)
+                .putBoolean("phase4_public_speaker_guard", cfg.publicSpeakerGuardEnabled)
+                .putInt("phase4_companion_idle_window_min", cfg.companionIdleWindowMinutes.coerceIn(15, 360))
+                .putInt("phase4_social_receptivity_score", cfg.socialReceptivityScore.coerceIn(0, 100))
+                .putLong("phase4_companion_backoff_until_ms", cfg.companionBackoffUntilMs)
+                .putLong("phase4_companion_muted_until_ms", cfg.companionMutedUntilMs)
+                .putInt("phase4_daily_proactive_spoken_count", cfg.dailyProactiveSpokenCount.coerceAtLeast(0))
+                .putString("phase4_daily_proactive_count_date", cfg.dailyProactiveCountDate)
+                .putBoolean("phase4_live_voice_hyper_awareness", cfg.liveVoiceHyperAwarenessEnabled)
+                .putBoolean("phase4_thinking_pause_extension", cfg.thinkingPauseExtensionEnabled)
+                .putBoolean("phase4_anti_self_echo_shield", cfg.antiSelfEchoShieldEnabled)
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -552,10 +651,12 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         proactiveReminderLeadMinutes: Int? = null
     ) {
         var statusChanged = false
+        var previousStatusForBriefing: AvailabilityStatus? = null
         val nextCfg = synchronized(stateLock) {
             hasExplicitMutation.set(true)
             pendingWrites.incrementAndGet()
             val cur = _configFlow.value
+            previousStatusForBriefing = cur.availabilityStatus
             val nextQuiet = quietHoursEnabled ?: cur.quietHoursEnabled
             val nextStart = (quietHoursStartHour ?: cur.quietHoursStartHour).coerceIn(0, 23)
             val nextEnd = (quietHoursEndHour ?: cur.quietHoursEndHour).coerceIn(0, 23)
@@ -599,6 +700,17 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
         if (statusChanged) {
             AutoReplyGuardrailEngine.resetAllTurnCapsForStatusChange()
+            val prev = previousStatusForBriefing
+            val next = nextCfg.availabilityStatus
+            scope.launch {
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.ProactiveBriefingManager.onAvailabilityTransition(
+                        context = appContext,
+                        previousStatus = prev,
+                        newStatus = next
+                    )
+                }
+            }
         }
         scope.launch {
             try {
@@ -692,6 +804,61 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         prefs[Keys.VOICE_OVERRIDE_ACTIVE] = active
                         prefs[Keys.VOICE_OVERRIDE_REASON] = if (active) reason else ""
                         prefs[Keys.VOICE_OVERRIDE_UPDATED_AT] = now.toString()
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
+        }
+    }
+
+    fun updatePhase4CompanionSettings(
+        companionMode: AutonomousCompanionMode? = null,
+        publicSpeakerGuardEnabled: Boolean? = null,
+        companionIdleWindowMinutes: Int? = null,
+        socialReceptivityScore: Int? = null,
+        companionBackoffUntilMs: Long? = null,
+        companionMutedUntilMs: Long? = null,
+        dailyProactiveSpokenCount: Int? = null,
+        dailyProactiveCountDate: String? = null,
+        liveVoiceHyperAwarenessEnabled: Boolean? = null,
+        thinkingPauseExtensionEnabled: Boolean? = null,
+        antiSelfEchoShieldEnabled: Boolean? = null
+    ) {
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            val cur = _configFlow.value
+            cur.copy(
+                companionMode = companionMode ?: cur.companionMode,
+                publicSpeakerGuardEnabled = publicSpeakerGuardEnabled ?: cur.publicSpeakerGuardEnabled,
+                companionIdleWindowMinutes = (companionIdleWindowMinutes ?: cur.companionIdleWindowMinutes).coerceIn(15, 360),
+                socialReceptivityScore = (socialReceptivityScore ?: cur.socialReceptivityScore).coerceIn(0, 100),
+                companionBackoffUntilMs = companionBackoffUntilMs ?: cur.companionBackoffUntilMs,
+                companionMutedUntilMs = companionMutedUntilMs ?: cur.companionMutedUntilMs,
+                dailyProactiveSpokenCount = (dailyProactiveSpokenCount ?: cur.dailyProactiveSpokenCount).coerceAtLeast(0),
+                dailyProactiveCountDate = dailyProactiveCountDate ?: cur.dailyProactiveCountDate,
+                liveVoiceHyperAwarenessEnabled = liveVoiceHyperAwarenessEnabled ?: cur.liveVoiceHyperAwarenessEnabled,
+                thinkingPauseExtensionEnabled = thinkingPauseExtensionEnabled ?: cur.thinkingPauseExtensionEnabled,
+                antiSelfEchoShieldEnabled = antiSelfEchoShieldEnabled ?: cur.antiSelfEchoShieldEnabled
+            ).also { _configFlow.value = it }
+        }
+        scope.launch {
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.COMPANION_MODE] = nextCfg.companionMode.wireValue
+                        prefs[Keys.PUBLIC_SPEAKER_GUARD_ENABLED] = nextCfg.publicSpeakerGuardEnabled
+                        prefs[Keys.COMPANION_IDLE_WINDOW_MINUTES] = nextCfg.companionIdleWindowMinutes
+                        prefs[Keys.SOCIAL_RECEPTIVITY_SCORE] = nextCfg.socialReceptivityScore
+                        prefs[Keys.COMPANION_BACKOFF_UNTIL_MS] = nextCfg.companionBackoffUntilMs
+                        prefs[Keys.COMPANION_MUTED_UNTIL_MS] = nextCfg.companionMutedUntilMs
+                        prefs[Keys.DAILY_PROACTIVE_SPOKEN_COUNT] = nextCfg.dailyProactiveSpokenCount
+                        prefs[Keys.DAILY_PROACTIVE_COUNT_DATE] = nextCfg.dailyProactiveCountDate
+                        prefs[Keys.LIVE_VOICE_HYPER_AWARENESS_ENABLED] = nextCfg.liveVoiceHyperAwarenessEnabled
+                        prefs[Keys.THINKING_PAUSE_EXTENSION_ENABLED] = nextCfg.thinkingPauseExtensionEnabled
+                        prefs[Keys.ANTI_SELF_ECHO_SHIELD_ENABLED] = nextCfg.antiSelfEchoShieldEnabled
                     }
                 }
             } finally {

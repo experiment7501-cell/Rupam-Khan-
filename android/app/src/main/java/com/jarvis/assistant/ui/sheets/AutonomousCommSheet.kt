@@ -77,8 +77,14 @@ import com.jarvis.assistant.autoreply.MediaReelsHandlingMode
 import com.jarvis.assistant.autoreply.MessagingAutoReplyMode
 import com.jarvis.assistant.autoreply.OemCompatibilityReport
 import com.jarvis.assistant.autoreply.PendingFollowUp
+import com.jarvis.assistant.autoreply.AutonomousCompanionMode
 import com.jarvis.assistant.autoreply.UserConfigRepository
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
+import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
+import com.jarvis.assistant.hyperawareness.ArbitratorState
+import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
+import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
+import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
 import com.jarvis.assistant.ui.theme.ClaySegmentedBar
@@ -148,7 +154,25 @@ fun AutonomousCommSheet(
     historyState: AutoReplyHistoryUiState? = null,
     onSelectHistoryFilter: (AutoReplyHistoryFilter) -> Unit = {},
     onLoadMoreHistory: () -> Unit = {},
-    onRebuildHistoryIndex: () -> Unit = {}
+    onRebuildHistoryIndex: () -> Unit = {},
+    episodicMemoryCount: Int = 0,
+    arbitratorState: ArbitratorState = ArbitratorState(),
+    voiceAwareness: LiveVoiceAwarenessSnapshot = LiveVoiceAwarenessSnapshot(),
+    acousticHardwareStatus: AcousticHardwareStatus = AcousticHardwareStatus(),
+    phase4SimResults: List<Phase4ScenarioResult> = emptyList(),
+    live5sTestCountdownSec: Int = 0,
+    onUpdatePhase4Settings: (
+        companionMode: AutonomousCompanionMode?,
+        publicSpeakerGuard: Boolean?,
+        idleWindowMins: Int?,
+        liveHyperAwareness: Boolean?,
+        thinkingPause: Boolean?,
+        antiSelfEcho: Boolean?
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
+    onRunPhase4DryRunScenario: (Phase4SimulationScenario) -> Unit = {},
+    onRunAllPhase4DryRunScenarios: () -> Unit = {},
+    onTriggerLive5sCompanionTest: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -1370,6 +1394,38 @@ fun AutonomousCommSheet(
                         }
                     }
                 }
+            }
+
+            item(key = "comm_rules_phase4_hyperawareness") {
+                Phase4RulesHyperAwarenessCard(
+                    config = config,
+                    onToggleHyperAwareness = { enabled ->
+                        onUpdatePhase4Settings(null, null, null, enabled, null, null)
+                    },
+                    onToggleThinkingPause = { enabled ->
+                        onUpdatePhase4Settings(null, null, null, null, enabled, null)
+                    },
+                    onToggleAntiSelfEcho = { enabled ->
+                        onUpdatePhase4Settings(null, null, null, null, null, enabled)
+                    }
+                )
+            }
+
+            item(key = "comm_rules_phase4_companion_brain") {
+                Phase4RulesCompanionBrainCard(
+                    config = config,
+                    episodicMemoryCount = episodicMemoryCount,
+                    onSelectCompanionMode = { mode ->
+                        onUpdatePhase4Settings(mode, null, null, null, null, null)
+                    },
+                    onTogglePublicSpeakerGuard = { enabled ->
+                        onUpdatePhase4Settings(null, enabled, null, null, null, null)
+                    },
+                    onSelectIdleWindowMinutes = { mins ->
+                        onUpdatePhase4Settings(null, null, mins, null, null, null)
+                    },
+                    onOpenUnifiedEpisodicMemoryBank = onOpenUnifiedEpisodicMemoryBank
+                )
             }
         }
 
@@ -2753,6 +2809,24 @@ fun AutonomousCommSheet(
                         )
                     }
                 }
+            }
+
+            item(key = "comm_device_phase4_arbitrator") {
+                Phase4DeviceArbitratorTelemetryCard(
+                    arbitratorState = arbitratorState,
+                    voiceAwareness = voiceAwareness,
+                    hardwareStatus = acousticHardwareStatus
+                )
+            }
+
+            item(key = "comm_device_phase4_simulator") {
+                Phase4DeviceDryRunSimulatorCard(
+                    simResults = phase4SimResults,
+                    live5sCountdownSec = live5sTestCountdownSec,
+                    onRunAllScenarios = onRunAllPhase4DryRunScenarios,
+                    onRunScenario = onRunPhase4DryRunScenario,
+                    onTriggerLive5sCompanionTest = onTriggerLive5sCompanionTest
+                )
             }
 
         }

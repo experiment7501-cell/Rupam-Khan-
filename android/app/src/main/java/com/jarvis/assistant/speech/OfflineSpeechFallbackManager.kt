@@ -441,9 +441,13 @@ class OfflineSpeechFallbackManager(
         activeLanguage = language
         callbacks.onOfflineStatus(replyText)
         stopRecognizerOnly()
+        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsStarted(replyText)
         offlineTts.speak(replyText, language) {
+            com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
             if (listeningLoopEnabled.get()) {
-                scheduleRecognitionStart(delayMs = 300L)
+                scheduleRecognitionStart(
+                    delayMs = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.POST_TTS_ECHO_TAIL_MS
+                )
             }
         }
     }
@@ -452,6 +456,7 @@ class OfflineSpeechFallbackManager(
         listeningLoopEnabled.set(false)
         _isFallbackActive.value = false
         offlineTts.stop()
+        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
         mainHandler.removeCallbacksAndMessages(null)
         stopRecognizerOnly()
         focusController.release(FOCUS_TAG_OFFLINE_STT)
@@ -483,6 +488,7 @@ class OfflineSpeechFallbackManager(
         try {
             val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
             speechRecognizer = recognizer
+            var latestRms = 0f
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     callbacks.onOfflineStatus("Offline listening (${activeLanguage.bcp47})...")
@@ -492,6 +498,10 @@ class OfflineSpeechFallbackManager(
 
                 override fun onRmsChanged(rmsdB: Float) {
                     val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    latestRms = normalized
+                    if (normalized < 0.25f) {
+                        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.recordQuietFrameRms(normalized)
+                    }
                     callbacks.onAudioRms(normalized)
                 }
 
@@ -503,23 +513,40 @@ class OfflineSpeechFallbackManager(
                 override fun onError(error: Int) {
                     callbacks.onAudioRms(0f)
                     if (!listeningLoopEnabled.get()) return
-                    val retryDelay = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 450L
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
-                        else -> 1_400L
+                    val directive = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                        .onRecognizerError(error)
+                    if (directive.requiresDestroyAndRecreate) {
+                        stopRecognizerOnly()
                     }
-                    scheduleRecognitionStart(retryDelay)
+                    if (directive.shouldRestart) {
+                        scheduleRecognitionStart(directive.delayMs)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
                     callbacks.onAudioRms(0f)
+                    com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onRecognizerSuccess()
                     val heard = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
                     if (heard.isNotEmpty()) {
+                        val hw = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                            .refreshHardwareCapabilities(appContext)
+                        val echoVerdict = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                            .evaluateEchoShield(
+                                candidateTranscript = heard,
+                                inputRms = latestRms,
+                                isHeadsetRouted = hw.isHeadsetOrBluetoothRouted,
+                                shieldEnabled = true
+                            )
+                        if (echoVerdict.isSelfEchoBlocked) {
+                            if (listeningLoopEnabled.get()) {
+                                scheduleRecognitionStart(350L)
+                            }
+                            return
+                        }
                         callbacks.onFinalUtterance(heard)
                     } else if (listeningLoopEnabled.get()) {
                         scheduleRecognitionStart(450L)
@@ -548,11 +575,21 @@ class OfflineSpeechFallbackManager(
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.BASE_ENDPOINT_SILENCE_MS
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.BASE_ENDPOINT_SILENCE_MS
+                )
             }
             recognizer.startListening(intent)
         } catch (_: Exception) {
             if (listeningLoopEnabled.get()) {
-                scheduleRecognitionStart(1_800L)
+                val directive = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                    .onRecognizerError(SpeechRecognizer.ERROR_AUDIO)
+                scheduleRecognitionStart(directive.delayMs)
             }
         }
     }

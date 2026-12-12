@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.data.MainTab
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryFilter
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryTier
 import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
@@ -149,6 +151,15 @@ fun JarvisApp(
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val macroState by viewModel.macroState.collectAsStateWithLifecycle()
     val macroConfirmationFocusNonce by viewModel.macroConfirmationFocusNonce.collectAsStateWithLifecycle()
+    val unifiedMemories by viewModel.unifiedMemories.collectAsStateWithLifecycle()
+    val memoryBankInitialFilter by viewModel.memoryBankInitialFilter.collectAsStateWithLifecycle()
+    val liveVoiceAwareness by viewModel.liveVoiceAwareness.collectAsStateWithLifecycle()
+    val arbitratorState by viewModel.arbitratorState.collectAsStateWithLifecycle()
+    val acousticHardwareStatus by viewModel.acousticHardwareStatus.collectAsStateWithLifecycle()
+    val activeWhisperCard by viewModel.activeWhisperCard.collectAsStateWithLifecycle()
+    val activeBriefingDigest by viewModel.activeBriefingDigest.collectAsStateWithLifecycle()
+    val live5sTestCountdownSec by viewModel.live5sTestCountdownSec.collectAsStateWithLifecycle()
+    val phase4SimResults by viewModel.phase4SimResults.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -353,7 +364,7 @@ fun JarvisApp(
                                         }
                                         .firstOrNull()
                                         ?.title,
-                                    memoriesCount = memories.size,
+                                    memoriesCount = unifiedMemories.size.coerceAtLeast(memories.size),
                                     contactsCount = contacts.size,
                                     onOrbTap = {
                                         if (!permissions.recordAudio) {
@@ -383,7 +394,14 @@ fun JarvisApp(
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
                                     unbriefedAutoReplySummary = unbriefedAutoReplySummary,
                                     onOpenAutoReplyMsgs = viewModel::openAutonomousCommMsgs,
-                                    onToggleLiveMute = viewModel::toggleLiveMute
+                                    onToggleLiveMute = viewModel::toggleLiveMute,
+                                    activeWhisperCard = activeWhisperCard,
+                                    onReplyWhisperCard = viewModel::replyToWhisperCard,
+                                    onDismissWhisperCard = viewModel::dismissWhisperCard,
+                                    onMuteCompanionToday = viewModel::muteCompanionToday,
+                                    activeBriefingDigest = activeBriefingDigest,
+                                    onSpeakBriefingAgain = viewModel::speakBriefingDigestAgain,
+                                    onMarkBriefingBriefed = viewModel::markBriefingDigestBriefed
                                 )
                             } else {
                                 val resolvedChatHeaderTitle = remember(activeSession) {
@@ -457,7 +475,9 @@ fun JarvisApp(
                         },
                         onOpenSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
                         screenVisionGateState = screenVisionGateState,
-                        onToggleIncognito = viewModel::toggleIncognitoLive
+                        onToggleIncognito = viewModel::toggleIncognitoLive,
+                        voiceAwareness = liveVoiceAwareness,
+                        onResumeFromHold = viewModel::resumeLiveFromHoldOrAmbient
                     )
                 } else {
                     CameraVisionScreen(
@@ -786,7 +806,12 @@ fun JarvisApp(
                             onUpdateMemory = viewModel::updateMemory,
                             onDeleteMemory = viewModel::deleteMemory,
                             onAddGuide = viewModel::addNavigationGuide,
-                            onDeleteGuide = viewModel::deleteNavigationGuide
+                            onDeleteGuide = viewModel::deleteNavigationGuide,
+                            unifiedMemories = unifiedMemories,
+                            initialTierFilter = memoryBankInitialFilter,
+                            onDeleteUnifiedMemory = viewModel::deleteUnifiedMemoryAtomically,
+                            onPinEpisodicToCore = viewModel::pinEpisodicMemoryToCore,
+                            onClearAllEpisodic = viewModel::clearAllEpisodicMemories
                         )
 
                         ActiveModalSheet.AUTONOMOUS_COMM -> AutonomousCommSheet(
@@ -832,7 +857,29 @@ fun JarvisApp(
                             historyState = autoReplyHistoryState,
                             onSelectHistoryFilter = viewModel::selectAutoReplyHistoryFilter,
                             onLoadMoreHistory = viewModel::loadMoreAutoReplyHistory,
-                            onRebuildHistoryIndex = viewModel::rebuildAutoReplyHistoryIndex
+                            onRebuildHistoryIndex = viewModel::rebuildAutoReplyHistoryIndex,
+                            episodicMemoryCount = unifiedMemories.count { it.tier == UnifiedMemoryTier.EPISODIC },
+                            arbitratorState = arbitratorState,
+                            voiceAwareness = liveVoiceAwareness,
+                            acousticHardwareStatus = acousticHardwareStatus,
+                            phase4SimResults = phase4SimResults,
+                            live5sTestCountdownSec = live5sTestCountdownSec,
+                            onUpdatePhase4Settings = { mode, publicGuard, idleMins, hyper, pause, echo ->
+                                viewModel.updatePhase4CompanionSettings(
+                                    companionMode = mode,
+                                    publicSpeakerGuardEnabled = publicGuard,
+                                    companionIdleWindowMinutes = idleMins,
+                                    liveVoiceHyperAwarenessEnabled = hyper,
+                                    thinkingPauseExtensionEnabled = pause,
+                                    antiSelfEchoShieldEnabled = echo
+                                )
+                            },
+                            onOpenUnifiedEpisodicMemoryBank = {
+                                viewModel.openUnifiedMemoryBank(UnifiedMemoryFilter.EPISODIC)
+                            },
+                            onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
+                            onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
+                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest
                         )
 
                         ActiveModalSheet.HISTORY,

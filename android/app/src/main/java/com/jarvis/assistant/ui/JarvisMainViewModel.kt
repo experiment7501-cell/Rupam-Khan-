@@ -63,6 +63,28 @@ import com.jarvis.assistant.data.ReturnContextPayload
 import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.data.ToolLogEntry
 import com.jarvis.assistant.data.VoiceEnginePreference
+import com.jarvis.assistant.autoreply.AutonomousCompanionMode
+import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
+import com.jarvis.assistant.hyperawareness.ArbitratorPriorityTier
+import com.jarvis.assistant.hyperawareness.ArbitratorState
+import com.jarvis.assistant.hyperawareness.ConversationalHyperAwarenessEngine
+import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
+import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
+import com.jarvis.assistant.hyperawareness.EpisodicSourceType
+import com.jarvis.assistant.hyperawareness.JarvisGlobalArbitrator
+import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
+import com.jarvis.assistant.hyperawareness.Phase4DryRunSimulator
+import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
+import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
+import com.jarvis.assistant.hyperawareness.ProactiveBriefingDigest
+import com.jarvis.assistant.hyperawareness.ProactiveBriefingManager
+import com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
+import com.jarvis.assistant.hyperawareness.ProactivePresenceEngine
+import com.jarvis.assistant.hyperawareness.ProactiveWhisperCard
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryEntry
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryFilter
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryRepository
+import com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
 import com.jarvis.assistant.macro.MacroAgentOrchestrator
 import com.jarvis.assistant.macro.MacroConfirmationDecision
 import com.jarvis.assistant.macro.MacroExecutionState
@@ -140,6 +162,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val dailyMemoryManager = DailyLiveMemoryManager(vault)
     val autoReplyConfigRepo = UserConfigRepository.getInstance(appContext)
     val autonomousDb = JarvisAutonomousDatabase.getInstance(appContext)
+    val unifiedMemoryRepo = UnifiedMemoryRepository.getInstance(appContext)
 
     val deviceController = NativeDeviceController(appContext)
     val torchController = HardwareTorchController.getInstance(appContext)
@@ -294,6 +317,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val macroState: StateFlow<MacroExecutionState> = macroOrchestrator.state
     private val _macroConfirmationFocusNonce = MutableStateFlow(0)
     val macroConfirmationFocusNonce: StateFlow<Int> = _macroConfirmationFocusNonce.asStateFlow()
+
+    // Phase 4 Hyper-Awareness, Unified Memory, Companion Brain & Global Arbitrator Flows
+    val unifiedMemories: StateFlow<List<UnifiedMemoryEntry>> = unifiedMemoryRepo.unifiedMemories
+    private val _memoryBankInitialFilter = MutableStateFlow(UnifiedMemoryFilter.ALL)
+    val memoryBankInitialFilter: StateFlow<UnifiedMemoryFilter> = _memoryBankInitialFilter.asStateFlow()
+    val liveVoiceAwareness: StateFlow<LiveVoiceAwarenessSnapshot> = ConversationalHyperAwarenessEngine.snapshot
+    val arbitratorState: StateFlow<ArbitratorState> = JarvisGlobalArbitrator.state
+    val acousticHardwareStatus: StateFlow<AcousticHardwareStatus> = VoiceHardwareResilienceManager.hardwareStatus
+    val activeWhisperCard: StateFlow<ProactiveWhisperCard?> = ProactivePresenceEngine.activeWhisperCard
+    val activeBriefingDigest: StateFlow<ProactiveBriefingDigest?> = ProactiveBriefingManager.activeBriefingDigest
+    private val _live5sTestCountdownSec = MutableStateFlow(0)
+    val live5sTestCountdownSec: StateFlow<Int> = _live5sTestCountdownSec.asStateFlow()
+    private val _phase4SimResults = MutableStateFlow<List<Phase4ScenarioResult>>(emptyList())
+    val phase4SimResults: StateFlow<List<Phase4ScenarioResult>> = _phase4SimResults.asStateFlow()
+    private var live5sTestJob: Job? = null
 
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -581,6 +619,25 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onUserTranscript(text: String) {
                 if (text.isNotBlank()) {
+                    ProactivePresenceEngine.recordUserDirectInteraction()
+                    val cfg = autoReplyConfig.value
+                    val contactFirstNames = contacts.value
+                        .mapNotNull { it.name.trim().split(" ").firstOrNull()?.lowercase()?.takeIf { n -> n.length >= 2 } }
+                        .toSet()
+                    val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
+                        transcript = text,
+                        inputRms = _combinedAudioLevel.value.coerceAtLeast(0.35f),
+                        savedContactFirstNames = contactFirstNames,
+                        hyperAwarenessEnabled = cfg.liveVoiceHyperAwarenessEnabled
+                    )
+                    if (decision.shouldFlushTtsAndCancelJobImmediately) {
+                        audioEngine.interruptPlayback()
+                        offlineTts.stop()
+                        speakJob?.cancel()
+                    }
+                    if (decision.shouldEmitSubtleTickHaptic) {
+                        VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
+                    }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
                         macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
                         showToast("Macro stopped.")
@@ -589,8 +646,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         greetingSegmentGuard.markDirectIntentBypass()
                         pendingLiveKickoffPrompt.set(null)
                     }
-                    if (!_liveState.value.isIncognitoLive) {
+                    if (!_liveState.value.isIncognitoLive && decision.shouldForwardToLlm) {
                         lastActiveTopicHintRef.set(text.trim().take(120))
+                        if (ProactiveBriefingManager.isBriefingQueryIntent(text)) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                ProactiveBriefingManager.buildAndPublishBriefing(
+                                    context = appContext,
+                                    triggerLabel = "Requested Catch-Up",
+                                    allowEvenIfArbitratorBusy = true
+                                )
+                            }
+                        }
+                        if (text.trim().length >= 24 &&
+                            ConversationalHyperAwarenessEngine.canPersistToEpisodicMemory(text)
+                        ) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                captureSalientEpisodicHintIfWarranted(text.trim())
+                            }
+                        }
                     }
                 }
                 _liveState.update { it.copy(liveUserTranscript = text) }
@@ -598,14 +671,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onAssistantTranscript(text: String, turnComplete: Boolean) {
                 if (text.isNotBlank()) {
-                    if (assistantTurnBuffer.isNotEmpty() && !assistantTurnBuffer.endsWith(" ")) {
-                        assistantTurnBuffer.append(' ')
+                    val parsedChunk = ConversationalHyperAwarenessEngine.applyLlmSilentContract(text)
+                    val cleanChunk = parsedChunk.cleanedText
+                    if (cleanChunk.isNotBlank()) {
+                        if (assistantTurnBuffer.isNotEmpty() && !assistantTurnBuffer.endsWith(" ")) {
+                            assistantTurnBuffer.append(' ')
+                        }
+                        assistantTurnBuffer.append(cleanChunk)
+                        _liveState.update { it.copy(liveAssistantTranscript = assistantTurnBuffer.toString().trim()) }
                     }
-                    assistantTurnBuffer.append(text)
-                    _liveState.update { it.copy(liveAssistantTranscript = assistantTurnBuffer.toString().trim()) }
                 }
                 if (turnComplete) {
-                    val completedText = assistantTurnBuffer.toString().trim()
+                    val rawCompleted = assistantTurnBuffer.toString().trim()
+                    val parsedFull = ConversationalHyperAwarenessEngine.applyLlmSilentContract(rawCompleted)
+                    val completedText = parsedFull.cleanedText
                     if (completedText.isNotEmpty()) {
                         val userLine = _liveState.value.liveUserTranscript.trim()
                         val mode = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
@@ -675,6 +754,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     init {
+        // Phase 4 Hyper-Awareness <100ms instant Silent Hold & Hardware Shield initialization
+        ConversationalHyperAwarenessEngine.setImmediateCallbacks(
+            onImmediateSilentHold = {
+                audioEngine.interruptPlayback()
+                offlineTts.stop()
+                speakJob?.cancel()
+            },
+            onSilentHoldBackoff = {
+                ProactivePresenceEngine.onUserDismissedOrToldChup(appContext, toldChup = true)
+            }
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
+            unifiedMemoryRepo.refresh()
+        }
+
         viewModelScope.launch {
             audioEngine.audioLevelFlow.collect { level ->
                 if (!_liveState.value.isOfflineFallback) {
@@ -1062,12 +1157,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (sheet == ActiveModalSheet.AUTONOMOUS_COMM) {
             _autonomousCommInitialTab.value = 0
         }
+        if (sheet == ActiveModalSheet.MEMORY_AND_GUIDES) {
+            _memoryBankInitialFilter.value = UnifiedMemoryFilter.ALL
+            viewModelScope.launch(Dispatchers.IO) { unifiedMemoryRepo.refresh() }
+        }
         _activeSheet.value = sheet
         if (sheet == ActiveModalSheet.SETTINGS) {
             refreshPermissionsHealth()
         } else if (sheet == ActiveModalSheet.AUTONOMOUS_COMM) {
             refreshAutonomousCommData()
         }
+    }
+
+    fun openUnifiedMemoryBank(initialFilter: UnifiedMemoryFilter = UnifiedMemoryFilter.ALL) {
+        _memoryBankInitialFilter.value = initialFilter
+        _activeSheet.value = ActiveModalSheet.MEMORY_AND_GUIDES
+        viewModelScope.launch(Dispatchers.IO) { unifiedMemoryRepo.refresh() }
     }
 
     fun openAutonomousCommMsgs() {
@@ -1214,6 +1319,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val wasIncognito = _liveState.value.isIncognitoLive
         voiceSessionRequested.set(true)
         voiceSessionWithCamera.set(withCamera)
+        ConversationalHyperAwarenessEngine.resetToActiveDialogue("live_session_start")
+        JarvisGlobalArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT,
+            ownerTag = "live_voice_session",
+            detail = if (withCamera) "Live Camera Vision" else "Live Voice Call"
+        )
+        VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
+        ProactivePresenceEngine.recordUserDirectInteraction()
 
         val nowMs = System.currentTimeMillis()
         val activeDayIfResuming = activeDayKeyRef.get()?.takeIf { isConnectivityResume && it.isNotBlank() }
@@ -1506,6 +1619,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         liveClient.disconnect()
         audioEngine.stop()
         JarvisLiveForegroundService.stop(appContext)
+        JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT, "live_voice_session")
+        ConversationalHyperAwarenessEngine.resetToActiveDialogue("session_stopped")
         assistantTurnBuffer.clear()
         _combinedAudioLevel.value = 0f
         _liveState.update {
@@ -2514,6 +2629,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (fact.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             vault.upsertMemory(fact = fact, category = category, importance = importance)
+            unifiedMemoryRepo.refresh()
             scheduleDebouncedAutoBackup()
         }
     }
@@ -2522,13 +2638,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (fact.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             vault.upsertMemory(fact = fact, category = category, id = id, importance = importance)
+            unifiedMemoryRepo.refresh()
             scheduleDebouncedAutoBackup()
         }
     }
 
     fun deleteMemory(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            vault.deleteMemory(id)
+            val match = unifiedMemoryRepo.unifiedMemories.value.firstOrNull { it.id == id }
+            if (match != null) {
+                unifiedMemoryRepo.deleteMemoryAtomically(match)
+            } else {
+                vault.deleteMemory(id)
+                unifiedMemoryRepo.refresh()
+            }
             scheduleDebouncedAutoBackup()
         }
     }
@@ -2536,6 +2659,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun clearAllMemories() {
         viewModelScope.launch(Dispatchers.IO) {
             vault.clearAllMemories()
+            unifiedMemoryRepo.clearAllEpisodicMemories()
             scheduleDebouncedAutoBackup()
             showToast("All memories cleared.")
         }
@@ -3334,7 +3458,208 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // ── Phase 4: Hyper-Awareness, Unified Memory, Companion Brain & Simulator ──
+
+    fun resumeLiveFromHoldOrAmbient() {
+        ConversationalHyperAwarenessEngine.onManualOrbTapResume("manual_orb_tap")
+        VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
+        showToast("JARVIS is listening again.")
+    }
+
+    fun deleteUnifiedMemoryAtomically(entry: UnifiedMemoryEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            unifiedMemoryRepo.deleteMemoryAtomically(entry)
+            scheduleDebouncedAutoBackup()
+            withContext(Dispatchers.Main) {
+                showToast("Memory deleted permanently.")
+            }
+        }
+    }
+
+    fun pinEpisodicMemoryToCore(episodicId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pinned = unifiedMemoryRepo.pinEpisodicToCore(episodicId)
+            scheduleDebouncedAutoBackup()
+            withContext(Dispatchers.Main) {
+                if (pinned != null) {
+                    showToast("Pinned to permanent Core Memory.")
+                }
+            }
+        }
+    }
+
+    fun clearAllEpisodicMemories() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = unifiedMemoryRepo.clearAllEpisodicMemories()
+            withContext(Dispatchers.Main) {
+                showToast(
+                    if (count > 0) "Cleared $count auto-episodic memor${if (count == 1) "y" else "ies"}."
+                    else "No auto-episodic memories to clear."
+                )
+            }
+        }
+    }
+
+    fun updatePhase4CompanionSettings(
+        companionMode: AutonomousCompanionMode? = null,
+        publicSpeakerGuardEnabled: Boolean? = null,
+        companionIdleWindowMinutes: Int? = null,
+        liveVoiceHyperAwarenessEnabled: Boolean? = null,
+        thinkingPauseExtensionEnabled: Boolean? = null,
+        antiSelfEchoShieldEnabled: Boolean? = null
+    ) {
+        autoReplyConfigRepo.updatePhase4CompanionSettings(
+            companionMode = companionMode,
+            publicSpeakerGuardEnabled = publicSpeakerGuardEnabled,
+            companionIdleWindowMinutes = companionIdleWindowMinutes,
+            liveVoiceHyperAwarenessEnabled = liveVoiceHyperAwarenessEnabled,
+            thinkingPauseExtensionEnabled = thinkingPauseExtensionEnabled,
+            antiSelfEchoShieldEnabled = antiSelfEchoShieldEnabled
+        )
+        if (companionMode == AutonomousCompanionMode.OFF) {
+            ProactiveCompanionWorker.cancelPeriodicHeartbeat(appContext)
+        } else if (companionMode != null) {
+            ProactiveCompanionWorker.schedulePeriodicHeartbeat(appContext)
+        }
+    }
+
+    fun replyToWhisperCard() {
+        ProactivePresenceEngine.onUserEngaged(appContext)
+        if (!_liveState.value.isActive) {
+            selectTab(MainTab.CALL)
+        } else {
+            resumeLiveFromHoldOrAmbient()
+        }
+    }
+
+    fun dismissWhisperCard() {
+        ProactivePresenceEngine.onUserDismissedOrToldChup(appContext, toldChup = false)
+        showToast("Companion check-in dismissed · backing off for 3h.")
+    }
+
+    fun muteCompanionToday() {
+        ProactivePresenceEngine.onUserMuteToday(appContext)
+        showToast("Companion muted until tomorrow morning.")
+    }
+
+    fun speakBriefingDigestAgain() {
+        val digest = activeBriefingDigest.value ?: return
+        speakReply(digest.spokenScript)
+    }
+
+    fun markBriefingDigestBriefed() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ProactiveBriefingManager.markBriefed(appContext)
+        }
+    }
+
+    fun dismissBriefingDigest() {
+        ProactiveBriefingManager.dismissDigest()
+    }
+
+    fun runPhase4DryRunScenario(scenario: Phase4SimulationScenario) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val result = Phase4DryRunSimulator.runScenario(appContext, scenario)
+            _phase4SimResults.update { existing ->
+                val filtered = existing.filterNot { it.scenario == scenario }
+                (filtered + result).sortedBy { it.scenario.id }
+            }
+        }
+    }
+
+    fun runAllPhase4DryRunScenarios() {
+        viewModelScope.launch(Dispatchers.Default) {
+            val results = Phase4DryRunSimulator.runAllScenarios(appContext)
+            _phase4SimResults.value = results
+            val passedCount = results.count { it.passed }
+            withContext(Dispatchers.Main) {
+                showToast("Phase 4 Dry-Run Simulator: $passedCount/${results.size} scenarios passed.")
+            }
+        }
+    }
+
+    fun triggerLive5sCompanionTest() {
+        if (live5sTestJob?.isActive == true) return
+        live5sTestJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val lang = settings.value.language
+                val res = ProactiveCompanionWorker.runLive5sTestCheckIn(
+                    context = appContext,
+                    countdownSeconds = 5,
+                    onCountdownTick = { sec -> _live5sTestCountdownSec.value = sec },
+                    speakOpener = { openerText ->
+                        val spoken = runCatching {
+                            CallerIntelligencePipeline.getInstance(appContext)
+                                .speakAndAwaitCompletion(
+                                    text = openerText,
+                                    languageCode = lang.bcp47,
+                                    forInAppAssistant = true
+                                )
+                        }.getOrDefault(false)
+                        if (!spoken) {
+                            withContext(Dispatchers.Main) {
+                                offlineTts.speak(openerText, lang)
+                            }
+                            delay(2_200L)
+                        }
+                    },
+                    open10sGentleListenWindow = {
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (!_liveState.value.isActive && permissionsHealth.value.recordAudio) {
+                                startLiveSession(withCamera = false)
+                            }
+                        }
+                    }
+                )
+                withContext(Dispatchers.Main) {
+                    val msg = when {
+                        res.triggered && res.deliveryMode == com.jarvis.assistant.hyperawareness.CompanionDeliveryMode.WHISPER_CARD_ONLY ->
+                            "Live 5s Test: Public Speaker Guard delivered Whisper Card silently."
+                        res.triggered ->
+                            "Live 5s Test delivered (BT settle=${res.routeSettledWithBtDelay}, 10s listen=${res.gentleListenWindowOpened})."
+                        else ->
+                            "Live 5s Test held by safety gate: ${res.gateReason.replace('_', ' ')}"
+                    }
+                    showToast(msg)
+                }
+            } finally {
+                _live5sTestCountdownSec.value = 0
+            }
+        }
+    }
+
+    private fun captureSalientEpisodicHintIfWarranted(cleanText: String) {
+        val lower = cleanText.lowercase()
+        val category = when {
+            lower.contains("project") || lower.contains("build") || lower.contains("exam") ||
+                lower.contains("interview") || lower.contains("coding") || lower.contains("app") ->
+                EpisodicMemoryCategory.PROJECT_HOBBY
+            lower.contains("tired") || lower.contains("stressed") || lower.contains("excited") ||
+                lower.contains("thak gaya") || lower.contains("khush") ->
+                EpisodicMemoryCategory.MOOD_ENERGY
+            lower.contains("yaad rakhna") || lower.contains("remember") || lower.contains("mone rekho") ->
+                EpisodicMemoryCategory.PERSONAL_LIFE
+            else -> return
+        }
+        val tone = when {
+            lower.contains("stressed") || lower.contains("tension") -> EpisodicEmotionalTone.STRESSED
+            lower.contains("tired") || lower.contains("thak") -> EpisodicEmotionalTone.TIRED
+            lower.contains("excited") || lower.contains("khush") -> EpisodicEmotionalTone.EXCITED
+            else -> EpisodicEmotionalTone.NEUTRAL
+        }
+        unifiedMemoryRepo.captureEpisodicMemory(
+            factSummary = cleanText.take(180),
+            category = category,
+            emotionalTone = tone,
+            salienceScore = 0.78f,
+            sourceType = EpisodicSourceType.DIRECT_CHAT,
+            rawTranscriptForPrivacyCheck = cleanText
+        )
+    }
+
     override fun onCleared() {
+        live5sTestJob?.cancel()
+        ConversationalHyperAwarenessEngine.setImmediateCallbacks(null, null)
         flushPendingDeleteImmediately()
         stopBackgroundVoiceStandby(keepAlive = false)
         pcCompanionClient.stopAutoConnectHeartbeat()

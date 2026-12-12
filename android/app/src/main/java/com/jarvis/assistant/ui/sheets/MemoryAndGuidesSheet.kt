@@ -17,8 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.AlertDialog
@@ -44,6 +46,10 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.NavigationGuideItem
+import com.jarvis.assistant.hyperawareness.MemoryTopicHasher
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryEntry
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryFilter
+import com.jarvis.assistant.hyperawareness.UnifiedMemoryTier
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
 import com.jarvis.assistant.ui.theme.ClaySegmentedBar
@@ -71,11 +77,17 @@ fun MemoryAndGuidesSheet(
     onUpdateMemory: (String, String, MemoryCategory, Int) -> Unit,
     onDeleteMemory: (String) -> Unit,
     onAddGuide: (String, String, String) -> Unit,
-    onDeleteGuide: (String) -> Unit
+    onDeleteGuide: (String) -> Unit,
+    unifiedMemories: List<UnifiedMemoryEntry> = emptyList(),
+    initialTierFilter: UnifiedMemoryFilter = UnifiedMemoryFilter.ALL,
+    onDeleteUnifiedMemory: ((UnifiedMemoryEntry) -> Unit)? = null,
+    onPinEpisodicToCore: (String) -> Unit = {},
+    onClearAllEpisodic: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(MemorySheetTab.MEMORIES) }
+    var selectedTierFilter by remember(initialTierFilter) { mutableStateOf(initialTierFilter) }
 
     // Create draft state
     var factDraft by remember { mutableStateOf("") }
@@ -97,15 +109,49 @@ fun MemoryAndGuidesSheet(
     var guideTrigger by remember { mutableStateOf("") }
     var guideSteps by remember { mutableStateOf("") }
 
-    val filteredMemories by remember(memories, searchQuery, filterCategory) {
+    // Backward-compatible fallback: if caller only supplied legacy Core `memories`, synthesize CORE rows
+    val effectiveEntries by remember(memories, unifiedMemories) {
+        derivedStateOf {
+            if (unifiedMemories.isNotEmpty()) {
+                unifiedMemories
+            } else {
+                memories.map { core ->
+                    UnifiedMemoryEntry(
+                        id = core.id,
+                        tier = UnifiedMemoryTier.CORE,
+                        fact = core.fact,
+                        categoryLabel = core.category.label,
+                        sourceBadge = "Core · P${core.importance}",
+                        topicHash = MemoryTopicHasher.forCoreMemory(core.id, core.fact),
+                        importance = core.importance,
+                        createdAtMillis = core.createdAtMs,
+                        coreCategoryWire = core.category.wireValue
+                    )
+                }
+            }
+        }
+    }
+
+    val coreCount = remember(effectiveEntries) { effectiveEntries.count { it.tier == UnifiedMemoryTier.CORE } }
+    val episodicCount = remember(effectiveEntries) { effectiveEntries.count { it.tier == UnifiedMemoryTier.EPISODIC } }
+
+    val filteredEntries by remember(effectiveEntries, searchQuery, filterCategory, selectedTierFilter) {
         derivedStateOf {
             val q = searchQuery.trim().lowercase()
-            memories.filter { item ->
-                val catOk = filterCategory == null || item.category == filterCategory
+            effectiveEntries.filter { entry ->
+                val tierOk = when (selectedTierFilter) {
+                    UnifiedMemoryFilter.ALL -> true
+                    UnifiedMemoryFilter.CORE -> entry.tier == UnifiedMemoryTier.CORE
+                    UnifiedMemoryFilter.EPISODIC -> entry.tier == UnifiedMemoryTier.EPISODIC
+                }
+                val catOk = filterCategory == null ||
+                    entry.tier == UnifiedMemoryTier.EPISODIC ||
+                    entry.coreCategoryWire == filterCategory?.wireValue
                 val queryOk = q.isEmpty() ||
-                    item.fact.lowercase().contains(q) ||
-                    item.category.label.lowercase().contains(q)
-                catOk && queryOk
+                    entry.fact.lowercase().contains(q) ||
+                    entry.categoryLabel.lowercase().contains(q) ||
+                    entry.sourceBadge.lowercase().contains(q)
+                tierOk && catOk && queryOk
             }
         }
     }
@@ -218,7 +264,7 @@ fun MemoryAndGuidesSheet(
         item {
             ClaySheetHeader(
                 title = "Memory Bank & Guides",
-                subtitle = "Smart Recall Top-K active · ${memories.size} memories · ${guides.size} guides",
+                subtitle = "Unified Vault · $coreCount core · $episodicCount episodic · ${guides.size} guides",
                 onDismiss = onDismiss
             )
         }
@@ -236,7 +282,7 @@ fun MemoryAndGuidesSheet(
                 },
                 labelProvider = { tab ->
                     when (tab) {
-                        MemorySheetTab.MEMORIES -> "Memories (${memories.size})"
+                        MemorySheetTab.MEMORIES -> "Memories (${effectiveEntries.size})"
                         MemorySheetTab.NAVIGATION -> "Navigation (${guides.size})"
                     }
                 },
@@ -344,9 +390,73 @@ fun MemoryAndGuidesSheet(
                 }
             }
 
-            // Search + Category Filter Strip
+            // Unified Tier Filter Pills (All | Core | Episodic) + Clear Episodic + Search
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("memory_unified_tier_filter_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UnifiedMemoryFilter.entries.forEach { tier ->
+                            val active = selectedTierFilter == tier
+                            val count = when (tier) {
+                                UnifiedMemoryFilter.ALL -> effectiveEntries.size
+                                UnifiedMemoryFilter.CORE -> coreCount
+                                UnifiedMemoryFilter.EPISODIC -> episodicCount
+                            }
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag("memory_tier_pill_${tier.name.lowercase()}"),
+                                tone = if (active) ClayTone.ESPRESSO else ClayTone.SOFT,
+                                cornerRadius = 13.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { selectedTierFilter = tier }
+                            ) {
+                                Text(
+                                    text = "${tier.label} ($count)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (active) Color.White else palette.ink,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (episodicCount > 0 && selectedTierFilter != UnifiedMemoryFilter.CORE) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .testTag("memory_clear_episodic_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onClearAllEpisodic
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteSweep,
+                                    contentDescription = "Clear all auto-episodic memories",
+                                    tint = palette.terracottaAccentText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Clear Episodic ($episodicCount auto) · Keeps Core Safe",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.terracottaAccentText
+                                )
+                            }
+                        }
+                    }
+
                     ClayTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -362,50 +472,52 @@ fun MemoryAndGuidesSheet(
                             )
                         }
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ClayButtonContainer(
-                            modifier = Modifier.height(38.dp),
-                            tone = if (filterCategory == null) ClayTone.TEAL else ClayTone.SOFT,
-                            cornerRadius = 12.dp,
-                            enforceMinTouchTarget = false,
-                            onClick = { filterCategory = null }
+                    if (selectedTierFilter != UnifiedMemoryFilter.EPISODIC) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "All (${memories.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (filterCategory == null) Color.White else palette.ink,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                        MemoryCategory.entries.forEach { cat ->
-                            val active = filterCategory == cat
-                            val count = memories.count { it.category == cat }
                             ClayButtonContainer(
                                 modifier = Modifier.height(38.dp),
-                                tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                tone = if (filterCategory == null) ClayTone.TEAL else ClayTone.SOFT,
                                 cornerRadius = 12.dp,
                                 enforceMinTouchTarget = false,
-                                onClick = { filterCategory = if (active) null else cat }
+                                onClick = { filterCategory = null }
                             ) {
                                 Text(
-                                    text = "${cat.label} ($count)",
+                                    text = "All (${effectiveEntries.size})",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Color.White else palette.ink,
+                                    color = if (filterCategory == null) Color.White else palette.ink,
                                     modifier = Modifier.padding(horizontal = 12.dp)
                                 )
+                            }
+                            MemoryCategory.entries.forEach { cat ->
+                                val active = filterCategory == cat
+                                val count = memories.count { it.category == cat }
+                                ClayButtonContainer(
+                                    modifier = Modifier.height(38.dp),
+                                    tone = if (active) ClayTone.TEAL else ClayTone.SOFT,
+                                    cornerRadius = 12.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { filterCategory = if (active) null else cat }
+                                ) {
+                                    Text(
+                                        text = "${cat.label} ($count)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) Color.White else palette.ink,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (filteredMemories.isEmpty()) {
+            if (filteredEntries.isEmpty()) {
                 item {
                     Column(
                         modifier = Modifier
@@ -429,15 +541,17 @@ fun MemoryAndGuidesSheet(
                             )
                         }
                         Text(
-                            text = if (memories.isEmpty()) "No memories saved yet" else "No matching memories",
+                            text = if (effectiveEntries.isEmpty()) "No memories saved yet" else "No matching memories",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
                         )
                         Text(
-                            text = if (memories.isEmpty()) {
+                            text = if (selectedTierFilter == UnifiedMemoryFilter.EPISODIC) {
+                                "Auto-episodic notes appear here from direct chats with JARVIS (ambient human talk is never stored)."
+                            } else if (effectiveEntries.isEmpty()) {
                                 "Tell JARVIS to remember preferences, facts, or routines — or add one above."
                             } else {
-                                "Try a different search keyword or switch the category filter."
+                                "Try a different search keyword or switch the filter pill."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
@@ -446,12 +560,15 @@ fun MemoryAndGuidesSheet(
                     }
                 }
             } else {
-                items(filteredMemories, key = { it.id }) { mem ->
+                items(filteredEntries, key = { "${it.tier.wireValue}_${it.id}" }) { entry ->
+                    val isEpisodic = entry.tier == UnifiedMemoryTier.EPISODIC
+                    val matchingCore = if (!isEpisodic) memories.firstOrNull { it.id == entry.id } else null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .claySurface(palette, cornerRadius = 19.dp)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                            .testTag("memory_entry_row_${entry.id}"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -460,20 +577,24 @@ fun MemoryAndGuidesSheet(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "${mem.category.label.uppercase()} · P${mem.importance}",
+                                text = if (isEpisodic) {
+                                    entry.sourceBadge.uppercase()
+                                } else {
+                                    "${entry.categoryLabel.uppercase()} · P${entry.importance}"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = if (mem.importance >= 4) {
-                                    palette.terracottaAccentText
-                                } else {
-                                    palette.tealAccentText
+                                color = when {
+                                    isEpisodic -> palette.tealAccentText
+                                    entry.importance >= 4 -> palette.terracottaAccentText
+                                    else -> palette.tealAccentText
                                 }
                             )
                             Text(
-                                text = mem.fact,
+                                text = entry.fact,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.ink
                             )
@@ -482,31 +603,58 @@ fun MemoryAndGuidesSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (isEpisodic) {
+                                ClayButtonContainer(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("memory_pin_to_core_${entry.id}"),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 11.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = { onPinEpisodicToCore(entry.id) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = "Pin to Core Memory",
+                                        tint = palette.terracottaAccentText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else if (matchingCore != null) {
+                                ClayButtonContainer(
+                                    modifier = Modifier.size(36.dp),
+                                    tone = ClayTone.SOFT,
+                                    cornerRadius = 11.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        editingMemory = matchingCore
+                                        editFactDraft = matchingCore.fact
+                                        editCategoryDraft = matchingCore.category
+                                        editImportanceDraft = matchingCore.importance.coerceIn(1, 5)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit Memory",
+                                        tint = palette.inkSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
                             ClayButtonContainer(
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("memory_delete_${entry.id}"),
                                 tone = ClayTone.SOFT,
                                 cornerRadius = 11.dp,
                                 enforceMinTouchTarget = false,
                                 onClick = {
-                                    editingMemory = mem
-                                    editFactDraft = mem.fact
-                                    editCategoryDraft = mem.category
-                                    editImportanceDraft = mem.importance.coerceIn(1, 5)
+                                    if (onDeleteUnifiedMemory != null) {
+                                        onDeleteUnifiedMemory(entry)
+                                    } else {
+                                        onDeleteMemory(entry.id)
+                                    }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Edit Memory",
-                                    tint = palette.inkSecondary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier.size(36.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 11.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = { onDeleteMemory(mem.id) }
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Delete,

@@ -97,6 +97,10 @@ class MainActivity : ComponentActivity() {
             if (!isDestroyed) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
+                            .schedulePeriodicHeartbeat(applicationContext)
+                    }
                 }
             }
         }

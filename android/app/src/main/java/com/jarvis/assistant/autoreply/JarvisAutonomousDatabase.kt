@@ -8,6 +8,13 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
 import android.util.Log
+import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
+import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
+import com.jarvis.assistant.hyperawareness.EpisodicMemoryRecord
+import com.jarvis.assistant.hyperawareness.EpisodicSourceType
+import com.jarvis.assistant.hyperawareness.MemoryTopicHasher
+import com.jarvis.assistant.hyperawareness.ProactiveCheckInOutcome
+import com.jarvis.assistant.hyperawareness.ProactiveCheckInRecord
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -374,6 +381,36 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_EPISODIC_MEMORIES (
+                id TEXT PRIMARY KEY,
+                category TEXT NOT NULL DEFAULT 'UNFINISHED_THREAD',
+                fact_summary_enc TEXT NOT NULL,
+                emotional_tone TEXT NOT NULL DEFAULT 'NEUTRAL',
+                salience_score REAL NOT NULL DEFAULT 0.75,
+                source_type TEXT NOT NULL DEFAULT 'DIRECT_CHAT',
+                last_mentioned_at_ms INTEGER NOT NULL DEFAULT 0,
+                mention_count INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PROACTIVE_CHECKIN_HISTORY (
+                id TEXT PRIMARY KEY,
+                topic_hash TEXT NOT NULL,
+                context_trigger TEXT NOT NULL DEFAULT '',
+                opener_text_enc TEXT NOT NULL DEFAULT '',
+                user_outcome TEXT NOT NULL DEFAULT 'PENDING',
+                timestamp_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -473,6 +510,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SCHEDULE ON $TABLE_PENDING_FOLLOW_UPS(reminder_status, timing_type, trigger_at_millis)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SOURCE_MSG ON $TABLE_PENDING_FOLLOW_UPS(source_message_id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SENDER_FP ON $TABLE_PENDING_FOLLOW_UPS(sender_key, intent_fingerprint, resolved)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_SALIENCE ON $TABLE_EPISODIC_MEMORIES(salience_score DESC, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_MENTIONED ON $TABLE_EPISODIC_MEMORIES(last_mentioned_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TOPIC_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(topic_hash, timestamp_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -556,6 +597,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SCHEDULE ON $TABLE_PENDING_FOLLOW_UPS(reminder_status, timing_type, trigger_at_millis)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SOURCE_MSG ON $TABLE_PENDING_FOLLOW_UPS(source_message_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FOLLOW_UPS_SENDER_FP ON $TABLE_PENDING_FOLLOW_UPS(sender_key, intent_fingerprint, resolved)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_SALIENCE ON $TABLE_EPISODIC_MEMORIES(salience_score DESC, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_MENTIONED ON $TABLE_EPISODIC_MEMORIES(last_mentioned_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TOPIC_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(topic_hash, timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
     }
 
     @Synchronized
@@ -734,6 +779,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_ACTIVITY_BRIEFING, null, null)
             writableDatabase.delete(TABLE_MESSAGE_FINGERPRINTS, null, null)
             writableDatabase.delete(TABLE_PENDING_FOLLOW_UPS, null, null)
+            writableDatabase.delete(TABLE_EPISODIC_MEMORIES, null, null)
+            writableDatabase.delete(TABLE_PROACTIVE_CHECKIN_HISTORY, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -2382,6 +2429,294 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun markFollowUpResolved(id: String): Int = resolveCommitment(id)
 
+    // ── Phase 4: Encrypted Episodic Memory Graph & Proactive Check-In History (v15) ──────
+
+    @Synchronized
+    fun upsertEpisodicMemory(record: EpisodicMemoryRecord): EpisodicMemoryRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanFact = record.factSummary.trim().take(240)
+        if (cleanFact.isEmpty()) return record
+        val normNew = MemoryTopicHasher.normalizeFactKey(cleanFact)
+        val existingList = getAllEpisodicMemories(nowMs = record.createdAtMillis, includeExpired = true)
+        val duplicate = existingList.firstOrNull { existing ->
+            existing.id == record.id ||
+                MemoryTopicHasher.normalizeFactKey(existing.factSummary) == normNew
+        }
+        val finalRecord = if (duplicate != null) {
+            duplicate.copy(
+                category = record.category,
+                factSummary = if (cleanFact.length >= duplicate.factSummary.length) cleanFact else duplicate.factSummary,
+                emotionalTone = record.emotionalTone,
+                salienceScore = maxOf(duplicate.salienceScore, record.salienceScore).coerceIn(0.1f, 1.0f),
+                sourceType = record.sourceType,
+                lastMentionedAtMillis = maxOf(duplicate.lastMentionedAtMillis, record.lastMentionedAtMillis),
+                mentionCount = maxOf(duplicate.mentionCount, record.mentionCount),
+                expiresAtMillis = record.expiresAtMillis ?: duplicate.expiresAtMillis
+            )
+        } else {
+            record.copy(
+                id = record.id.ifBlank { "ep_${UUID.randomUUID().toString().take(10)}" },
+                factSummary = cleanFact,
+                salienceScore = record.salienceScore.coerceIn(0.1f, 1.0f)
+            )
+        }
+
+        val cv = ContentValues().apply {
+            put("id", finalRecord.id)
+            put("category", finalRecord.category.wireValue)
+            put("fact_summary_enc", encryptField(finalRecord.factSummary))
+            put("emotional_tone", finalRecord.emotionalTone.wireValue)
+            put("salience_score", finalRecord.salienceScore)
+            put("source_type", finalRecord.sourceType.wireValue)
+            put("last_mentioned_at_ms", finalRecord.lastMentionedAtMillis)
+            put("mention_count", finalRecord.mentionCount.coerceAtLeast(0))
+            put("created_at_ms", finalRecord.createdAtMillis)
+            if (finalRecord.expiresAtMillis != null) {
+                put("expires_at_ms", finalRecord.expiresAtMillis)
+            } else {
+                putNull("expires_at_ms")
+            }
+        }
+        writableDatabase.insertWithOnConflict(TABLE_EPISODIC_MEMORIES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        pruneEpisodicMemoriesLocked(finalRecord.createdAtMillis)
+        return finalRecord
+    }
+
+    @Synchronized
+    fun getAllEpisodicMemories(
+        nowMs: Long = System.currentTimeMillis(),
+        includeExpired: Boolean = false
+    ): List<EpisodicMemoryRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<EpisodicMemoryRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, category, fact_summary_enc, emotional_tone, salience_score,
+                   source_type, last_mentioned_at_ms, mention_count, created_at_ms, expires_at_ms
+            FROM $TABLE_EPISODIC_MEMORIES
+            ORDER BY salience_score DESC, created_at_ms DESC
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val expiresAt = if (c.isNull(9)) null else c.getLong(9)
+                val item = EpisodicMemoryRecord(
+                    id = c.getString(0),
+                    category = EpisodicMemoryCategory.fromWire(c.getString(1)),
+                    factSummary = decryptField(c.getString(2).orEmpty()),
+                    emotionalTone = EpisodicEmotionalTone.fromWire(c.getString(3)),
+                    salienceScore = c.getFloat(4).coerceIn(0.05f, 1.0f),
+                    sourceType = EpisodicSourceType.fromWire(c.getString(5)),
+                    lastMentionedAtMillis = c.getLong(6),
+                    mentionCount = c.getInt(7).coerceAtLeast(0),
+                    createdAtMillis = c.getLong(8),
+                    expiresAtMillis = expiresAt
+                )
+                if (item.factSummary.isNotBlank() && (includeExpired || !item.isExpiredAt(nowMs))) {
+                    out.add(item)
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getEpisodicMemoryById(id: String): EpisodicMemoryRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return null
+        readableDatabase.rawQuery(
+            """
+            SELECT id, category, fact_summary_enc, emotional_tone, salience_score,
+                   source_type, last_mentioned_at_ms, mention_count, created_at_ms, expires_at_ms
+            FROM $TABLE_EPISODIC_MEMORIES
+            WHERE id = ?
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(cleanId)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            val expiresAt = if (c.isNull(9)) null else c.getLong(9)
+            return EpisodicMemoryRecord(
+                id = c.getString(0),
+                category = EpisodicMemoryCategory.fromWire(c.getString(1)),
+                factSummary = decryptField(c.getString(2).orEmpty()),
+                emotionalTone = EpisodicEmotionalTone.fromWire(c.getString(3)),
+                salienceScore = c.getFloat(4).coerceIn(0.05f, 1.0f),
+                sourceType = EpisodicSourceType.fromWire(c.getString(5)),
+                lastMentionedAtMillis = c.getLong(6),
+                mentionCount = c.getInt(7).coerceAtLeast(0),
+                createdAtMillis = c.getLong(8),
+                expiresAtMillis = expiresAt
+            )
+        }
+    }
+
+    @Synchronized
+    fun markEpisodicMemoryMentioned(id: String, mentionedAtMs: Long): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val existing = getEpisodicMemoryById(cleanId) ?: return 0
+        val cv = ContentValues().apply {
+            put("last_mentioned_at_ms", mentionedAtMs)
+            put("mention_count", existing.mentionCount + 1)
+        }
+        return writableDatabase.update(TABLE_EPISODIC_MEMORIES, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun deleteEpisodicMemory(id: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        return writableDatabase.delete(TABLE_EPISODIC_MEMORIES, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun clearAllEpisodicMemories(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_EPISODIC_MEMORIES, null, null)
+    }
+
+    private fun pruneEpisodicMemoriesLocked(nowMs: Long) {
+        runCatching {
+            writableDatabase.delete(
+                TABLE_EPISODIC_MEMORIES,
+                "expires_at_ms IS NOT NULL AND expires_at_ms <= ?",
+                arrayOf(nowMs.toString())
+            )
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_EPISODIC_MEMORIES
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_EPISODIC_MEMORIES
+                    ORDER BY salience_score DESC, created_at_ms DESC
+                    LIMIT $MAX_EPISODIC_MEMORY_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun recordProactiveCheckIn(record: ProactiveCheckInRecord): ProactiveCheckInRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val finalRecord = record.copy(
+            id = record.id.ifBlank { "chk_${UUID.randomUUID().toString().take(10)}" },
+            topicHash = record.topicHash.trim(),
+            contextTrigger = record.contextTrigger.trim().take(80),
+            openerText = record.openerText.trim().take(320)
+        )
+        val cv = ContentValues().apply {
+            put("id", finalRecord.id)
+            put("topic_hash", finalRecord.topicHash)
+            put("context_trigger", finalRecord.contextTrigger)
+            put("opener_text_enc", encryptField(finalRecord.openerText))
+            put("user_outcome", finalRecord.userOutcome.wireValue)
+            put("timestamp_ms", finalRecord.timestampMillis)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_PROACTIVE_CHECKIN_HISTORY, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        pruneProactiveCheckInHistoryLocked()
+        return finalRecord
+    }
+
+    @Synchronized
+    fun updateProactiveCheckInOutcome(id: String, outcome: ProactiveCheckInOutcome): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply {
+            put("user_outcome", outcome.wireValue)
+        }
+        return writableDatabase.update(TABLE_PROACTIVE_CHECKIN_HISTORY, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun getRecentProactiveCheckIns(limit: Int = MAX_CHECKIN_HISTORY_ROWS): List<ProactiveCheckInRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, MAX_CHECKIN_HISTORY_ROWS)
+        val out = mutableListOf<ProactiveCheckInRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, topic_hash, context_trigger, opener_text_enc, user_outcome, timestamp_ms
+            FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+            ORDER BY timestamp_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    ProactiveCheckInRecord(
+                        id = c.getString(0),
+                        topicHash = c.getString(1).orEmpty(),
+                        contextTrigger = c.getString(2).orEmpty(),
+                        openerText = decryptField(c.getString(3).orEmpty()),
+                        userOutcome = ProactiveCheckInOutcome.fromWire(c.getString(4)),
+                        timestampMillis = c.getLong(5)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getLastMentionedAtForTopicHash(topicHash: String): Long? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val clean = topicHash.trim()
+        if (clean.isEmpty()) return null
+        readableDatabase.rawQuery(
+            """
+            SELECT MAX(timestamp_ms)
+            FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+            WHERE topic_hash = ?
+            """.trimIndent(),
+            arrayOf(clean)
+        ).use { c ->
+            if (!c.moveToFirst() || c.isNull(0)) return null
+            return c.getLong(0)
+        }
+    }
+
+    @Synchronized
+    fun getTopicHashLastMentionedMap(): Map<String, Long> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = HashMap<String, Long>()
+        readableDatabase.rawQuery(
+            """
+            SELECT topic_hash, MAX(timestamp_ms)
+            FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+            GROUP BY topic_hash
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val hash = c.getString(0).orEmpty().trim()
+                if (hash.isNotEmpty() && !c.isNull(1)) {
+                    out[hash] = c.getLong(1)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun pruneProactiveCheckInHistoryLocked() {
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+                    ORDER BY timestamp_ms DESC
+                    LIMIT $MAX_CHECKIN_HISTORY_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -2432,7 +2767,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 14
+        const val DB_VERSION = 15
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -2443,6 +2778,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val TABLE_ACTIVITY_BRIEFING = "autoreply_activity_briefing"
         private const val TABLE_MESSAGE_FINGERPRINTS = "autoreply_message_fingerprints"
         const val TABLE_PENDING_FOLLOW_UPS = "pending_follow_ups"
+        const val TABLE_EPISODIC_MEMORIES = "episodic_memories"
+        const val TABLE_PROACTIVE_CHECKIN_HISTORY = "proactive_checkin_history"
 
         const val IDX_HISTORY_TS = "idx_reply_history_ts"
         const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
@@ -2452,6 +2789,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_FOLLOW_UPS_SCHEDULE = "idx_pending_follow_ups_schedule"
         const val IDX_FOLLOW_UPS_SOURCE_MSG = "idx_pending_follow_ups_source_msg"
         const val IDX_FOLLOW_UPS_SENDER_FP = "idx_pending_follow_ups_sender_fp"
+        const val IDX_EPISODIC_SALIENCE = "idx_episodic_memories_salience"
+        const val IDX_EPISODIC_MENTIONED = "idx_episodic_memories_mentioned"
+        const val IDX_CHECKIN_TOPIC_TS = "idx_proactive_checkin_topic_ts"
+        const val IDX_CHECKIN_TS = "idx_proactive_checkin_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,
@@ -2468,6 +2809,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val MAX_FINGERPRINT_ROWS = 1500
         private const val FINGERPRINT_TTL_MS = 14L * 24L * 3600_000L // 14 days
         private const val MAX_FOLLOW_UP_ROWS = 80
+        private const val MAX_EPISODIC_MEMORY_ROWS = 120
+        const val MAX_CHECKIN_HISTORY_ROWS = 20
         private const val DUAL_SOURCE_MERGE_WINDOW_MS = 5L * 60_000L
 
         @Volatile
