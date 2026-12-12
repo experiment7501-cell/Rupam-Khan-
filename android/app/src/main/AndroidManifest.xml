@@ -22,6 +22,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Android Native Device Automation & Message Auto-Reply Permissions -->
@@ -243,6 +244,35 @@
             android:name=".macro.MacroNotificationActionReceiver"
             android:enabled="true"
             android:exported="false" />
+
+        <!-- Background Spoken Reminder Playback Foreground Service (JARVIS Original Voice) -->
+        <service
+            android:name=".reminders.ReminderPlaybackService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Exact Reminder Alarm, Visual Lead Alert & Notification Action Receiver -->
+        <receiver
+            android:name=".reminders.ReminderAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- Reboot, Package Replace, Clock & Timezone Recovery Receiver for Active Reminders -->
+        <receiver
+            android:name=".reminders.ReminderBootAndTimeReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

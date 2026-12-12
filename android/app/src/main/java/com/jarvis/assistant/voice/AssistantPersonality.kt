@@ -594,12 +594,19 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "manage_reminder",
-                    description = "Create, list, complete, or delete reminders in JARVIS local vault.",
+                    description = "Create, update, list, complete, or delete JARVIS Reminders (strictly Reminders-only; supports exact date/time, recurrence, priority, spoken mode, and visual lead alerts).",
                     properties = mapOf(
-                        "action" to prop("string", "create | list | complete | delete"),
+                        "action" to prop("string", "create | update | list | complete | delete"),
                         "title" to prop("string", "Reminder title"),
-                        "minutes_from_now" to prop("integer", "Optional delay in minutes"),
-                        "notes" to prop("string", "Optional notes")
+                        "minutes_from_now" to prop("integer", "Optional relative delay in minutes"),
+                        "local_date" to prop("string", "Optional ISO date YYYY-MM-DD"),
+                        "local_time" to prop("string", "Optional 24-hour wall-clock time HH:mm"),
+                        "repeat_mode" to prop("string", "one_time | daily | weekly_custom | monthly | custom_interval"),
+                        "weekdays" to prop("string", "Optional comma-separated weekdays e.g. 'mon,wed,fri' or 'weekdays' or 'weekends'"),
+                        "priority" to prop("string", "normal | urgent"),
+                        "spoken_mode" to prop("string", "smart_quiet | always_speak | notification_only (default: smart_quiet)"),
+                        "lead_alert_minutes" to prop("integer", "Optional visual-only early alert: 0 | 5 | 15"),
+                        "notes" to prop("string", "Optional short note spoken aloud by JARVIS")
                     ),
                     required = listOf("action")
                 )

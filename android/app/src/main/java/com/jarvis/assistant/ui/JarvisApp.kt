@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.data.MainTab
-import com.jarvis.assistant.ui.components.ActiveTimersBar
 import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.GlassCottonDock
@@ -115,7 +114,7 @@ fun JarvisApp(
     val cameraSwitchNotice by viewModel.cameraSwitchNotice.collectAsStateWithLifecycle()
     val apiKeyValidationStatus by viewModel.apiKeyValidationStatus.collectAsStateWithLifecycle()
     val isValidatingApiKey by viewModel.isValidatingApiKey.collectAsStateWithLifecycle()
-    val activeTimers by viewModel.activeTimers.collectAsStateWithLifecycle()
+    val reminderPermissionHealth by viewModel.reminderPermissionHealth.collectAsStateWithLifecycle()
     val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
     val chatSessions by viewModel.chatSessions.collectAsStateWithLifecycle()
     val filteredHistorySessions by viewModel.filteredHistorySessions.collectAsStateWithLifecycle()
@@ -323,12 +322,6 @@ fun JarvisApp(
                                 }
                             )
 
-                            ActiveTimersBar(
-                                timers = activeTimers,
-                                onMarkCompleted = viewModel::markTimersCompleted,
-                                onDismiss = viewModel::dismissActiveTimer
-                            )
-
                             HorizontalPager(
                                 state = pagerState,
                                 beyondViewportPageCount = 0,
@@ -385,7 +378,6 @@ fun JarvisApp(
                                         viewModel.startNewChat(navigateToChat = true)
                                         viewModel.sendChatMessage(prompt)
                                     },
-                                    onQuickTimer = viewModel::scheduleActiveTimer,
                                     bootIntroPhase = bootIntroPhase,
                                     latestReplySession = latestReplySession,
                                     onOpenSession = { sid -> viewModel.openSession(sid, navigateToChat = true) },
@@ -574,16 +566,21 @@ fun JarvisApp(
                 RemindersSheet(
                     reminders = reminders,
                     batteryOptimizationIgnored = permissions.batteryOptimizationIgnored,
-                    onRequestBatteryUnrestricted = {
-                        viewModel.deviceController.openAndroidSettingsScreen("battery")
-                    },
+                    permissionHealth = reminderPermissionHealth,
+                    onRequestExactAlarms = viewModel::openExactAlarmSettings,
+                    onRequestNotifications = viewModel::openReminderNotificationSettings,
+                    onRequestBatteryUnrestricted = viewModel::openBatteryOptimizationSettings,
+                    onRequestDndPolicy = viewModel::openDndPolicySettings,
                     onDismiss = viewModel::dismissSheet,
                     onAddReminder = { title, notes, dueAtMs -> viewModel.addReminder(title, notes, dueAtMs) },
                     onUpdateReminder = viewModel::updateReminder,
+                    onSaveReminder = viewModel::saveReminder,
                     onToggleReminder = viewModel::toggleReminder,
+                    onTogglePauseReminder = viewModel::togglePauseReminder,
                     onSnoozeReminder = viewModel::snoozeReminder,
                     onClearMissed = viewModel::clearMissedReminders,
-                    onDeleteReminder = viewModel::deleteReminder
+                    onDeleteReminder = viewModel::deleteReminder,
+                    onRestoreReminder = viewModel::restoreDeletedReminder
                 )
             }
 

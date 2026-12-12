@@ -96,9 +96,7 @@ import kotlinx.coroutines.launch
 
 private data class QuickCommandSuggestion(
     val label: String,
-    val prompt: String,
-    val timerSeconds: Int? = null,
-    val timerLabel: String? = null
+    val prompt: String
 )
 
 private val DEFAULT_QUICK_COMMANDS = listOf(
@@ -111,10 +109,8 @@ private val DEFAULT_QUICK_COMMANDS = listOf(
         prompt = "Where am I right now? Use my device location."
     ),
     QuickCommandSuggestion(
-        label = "Set a 5 minute focus timer",
-        prompt = "Set a 5 minute timer labeled Focus Session.",
-        timerSeconds = 300,
-        timerLabel = "Focus Session"
+        label = "Remind me to drink water in 30m",
+        prompt = "Remind me to drink water in 30 minutes."
     )
 )
 
@@ -137,7 +133,6 @@ fun HomeHubScreen(
     onSelectTab: (MainTab) -> Unit,
     onOpenSheet: (ActiveModalSheet) -> Unit,
     onQuickPrompt: (String) -> Unit,
-    onQuickTimer: (Int, String) -> Unit = { _, _ -> },
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
     latestReplySession: ChatSessionRecord? = null,
     onOpenSession: (String) -> Unit = {},
@@ -1038,9 +1033,6 @@ fun HomeHubScreen(
                                     enabled = showSecondaryUi,
                                     cornerRadius = 14.dp,
                                     onClick = {
-                                        if (item.timerSeconds != null && item.timerLabel != null) {
-                                            onQuickTimer(item.timerSeconds, item.timerLabel)
-                                        }
                                         onQuickPrompt(item.prompt)
                                     }
                                 )

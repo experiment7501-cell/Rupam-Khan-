@@ -177,6 +177,24 @@ object BackupVaultManager {
                     put("completed", r.completed)
                     put("notes", r.notes)
                     put("createdAt", r.createdAtMs)
+                    put("localDate", r.localDate)
+                    put("localTime", r.localTime)
+                    put("zoneId", r.zoneId)
+                    put("repeatMode", r.repeatMode.wireValue)
+                    put("weekdayMask", r.weekdayMask)
+                    put("customIntervalValue", r.customIntervalValue)
+                    put("customIntervalUnit", r.customIntervalUnit.wireValue)
+                    put("endConditionType", r.endConditionType.wireValue)
+                    put("endDateIso", r.endDateIso)
+                    put("maxOccurrences", r.maxOccurrences)
+                    put("occurrencesFired", r.occurrencesFired)
+                    put("priority", r.priority.wireValue)
+                    put("urgentDndOverride", r.urgentDndOverride)
+                    put("spokenMode", r.spokenMode.wireValue)
+                    put("leadAlertMinutes", r.leadAlertMinutes)
+                    put("isPaused", r.isPaused)
+                    put("isMissed", r.isMissed)
+                    put("updatedAt", r.updatedAtMs)
                 }
             )
         }
@@ -662,14 +680,36 @@ object BackupVaultManager {
             val title = o.optString("title", o.optString("text", "")).trim()
             if (title.isEmpty()) continue
             val dueRaw = o.optLong("dueAt", -1L)
+            val createdAt = o.optLong("createdAt", System.currentTimeMillis())
+            val cleanedNotes = JarvisVaultDatabase.stripLegacyAlarmTimerNotesPrefix(
+                o.optString("notes", "").trim()
+            )
             add(
                 ReminderItem(
                     id = o.optString("id", "rem_${UUID.randomUUID().toString().take(8)}"),
                     title = title,
                     dueAtMs = if (dueRaw > 0L) dueRaw else null,
                     completed = o.optBoolean("completed", false),
-                    notes = o.optString("notes", "").trim(),
-                    createdAtMs = o.optLong("createdAt", System.currentTimeMillis())
+                    notes = cleanedNotes,
+                    createdAtMs = createdAt,
+                    localDate = o.optString("localDate", "").trim(),
+                    localTime = o.optString("localTime", "").trim(),
+                    zoneId = o.optString("zoneId", "").trim(),
+                    repeatMode = ReminderRepeatMode.fromWire(o.optString("repeatMode", "")),
+                    weekdayMask = o.optInt("weekdayMask", 0),
+                    customIntervalValue = o.optInt("customIntervalValue", 1).coerceAtLeast(1),
+                    customIntervalUnit = ReminderIntervalUnit.fromWire(o.optString("customIntervalUnit", "")),
+                    endConditionType = ReminderEndConditionType.fromWire(o.optString("endConditionType", "")),
+                    endDateIso = o.optString("endDateIso", "").trim(),
+                    maxOccurrences = o.optInt("maxOccurrences", 0).coerceAtLeast(0),
+                    occurrencesFired = o.optInt("occurrencesFired", 0).coerceAtLeast(0),
+                    priority = ReminderPriority.fromWire(o.optString("priority", "")),
+                    urgentDndOverride = o.optBoolean("urgentDndOverride", false),
+                    spokenMode = ReminderSpokenMode.fromWire(o.optString("spokenMode", "")),
+                    leadAlertMinutes = o.optInt("leadAlertMinutes", 0).coerceIn(0, 60),
+                    isPaused = o.optBoolean("isPaused", false),
+                    isMissed = o.optBoolean("isMissed", false),
+                    updatedAtMs = o.optLong("updatedAt", createdAt)
                 )
             )
         }

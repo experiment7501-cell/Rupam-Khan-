@@ -162,6 +162,10 @@ class MainActivity : ComponentActivity() {
             targetIntent.removeExtra(MacroNotificationController.EXTRA_OPEN_MACRO_CONFIRMATION)
             viewModel.openMacroConfirmationFromNotification()
         }
+        if (targetIntent?.getStringExtra("jarvis_open_sheet") == "reminders") {
+            targetIntent.removeExtra("jarvis_open_sheet")
+            viewModel.openSheet(com.jarvis.assistant.ui.ActiveModalSheet.REMINDERS)
+        }
     }
 
     override fun onStart() {

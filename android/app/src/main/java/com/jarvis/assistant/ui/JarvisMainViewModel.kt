@@ -31,7 +31,6 @@ import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.context.JarvisContextEngine
-import com.jarvis.assistant.data.ActiveTimerItem
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.ChatMessageItem
@@ -68,6 +67,12 @@ import com.jarvis.assistant.macro.MacroAgentOrchestrator
 import com.jarvis.assistant.macro.MacroConfirmationDecision
 import com.jarvis.assistant.macro.MacroExecutionState
 import com.jarvis.assistant.macro.MacroSafetyGate
+import com.jarvis.assistant.reminders.ReminderAlarmScheduler
+import com.jarvis.assistant.reminders.ReminderLiveEvents
+import com.jarvis.assistant.reminders.ReminderNotificationHelper
+import com.jarvis.assistant.reminders.ReminderPermissionHealth
+import com.jarvis.assistant.reminders.ReminderRecurrenceEngine
+import com.jarvis.assistant.reminders.ReminderVoiceCacheManager
 import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
 import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
@@ -175,7 +180,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         deviceController = deviceController,
         torchController = torchController,
         pcCompanionClient = pcCompanionClient,
-        onTimerScheduled = { sec, lbl -> scheduleActiveTimer(sec, lbl) },
         getLatestBriefingBatchIds = {
             pendingLiveBriefingIds.get().ifEmpty { latestChatBriefingIds.get() }
         },
@@ -231,8 +235,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     @Volatile
     private var lastLiveSessionStoppedAtMs = 0L
-
-    private val triggeredReminderKeys = mutableSetOf<String>()
 
     private val _combinedAudioLevel = MutableStateFlow(0f)
     val audioLevelFlow: StateFlow<Float> = _combinedAudioLevel.asStateFlow()
@@ -336,8 +338,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val isValidatingApiKey: StateFlow<Boolean> = _isValidatingApiKey.asStateFlow()
     private var apiKeyValidationJob: Job? = null
 
-    private val _activeTimers = MutableStateFlow<List<ActiveTimerItem>>(emptyList())
-    val activeTimers: StateFlow<List<ActiveTimerItem>> = _activeTimers.asStateFlow()
+    private val _reminderPermissionHealth = MutableStateFlow(ReminderPermissionHealth())
+    val reminderPermissionHealth: StateFlow<ReminderPermissionHealth> = _reminderPermissionHealth.asStateFlow()
 
     private val _ringingReminders = MutableStateFlow<List<ReminderItem>>(emptyList())
     val ringingReminders: StateFlow<List<ReminderItem>> = _ringingReminders.asStateFlow()
@@ -879,39 +881,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             refreshAutonomousCommData()
         }
 
-        // Reminder scheduler loop: alerts as soon as any pending reminder crosses its due timestamp
+        // Reconcile OS-backed exact reminders & pre-warm JARVIS Original Voice cache on startup
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ReminderNotificationHelper.ensureChannels(appContext)
+                ReminderAlarmScheduler.rescheduleAllActiveReminders(appContext)
+            }
+        }
+
+        // Observe OS-fired reminders for foreground visual banner only (spoken audio is owned by ReminderPlaybackService)
         viewModelScope.launch {
-            while (isActive) {
-                val now = System.currentTimeMillis()
-                val all = vault.reminders.value
-                var nextSoonestMs = Long.MAX_VALUE
-                val newlyDue = mutableListOf<ReminderItem>()
-                for (rem in all) {
-                    val due = rem.dueAtMs ?: continue
-                    if (rem.completed || due <= 0L) continue
-                    val key = "${rem.id}_$due"
-                    if (due <= now && triggeredReminderKeys.add(key)) {
-                        newlyDue.add(rem)
-                    } else if (due > now) {
-                        nextSoonestMs = minOf(nextSoonestMs, due - now)
-                    }
+            ReminderLiveEvents.firedReminders.collect { fired ->
+                _ringingReminders.update { cur ->
+                    if (cur.any { it.id == fired.id }) cur else cur + fired
                 }
-                if (newlyDue.isNotEmpty()) {
-                    _ringingReminders.update { cur ->
-                        val existingIds = cur.map { it.id }.toSet()
-                        cur + newlyDue.filterNot { it.id in existingIds }
-                    }
-                    if (!_liveState.value.isActive) {
-                        val speakMsg = if (newlyDue.size == 1) {
-                            "Reminder: ${newlyDue.first().title}"
-                        } else {
-                            "You have ${newlyDue.size} due reminders"
-                        }
-                        offlineTts.speak(speakMsg, settingsStore.current.language)
-                    }
-                }
-                val pollDelay = if (nextSoonestMs <= 120_000L) 2_000L else 10_000L
-                delay(pollDelay)
             }
         }
 
@@ -1110,6 +1093,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val health = deviceController.inspectPermissionsHealth()
                 .copy(lastWebSearchStatusCode = LiveWebSearchEngine.lastResultCode.value)
             _permissionsHealth.value = health
+            _reminderPermissionHealth.value = ReminderAlarmScheduler.inspectPermissionHealth(appContext)
             if (health.recordAudio && pendingEnableAllTimeBgVoice) {
                 pendingEnableAllTimeBgVoice = false
                 withContext(Dispatchers.Main) {
@@ -2345,32 +2329,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         sendChatMessage(lastUserMsg)
     }
 
-    fun scheduleActiveTimer(durationSeconds: Int, label: String) {
-        val safeSec = durationSeconds.coerceAtLeast(1)
-        val newTimer = ActiveTimerItem(
-            id = "tmr_${UUID.randomUUID().toString().take(8)}",
-            label = label.ifBlank { "Focus Timer" },
-            durationSec = safeSec,
-            endsAtMs = System.currentTimeMillis() + safeSec * 1000L,
-            completed = false
-        )
-        _activeTimers.update { list -> list + newTimer }
-        showToast("Timer started: ${newTimer.label}")
-    }
-
-    fun markTimersCompleted(ids: List<String>) {
-        if (ids.isEmpty()) return
-        val idSet = ids.toSet()
-        _activeTimers.update { list ->
-            list.map { if (it.id in idSet) it.copy(completed = true) else it }
-        }
-        showToast("Timer finished!")
-    }
-
-    fun dismissActiveTimer(id: String) {
-        _activeTimers.update { list -> list.filterNot { it.id == id } }
-    }
-
     // ── Settings, Memory, Guides, Contacts, Reminders & Backup ──────────────
 
     fun setLanguage(language: AssistantLanguage) {
@@ -2748,55 +2706,167 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun openExactAlarmSettings() {
+        runCatching { appContext.startActivity(ReminderAlarmScheduler.buildExactAlarmSettingsIntent(appContext)) }
+            .onFailure { deviceController.openAndroidSettingsScreen("app_details") }
+    }
+
+    fun openReminderNotificationSettings() {
+        runCatching { appContext.startActivity(ReminderAlarmScheduler.buildNotificationSettingsIntent(appContext)) }
+            .onFailure { deviceController.openAndroidSettingsScreen("app_details") }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        runCatching { appContext.startActivity(ReminderAlarmScheduler.buildBatteryOptimizationIntent(appContext)) }
+            .onFailure { deviceController.openAndroidSettingsScreen("battery") }
+    }
+
+    fun openDndPolicySettings() {
+        runCatching { appContext.startActivity(ReminderAlarmScheduler.buildDndPolicySettingsIntent()) }
+            .onFailure { deviceController.openAndroidSettingsScreen("dnd") }
+    }
+
+    fun saveReminder(item: ReminderItem) {
+        val cleanTitle = item.title.trim()
+        if (cleanTitle.isEmpty()) return
+        val zone = ReminderRecurrenceEngine.resolveZoneId(item.zoneId)
+        val normalized = if (item.dueAtMs != null && (item.localDate.isBlank() || item.localTime.isBlank())) {
+            val zdt = java.time.Instant.ofEpochMilli(item.dueAtMs).atZone(zone)
+            item.copy(
+                title = cleanTitle,
+                localDate = ReminderRecurrenceEngine.formatLocalDateIso(zdt.toLocalDate()),
+                localTime = ReminderRecurrenceEngine.formatLocalTime24(zdt.toLocalTime()),
+                zoneId = zone.id
+            )
+        } else {
+            item.copy(title = cleanTitle, zoneId = zone.id)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val isUpdate = vault.getReminderById(normalized.id) != null
+            val saved = vault.upsertReminder(normalized)
+            ReminderAlarmScheduler.scheduleReminder(appContext, saved)
+            ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, saved)
+            _ringingReminders.update { list -> list.filterNot { it.id == saved.id } }
+            scheduleDebouncedAutoBackup()
+            showToast(if (isUpdate) "Reminder updated." else "Reminder scheduled.")
+        }
+    }
+
     fun addReminder(title: String, notes: String = "", dueAtMs: Long? = null) {
         if (title.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            vault.upsertReminder(
-                ReminderItem(
-                    id = "rem_${UUID.randomUUID().toString().take(8)}",
-                    title = title.trim(),
-                    dueAtMs = dueAtMs,
-                    notes = notes.trim()
-                )
+        val zone = java.time.ZoneId.systemDefault()
+        val zdt = dueAtMs?.takeIf { it > 0L }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
+        saveReminder(
+            ReminderItem(
+                id = "rem_${UUID.randomUUID().toString().take(8)}",
+                title = title.trim(),
+                dueAtMs = dueAtMs,
+                notes = notes.trim(),
+                localDate = zdt?.let { ReminderRecurrenceEngine.formatLocalDateIso(it.toLocalDate()) }.orEmpty(),
+                localTime = zdt?.let { ReminderRecurrenceEngine.formatLocalTime24(it.toLocalTime()) }.orEmpty(),
+                zoneId = zone.id
             )
-            scheduleDebouncedAutoBackup()
-        }
+        )
     }
 
     fun updateReminder(id: String, title: String, notes: String, dueAtMs: Long?) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
         val existing = vault.reminders.value.firstOrNull { it.id == id } ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            vault.upsertReminder(
-                existing.copy(
-                    title = cleanTitle,
-                    notes = notes.trim(),
-                    dueAtMs = dueAtMs
-                )
+        val zone = java.time.ZoneId.systemDefault()
+        val zdt = dueAtMs?.takeIf { it > 0L }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
+        saveReminder(
+            existing.copy(
+                title = cleanTitle,
+                notes = notes.trim(),
+                dueAtMs = dueAtMs,
+                localDate = zdt?.let { ReminderRecurrenceEngine.formatLocalDateIso(it.toLocalDate()) } ?: existing.localDate,
+                localTime = zdt?.let { ReminderRecurrenceEngine.formatLocalTime24(it.toLocalTime()) } ?: existing.localTime,
+                zoneId = zone.id,
+                isMissed = false,
+                lastTriggeredEpochMs = 0L
             )
-            _ringingReminders.update { list -> list.filterNot { it.id == id } }
-            scheduleDebouncedAutoBackup()
-            showToast("Reminder updated.")
-        }
+        )
     }
 
     fun toggleReminder(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            val before = vault.getReminderById(id)
             vault.toggleReminderCompleted(id)
+            val after = vault.getReminderById(id)
+            if (after != null) {
+                if (after.completed) {
+                    ReminderAlarmScheduler.cancelReminder(appContext, after.id)
+                    ReminderNotificationHelper.cancelReminderNotification(appContext, after.id)
+                    ReminderVoiceCacheManager.deleteCacheForReminder(appContext, after.id)
+                } else {
+                    ReminderAlarmScheduler.scheduleReminder(appContext, after)
+                    ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, after)
+                }
+            } else if (before != null) {
+                ReminderAlarmScheduler.cancelReminder(appContext, before.id)
+            }
             _ringingReminders.update { list -> list.filterNot { it.id == id } }
+            scheduleDebouncedAutoBackup()
+        }
+    }
+
+    fun togglePauseReminder(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = vault.getReminderById(id) ?: return@launch
+            val nextPaused = !current.isPaused
+            val updated = vault.upsertReminder(current.copy(isPaused = nextPaused))
+            if (nextPaused) {
+                ReminderAlarmScheduler.cancelReminder(appContext, updated.id)
+                showToast("Paused '${updated.title}'.")
+            } else {
+                val now = System.currentTimeMillis()
+                val ready = if (updated.dueAtMs != null && updated.dueAtMs <= now && updated.isRepeating) {
+                    val next = ReminderRecurrenceEngine.computeNextOccurrenceAfter(updated, now)
+                    if (next != null) {
+                        vault.upsertReminder(
+                            updated.copy(
+                                dueAtMs = next.triggerEpochMs,
+                                localDate = next.localDateIso,
+                                localTime = next.localTime24,
+                                zoneId = next.zoneId,
+                                isMissed = false
+                            )
+                        )
+                    } else updated
+                } else updated
+                ReminderAlarmScheduler.scheduleReminder(appContext, ready, now)
+                ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, ready)
+                showToast("Resumed '${ready.title}'.")
+            }
             scheduleDebouncedAutoBackup()
         }
     }
 
     fun snoozeReminder(id: String, minutes: Int) {
         val existing = vault.reminders.value.firstOrNull { it.id == id } ?: return
-        val nextDue = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
+        val safeMinutes = minutes.coerceAtLeast(1)
+        val nextDue = System.currentTimeMillis() + safeMinutes * 60_000L
+        val zone = java.time.ZoneId.systemDefault()
+        val zdt = java.time.Instant.ofEpochMilli(nextDue).atZone(zone)
         viewModelScope.launch(Dispatchers.IO) {
-            vault.upsertReminder(existing.copy(dueAtMs = nextDue, completed = false))
+            val updated = vault.upsertReminder(
+                existing.copy(
+                    dueAtMs = nextDue,
+                    localDate = ReminderRecurrenceEngine.formatLocalDateIso(zdt.toLocalDate()),
+                    localTime = ReminderRecurrenceEngine.formatLocalTime24(zdt.toLocalTime()),
+                    zoneId = zone.id,
+                    completed = false,
+                    isPaused = false,
+                    isMissed = false,
+                    lastTriggeredEpochMs = 0L
+                )
+            )
+            ReminderNotificationHelper.cancelReminderNotification(appContext, id)
+            ReminderAlarmScheduler.scheduleReminder(appContext, updated)
             _ringingReminders.update { list -> list.filterNot { it.id == id } }
             scheduleDebouncedAutoBackup()
-            showToast("Snoozed '${existing.title}' for ${minutes}m.")
+            showToast("Snoozed '${existing.title}' for ${safeMinutes}m.")
         }
     }
 
@@ -2806,23 +2876,42 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearMissedReminders() {
         val now = System.currentTimeMillis()
-        val missedIds = vault.reminders.value
-            .filter { !it.completed && it.dueAtMs != null && it.dueAtMs in 1 until now }
-            .map { it.id }
-        if (missedIds.isEmpty()) return
+        val missed = vault.reminders.value.filter { it.isCurrentlyMissed(now) }
+        if (missed.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            missedIds.forEach { vault.deleteReminder(it) }
-            _ringingReminders.update { list -> list.filterNot { it.id in missedIds.toSet() } }
+            missed.forEach { item ->
+                vault.upsertReminder(item.copy(completed = true, isMissed = false))
+                ReminderAlarmScheduler.cancelReminder(appContext, item.id)
+                ReminderNotificationHelper.cancelReminderNotification(appContext, item.id)
+                ReminderVoiceCacheManager.deleteCacheForReminder(appContext, item.id)
+            }
+            val missedIdSet = missed.map { it.id }.toSet()
+            _ringingReminders.update { list -> list.filterNot { it.id in missedIdSet } }
             scheduleDebouncedAutoBackup()
-            showToast("Cleared ${missedIds.size} missed reminder(s).")
+            showToast("Marked ${missed.size} missed reminder(s) done.")
         }
     }
 
     fun deleteReminder(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             vault.deleteReminder(id)
+            ReminderAlarmScheduler.cancelReminder(appContext, id)
+            ReminderNotificationHelper.cancelReminderNotification(appContext, id)
+            ReminderVoiceCacheManager.deleteCacheForReminder(appContext, id)
             _ringingReminders.update { list -> list.filterNot { it.id == id } }
             scheduleDebouncedAutoBackup()
+        }
+    }
+
+    fun restoreDeletedReminder(item: ReminderItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val restored = vault.upsertReminder(item)
+            if (!restored.completed && !restored.isPaused) {
+                ReminderAlarmScheduler.scheduleReminder(appContext, restored)
+                ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, restored)
+            }
+            scheduleDebouncedAutoBackup()
+            showToast("Restored '${restored.title}'.")
         }
     }
 
@@ -2839,6 +2928,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 BackupVaultManager.importFromDocumentUri(appContext, uri, settingsStore, vault)
             } catch (_: Exception) {
                 -1
+            }
+            if (count >= 0) {
+                runCatching { ReminderAlarmScheduler.rescheduleAllActiveReminders(appContext) }
             }
             showToast(if (count >= 0) "Restored $count items from JARVIS backup." else "Invalid backup JSON file.")
         }
@@ -2863,6 +2955,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 -1
             }
+            if (count >= 0) {
+                runCatching { ReminderAlarmScheduler.rescheduleAllActiveReminders(appContext) }
+            }
             showToast(if (count >= 0) "Imported $count items from clipboard JSON." else "Clipboard does not contain valid JARVIS JSON.")
         }
     }
@@ -2879,8 +2974,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             internalLiveTurns.clear()
         }
         assistantTurnBuffer.clear()
-        triggeredReminderKeys.clear()
-        _activeTimers.value = emptyList()
+        vault.reminders.value.forEach { rem ->
+            ReminderAlarmScheduler.cancelReminder(appContext, rem.id)
+            ReminderNotificationHelper.cancelReminderNotification(appContext, rem.id)
+            ReminderVoiceCacheManager.deleteCacheForReminder(appContext, rem.id)
+        }
         _ringingReminders.value = emptyList()
         undoDeleteJob?.cancel()
         autoTitleJob?.cancel()

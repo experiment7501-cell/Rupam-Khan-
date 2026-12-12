@@ -39,7 +39,6 @@ class NativeToolExecutor(
     private val deviceController: NativeDeviceController,
     private val torchController: HardwareTorchController,
     private val pcCompanionClient: PcCompanionClient,
-    private val onTimerScheduled: (durationSec: Int, label: String) -> Unit = { _, _ -> },
     private val getLatestBriefingBatchIds: () -> List<String> = { emptyList() },
     private val onBriefingMarked: () -> Unit = {},
     private val onForgetRecentLiveMemory: (suspend (query: String, lastTurnCount: Int) -> JSONObject)? = null,
@@ -193,9 +192,6 @@ class NativeToolExecutor(
                     durationSeconds = durationSec,
                     label = label
                 )
-                if (ok && (mode.equals("timer", ignoreCase = true) || durationSec > 0)) {
-                    onTimerScheduled(durationSec.coerceAtLeast(1), label.ifBlank { "JARVIS Timer" })
-                }
                 JSONObject().put("ok", ok).put("message", msg)
             }
 
@@ -870,22 +866,76 @@ class NativeToolExecutor(
             "complete_or_delete_reminder" -> if (args.optBoolean("delete", false)) "delete" else "complete"
             else -> "list"
         }
+        val zone = java.time.ZoneId.systemDefault()
         return when (args.optString("action", inferredAction).lowercase()) {
             "create", "add" -> {
                 val title = args.optString("title", "").trim()
                 if (title.isEmpty()) return JSONObject().put("ok", false).put("error", "Missing reminder title.")
+                val nowMs = System.currentTimeMillis()
                 val mins = args.optInt("minutes_from_now", 0)
-                val due = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else null
+                val parsedDate = com.jarvis.assistant.reminders.ReminderRecurrenceEngine
+                    .parseLocalDateOrNull(args.optString("local_date", ""))
+                val parsedTime = com.jarvis.assistant.reminders.ReminderRecurrenceEngine
+                    .parseLocalTimeOrNull(args.optString("local_time", ""))
+                val repeatMode = com.jarvis.assistant.data.ReminderRepeatMode
+                    .fromWire(args.optString("repeat_mode", "one_time"))
+                val weekdayMask = parseWeekdaysMaskArg(args.optString("weekdays", ""))
+                val priority = com.jarvis.assistant.data.ReminderPriority
+                    .fromWire(args.optString("priority", "normal"))
+                val spokenMode = com.jarvis.assistant.data.ReminderSpokenMode
+                    .fromWire(args.optString("spoken_mode", "smart_quiet"))
+                val leadAlertMinutes = args.optInt("lead_alert_minutes", 0).let {
+                    if (it in setOf(0, 5, 15)) it else 0
+                }
+
+                val targetZdt = when {
+                    parsedDate != null && parsedTime != null ->
+                        java.time.ZonedDateTime.of(parsedDate, parsedTime, zone)
+                    parsedTime != null -> {
+                        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+                        val candidate = java.time.ZonedDateTime.of(today, parsedTime, zone)
+                        if (candidate.toInstant().toEpochMilli() <= nowMs) candidate.plusDays(1) else candidate
+                    }
+                    mins > 0 -> java.time.Instant.ofEpochMilli(nowMs + mins * 60_000L).atZone(zone)
+                    else -> null
+                }
+
+                val occurrence = targetZdt?.let { zdt ->
+                    com.jarvis.assistant.reminders.ReminderRecurrenceEngine.computeInitialOccurrence(
+                        localDate = zdt.toLocalDate(),
+                        localTime = zdt.toLocalTime().withSecond(0).withNano(0),
+                        zoneId = zone,
+                        repeatMode = repeatMode,
+                        weekdayMask = weekdayMask,
+                        nowMs = nowMs
+                    )
+                }
+
                 val item = vault.upsertReminder(
                     ReminderItem(
                         id = "rem_${UUID.randomUUID().toString().take(8)}",
                         title = title,
-                        dueAtMs = due,
-                        notes = args.optString("notes", "")
+                        dueAtMs = occurrence?.triggerEpochMs,
+                        notes = args.optString("notes", ""),
+                        localDate = occurrence?.localDateIso.orEmpty(),
+                        localTime = occurrence?.localTime24.orEmpty(),
+                        zoneId = occurrence?.zoneId ?: zone.id,
+                        repeatMode = repeatMode,
+                        weekdayMask = if (repeatMode == com.jarvis.assistant.data.ReminderRepeatMode.WEEKLY_CUSTOM) weekdayMask else 0,
+                        priority = priority,
+                        spokenMode = spokenMode,
+                        leadAlertMinutes = leadAlertMinutes
                     )
                 )
+                com.jarvis.assistant.reminders.ReminderAlarmScheduler.scheduleReminder(appContext, item)
+                com.jarvis.assistant.reminders.ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, item)
                 JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
-                JSONObject().put("ok", true).put("id", item.id).put("message", "Reminder saved: ${item.title}")
+                JSONObject()
+                    .put("ok", true)
+                    .put("id", item.id)
+                    .put("dueAtMs", item.dueAtMs ?: JSONObject.NULL)
+                    .put("spokenMode", item.spokenMode.wireValue)
+                    .put("message", "Reminder scheduled: ${item.title}")
             }
 
             "update" -> {
@@ -896,13 +946,21 @@ class NativeToolExecutor(
                 if (match != null) {
                     val mins = args.optInt("minutes_from_now", -1)
                     val nextDue = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else match.dueAtMs
+                    val zdt = nextDue?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
                     val updated = vault.upsertReminder(
                         match.copy(
                             title = args.optString("new_title", "").ifBlank { title.ifBlank { match.title } },
                             notes = args.optString("notes", match.notes),
-                            dueAtMs = nextDue
+                            dueAtMs = nextDue,
+                            localDate = zdt?.let { com.jarvis.assistant.reminders.ReminderRecurrenceEngine.formatLocalDateIso(it.toLocalDate()) } ?: match.localDate,
+                            localTime = zdt?.let { com.jarvis.assistant.reminders.ReminderRecurrenceEngine.formatLocalTime24(it.toLocalTime()) } ?: match.localTime,
+                            zoneId = zone.id,
+                            isMissed = false,
+                            lastTriggeredEpochMs = 0L
                         )
                     )
+                    com.jarvis.assistant.reminders.ReminderAlarmScheduler.scheduleReminder(appContext, updated)
+                    com.jarvis.assistant.reminders.ReminderVoiceCacheManager.preSynthesizeOrEnqueueBackfill(appContext, updated)
                     JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                     JSONObject().put("ok", true).put("id", updated.id).put("message", "Updated reminder '${updated.title}'.")
                 } else {
@@ -917,6 +975,9 @@ class NativeToolExecutor(
                 }
                 if (match != null) {
                     vault.toggleReminderCompleted(match.id)
+                    com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appContext, match.id)
+                    com.jarvis.assistant.reminders.ReminderNotificationHelper.cancelReminderNotification(appContext, match.id)
+                    com.jarvis.assistant.reminders.ReminderVoiceCacheManager.deleteCacheForReminder(appContext, match.id)
                     JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                     JSONObject().put("ok", true).put("message", "Marked '${match.title}' complete.")
                 } else {
@@ -929,6 +990,9 @@ class NativeToolExecutor(
                 val match = vault.reminders.value.firstOrNull { it.title.lowercase().contains(title) }
                 if (match != null) {
                     vault.deleteReminder(match.id)
+                    com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appContext, match.id)
+                    com.jarvis.assistant.reminders.ReminderNotificationHelper.cancelReminderNotification(appContext, match.id)
+                    com.jarvis.assistant.reminders.ReminderVoiceCacheManager.deleteCacheForReminder(appContext, match.id)
                     JarvisAutoBackupWorker.triggerDebouncedEditBackup(appContext, settingsStore, vault)
                     JSONObject().put("ok", true).put("message", "Deleted reminder '${match.title}'.")
                 } else {
@@ -941,9 +1005,13 @@ class NativeToolExecutor(
                 vault.reminders.value.take(20).forEach { r ->
                     arr.put(
                         JSONObject()
+                            .put("id", r.id)
                             .put("title", r.title)
                             .put("completed", r.completed)
                             .put("dueAtMs", r.dueAtMs ?: JSONObject.NULL)
+                            .put("repeatMode", r.repeatMode.wireValue)
+                            .put("priority", r.priority.wireValue)
+                            .put("spokenMode", r.spokenMode.wireValue)
                     )
                 }
                 JSONObject()
@@ -952,6 +1020,30 @@ class NativeToolExecutor(
                     .put("message", "Found ${vault.reminders.value.count { !it.completed }} pending reminders.")
             }
         }
+    }
+
+    private fun parseWeekdaysMaskArg(raw: String): Int {
+        val clean = raw.trim().lowercase()
+        if (clean.isEmpty()) return 0
+        if (clean == "weekdays") return com.jarvis.assistant.reminders.ReminderRecurrenceEngine.WEEKDAYS_MASK
+        if (clean == "weekends") return com.jarvis.assistant.reminders.ReminderRecurrenceEngine.WEEKENDS_MASK
+        var mask = 0
+        clean.split(',', ' ', ';').map { it.trim() }.forEach { tok ->
+            val day = when {
+                tok.startsWith("mon") -> java.time.DayOfWeek.MONDAY
+                tok.startsWith("tue") -> java.time.DayOfWeek.TUESDAY
+                tok.startsWith("wed") -> java.time.DayOfWeek.WEDNESDAY
+                tok.startsWith("thu") -> java.time.DayOfWeek.THURSDAY
+                tok.startsWith("fri") -> java.time.DayOfWeek.FRIDAY
+                tok.startsWith("sat") -> java.time.DayOfWeek.SATURDAY
+                tok.startsWith("sun") -> java.time.DayOfWeek.SUNDAY
+                else -> null
+            }
+            if (day != null) {
+                mask = mask or com.jarvis.assistant.reminders.ReminderRecurrenceEngine.dayOfWeekToBit(day)
+            }
+        }
+        return mask
     }
 
     private fun handleMemoryTool(args: JSONObject): JSONObject {

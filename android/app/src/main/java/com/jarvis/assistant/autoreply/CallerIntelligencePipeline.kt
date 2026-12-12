@@ -602,10 +602,27 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
+        @JvmStatic
+        @JvmOverloads
+        fun synthesizeOriginalVoiceWavSync(
+            text: String,
+            languageCode: String,
+            context: Context,
+            readTimeoutMs: Int = 12_000
+        ): ByteArray? {
+            return fetchGeminiTtsWavSync(
+                text = text,
+                languageCode = languageCode,
+                context = context.applicationContext,
+                readTimeoutMs = readTimeoutMs
+            )
+        }
+
         private fun fetchGeminiTtsWavSync(
             text: String,
             languageCode: String,
-            context: Context
+            context: Context,
+            readTimeoutMs: Int = 15_000
         ): ByteArray? {
             val baseUrl = resolveConfiguredServerBaseUrl(context)
             val voiceName = resolveConfiguredVoiceName(context)
@@ -613,7 +630,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val hasCustomKey = apiKey.isNotEmpty()
 
             if (hasCustomKey) {
-                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey)
+                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey, readTimeoutMs)
                 if (directWav != null && directWav.size > 44) {
                     lastVoiceDiagnosticMessage = ""
                     return directWav
@@ -633,8 +650,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     path = "/api/tts",
                     body = payload,
                     context = context,
-                    connectTimeoutMs = 4_000,
-                    readTimeoutMs = 11_000
+                    connectTimeoutMs = minOf(4_000, readTimeoutMs),
+                    readTimeoutMs = readTimeoutMs
                 )
                 val audioB64 = res?.optString("audio", "")?.trim() ?: ""
                 if (audioB64.length > 64) {
@@ -699,7 +716,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private fun fetchGeminiTtsDirectRest(
             text: String,
             voiceName: String,
-            apiKey: String
+            apiKey: String,
+            readTimeoutMs: Int = 15_000
         ): ByteArray? {
             val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
             val cleanSpokenText = normalizeTextForSpeech(text, maxChars = 650)
@@ -730,7 +748,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    readTimeoutMs = 15_000
+                    readTimeoutMs = readTimeoutMs
                 )
                 val candidates = res?.optJSONArray("candidates") ?: continue
                 if (candidates.length() == 0) continue

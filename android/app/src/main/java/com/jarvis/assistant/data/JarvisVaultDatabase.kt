@@ -17,6 +17,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -143,6 +145,13 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             """.trimIndent()
         )
 
+        createRemindersTableV8(db)
+
+        createDailyLiveHubTablesAndIndexes(db)
+        createGreetingSessionStateTable(db)
+    }
+
+    private fun createRemindersTableV8(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS reminders (
@@ -151,13 +160,35 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 due_at_ms INTEGER,
                 completed INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NOT NULL DEFAULT '',
-                created_at_ms INTEGER NOT NULL
+                created_at_ms INTEGER NOT NULL,
+                local_date TEXT NOT NULL DEFAULT '',
+                local_time TEXT NOT NULL DEFAULT '',
+                zone_id TEXT NOT NULL DEFAULT '',
+                repeat_mode TEXT NOT NULL DEFAULT 'one_time',
+                weekday_mask INTEGER NOT NULL DEFAULT 0,
+                custom_interval_value INTEGER NOT NULL DEFAULT 1,
+                custom_interval_unit TEXT NOT NULL DEFAULT 'hours',
+                end_condition_type TEXT NOT NULL DEFAULT 'none',
+                end_date_iso TEXT NOT NULL DEFAULT '',
+                max_occurrences INTEGER NOT NULL DEFAULT 0,
+                occurrences_fired INTEGER NOT NULL DEFAULT 0,
+                priority TEXT NOT NULL DEFAULT 'normal',
+                urgent_dnd_override INTEGER NOT NULL DEFAULT 0,
+                spoken_mode TEXT NOT NULL DEFAULT 'smart_quiet',
+                lead_alert_minutes INTEGER NOT NULL DEFAULT 0,
+                is_paused INTEGER NOT NULL DEFAULT 0,
+                is_missed INTEGER NOT NULL DEFAULT 0,
+                voice_cache_path TEXT NOT NULL DEFAULT '',
+                voice_cache_hash TEXT NOT NULL DEFAULT '',
+                last_triggered_epoch_ms INTEGER NOT NULL DEFAULT 0,
+                last_audio_fallback_reason TEXT NOT NULL DEFAULT '',
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
-
-        createDailyLiveHubTablesAndIndexes(db)
-        createGreetingSessionStateTable(db)
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_reminders_active_due ON reminders(completed, is_paused, due_at_ms ASC)"
+        )
     }
 
     private fun createGreetingSessionStateTable(db: SQLiteDatabase) {
@@ -334,8 +365,114 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         if (oldVersion < 7) {
             createGreetingSessionStateTable(db)
         }
+        if (oldVersion < 8) {
+            migrateRemindersToV8(db)
+        }
         // Ensure all core tables exist even on partial upgrades
         onCreate(db)
+    }
+
+    /**
+     * Non-destructive v7 -> v8 Reminders-only migration:
+     * - Adds structured wall-clock, recurrence, priority, spoken-mode, voice-cache, and idempotency columns.
+     * - Cleans legacy Alarm/Timer metadata prefixes in notes (and drops any legacy Alarm/Timer-only tags)
+     *   while preserving every existing user reminder intact without wiping data.
+     * - Backfills `local_date`, `local_time`, and `zone_id` from existing `due_at_ms`.
+     */
+    internal fun migrateRemindersToV8(db: SQLiteDatabase) {
+        val cols = getTableColumns(db, "reminders")
+        if (cols.isEmpty()) {
+            createRemindersTableV8(db)
+            return
+        }
+        addColumnIfMissing(db, "reminders", "local_date", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "local_time", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "zone_id", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "repeat_mode", "TEXT NOT NULL DEFAULT 'one_time'")
+        addColumnIfMissing(db, "reminders", "weekday_mask", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "custom_interval_value", "INTEGER NOT NULL DEFAULT 1")
+        addColumnIfMissing(db, "reminders", "custom_interval_unit", "TEXT NOT NULL DEFAULT 'hours'")
+        addColumnIfMissing(db, "reminders", "end_condition_type", "TEXT NOT NULL DEFAULT 'none'")
+        addColumnIfMissing(db, "reminders", "end_date_iso", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "max_occurrences", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "occurrences_fired", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "priority", "TEXT NOT NULL DEFAULT 'normal'")
+        addColumnIfMissing(db, "reminders", "urgent_dnd_override", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "spoken_mode", "TEXT NOT NULL DEFAULT 'smart_quiet'")
+        addColumnIfMissing(db, "reminders", "lead_alert_minutes", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "is_paused", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "is_missed", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "voice_cache_path", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "voice_cache_hash", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "last_triggered_epoch_ms", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, "reminders", "last_audio_fallback_reason", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "reminders", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0")
+
+        val hasLegacyKindCol = "kind" in cols || "type" in cols
+        val defaultZone = ZoneId.systemDefault()
+
+        db.beginTransaction()
+        try {
+            val selectSql = buildString {
+                append("SELECT id, title, due_at_ms, notes, created_at_ms, local_date, local_time, zone_id, repeat_mode, priority")
+                if ("kind" in cols) append(", kind")
+                if ("type" in cols) append(", type")
+                append(" FROM reminders")
+            }
+            val updates = mutableListOf<Pair<String, ContentValues>>()
+            db.rawQuery(selectSql, null).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val dueAtMs = if (c.isNull(2)) null else c.getLong(2)
+                    val rawNotes = c.getString(3).orEmpty()
+                    val createdAtMs = c.getLong(4)
+                    val existingDate = c.getString(5).orEmpty()
+                    val existingTime = c.getString(6).orEmpty()
+                    val existingZone = c.getString(7).orEmpty()
+                    val existingRepeat = c.getString(8).orEmpty()
+                    val existingPriority = c.getString(9).orEmpty()
+
+                    val parsedLegacy = parseLegacyReminderNotes(rawNotes)
+                    val cv = ContentValues().apply {
+                        put("notes", parsedLegacy.cleanedNotes)
+                        put("updated_at_ms", createdAtMs)
+                        if (existingPriority.isBlank() || existingPriority == "normal") {
+                            if (parsedLegacy.isUrgent) put("priority", ReminderPriority.URGENT.wireValue)
+                        }
+                        if (existingRepeat.isBlank() || existingRepeat == "one_time") {
+                            if (parsedLegacy.repeatMode != ReminderRepeatMode.ONE_TIME) {
+                                put("repeat_mode", parsedLegacy.repeatMode.wireValue)
+                                if (parsedLegacy.weekdayMask != 0) {
+                                    put("weekday_mask", parsedLegacy.weekdayMask)
+                                }
+                            }
+                        }
+                        if (dueAtMs != null && dueAtMs > 0L && (existingDate.isBlank() || existingTime.isBlank())) {
+                            val zdt = Instant.ofEpochMilli(dueAtMs).atZone(defaultZone)
+                            put("local_date", zdt.toLocalDate().toString())
+                            put("local_time", String.format(Locale.US, "%02d:%02d", zdt.hour, zdt.minute))
+                            put("zone_id", existingZone.ifBlank { defaultZone.id })
+                        } else if (existingZone.isBlank()) {
+                            put("zone_id", defaultZone.id)
+                        }
+                        if (hasLegacyKindCol) {
+                            if ("kind" in cols) put("kind", "reminder")
+                            if ("type" in cols) put("type", "reminder")
+                        }
+                    }
+                    updates.add(id to cv)
+                }
+            }
+            updates.forEach { (id, cv) ->
+                db.update("reminders", cv, "id = ?", arrayOf(id))
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_reminders_active_due ON reminders(completed, is_paused, due_at_ms ASC)"
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun migrateChatMessagesToV5MultiSession(db: SQLiteDatabase) {
@@ -2604,41 +2741,194 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         )
         cursor.use { c ->
             while (c.moveToNext()) {
-                val dueIdx = c.getColumnIndexOrThrow("due_at_ms")
-                list.add(
-                    ReminderItem(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
-                        title = c.getString(c.getColumnIndexOrThrow("title")),
-                        dueAtMs = if (c.isNull(dueIdx)) null else c.getLong(dueIdx),
-                        completed = c.getInt(c.getColumnIndexOrThrow("completed")) != 0,
-                        notes = c.getString(c.getColumnIndexOrThrow("notes")) ?: "",
-                        createdAtMs = c.getLong(c.getColumnIndexOrThrow("created_at_ms"))
-                    )
-                )
+                list.add(readReminderRow(c))
             }
         }
         return list
     }
 
     @Synchronized
-    fun upsertReminder(item: ReminderItem): ReminderItem {
-        val values = ContentValues().apply {
-            put("id", item.id.ifBlank { "rem_${UUID.randomUUID().toString().take(8)}" })
+    fun getReminderById(id: String): ReminderItem? {
+        if (id.isBlank()) return null
+        readableDatabase.query(
+            "reminders",
+            null,
+            "id = ?",
+            arrayOf(id),
+            null,
+            null,
+            null,
+            "1"
+        ).use { c ->
+            return if (c.moveToFirst()) readReminderRow(c) else null
+        }
+    }
+
+    private fun readReminderRow(c: android.database.Cursor): ReminderItem {
+        fun str(col: String, fallback: String = ""): String {
+            val idx = c.getColumnIndex(col)
+            return if (idx >= 0 && !c.isNull(idx)) c.getString(idx) ?: fallback else fallback
+        }
+        fun intVal(col: String, fallback: Int = 0): Int {
+            val idx = c.getColumnIndex(col)
+            return if (idx >= 0 && !c.isNull(idx)) c.getInt(idx) else fallback
+        }
+        fun longVal(col: String, fallback: Long = 0L): Long {
+            val idx = c.getColumnIndex(col)
+            return if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else fallback
+        }
+        val dueIdx = c.getColumnIndexOrThrow("due_at_ms")
+        val createdAt = longVal("created_at_ms", System.currentTimeMillis())
+        return ReminderItem(
+            id = c.getString(c.getColumnIndexOrThrow("id")),
+            title = c.getString(c.getColumnIndexOrThrow("title")),
+            dueAtMs = if (c.isNull(dueIdx)) null else c.getLong(dueIdx),
+            completed = c.getInt(c.getColumnIndexOrThrow("completed")) != 0,
+            notes = str("notes"),
+            createdAtMs = createdAt,
+            localDate = str("local_date"),
+            localTime = str("local_time"),
+            zoneId = str("zone_id"),
+            repeatMode = ReminderRepeatMode.fromWire(str("repeat_mode", "one_time")),
+            weekdayMask = intVal("weekday_mask", 0),
+            customIntervalValue = intVal("custom_interval_value", 1).coerceAtLeast(1),
+            customIntervalUnit = ReminderIntervalUnit.fromWire(str("custom_interval_unit", "hours")),
+            endConditionType = ReminderEndConditionType.fromWire(str("end_condition_type", "none")),
+            endDateIso = str("end_date_iso"),
+            maxOccurrences = intVal("max_occurrences", 0).coerceAtLeast(0),
+            occurrencesFired = intVal("occurrences_fired", 0).coerceAtLeast(0),
+            priority = ReminderPriority.fromWire(str("priority", "normal")),
+            urgentDndOverride = intVal("urgent_dnd_override", 0) != 0,
+            spokenMode = ReminderSpokenMode.fromWire(str("spoken_mode", "smart_quiet")),
+            leadAlertMinutes = intVal("lead_alert_minutes", 0).coerceIn(0, 60),
+            isPaused = intVal("is_paused", 0) != 0,
+            isMissed = intVal("is_missed", 0) != 0,
+            voiceCachePath = str("voice_cache_path"),
+            voiceCacheHash = str("voice_cache_hash"),
+            lastTriggeredEpochMs = longVal("last_triggered_epoch_ms", 0L),
+            lastAudioFallbackReason = str("last_audio_fallback_reason"),
+            updatedAtMs = longVal("updated_at_ms", createdAt).let { if (it <= 0L) createdAt else it }
+        )
+    }
+
+    private fun reminderToContentValues(item: ReminderItem): ContentValues {
+        val resolvedId = item.id.ifBlank { "rem_${UUID.randomUUID().toString().take(8)}" }
+        return ContentValues().apply {
+            put("id", resolvedId)
             put("title", item.title.trim())
             if (item.dueAtMs != null) put("due_at_ms", item.dueAtMs) else putNull("due_at_ms")
             put("completed", if (item.completed) 1 else 0)
-            put("notes", item.notes.trim())
+            put("notes", stripLegacyAlarmTimerNotesPrefix(item.notes.trim()))
             put("created_at_ms", item.createdAtMs)
+            put("local_date", item.localDate.trim())
+            put("local_time", item.localTime.trim())
+            put("zone_id", item.zoneId.trim())
+            put("repeat_mode", item.repeatMode.wireValue)
+            put("weekday_mask", item.weekdayMask)
+            put("custom_interval_value", item.customIntervalValue.coerceAtLeast(1))
+            put("custom_interval_unit", item.customIntervalUnit.wireValue)
+            put("end_condition_type", item.endConditionType.wireValue)
+            put("end_date_iso", item.endDateIso.trim())
+            put("max_occurrences", item.maxOccurrences.coerceAtLeast(0))
+            put("occurrences_fired", item.occurrencesFired.coerceAtLeast(0))
+            put("priority", item.priority.wireValue)
+            put("urgent_dnd_override", if (item.urgentDndOverride) 1 else 0)
+            put("spoken_mode", item.spokenMode.wireValue)
+            put("lead_alert_minutes", item.leadAlertMinutes.coerceIn(0, 60))
+            put("is_paused", if (item.isPaused) 1 else 0)
+            put("is_missed", if (item.isMissed) 1 else 0)
+            put("voice_cache_path", item.voiceCachePath.trim())
+            put("voice_cache_hash", item.voiceCacheHash.trim())
+            put("last_triggered_epoch_ms", item.lastTriggeredEpochMs.coerceAtLeast(0L))
+            put("last_audio_fallback_reason", item.lastAudioFallbackReason.trim().take(240))
+            put("updated_at_ms", item.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis())
         }
-        writableDatabase.insertWithOnConflict("reminders", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun upsertReminder(item: ReminderItem): ReminderItem {
+        val resolvedId = item.id.ifBlank { "rem_${UUID.randomUUID().toString().take(8)}" }
+        val normalized = item.copy(
+            id = resolvedId,
+            title = item.title.trim(),
+            notes = stripLegacyAlarmTimerNotesPrefix(item.notes.trim()),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        writableDatabase.insertWithOnConflict(
+            "reminders",
+            null,
+            reminderToContentValues(normalized),
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
         _reminders.value = queryReminders()
-        return item
+        return normalized
+    }
+
+    /**
+     * Atomic idempotency guard: returns true ONLY for the first caller claiming a trigger
+     * for [reminderId] at [triggerEpochMs] (within a 45-second deduplication window).
+     */
+    @Synchronized
+    fun claimReminderTriggerAtomically(
+        reminderId: String,
+        triggerEpochMs: Long,
+        dedupWindowMs: Long = 45_000L
+    ): Boolean {
+        if (reminderId.isBlank() || triggerEpochMs <= 0L) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val current = getReminderById(reminderId) ?: return false
+            if (current.completed || current.isPaused) return false
+            val last = current.lastTriggeredEpochMs
+            if (last > 0L && kotlin.math.abs(triggerEpochMs - last) < dedupWindowMs) {
+                return false
+            }
+            val cv = ContentValues().apply {
+                put("last_triggered_epoch_ms", triggerEpochMs)
+                put("updated_at_ms", System.currentTimeMillis())
+            }
+            db.update("reminders", cv, "id = ?", arrayOf(reminderId))
+            db.setTransactionSuccessful()
+            true
+        } finally {
+            db.endTransaction()
+            _reminders.value = queryReminders()
+        }
+    }
+
+    @Synchronized
+    fun updateReminderVoiceCache(reminderId: String, cachePath: String, cacheHash: String) {
+        if (reminderId.isBlank()) return
+        val cv = ContentValues().apply {
+            put("voice_cache_path", cachePath.trim())
+            put("voice_cache_hash", cacheHash.trim())
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        writableDatabase.update("reminders", cv, "id = ?", arrayOf(reminderId))
+        _reminders.value = queryReminders()
+    }
+
+    @Synchronized
+    fun recordReminderAudioFallbackReason(reminderId: String, reason: String) {
+        if (reminderId.isBlank()) return
+        val cv = ContentValues().apply {
+            put("last_audio_fallback_reason", reason.trim().take(240))
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        writableDatabase.update("reminders", cv, "id = ?", arrayOf(reminderId))
+        _reminders.value = queryReminders()
     }
 
     @Synchronized
     fun toggleReminderCompleted(id: String) {
-        val current = _reminders.value.firstOrNull { it.id == id } ?: return
-        upsertReminder(current.copy(completed = !current.completed))
+        val current = _reminders.value.firstOrNull { it.id == id } ?: getReminderById(id) ?: return
+        upsertReminder(
+            current.copy(
+                completed = !current.completed,
+                isMissed = if (!current.completed) false else current.isMissed
+            )
+        )
     }
 
     @Synchronized
@@ -2748,15 +3038,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 db.insertWithOnConflict("contact_aliases", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
             reminders.forEach { r ->
-                val cv = ContentValues().apply {
-                    put("id", r.id)
-                    put("title", r.title)
-                    if (r.dueAtMs != null) put("due_at_ms", r.dueAtMs) else putNull("due_at_ms")
-                    put("completed", if (r.completed) 1 else 0)
-                    put("notes", r.notes)
-                    put("created_at_ms", r.createdAtMs)
-                }
-                db.insertWithOnConflict("reminders", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                db.insertWithOnConflict(
+                    "reminders",
+                    null,
+                    reminderToContentValues(r),
+                    SQLiteDatabase.CONFLICT_IGNORE
+                )
             }
             db.setTransactionSuccessful()
         } finally {
@@ -2920,10 +3207,69 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
 
     companion object {
         const val DB_NAME = "jarvis_native_vault_v1.db"
-        const val DB_VERSION = 7
+        const val DB_VERSION = 8
         const val CHAT_MEDIA_DIR = "chat_media"
         const val LEGACY_MIGRATED_SESSION_ID = "sess_previous_conversation"
         const val LEGACY_MIGRATED_SESSION_TITLE = "Previous Conversation"
+
+        internal data class LegacyParsedNotes(
+            val cleanedNotes: String,
+            val isUrgent: Boolean = false,
+            val repeatMode: ReminderRepeatMode = ReminderRepeatMode.ONE_TIME,
+            val weekdayMask: Int = 0
+        )
+
+        internal fun parseLegacyReminderNotes(raw: String): LegacyParsedNotes {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return LegacyParsedNotes("")
+            val parts = trimmed.split(" — ", limit = 2)
+            val headTokens = parts.first().split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+            val knownMeta = setOf(
+                "alarm", "timer", "reminder", "urgent",
+                "daily", "weekdays", "weekends", "weekly", "monthly"
+            )
+            val isMetaHead = headTokens.isNotEmpty() && headTokens.all { tok ->
+                tok.lowercase(Locale.ROOT) in knownMeta || tok.startsWith("Every ", ignoreCase = true)
+            }
+            if (!isMetaHead) {
+                return LegacyParsedNotes(stripLegacyAlarmTimerNotesPrefix(trimmed))
+            }
+            var urgent = false
+            var repeat = ReminderRepeatMode.ONE_TIME
+            var mask = 0
+            for (tok in headTokens) {
+                when (tok.lowercase(Locale.ROOT)) {
+                    "urgent" -> urgent = true
+                    "daily" -> repeat = ReminderRepeatMode.DAILY
+                    "weekdays" -> {
+                        repeat = ReminderRepeatMode.WEEKLY_CUSTOM
+                        mask = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4)
+                    }
+                    "weekends" -> {
+                        repeat = ReminderRepeatMode.WEEKLY_CUSTOM
+                        mask = (1 shl 5) or (1 shl 6)
+                    }
+                    "weekly" -> repeat = ReminderRepeatMode.WEEKLY_CUSTOM
+                    "monthly" -> repeat = ReminderRepeatMode.MONTHLY
+                }
+            }
+            val body = if (parts.size > 1) parts[1].trim() else ""
+            return LegacyParsedNotes(
+                cleanedNotes = body,
+                isUrgent = urgent,
+                repeatMode = repeat,
+                weekdayMask = mask
+            )
+        }
+
+        fun stripLegacyAlarmTimerNotesPrefix(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            return trimmed
+                .replace(Regex("^(?:Alarm|Timer)(?:\\s*[·—-]\\s*)+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(?:Alarm|Timer)$", RegexOption.IGNORE_CASE), "")
+                .trim()
+        }
 
         fun formatDayKey(
             timestampMs: Long = System.currentTimeMillis(),

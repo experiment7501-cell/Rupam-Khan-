@@ -497,6 +497,87 @@ data class ContactAliasRecord(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+enum class ReminderRepeatMode(val wireValue: String, val displayLabel: String) {
+    ONE_TIME("one_time", "One-time"),
+    DAILY("daily", "Daily"),
+    WEEKLY_CUSTOM("weekly_custom", "Weekly (Custom Days)"),
+    MONTHLY("monthly", "Monthly"),
+    CUSTOM_INTERVAL("custom_interval", "Custom Interval");
+
+    companion object {
+        fun fromWire(raw: String?): ReminderRepeatMode {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: when (clean) {
+                "weekly", "weekdays", "weekends" -> WEEKLY_CUSTOM
+                "custom", "interval" -> CUSTOM_INTERVAL
+                else -> ONE_TIME
+            }
+        }
+    }
+}
+
+enum class ReminderIntervalUnit(val wireValue: String, val displayLabel: String, val shortLabel: String) {
+    HOURS("hours", "Hours", "h"),
+    DAYS("days", "Days", "d"),
+    WEEKS("weeks", "Weeks", "w");
+
+    companion object {
+        fun fromWire(raw: String?): ReminderIntervalUnit {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: HOURS
+        }
+    }
+}
+
+enum class ReminderEndConditionType(val wireValue: String, val displayLabel: String) {
+    NONE("none", "Never"),
+    UNTIL_DATE("until_date", "On specific date"),
+    AFTER_OCCURRENCES("after_occurrences", "After N times");
+
+    companion object {
+        fun fromWire(raw: String?): ReminderEndConditionType {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: NONE
+        }
+    }
+}
+
+enum class ReminderPriority(val wireValue: String, val displayLabel: String) {
+    NORMAL("normal", "Normal"),
+    URGENT("urgent", "Urgent");
+
+    companion object {
+        fun fromWire(raw: String?): ReminderPriority {
+            return if (raw?.trim().equals("urgent", ignoreCase = true)) URGENT else NORMAL
+        }
+    }
+}
+
+enum class ReminderSpokenMode(val wireValue: String, val displayLabel: String, val subtitle: String) {
+    ALWAYS_SPEAK(
+        "always_speak",
+        "Always Speak (JARVIS Voice)",
+        "Speaks even when closed or screen off (except active call)"
+    ),
+    SMART_QUIET(
+        "smart_quiet",
+        "Smart Quiet",
+        "Speaks aloud unless muted, in DND, or on a call"
+    ),
+    NOTIFICATION_ONLY(
+        "notification_only",
+        "Notification Only",
+        "Silent visual notification only"
+    );
+
+    companion object {
+        fun fromWire(raw: String?): ReminderSpokenMode {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireValue == clean } ?: SMART_QUIET
+        }
+    }
+}
+
 @Immutable
 data class ReminderItem(
     val id: String,
@@ -504,17 +585,40 @@ data class ReminderItem(
     val dueAtMs: Long? = null,
     val completed: Boolean = false,
     val notes: String = "",
-    val createdAtMs: Long = System.currentTimeMillis()
-)
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val localDate: String = "",
+    val localTime: String = "",
+    val zoneId: String = "",
+    val repeatMode: ReminderRepeatMode = ReminderRepeatMode.ONE_TIME,
+    val weekdayMask: Int = 0,
+    val customIntervalValue: Int = 1,
+    val customIntervalUnit: ReminderIntervalUnit = ReminderIntervalUnit.HOURS,
+    val endConditionType: ReminderEndConditionType = ReminderEndConditionType.NONE,
+    val endDateIso: String = "",
+    val maxOccurrences: Int = 0,
+    val occurrencesFired: Int = 0,
+    val priority: ReminderPriority = ReminderPriority.NORMAL,
+    val urgentDndOverride: Boolean = false,
+    val spokenMode: ReminderSpokenMode = ReminderSpokenMode.SMART_QUIET,
+    val leadAlertMinutes: Int = 0,
+    val isPaused: Boolean = false,
+    val isMissed: Boolean = false,
+    val voiceCachePath: String = "",
+    val voiceCacheHash: String = "",
+    val lastTriggeredEpochMs: Long = 0L,
+    val lastAudioFallbackReason: String = "",
+    val updatedAtMs: Long = createdAtMs
+) {
+    val isRepeating: Boolean
+        get() = repeatMode != ReminderRepeatMode.ONE_TIME
 
-@Immutable
-data class ActiveTimerItem(
-    val id: String,
-    val label: String,
-    val durationSec: Int,
-    val endsAtMs: Long,
-    val completed: Boolean = false
-)
+    fun isCurrentlyMissed(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (completed || isPaused) return false
+        if (isMissed) return true
+        val due = dueAtMs ?: return false
+        return due in 1L until nowMs
+    }
+}
 
 @Immutable
 data class BackupSnapshotInfo(
