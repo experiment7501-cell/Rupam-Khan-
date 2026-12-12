@@ -91,7 +91,7 @@ object CommitmentExtractor {
     private fun resolveClock(clock: Clock?): Clock = clock ?: clockOverrideForTesting ?: Clock.systemDefaultZone()
 
     private val CALLBACK_REGEX = Regex(
-        "\\b(call\\s+(?:me\\s+|you\\s+)?back|ring\\s+(?:me|you)|call\\s+kar(?:na|o|dena|unga|ungi|bo)?|call\\s+koro|phone\\s+koro|ekbar\\s+call|mujhe\\s+call|get\\s+back\\s+to\\s+you)\\b",
+        "(?:\\b(?:call|phone|ring)\\s+(?:me|you)?\\s*(?:back|later|soon|again|tomorrow|tonight|morning|evening|afternoon|shortly|once|when|sometime|in\\b|after\\b|within\\b|at\\b|by\\b|around\\b)|\\b(?:call|phone)\\s+(?:me|you)(?=\\s*$|\\s*[.,!?])|\\bring\\s+(?:me|you)\\b|\\bcall\\s+kar(?:na|o|dena|unga|ungi|bo|chi|chhi)?\\b|\\bcall\\s+kor(?:o|bo|chi)\\b|\\bphone\\s+kor(?:o|bo|chi)\\b|\\bekbar\\s+call\\b|\\bmujhe\\s+call\\b|\\bget\\s+back\\s+to\\s+you\\b|\\bbaat\\s+(?:karte(?:\\s+hain)?|karenge|karunga|karungi|hogi)\\b|\\bbaad\\s+mein\\s+baat\\b|\\bbad\\s+me\\s+baat\\b|\\bkotha\\s+(?:bolbo|hobe)\\b|\\bpore\\s+kotha\\b|\\btalk\\s+later\\b|\\bcatch\\s+up\\s+later\\b|\\breply\\s+later\\b)",
         RegexOption.IGNORE_CASE
     )
     private val SCHEDULE_REGEX = Regex(
@@ -527,10 +527,21 @@ object CommitmentExtractor {
 
     private fun detectCategoryKey(rawText: String, lower: String): String? {
         return when {
-            CALLBACK_REGEX.containsMatchIn(lower) || rawText.contains("কল") -> "callback"
-            DELIVERABLE_REGEX.containsMatchIn(lower) || rawText.contains("পাঠাও") || rawText.contains("ফাইল") -> "deliverable"
+            CALLBACK_REGEX.containsMatchIn(lower) ||
+                rawText.contains("কল") ||
+                rawText.contains("কথা বলব") ||
+                rawText.contains("কথা হবে") ||
+                rawText.contains("कॉल") ||
+                rawText.contains("बात करते") ||
+                rawText.contains("बात करेंगे") -> "callback"
+            DELIVERABLE_REGEX.containsMatchIn(lower) ||
+                rawText.contains("পাঠাও") ||
+                rawText.contains("ফাইল") ||
+                rawText.contains("भेज दे") -> "deliverable"
             SCHEDULE_REGEX.containsMatchIn(lower) || rawText.contains("দেখা") -> "meetup"
-            REMINDER_ACTION_REGEX.containsMatchIn(lower) || rawText.contains("মনে") -> "action"
+            REMINDER_ACTION_REGEX.containsMatchIn(lower) ||
+                rawText.contains("মনে") ||
+                rawText.contains("याद रख") -> "action"
             else -> null
         }
     }

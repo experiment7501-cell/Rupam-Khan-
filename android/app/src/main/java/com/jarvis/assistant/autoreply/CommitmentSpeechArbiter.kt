@@ -305,7 +305,16 @@ object CommitmentSpeechArbiter {
             rawName = rawSenderName,
             context = context
         )
-        return sanitized.ifBlank { "your contact" }
+        if (sanitized.isBlank()) return "your contact"
+        val symbolStripped = rawSenderName
+            .replace(EXTRA_SYMBOLS_REGEX, " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s'-]"), " ")
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+        val matchingRawToken = symbolStripped
+            .split(" ")
+            .firstOrNull { it.equals(sanitized, ignoreCase = true) }
+        return matchingRawToken ?: sanitized
     }
 
     fun sanitizeSummaryForTts(rawSummary: String): String {
