@@ -127,7 +127,7 @@ object ReminderLiveEvents {
  *
  * - **Tier 1 (Primary):** Play validated pre-synthesized local JARVIS Original Voice WAV (`> 1024B`).
  * - **Tier 2 (Live Fallback):** If cache missing/corrupt, live-synthesize JARVIS Original Voice
- *   with a hard `3.5s` timeout, persist atomically, and play.
+ *   with a bounded `9s` timeout + 1 retry, persist atomically, and play.
  * - **Tier 3 (Emergency Last-Resort Local TTS):** ONLY if both Tier 1 and Tier 2 fail, speak
  *   using Android `TextToSpeech` and record a diagnostic `lastAudioFallbackReason`.
  */

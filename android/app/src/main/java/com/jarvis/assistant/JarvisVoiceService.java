@@ -212,6 +212,15 @@ public class JarvisVoiceService extends Service {
         }
 
         if (ctx == null || !isRunning) return;
+        JarvisVoiceService svc = activeServiceInstance;
+        if (svc != null) {
+            svc.mainHandler.post(() -> {
+                if (activeServiceInstance == svc) {
+                    svc.handleReplyDuckingAction(speaking);
+                }
+            });
+            return;
+        }
         try {
             Intent duckIntent = new Intent(ctx, JarvisVoiceService.class);
             duckIntent.setAction(ACTION_REPLY_DUCKING);

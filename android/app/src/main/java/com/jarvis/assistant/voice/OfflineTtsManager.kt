@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Native Android TextToSpeech manager with Hinglish (`hi-IN`), Benglish (`bn-IN`),
  * and English (`en-IN`) locale fallback, USAGE_ASSISTANT ducking focus, and queued
- * utterance completion callbacks so offline recognition restarts cleanly without self-hearing.
+ * utterance completion callbacks so offline recognition restarts cleanly without self-hearing
+ * or leaked/dropped `onDone` continuations.
  */
 class OfflineTtsManager(context: Context) {
 
@@ -61,31 +62,36 @@ class OfflineTtsManager(context: Context) {
             val created = TextToSpeech(appContext) { status ->
                 isInitializing.set(false)
                 if (isShutdown.get()) {
-                    synchronized(initLock) {
+                    val orphaned = synchronized(initLock) {
                         runCatching { tts?.shutdown() }
                         tts = null
                         ready = false
+                        pendingUtterance.also { pendingUtterance = null }
                     }
-                    val orphaned = pendingUtterance
-                    pendingUtterance = null
-                    orphaned?.third?.invoke()
+                    runCatching { orphaned?.third?.invoke() }
                     return@TextToSpeech
                 }
                 if (status == TextToSpeech.SUCCESS) {
+                    var queuedToSpeak: Triple<String, AssistantLanguage, (() -> Unit)?>? = null
                     synchronized(initLock) {
                         initSucceededEarly.set(true)
                         val engine = tts
                         if (engine != null && !ready) {
-                            configureReadyEngine(engine)
+                            queuedToSpeak = configureReadyEngineLocked(engine)
                         }
                     }
+                    if (queuedToSpeak != null) {
+                        speak(queuedToSpeak!!.first, queuedToSpeak!!.second, queuedToSpeak!!.third)
+                    }
                 } else {
-                    ready = false
-                    val failedPending = pendingUtterance
-                    pendingUtterance = null
-                    failedPending?.third?.invoke()
+                    val failedPending = synchronized(initLock) {
+                        ready = false
+                        pendingUtterance.also { pendingUtterance = null }
+                    }
+                    runCatching { failedPending?.third?.invoke() }
                 }
             }
+            var queuedOnEarlyReady: Triple<String, AssistantLanguage, (() -> Unit)?>? = null
             synchronized(initLock) {
                 if (isShutdown.get()) {
                     runCatching { created.shutdown() }
@@ -94,22 +100,32 @@ class OfflineTtsManager(context: Context) {
                 } else {
                     tts = created
                     if (initSucceededEarly.get() && !ready) {
-                        configureReadyEngine(created)
+                        queuedOnEarlyReady = configureReadyEngineLocked(created)
                     }
                 }
             }
+            if (queuedOnEarlyReady != null) {
+                speak(
+                    queuedOnEarlyReady!!.first,
+                    queuedOnEarlyReady!!.second,
+                    queuedOnEarlyReady!!.third
+                )
+            }
         } catch (_: Exception) {
             isInitializing.set(false)
-            val failedPending = pendingUtterance
-            pendingUtterance = null
-            failedPending?.third?.invoke()
+            val failedPending = synchronized(initLock) {
+                pendingUtterance.also { pendingUtterance = null }
+            }
+            runCatching { failedPending?.third?.invoke() }
         }
     }
 
-    private fun configureReadyEngine(engine: TextToSpeech) {
+    private fun configureReadyEngineLocked(
+        engine: TextToSpeech
+    ): Triple<String, AssistantLanguage, (() -> Unit)?>? {
         if (isShutdown.get()) {
             runCatching { engine.shutdown() }
-            return
+            return null
         }
         ready = true
         engine.setPitch(0.96f)
@@ -146,19 +162,31 @@ class OfflineTtsManager(context: Context) {
                 finishUtterance(utteranceId)
             }
         })
-        val queuedPending = pendingUtterance
-        pendingUtterance = null
-        if (queuedPending != null) {
-            speak(queuedPending.first, queuedPending.second, queuedPending.third)
-        }
+        return pendingUtterance.also { pendingUtterance = null }
     }
 
     private fun finishUtterance(utteranceId: String?) {
         if (utteranceId != null) {
             focusController.release(FOCUS_PREFIX + utteranceId)
-            completionCallbacks.remove(utteranceId)?.invoke()
+            completionCallbacks.remove(utteranceId)?.let { cb ->
+                runCatching { cb.invoke() }
+            }
         } else {
             focusController.releaseAllWithPrefix(FOCUS_PREFIX)
+        }
+    }
+
+    private fun drainPendingAndCompletionCallbacks() {
+        val pending = synchronized(initLock) {
+            pendingUtterance.also { pendingUtterance = null }
+        }
+        runCatching { pending?.third?.invoke() }
+
+        val keys = completionCallbacks.keys.toList()
+        for (key in keys) {
+            completionCallbacks.remove(key)?.let { cb ->
+                runCatching { cb.invoke() }
+            }
         }
     }
 
@@ -210,51 +238,74 @@ class OfflineTtsManager(context: Context) {
             onDone?.invoke()
             return
         }
-        val engine = tts
-        if (engine == null || !ready) {
-            pendingUtterance = Triple(clean, language, onDone)
-            if (engine == null && !isShutdown.get()) {
-                ttsScope.launch {
-                    ensureInitialized()
-                }
+        var needsInitLaunch = false
+        var displacedCallback: (() -> Unit)? = null
+        val readyEngine: TextToSpeech? = synchronized(initLock) {
+            val eng = tts
+            if (eng == null || !ready) {
+                displacedCallback = pendingUtterance?.third
+                pendingUtterance = Triple(clean, language, onDone)
+                needsInitLaunch = (eng == null && !isShutdown.get())
+                null
+            } else {
+                eng
+            }
+        }
+        if (displacedCallback != null) {
+            runCatching { displacedCallback?.invoke() }
+        }
+        if (readyEngine == null) {
+            if (needsInitLaunch) {
+                ttsScope.launch { ensureInitialized() }
             }
             return
         }
+
         var utteranceId: String? = null
         try {
-            selectBestLocale(engine, language)
+            selectBestLocale(readyEngine, language)
             utteranceId = "jarvis_tts_${UUID.randomUUID()}"
             focusController.releaseAllWithPrefix(FOCUS_PREFIX)
             focusController.acquire(FOCUS_PREFIX + utteranceId)
+            // Drain any stale queued callback from prior utterance if replaced cleanly
+            val priorKeys = completionCallbacks.keys.toList()
+            for (k in priorKeys) {
+                completionCallbacks.remove(k)?.let { cb -> runCatching { cb.invoke() } }
+            }
             if (onDone != null) {
                 completionCallbacks[utteranceId] = onDone
             }
             val params = android.os.Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
             }
-            var queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            var queued = readyEngine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             if (queued != TextToSpeech.SUCCESS) {
-                runCatching { engine.setLanguage(Locale.US) }
-                queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                runCatching { readyEngine.setLanguage(Locale.US) }
+                queued = readyEngine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             }
             if (queued != TextToSpeech.SUCCESS) {
                 focusController.release(FOCUS_PREFIX + utteranceId)
-                completionCallbacks.remove(utteranceId)?.invoke()
+                completionCallbacks.remove(utteranceId)?.let { cb -> runCatching { cb.invoke() } }
             }
         } catch (_: Exception) {
-            if (utteranceId != null) {
+            val invokedFromMap = if (utteranceId != null) {
                 focusController.release(FOCUS_PREFIX + utteranceId)
                 completionCallbacks.remove(utteranceId)
+            } else {
+                null
             }
-            onDone?.invoke()
+            if (invokedFromMap != null) {
+                runCatching { invokedFromMap.invoke() }
+            } else {
+                onDone?.invoke()
+            }
         }
     }
 
     fun stop() {
-        pendingUtterance = null
-        completionCallbacks.clear()
-        focusController.releaseAllWithPrefix(FOCUS_PREFIX)
         runCatching { tts?.stop() }
+        focusController.releaseAllWithPrefix(FOCUS_PREFIX)
+        drainPendingAndCompletionCallbacks()
     }
 
     fun shutdown() {
@@ -262,9 +313,6 @@ class OfflineTtsManager(context: Context) {
         prewarmJob?.cancel()
         prewarmJob = null
         ttsScope.cancel()
-        pendingUtterance = null
-        completionCallbacks.clear()
-        focusController.releaseAllWithPrefix(FOCUS_PREFIX)
         synchronized(initLock) {
             runCatching {
                 tts?.stop()
@@ -273,6 +321,8 @@ class OfflineTtsManager(context: Context) {
             tts = null
             ready = false
         }
+        focusController.releaseAllWithPrefix(FOCUS_PREFIX)
+        drainPendingAndCompletionCallbacks()
     }
 
     companion object {

@@ -53,12 +53,22 @@ object DirectedSpeechGate {
     const val AMBIENT_DURATION_GUARD_MS = 4_000L
 
     private val HOLD_SILENCE_REGEX = Regex(
-        "(?:^|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+koro|chup|ruk\\s+ja|ruko|ruk|shant\\s+ho\\s+ja|shant|ek\\s+second|ek\\s+minute|hold\\s+on|wait\\s+a\\s+sec|wait|stop\\s+talking|stop|be\\s+quiet|quiet|shut\\s+up|thamo|ekto\\s+dara|ektu\\s+dara|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप|रुक\\s*जा|रुको|थामो|চুপ\\s*করো|চুপ|থামো|একটু\\s*দাঁড়া)(?:\\b|$)",
+        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+kar|chup\\s+koro|chup|ruk\\s+ja|ruko|ruk|shant\\s+ho\\s+ja|shant|bas\\s+kar|ek\\s+second|ek\\s+minute|hold\\s+on|wait\\s+a\\s+sec|wait|stop\\s+talking|stop\\s+speaking|stop\\s+it|stop|be\\s+quiet|quiet|shut\\s+up|thamo|ekto\\s+dara|ektu\\s+dara|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|চুপ|থামো|একটু\\s*দাঁড়া)(?=$|\\s|[,.!?।]|\\b)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val UNAMBIGUOUS_HOLD_REGEX = Regex(
+        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+kar|chup\\s+koro|chup|ruk\\s+ja|ruko|shant\\s+ho\\s+ja|shant|bas\\s+kar|hold\\s+on|stop\\s+talking|stop\\s+speaking|be\\s+quiet|quiet|shut\\s+up|thamo|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|চুপ|থামো)(?=$|\\s|[,.!?।]|\\b)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ACTION_STOP_TARGET_REGEX = Regex(
+        "(?:music|song|songs|alarm|alarms|timer|timers|track|playback|video|youtube|spotify|recording|stopwatch|macro|whatsapp|instagram|facebook|telegram|chrome|app)\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val WAKE_RESUME_REGEX = Regex(
-        "(?:^|\\b)(hey\\s+jarvis|haan\\s+jarvis|han\\s+jarvis|sun\\s+jarvis|bol\\s+jarvis|jarvis|ab\\s+bol|continue|resume|chalu\\s+kar|जार्बिस|जार्विस|জারভিস)(?:\\b|$)",
+        "(?:^|\\s|\\b)(hey\\s+jarvis|oye\\s+jarvis|haan\\s+jarvis|han\\s+jarvis|sun\\s+jarvis|bol\\s+jarvis|jarvis|ab\\s+bol|continue|resume|chalu\\s+kar|जार्बिस|जार्विस|জারভিস)(?=$|\\s|[,.!?।]|\\b)",
         RegexOption.IGNORE_CASE
     )
 
@@ -82,19 +92,46 @@ object DirectedSpeechGate {
         RegexOption.IGNORE_CASE
     )
 
+    private val SILENT_HOLD_TAG_ANYWHERE_REGEX = Regex("\\[\\s*SILENT_HOLD\\s*\\]", RegexOption.IGNORE_CASE)
+    private val SILENT_HUMAN_TAG_ANYWHERE_REGEX = Regex("\\[\\s*SILENT_HUMAN_TALK\\s*\\]", RegexOption.IGNORE_CASE)
+    private val SKIP_PROACTIVE_TAG_ANYWHERE_REGEX = Regex("\\[\\s*SKIP_PROACTIVE\\s*\\]", RegexOption.IGNORE_CASE)
+    private val WAIT_MORE_TAG_ANYWHERE_REGEX = Regex("\\[\\s*WAIT_MORE\\s*\\]", RegexOption.IGNORE_CASE)
+    private val SPOKEN_HOLD_ECHO_REGEX = Regex(
+        "^(?:hold|hold\\s+on|static|silent\\s+hold|silent_hold|wait\\s+more|silent\\s+human\\s+talk|\\[?silent[\\s_\\]]*hold\\]?)$",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isHoldOrSilenceCue(transcript: String): Boolean {
-        val clean = transcript.trim()
+        val clean = transcript
+            .replace(Regex("[,.!?।\"']+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         if (clean.isEmpty()) return false
-        // Short imperative or explicit silence command
-        if (clean.length <= 64 && HOLD_SILENCE_REGEX.containsMatchIn(clean)) {
-            // Avoid false triggers like "stop music" or "wait for 5 minutes timer" when clearly a command
+        if (clean.length <= 72 && HOLD_SILENCE_REGEX.containsMatchIn(clean)) {
+            if (UNAMBIGUOUS_HOLD_REGEX.containsMatchIn(clean)) {
+                return true
+            }
+            // Standalone "stop" / "wait" triggers hold, whereas action commands like
+            // "stop music", "stop timer", "stop alarm", or "wait for 5 minute timer" route normally.
             val lower = clean.lowercase(Locale.ROOT)
-            if (lower.contains("music") || lower.contains("song") || lower.contains("alarm") || lower.contains("timer")) {
+            if (ACTION_STOP_TARGET_REGEX.containsMatchIn(lower)) {
+                return false
+            }
+            if (Regex("^stop\\s+(?:the\\s+)?(?!talking\\b|speaking\\b|it\\b|now\\b|please\\b|jarvis\\b)[a-z0-9]{2,}", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
                 return false
             }
             return true
         }
         return false
+    }
+
+    fun isSpokenHoldNoiseOnly(raw: String): Boolean {
+        val clean = stripControlTags(raw)
+            .replace(Regex("[,.!?।\"'\\[\\]]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (clean.isEmpty()) return true
+        return SPOKEN_HOLD_ECHO_REGEX.matches(clean)
     }
 
     fun isWakeOrResumeCue(transcript: String): Boolean {
@@ -228,16 +265,22 @@ object DirectedSpeechGate {
 
     /**
      * Stage 2 LLM Silent-Arbitration Contract parser & hard regex scrubber.
-     * Guarantees NO bracket control tags ever reach TTS or Compose chat bubbles.
+     * Guarantees NO bracket control tags ever reach TTS or Compose chat bubbles,
+     * and drops the ENTIRE utterance if [SILENT_HOLD], [SILENT_HUMAN_TALK], or [SKIP_PROACTIVE]
+     * appears anywhere in the response.
      */
     fun parseAndStripLlmResponse(rawResponse: String): ParsedLlmSilentContract {
         val trimmed = rawResponse.trim()
         val upper = trimmed.uppercase(Locale.ROOT)
         val detectedTag = when {
-            upper.startsWith(LlmSilentControlTag.SILENT_HOLD.wireTag) -> LlmSilentControlTag.SILENT_HOLD
-            upper.startsWith(LlmSilentControlTag.SILENT_HUMAN_TALK.wireTag) -> LlmSilentControlTag.SILENT_HUMAN_TALK
-            upper.startsWith(LlmSilentControlTag.WAIT_MORE.wireTag) -> LlmSilentControlTag.WAIT_MORE
-            upper.startsWith(LlmSilentControlTag.SKIP_PROACTIVE.wireTag) -> LlmSilentControlTag.SKIP_PROACTIVE
+            upper.startsWith(LlmSilentControlTag.SILENT_HOLD.wireTag) ||
+                SILENT_HOLD_TAG_ANYWHERE_REGEX.containsMatchIn(trimmed) -> LlmSilentControlTag.SILENT_HOLD
+            upper.startsWith(LlmSilentControlTag.SILENT_HUMAN_TALK.wireTag) ||
+                SILENT_HUMAN_TAG_ANYWHERE_REGEX.containsMatchIn(trimmed) -> LlmSilentControlTag.SILENT_HUMAN_TALK
+            upper.startsWith(LlmSilentControlTag.SKIP_PROACTIVE.wireTag) ||
+                SKIP_PROACTIVE_TAG_ANYWHERE_REGEX.containsMatchIn(trimmed) -> LlmSilentControlTag.SKIP_PROACTIVE
+            upper.startsWith(LlmSilentControlTag.WAIT_MORE.wireTag) ||
+                WAIT_MORE_TAG_ANYWHERE_REGEX.containsMatchIn(trimmed) -> LlmSilentControlTag.WAIT_MORE
             upper.startsWith(LlmSilentControlTag.PROACTIVE_WHISPER.wireTag) -> LlmSilentControlTag.PROACTIVE_WHISPER
             upper.startsWith(LlmSilentControlTag.PROACTIVE_SPEAK.wireTag) -> LlmSilentControlTag.PROACTIVE_SPEAK
             else -> LlmSilentControlTag.SPEAK
@@ -285,7 +328,7 @@ object DirectedSpeechGate {
         appendLine("- [SILENT_HUMAN_TALK] when the user is speaking to another human nearby or thinking aloud.")
         appendLine("- [SILENT_HOLD] when the user asks JARVIS to wait, pause, or stay quiet.")
         appendLine("- [WAIT_MORE] when the user is mid-sentence or pausing to think (e.g. 'umm...', 'ek second...').")
-        appendLine("When outputting [SILENT_HUMAN_TALK], [SILENT_HOLD], or [WAIT_MORE], output ONLY the tag and NOTHING else.")
+        appendLine("When outputting [SILENT_HUMAN_TALK], [SILENT_HOLD], or [WAIT_MORE], output ONLY the tag and NOTHING else. NEVER pronounce any tag name, 'hold', 'static', or status words out loud.")
         append("[/LIVE_VOICE_HYPER_AWARENESS_CONTRACT]")
     }
 }

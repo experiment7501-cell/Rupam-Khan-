@@ -74,6 +74,16 @@ open class ConversationalAwarenessFsm(
     val currentState: LiveVoiceAwarenessState
         get() = _snapshot.value.state
 
+    /** True whenever assistant audio playback MUST stay suppressed (SILENT_HOLD, Ambient Guard, Call Guard). */
+    fun shouldSuppressAssistantAudioOutput(): Boolean {
+        return when (_snapshot.value.state) {
+            LiveVoiceAwarenessState.SILENT_HOLD,
+            LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD,
+            LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL -> true
+            LiveVoiceAwarenessState.ACTIVE_DIALOGUE -> false
+        }
+    }
+
     /**
      * Hard Privacy Rule: Ambient human conversations are NEVER saved to EpisodicMemory or disk
      * unless the user explicitly says `"Jarvis yaad rakhna..."` / `"Jarvis remember..."`.
@@ -274,6 +284,14 @@ open class ConversationalAwarenessFsm(
                         thinkingPauseExtendedMs = 0L,
                         isListeningWindowExtended = false
                     )
+                    if (invokeExternalCallbacks) {
+                        runCatching { onImmediateSilentHoldCallback?.invoke() }
+                    }
+                }
+                LlmSilentControlTag.SKIP_PROACTIVE -> {
+                    if (invokeExternalCallbacks) {
+                        runCatching { onImmediateSilentHoldCallback?.invoke() }
+                    }
                 }
                 LlmSilentControlTag.WAIT_MORE -> {
                     _snapshot.value = cur.copy(

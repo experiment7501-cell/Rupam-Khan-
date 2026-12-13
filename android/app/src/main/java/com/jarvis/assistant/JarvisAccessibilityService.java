@@ -993,10 +993,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
         long now = System.currentTimeMillis();
         long elapsedSinceLast = now - lastScreenshotAtMs;
-        // Respect Android's 1-second takeScreenshot rate limit:
+        // Respect Android's 1-second takeScreenshot rate limit (minimum 1100ms guard):
         // - If !forceFresh, return fresh cache immediately.
-        // - If forceFresh (e.g., right after tapping a tab/scrolling), wait out the remaining throttle
-        //   on screenshotExecutor so we capture the NEW screen instead of returning a stale frame.
+        // - If forceFresh, wait out the remaining throttle on screenshotExecutor before capturing.
         if (!forceFresh && cachedScreenshotBase64 != null && elapsedSinceLast < 1100L) {
             callback.onResult(cachedScreenshotBase64, sw, sh, null);
             return;
@@ -1014,20 +1013,27 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return;
         }
 
-        if (forceFresh && elapsedSinceLast >= 0L && elapsedSinceLast < 1080L) {
-            long waitMs = Math.min(1100L, 1090L - elapsedSinceLast);
+        if (elapsedSinceLast >= 0L && elapsedSinceLast < 1100L) {
+            long waitMs = Math.min(1150L, 1120L - elapsedSinceLast);
             screenshotExecutor.execute(() -> {
                 sleepQuietly(waitMs);
-                captureScreenshotBase64(true, callback);
+                captureScreenshotBase64(forceFresh, callback);
             });
             return;
         }
 
-        captureScreenshotApi30(now, sw, sh, callback);
+        captureScreenshotApi30(now, sw, sh, forceFresh, true, callback);
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private void captureScreenshotApi30(long now, int sw, int sh, @NonNull ScreenshotCallback callback) {
+    private void captureScreenshotApi30(
+        long now,
+        int sw,
+        int sh,
+        boolean forceFresh,
+        boolean allowRetryOnThrottle,
+        @NonNull ScreenshotCallback callback
+    ) {
         screenshotInFlight = true;
         screenshotStartedAtMs = now;
         try {
@@ -1047,12 +1053,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
                             ColorSpace cs = screenshotResult.getColorSpace();
                             hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, cs);
                             if (hwBitmap == null) {
-                                callback.onResult(cachedScreenshotBase64, sw, sh, "Failed to wrap screen buffer");
+                                callback.onResult(forceFresh ? null : cachedScreenshotBase64, sw, sh, "Failed to wrap screen buffer");
                                 return;
                             }
                             softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false);
                             if (softBitmap == null) {
-                                callback.onResult(cachedScreenshotBase64, sw, sh, "Failed to copy screen bitmap");
+                                callback.onResult(forceFresh ? null : cachedScreenshotBase64, sw, sh, "Failed to copy screen bitmap");
                                 return;
                             }
 
@@ -1068,15 +1074,15 @@ public class JarvisAccessibilityService extends AccessibilityService {
                                 encodeTarget = scaledBitmap;
                             }
 
-                            reusableScreenshotOut.reset();
-                            encodeTarget.compress(Bitmap.CompressFormat.JPEG, 64, reusableScreenshotOut);
-                            String b64 = Base64.encodeToString(reusableScreenshotOut.toByteArray(), Base64.NO_WRAP);
+                            ByteArrayOutputStream jpegOut = new ByteArrayOutputStream(16_384);
+                            encodeTarget.compress(Bitmap.CompressFormat.JPEG, 64, jpegOut);
+                            String b64 = Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP);
 
                             cachedScreenshotBase64 = b64;
                             lastScreenshotAtMs = System.currentTimeMillis();
                             callback.onResult(b64, sw, sh, null);
                         } catch (Throwable t) {
-                            callback.onResult(cachedScreenshotBase64, sw, sh, "Screenshot encode error: " + t.getMessage());
+                            callback.onResult(forceFresh ? null : cachedScreenshotBase64, sw, sh, "Screenshot encode error: " + t.getMessage());
                         } finally {
                             if (scaledBitmap != null && !scaledBitmap.isRecycled()) scaledBitmap.recycle();
                             if (softBitmap != null && !softBitmap.isRecycled()) softBitmap.recycle();
@@ -1093,7 +1099,15 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     @Override
                     public void onFailure(int errorCode) {
                         screenshotInFlight = false;
-                        if (cachedScreenshotBase64 != null) {
+                        lastScreenshotAtMs = System.currentTimeMillis();
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && allowRetryOnThrottle) {
+                            screenshotExecutor.execute(() -> {
+                                sleepQuietly(1120L);
+                                captureScreenshotApi30(System.currentTimeMillis(), sw, sh, forceFresh, false, callback);
+                            });
+                            return;
+                        }
+                        if (!forceFresh && cachedScreenshotBase64 != null) {
                             callback.onResult(cachedScreenshotBase64, sw, sh, null);
                         } else {
                             callback.onResult(null, sw, sh, "Screenshot failed (code " + errorCode + ")");
@@ -1103,7 +1117,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             );
         } catch (Throwable t) {
             screenshotInFlight = false;
-            callback.onResult(cachedScreenshotBase64, sw, sh, "takeScreenshot exception: " + t.getMessage());
+            callback.onResult(forceFresh ? null : cachedScreenshotBase64, sw, sh, "takeScreenshot exception: " + t.getMessage());
         }
     }
 
@@ -8206,13 +8220,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
         String appTitle = app.contains("instagram")
             ? "Instagram story"
             : (app.contains("facebook") ? "Facebook story" : "WhatsApp status");
-        if (enteredViewer || tapped) {
+        if (enteredViewer) {
             return new ActionOutcome(
                 true,
                 cleanName.isEmpty()
                     ? "Opened " + appTitle + "."
                     : "Opened " + cleanName + "'s " + appTitle + ".",
-                enteredViewer ? "viewer_open" : "tapped_story",
+                "viewer_open",
                 cleanName,
                 "hybrid_vision_tap",
                 null
@@ -8220,12 +8234,32 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
         return new ActionOutcome(
             false,
-            "Could not tap the located " + appTitle + " on screen.",
-            "tap_failed",
+            tapped
+                ? "Tapped located " + appTitle + " coordinate, awaiting visual confirmation."
+                : "Could not tap the located " + appTitle + " on screen.",
+            tapped ? "needs_visual_verify" : "tap_failed",
             cleanName,
             "hybrid_vision_tap",
             null
         );
+    }
+
+    private void waitForUiSettleAndTree(String[] pkgNames, long maxWaitMs) {
+        long deadline = SystemClock.uptimeMillis() + Math.max(300L, Math.min(4000L, maxWaitMs));
+        while (SystemClock.uptimeMillis() < deadline) {
+            AccessibilityNodeInfo root = getTargetPackageRootWindow(pkgNames);
+            if (root != null) {
+                try {
+                    if (root.getChildCount() > 0) {
+                        sleepQuietly(280L);
+                        return;
+                    }
+                } finally {
+                    safeRecycle(root);
+                }
+            }
+            sleepQuietly(300L);
+        }
     }
 
     private boolean isInsideWhatsAppStatusViewer(@Nullable AccessibilityNodeInfo root, int sh) {
@@ -8388,7 +8422,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         if (isWhatsAppPackage(fgWa)) {
             lastStoryAppPackage = fgWa;
         }
-        sleepQuietly(420L);
+        waitForUiSettleAndTree(waPkgs, 2100L);
 
         int[] size = getRealScreenSize();
         int sw = size[0];
@@ -8416,11 +8450,11 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     return new ActionOutcome(true, "WhatsApp status is already playing.", "viewer_open", "", "already_open", null);
                 }
                 performGlobalAction(GLOBAL_ACTION_BACK);
-                sleepQuietly(460L);
+                waitForUiSettleAndTree(waPkgs, 1200L);
             }
         }
 
-        // 1. Ensure Updates / Status tab is visible and active (back out of open chat or sub-page if needed)
+        // 1. Ensure Updates / Status tab is visible and active via node localization (never blind coords)
         boolean onUpdatesScreen = false;
         boolean tappedUpdatesTab = false;
         for (int attempt = 0; attempt < 4; attempt++) {
@@ -8430,6 +8464,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     ActionOutcome blocker = detectAndHandleStoryScreenBlocker(root, "WhatsApp", sh);
                     if (blocker != null) {
                         return blocker;
+                    }
+                    if (isOnWhatsAppUpdatesScreen(root, sh)) {
+                        onUpdatesScreen = true;
+                        break;
                     }
                     AccessibilityNodeInfo tab = findWhatsAppUpdatesTabNode(root, sh);
                     if (tab != null) {
@@ -8442,12 +8480,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
                         safeRecycleIfNotRoot(tab, root);
                         if (clicked) {
                             tappedUpdatesTab = true;
-                            sleepQuietly(580L);
+                            waitForUiSettleAndTree(waPkgs, 1500L);
                             break;
                         }
-                    } else if (isOnWhatsAppUpdatesScreen(root, sh)) {
-                        onUpdatesScreen = true;
-                        break;
                     }
                 } finally {
                     safeRecycle(root);
@@ -8455,17 +8490,11 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
             if (attempt < 3) {
                 performGlobalAction(GLOBAL_ACTION_BACK);
-                sleepQuietly(460L);
+                sleepQuietly(320L);
             }
         }
 
-        if (!tappedUpdatesTab && !onUpdatesScreen) {
-            // Fallback: tap 2nd bottom navigation slot (WhatsApp standard layout: Chats | Updates | Communities | Calls)
-            dispatchBlockingTap(sw * 0.375f, sh * 0.945f, 65L);
-            sleepQuietly(620L);
-        }
-
-        // Verify arrival on Updates screen; if still on Chats tab with top tab layout, try top 2nd tab slot
+        // Verify arrival on Updates screen; if neither tab nor Updates screen resolved in nodes, escalate to Vision
         AccessibilityNodeInfo verifyTabRoot = getTargetPackageRootWindow(waPkgs);
         if (verifyTabRoot != null) {
             try {
@@ -8479,12 +8508,31 @@ public class JarvisAccessibilityService extends AccessibilityService {
                             dispatchBlockingTap(r.centerX(), r.centerY(), 65L);
                         }
                         safeRecycleIfNotRoot(tab2, verifyTabRoot);
-                        sleepQuietly(560L);
+                        waitForUiSettleAndTree(waPkgs, 1200L);
+                        AccessibilityNodeInfo recheck = getTargetPackageRootWindow(waPkgs);
+                        if (recheck != null) {
+                            try {
+                                onUpdatesScreen = isOnWhatsAppUpdatesScreen(recheck, sh);
+                            } finally {
+                                safeRecycle(recheck);
+                            }
+                        }
                     }
                 }
             } finally {
                 safeRecycle(verifyTabRoot);
             }
+        }
+
+        if (!tappedUpdatesTab && !onUpdatesScreen) {
+            return new ActionOutcome(
+                false,
+                "Could not confirm WhatsApp Updates tab via accessibility nodes; escalating to visual check.",
+                "needs_visual_check",
+                contactName != null ? contactName : "",
+                "updates_tab_unverified",
+                null
+            );
         }
 
         // Reset Updates tab scroll position to the top so Status section is not hidden above Channels
@@ -9136,7 +9184,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return new ActionOutcome(false, "Instagram did not open in time. Please try again.", "app_not_foreground", "", "", null);
         }
         lastStoryAppPackage = "com.instagram.android";
-        sleepQuietly(460L);
+        waitForUiSettleAndTree(igPkgs, 2100L);
 
         int[] size = getRealScreenSize();
         int sw = size[0];
@@ -9164,11 +9212,11 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     return new ActionOutcome(true, "Instagram story is already playing.", "viewer_open", "", "already_open", null);
                 }
                 performGlobalAction(GLOBAL_ACTION_BACK);
-                sleepQuietly(460L);
+                waitForUiSettleAndTree(igPkgs, 1200L);
             }
         }
 
-        // 1. Ensure we are on Home tab (back out of Story/DM/Modal up to 4 times; always tap Home tab once visible)
+        // 1. Ensure we are on Home tab via node lookup (never blind coordinates)
         boolean navigatedHome = false;
         for (int backAttempt = 0; backAttempt < 4; backAttempt++) {
             AccessibilityNodeInfo root = getTargetPackageRootWindow(igPkgs);
@@ -9196,12 +9244,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 }
             }
             if (navigatedHome) {
-                sleepQuietly(540L);
+                waitForUiSettleAndTree(igPkgs, 1500L);
                 break;
             }
             if (backAttempt < 3) {
                 performGlobalAction(GLOBAL_ACTION_BACK);
-                sleepQuietly(460L);
+                sleepQuietly(320L);
             }
         }
 
@@ -9217,21 +9265,35 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
         }
         if (initialCheck.isEmpty()) {
+            boolean retappedHome = false;
             AccessibilityNodeInfo root2 = getTargetPackageRootWindow(igPkgs);
             if (root2 != null) {
                 try {
                     AccessibilityNodeInfo homeTab = findInstagramHomeTabNode(root2, sh);
                     if (homeTab != null) {
-                        performClickOnNodeOrParent(homeTab);
+                        Rect r = new Rect();
+                        homeTab.getBoundsInScreen(r);
+                        retappedHome = performClickOnNodeOrParent(homeTab);
+                        if (!retappedHome && !r.isEmpty()) {
+                            retappedHome = dispatchBlockingTap(r.centerX(), r.centerY(), 65L);
+                        }
                         safeRecycleIfNotRoot(homeTab, root2);
-                    } else {
-                        dispatchBlockingTap(sw * 0.10f, sh * 0.95f, 65L);
                     }
                 } finally {
                     safeRecycle(root2);
                 }
             }
-            sleepQuietly(580L);
+            if (!navigatedHome && !retappedHome) {
+                return new ActionOutcome(
+                    false,
+                    "Could not locate Instagram Home tab in accessibility tree; escalating to visual check.",
+                    "needs_visual_check",
+                    targetUser != null ? targetUser : "",
+                    "home_tab_unverified",
+                    null
+                );
+            }
+            waitForUiSettleAndTree(igPkgs, 1200L);
             List<StoryItemCandidate> afterHomeTap = new ArrayList<>();
             AccessibilityNodeInfo checkRoot2 = getTargetPackageRootWindow(igPkgs);
             if (checkRoot2 != null) {
@@ -9243,7 +9305,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
             if (afterHomeTap.isEmpty()) {
                 dispatchBlockingSwipe(sw * 0.50f, sh * 0.34f, sw * 0.50f, sh * 0.78f, 240L);
-                sleepQuietly(520L);
+                sleepQuietly(480L);
             }
         }
 
@@ -9543,6 +9605,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         return lower.contains("your story")
             || lower.contains("add to your story")
             || lower.contains("add to story")
+            || lower.contains("your note")
             || lower.contains("आपकी स्टोरी")
             || lower.contains("আপনার স্টোরি")
             || lower.equals("instagram")

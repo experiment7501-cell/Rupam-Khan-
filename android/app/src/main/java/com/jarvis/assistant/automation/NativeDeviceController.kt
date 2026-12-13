@@ -32,11 +32,20 @@ import com.jarvis.assistant.JarvisScreenShareService
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
+import com.jarvis.assistant.macro.MacroPlannerProviderRegistry
+import com.jarvis.assistant.macro.MacroVisionRequest
 import com.jarvis.assistant.vision.ScreenVisionGate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin Zero-Hop Native Android Device Controller matching JARVIS AI Assistant v87
@@ -588,19 +597,171 @@ class NativeDeviceController(private val appContext: Context) {
     }
 
     fun openWhatsAppStatus(contactName: String?): Pair<Boolean, String> {
+        val cleanQuery = contactName?.trim()?.takeIf { it.isNotEmpty() }
+        val (launched, launchMsg) = launchApp("whatsapp")
+        if (!launched) return false to launchMsg
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return launchApp("whatsapp")
-        launchApp("whatsapp")
-        val res = a11y.openWhatsAppStatus(contactName?.trim()?.takeIf { it.isNotEmpty() })
-        return res.success to res.message
+            ?: return true to launchMsg
+        val res = a11y.openWhatsAppStatus(cleanQuery)
+        if (res.success) return true to res.message
+        if (res.status == "needs_visual_check") {
+            resolveSocialStoryViaVisionFallback(
+                a11y = a11y,
+                platform = "whatsapp",
+                targetQuery = cleanQuery,
+                initialOutcome = res
+            )?.let { return it }
+        }
+        return false to res.message
     }
 
     fun openInstagramStories(username: String?): Pair<Boolean, String> {
+        val cleanQuery = username?.trim()?.takeIf { it.isNotEmpty() }
+        val (launched, launchMsg) = launchApp("instagram")
+        if (!launched) return false to launchMsg
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return launchApp("instagram")
-        launchApp("instagram")
-        val res = a11y.openInstagramStories(username?.trim()?.takeIf { it.isNotEmpty() })
-        return res.success to res.message
+            ?: return true to launchMsg
+        val res = a11y.openInstagramStories(cleanQuery)
+        if (res.success) return true to res.message
+        if (res.status == "needs_visual_check") {
+            resolveSocialStoryViaVisionFallback(
+                a11y = a11y,
+                platform = "instagram",
+                targetQuery = cleanQuery,
+                initialOutcome = res
+            )?.let { return it }
+        }
+        return false to res.message
+    }
+
+    private fun resolveSocialStoryViaVisionFallback(
+        a11y: JarvisAccessibilityService,
+        platform: String,
+        targetQuery: String?,
+        initialOutcome: JarvisAccessibilityService.ActionOutcome
+    ): Pair<Boolean, String>? = runBlocking(Dispatchers.IO) {
+        val planner = runCatching { MacroPlannerProviderRegistry.resolve(appContext) }.getOrNull()
+            ?: return@runBlocking null
+        val screenSize = a11y.realScreenSize
+        val sw = screenSize.getOrElse(0) { 1080 }.coerceAtLeast(320)
+        val sh = screenSize.getOrElse(1) { 2400 }.coerceAtLeast(480)
+        val isWhatsApp = platform == "whatsapp"
+
+        var lastScreenshotAtMs = 0L
+        suspend fun captureFreshShot(): String? {
+            val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
+            if (lastScreenshotAtMs > 0L && elapsed < 1_100L) {
+                delay(1_120L - elapsed)
+            }
+            val b64 = withTimeoutOrNull(6_000L) {
+                suspendCancellableCoroutine<String?> { cont ->
+                    a11y.captureScreenshotBase64(true) { data, _, _, _ ->
+                        if (cont.isActive) cont.resume(data)
+                    }
+                }
+            }
+            lastScreenshotAtMs = System.currentTimeMillis()
+            return b64?.takeIf { it.isNotBlank() }
+        }
+
+        // Up to 2 passes: pass 1 can tap Updates/Home tab if missing; pass 2 locates story/status card.
+        for (pass in 0 until 2) {
+            val b64 = captureFreshShot() ?: break
+            val prompt = if (isWhatsApp) {
+                val targetClause = if (targetQuery.isNullOrBlank()) {
+                    "the first visible friend's status update card or circular avatar (STRICTLY SKIP 'My status', 'Add status', and bottom 'Channels')"
+                } else {
+                    "the status update card for '$targetQuery' (STRICTLY SKIP 'My status' and 'Channels')"
+                }
+                """
+                Analyze this WhatsApp Android screenshot carefully.
+                1. If you are NOT on the Updates/Status screen (for example you are still on Chats, Calls, or Communities), find the 'Updates' or 'Status' tab and return strict JSON: {"found": true, "x": <0..1000>, "y": <0..1000>, "summary": "tab:updates"}.
+                2. If you ARE on the Updates/Status screen, locate $targetClause and return strict JSON: {"found": true, "x": <0..1000>, "y": <0..1000>, "summary": "card:<person or friend status>"}.
+                3. If neither is visible on screen, return {"found": false, "x": -1, "y": -1, "summary": "not_visible"}.
+                """.trimIndent()
+            } else {
+                val targetClause = if (targetQuery.isNullOrBlank()) {
+                    "the first friend's circular story ring in the top story tray (STRICTLY SKIP 'Your story' / 'Add to story' on the far left)"
+                } else {
+                    "the story ring for '$targetQuery' (STRICTLY SKIP 'Your story')"
+                }
+                """
+                Analyze this Instagram Android screenshot carefully.
+                1. If you are NOT on the Home feed (the top horizontal row of circular stories is not visible), find the Home tab icon (bottom navigation bar house icon) and return strict JSON: {"found": true, "x": <0..1000>, "y": <0..1000>, "summary": "tab:home"}.
+                2. If the top story tray IS visible, locate $targetClause and return strict JSON: {"found": true, "x": <0..1000>, "y": <0..1000>, "summary": "card:<username>"}.
+                3. If no story ring or Home tab is visible, return {"found": false, "x": -1, "y": -1, "summary": "not_visible"}.
+                """.trimIndent()
+            }
+
+            val locateRes = runCatching {
+                planner.analyzeScreenVision(
+                    MacroVisionRequest(
+                        screenshotBase64 = b64,
+                        prompt = prompt,
+                        targetApp = if (isWhatsApp) "WhatsApp" else "Instagram",
+                        targetQuery = targetQuery.orEmpty(),
+                        expectedPostCondition = if (isWhatsApp) "WhatsApp status viewer open" else "Instagram story viewer open",
+                        mode = "locate"
+                    )
+                )
+            }.getOrNull() ?: continue
+
+            if (!locateRes.found || locateRes.xNormalized !in 0f..1000f || locateRes.yNormalized !in 0f..1000f) {
+                continue
+            }
+
+            val px = ((locateRes.xNormalized / 1000f) * sw).roundToInt().coerceIn(12, sw - 12)
+            val py = ((locateRes.yNormalized / 1000f) * sh).roundToInt().coerceIn(12, sh - 12)
+
+            if (locateRes.summary.startsWith("tab:", ignoreCase = true) && pass == 0) {
+                a11y.tapAtCoordinates(locateRes.xNormalized, locateRes.yNormalized, true)
+                delay(750L)
+                val retryOutcome = if (isWhatsApp) {
+                    a11y.openWhatsAppStatus(targetQuery)
+                } else {
+                    a11y.openInstagramStories(targetQuery)
+                }
+                if (retryOutcome.success) {
+                    return@runBlocking true to retryOutcome.message
+                }
+                continue
+            }
+
+            val cleanLabel = locateRes.summary
+                .removePrefix("card:")
+                .trim()
+                .ifBlank { targetQuery.orEmpty() }
+            val tapRes = a11y.tapStoryCoordinateAndVerify(platform, px, py, cleanLabel.ifBlank { null })
+            if (tapRes.status == "viewer_open" && tapRes.success) {
+                return@runBlocking true to tapRes.message
+            }
+
+            // Dual verification via Gemini Vision if accessibility viewer-open heuristics didn't confirm
+            delay(500L)
+            val verifyB64 = captureFreshShot() ?: return@runBlocking if (tapRes.success) (true to tapRes.message) else null
+            val verifyRes = runCatching {
+                planner.analyzeScreenVision(
+                    MacroVisionRequest(
+                        screenshotBase64 = verifyB64,
+                        prompt = """
+                        Verify whether this screenshot shows an open ${if (isWhatsApp) "WhatsApp Status" else "Instagram Story"} fullscreen viewer (with top progress bars and media playing).
+                        Return strict JSON: {"verified": boolean, "summary": "short observation"}
+                        """.trimIndent(),
+                        targetApp = if (isWhatsApp) "WhatsApp" else "Instagram",
+                        targetQuery = cleanLabel,
+                        expectedPostCondition = if (isWhatsApp) "WhatsApp status viewer open" else "Instagram story viewer open",
+                        mode = "verify"
+                    )
+                )
+            }.getOrNull()
+            if (verifyRes?.verifiedPostCondition == true) {
+                val appLabel = if (isWhatsApp) "WhatsApp status" else "Instagram story"
+                val msg = if (cleanLabel.isNotBlank()) "Opened $cleanLabel's $appLabel." else "Opened $appLabel."
+                return@runBlocking true to msg
+            }
+        }
+
+        false to initialOutcome.message
     }
 
     fun openFacebookStories(name: String?): Pair<Boolean, String> {

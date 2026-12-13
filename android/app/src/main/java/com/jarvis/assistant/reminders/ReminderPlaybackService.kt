@@ -17,6 +17,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.ReminderItem
+import com.jarvis.assistant.hyperawareness.ArbitratorPriorityTier
+import com.jarvis.assistant.hyperawareness.JarvisGlobalArbitrator
+import com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -130,15 +133,41 @@ class ReminderPlaybackService : Service() {
                         nm?.notify(ReminderNotificationHelper.PLAYBACK_FGS_NOTIFICATION_ID, notif)
                     }
 
-                    val outcome = ReminderPlaybackEngine.playSingleReminder(
-                        context = applicationContext,
-                        reminder = next,
-                        audioSnapshot = AndroidDeviceAudioInspector.inspect(applicationContext),
-                        player = player,
-                        onRecordFallbackReason = { id, reason ->
-                            runCatching { vault.recordReminderAudioFallbackReason(id, reason) }
-                        }
+                    val arb = JarvisGlobalArbitrator.requestExecutionSync(
+                        tier = ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                        ownerTag = "reminder_playback",
+                        detail = next.id
                     )
+                    if (!arb.granted && arb.blockedByTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL) {
+                        ReminderNotificationHelper.postMainReminderNotification(
+                            context = applicationContext,
+                            reminder = next,
+                            subtitleOverride = ReminderPlaybackEngine.DEFERRED_IN_CALL_REASON,
+                            includeTapToHearAction = true
+                        )
+                        continue
+                    }
+
+                    val outcome = try {
+                        VoiceHardwareResilienceManager.onTtsStarted(next.title)
+                        ReminderPlaybackEngine.playSingleReminder(
+                            context = applicationContext,
+                            reminder = next,
+                            audioSnapshot = AndroidDeviceAudioInspector.inspect(applicationContext),
+                            player = player,
+                            onRecordFallbackReason = { id, reason ->
+                                runCatching { vault.recordReminderAudioFallbackReason(id, reason) }
+                            }
+                        )
+                    } finally {
+                        VoiceHardwareResilienceManager.onTtsFinished()
+                        if (arb.granted) {
+                            JarvisGlobalArbitrator.release(
+                                ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                                "reminder_playback"
+                            )
+                        }
+                    }
 
                     if (outcome is ReminderPlaybackOutcome.DeferredInCall) {
                         ReminderNotificationHelper.postMainReminderNotification(

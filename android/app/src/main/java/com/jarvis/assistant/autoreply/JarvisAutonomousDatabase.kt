@@ -2709,6 +2709,26 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return out
     }
 
+    @Synchronized
+    fun hasAnyCompanionDismissalHistory(): Boolean {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return runCatching {
+            readableDatabase.rawQuery(
+                """
+                SELECT 1
+                FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
+                WHERE UPPER(user_outcome) IN (?, ?, ?)
+                LIMIT 1
+                """.trimIndent(),
+                arrayOf(
+                    ProactiveCheckInOutcome.IGNORED.wireValue,
+                    ProactiveCheckInOutcome.DISMISSED_SILENT.wireValue,
+                    ProactiveCheckInOutcome.TOLD_CHUP.wireValue
+                )
+            ).use { c -> c.moveToFirst() }
+        }.getOrDefault(false)
+    }
+
     private fun pruneProactiveCheckInHistoryLocked() {
         runCatching {
             writableDatabase.execSQL(

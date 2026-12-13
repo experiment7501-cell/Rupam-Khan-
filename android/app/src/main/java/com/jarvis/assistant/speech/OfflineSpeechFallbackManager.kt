@@ -45,6 +45,9 @@ object OfflineCommandRouter {
     fun parse(utterance: String, language: AssistantLanguage): OfflineToolIntent? {
         val raw = utterance.trim()
         if (raw.isEmpty()) return null
+        if (com.jarvis.assistant.hyperawareness.DirectedSpeechGate.isHoldOrSilenceCue(raw)) {
+            return null
+        }
         val lower = raw.lowercase(Locale.ROOT)
 
         // 1. Flashlight / Torch
@@ -209,7 +212,11 @@ object OfflineCommandRouter {
         val closeMatch = Regex("(?i)^(?:close|exit|stop)\\s+(.+)$").find(raw)
         if (closeMatch != null) {
             val targetApp = closeMatch.groupValues[1].trim()
-            if (targetApp.isNotEmpty() && !lower.containsAny("flashlight", "torch", "dnd")) {
+            if (targetApp.isNotEmpty() && !lower.containsAny(
+                    "flashlight", "torch", "dnd", "music", "song", "songs",
+                    "playback", "track", "timer", "timers", "alarm", "alarms"
+                )
+            ) {
                 return OfflineToolIntent(
                     toolName = "close_android_app",
                     args = JSONObject().put("app_name", targetApp)
@@ -230,7 +237,7 @@ object OfflineCommandRouter {
         }
 
         // 12. Media playback & ringer controls offline
-        if (lower.containsAny("play music", "pause music", "resume music", "play pause")) {
+        if (lower.containsAny("play music", "pause music", "resume music", "stop music", "stop song", "play pause")) {
             return OfflineToolIntent(
                 toolName = "control_device",
                 args = JSONObject().put("action", "media_play_pause")
@@ -350,6 +357,8 @@ class OfflineSpeechFallbackManager(
     private val isReleased = AtomicBoolean(false)
     private val networkCallbackRegistered = AtomicBoolean(false)
     private val simulatedOverride = AtomicBoolean(false)
+    private val recognizerGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private var pendingStartRunnable: Runnable? = null
     private var speechRecognizer: SpeechRecognizer? = null
 
     @Volatile
@@ -457,7 +466,8 @@ class OfflineSpeechFallbackManager(
         _isFallbackActive.value = false
         offlineTts.stop()
         com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
-        mainHandler.removeCallbacksAndMessages(null)
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
         stopRecognizerOnly()
         focusController.release(FOCUS_TAG_OFFLINE_STT)
     }
@@ -472,11 +482,16 @@ class OfflineSpeechFallbackManager(
     }
 
     private fun scheduleRecognitionStart(delayMs: Long) {
-        mainHandler.removeCallbacksAndMessages(null)
-        mainHandler.postDelayed({
-            if (!listeningLoopEnabled.get()) return@postDelayed
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        val scheduledGen = recognizerGeneration.get()
+        val runnable = Runnable {
+            pendingStartRunnable = null
+            if (!listeningLoopEnabled.get()) return@Runnable
+            if (recognizerGeneration.get() != scheduledGen) return@Runnable
             startRecognizerOnMainThread()
-        }, delayMs)
+        }
+        pendingStartRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
     }
 
     private fun startRecognizerOnMainThread() {
@@ -484,7 +499,9 @@ class OfflineSpeechFallbackManager(
             callbacks.onOfflineStatus("Offline speech recognizer unavailable on this device.")
             return
         }
-        stopRecognizerOnly()
+        // Always tear down any prior recognizer SYNCHRONOUSLY before creating the new instance
+        // so a posted runnable never destroys the newly allocated SpeechRecognizer.
+        destroyRecognizerSynchronously()
         try {
             val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
             speechRecognizer = recognizer
@@ -532,20 +549,23 @@ class OfflineSpeechFallbackManager(
                         ?.trim()
                         .orEmpty()
                     if (heard.isNotEmpty()) {
-                        val hw = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
-                            .refreshHardwareCapabilities(appContext)
-                        val echoVerdict = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
-                            .evaluateEchoShield(
-                                candidateTranscript = heard,
-                                inputRms = latestRms,
-                                isHeadsetRouted = hw.isHeadsetOrBluetoothRouted,
-                                shieldEnabled = true
-                            )
-                        if (echoVerdict.isSelfEchoBlocked) {
-                            if (listeningLoopEnabled.get()) {
-                                scheduleRecognitionStart(350L)
+                        val isExplicitHoldCue = com.jarvis.assistant.hyperawareness.DirectedSpeechGate.isHoldOrSilenceCue(heard)
+                        if (!isExplicitHoldCue) {
+                            val hw = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                                .refreshHardwareCapabilities(appContext)
+                            val echoVerdict = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
+                                .evaluateEchoShield(
+                                    candidateTranscript = heard,
+                                    inputRms = latestRms,
+                                    isHeadsetRouted = hw.isHeadsetOrBluetoothRouted,
+                                    shieldEnabled = true
+                                )
+                            if (echoVerdict.isSelfEchoBlocked) {
+                                if (listeningLoopEnabled.get()) {
+                                    scheduleRecognitionStart(350L)
+                                }
+                                return
                             }
-                            return
                         }
                         callbacks.onFinalUtterance(heard)
                     } else if (listeningLoopEnabled.get()) {
@@ -594,14 +614,27 @@ class OfflineSpeechFallbackManager(
         }
     }
 
+    private fun destroyRecognizerSynchronously() {
+        runCatching {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        }
+        speechRecognizer = null
+    }
+
     private fun stopRecognizerOnly() {
-        mainHandler.post {
-            runCatching {
-                speechRecognizer?.stopListening()
-                speechRecognizer?.cancel()
-                speechRecognizer?.destroy()
+        val stopGen = recognizerGeneration.incrementAndGet()
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            destroyRecognizerSynchronously()
+        } else {
+            mainHandler.post {
+                if (recognizerGeneration.get() == stopGen) {
+                    destroyRecognizerSynchronously()
+                }
             }
-            speechRecognizer = null
         }
     }
 

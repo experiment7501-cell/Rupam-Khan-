@@ -139,7 +139,7 @@ data class UserPersonalizationConfig(
     val companionMode: AutonomousCompanionMode = AutonomousCompanionMode.ALIVE,
     val publicSpeakerGuardEnabled: Boolean = true,
     val companionIdleWindowMinutes: Int = 90,
-    val socialReceptivityScore: Int = 60,
+    val socialReceptivityScore: Int = DEFAULT_SOCIAL_RECEPTIVITY_SCORE,
     val companionBackoffUntilMs: Long = 0L,
     val companionMutedUntilMs: Long = 0L,
     val dailyProactiveSpokenCount: Int = 0,
@@ -297,6 +297,8 @@ data class UserPersonalizationConfig(
             "com.linkedin.android"
         )
 
+        const val DEFAULT_SOCIAL_RECEPTIVITY_SCORE = 70
+
         val DEFAULT_WHITELISTED_PACKAGES: Set<String> = MONITORED_MESSAGING_APP_CATALOG
             .map { it.packageName }
             .toSet()
@@ -353,6 +355,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     private val persistMutex = Mutex()
     private val pendingWrites = AtomicInteger(0)
     private val hasExplicitMutation = AtomicBoolean(false)
+    private val hasEvaluatedZeroReceptivityMigration = AtomicBoolean(false)
+    @Volatile
+    private var zeroMigratedToScore: Int? = null
     private val syncPrefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -366,10 +371,25 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     init {
         scope.launch {
             val initialSnapshot = loadSyncSnapshot()
+            var migratedZeroInitial = false
+            val checkedInitial = if (initialSnapshot.socialReceptivityScore == 0) {
+                val resolved = resolveReceptivityZeroMigration(initialSnapshot.socialReceptivityScore)
+                migratedZeroInitial = resolved != initialSnapshot.socialReceptivityScore
+                if (migratedZeroInitial) {
+                    initialSnapshot.copy(socialReceptivityScore = resolved)
+                } else {
+                    initialSnapshot
+                }
+            } else {
+                initialSnapshot
+            }
             synchronized(stateLock) {
                 if (pendingWrites.get() == 0 && !hasExplicitMutation.get()) {
-                    _configFlow.value = initialSnapshot
+                    _configFlow.value = checkedInitial
                 }
+            }
+            if (migratedZeroInitial) {
+                persistMigratedReceptivity(checkedInitial.socialReceptivityScore)
             }
             appContext.jarvisAutoReplyDataStore.data.collectLatest { prefs ->
                 val hasDataStoreValues = prefs.asMap().isNotEmpty()
@@ -377,6 +397,14 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     return@collectLatest
                 }
                 var appliedSnapshot: UserPersonalizationConfig? = null
+                var migratedZeroDataStore = false
+                val rawStoredScore = prefs[Keys.SOCIAL_RECEPTIVITY_SCORE]
+                val resolvedDsScore = if (rawStoredScore == 0 && !hasExplicitMutation.get()) {
+                    resolveReceptivityZeroMigration(rawStoredScore)
+                } else {
+                    null
+                }
+                migratedZeroDataStore = resolvedDsScore != null && resolvedDsScore != rawStoredScore
                 synchronized(stateLock) {
                     if (pendingWrites.get() == 0) {
                         val cur = _configFlow.value
@@ -439,7 +467,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                                 ?: cur.publicSpeakerGuardEnabled,
                             companionIdleWindowMinutes = (prefs[Keys.COMPANION_IDLE_WINDOW_MINUTES]
                                 ?: cur.companionIdleWindowMinutes).coerceIn(15, 360),
-                            socialReceptivityScore = (prefs[Keys.SOCIAL_RECEPTIVITY_SCORE]
+                            socialReceptivityScore = (resolvedDsScore
+                                ?: prefs[Keys.SOCIAL_RECEPTIVITY_SCORE]
                                 ?: cur.socialReceptivityScore).coerceIn(0, 100),
                             companionBackoffUntilMs = prefs[Keys.COMPANION_BACKOFF_UNTIL_MS]
                                 ?: cur.companionBackoffUntilMs,
@@ -460,8 +489,63 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         appliedSnapshot = loaded
                     }
                 }
-                appliedSnapshot?.let { persistSyncSnapshot(it) }
+                appliedSnapshot?.let { snap ->
+                    persistSyncSnapshot(snap)
+                    if (migratedZeroDataStore) {
+                        persistMigratedReceptivity(snap.socialReceptivityScore)
+                    }
+                }
             }
+        }
+    }
+
+    private fun resolveReceptivityZeroMigration(loadedScore: Int): Int {
+        if (loadedScore != 0 || hasExplicitMutation.get()) return loadedScore
+        if (!hasEvaluatedZeroReceptivityMigration.compareAndSet(false, true)) {
+            return zeroMigratedToScore ?: loadedScore
+        }
+        val alreadyMigrated = runCatching {
+            syncPrefs.getBoolean(KEY_ZERO_RECEPTIVITY_MIGRATED, false)
+        }.getOrDefault(false)
+        if (alreadyMigrated) {
+            zeroMigratedToScore = loadedScore
+            return loadedScore
+        }
+
+        val hasDismissals = runCatching {
+            JarvisAutonomousDatabase.getInstance(appContext).hasAnyCompanionDismissalHistory()
+        }.getOrDefault(true)
+        runCatching {
+            syncPrefs.edit().putBoolean(KEY_ZERO_RECEPTIVITY_MIGRATED, true).apply()
+        }
+        val resolved = if (!hasDismissals) {
+            UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+        } else {
+            loadedScore
+        }
+        zeroMigratedToScore = resolved
+        return resolved
+    }
+
+    private suspend fun persistMigratedReceptivity(score: Int) {
+        val safeScore = score.coerceIn(0, 100)
+        pendingWrites.incrementAndGet()
+        try {
+            persistMutex.withLock {
+                runCatching {
+                    syncPrefs.edit()
+                        .putInt("phase4_social_receptivity_score", safeScore)
+                        .putBoolean(KEY_ZERO_RECEPTIVITY_MIGRATED, true)
+                        .apply()
+                }
+                runCatching {
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.SOCIAL_RECEPTIVITY_SCORE] = safeScore
+                    }
+                }
+            }
+        } finally {
+            pendingWrites.decrementAndGet()
         }
     }
 
@@ -512,7 +596,10 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 ),
                 publicSpeakerGuardEnabled = syncPrefs.getBoolean("phase4_public_speaker_guard", true),
                 companionIdleWindowMinutes = syncPrefs.getInt("phase4_companion_idle_window_min", 90).coerceIn(15, 360),
-                socialReceptivityScore = syncPrefs.getInt("phase4_social_receptivity_score", 60).coerceIn(0, 100),
+                socialReceptivityScore = syncPrefs.getInt(
+                    "phase4_social_receptivity_score",
+                    UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+                ).coerceIn(0, 100),
                 companionBackoffUntilMs = syncPrefs.getLong("phase4_companion_backoff_until_ms", 0L),
                 companionMutedUntilMs = syncPrefs.getLong("phase4_companion_muted_until_ms", 0L),
                 dailyProactiveSpokenCount = syncPrefs.getInt("phase4_daily_proactive_spoken_count", 0).coerceAtLeast(0),
@@ -869,6 +956,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
     suspend fun resetToDefaults() {
         val defaults = UserPersonalizationConfig()
+        hasEvaluatedZeroReceptivityMigration.set(false)
+        zeroMigratedToScore = null
         synchronized(stateLock) {
             hasExplicitMutation.set(true)
             pendingWrites.incrementAndGet()
@@ -888,6 +977,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
     companion object {
         private const val SYNC_PREFS_NAME = "jarvis_autoreply_sync_prefs_v1"
+        private const val KEY_ZERO_RECEPTIVITY_MIGRATED = "phase4_zero_receptivity_migrated_v1"
         @Volatile
         private var INSTANCE: UserConfigRepository? = null
 

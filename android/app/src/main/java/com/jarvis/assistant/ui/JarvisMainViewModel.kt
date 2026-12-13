@@ -398,6 +398,33 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val lastExportedBridgeFile: StateFlow<ExportedBridgeFile?> = _lastExportedBridgeFile.asStateFlow()
 
     private val assistantTurnBuffer = StringBuilder()
+    @Volatile
+    private var lastHoldBackoffRecordedAtMs: Long = 0L
+
+    private fun hardStopAllAudioAndJobs() {
+        audioEngine.interruptPlayback()
+        offlineTts.stop()
+        runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
+        runCatching { chatClient.cancelActiveStream() }
+        speakJob?.cancel()
+        speakJob = null
+        live5sTestJob?.cancel()
+        live5sTestJob = null
+        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
+        assistantTurnBuffer.clear()
+    }
+
+    private fun appendStreamingTranscriptChunk(chunk: String) {
+        if (chunk.isEmpty()) return
+        if (assistantTurnBuffer.isNotEmpty()) {
+            val prev = assistantTurnBuffer[assistantTurnBuffer.length - 1]
+            val next = chunk[0]
+            if (!prev.isWhitespace() && !next.isWhitespace() && prev != '[' && prev != '_' && next != ']' && next != '_' && next != ',' && next != '.') {
+                assistantTurnBuffer.append(' ')
+            }
+        }
+        assistantTurnBuffer.append(chunk)
+    }
 
     private data class InternalLiveTurn(
         val mode: String,
@@ -515,6 +542,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onPartialTranscript(text: String) {
                 _liveState.update { it.copy(liveUserTranscript = text) }
+                val cfg = autoReplyConfig.value
+                if (text.isNotBlank() &&
+                    cfg.liveVoiceHyperAwarenessEnabled &&
+                    DirectedSpeechGate.isHoldOrSilenceCue(text)
+                ) {
+                    val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
+                        transcript = text,
+                        inputRms = _combinedAudioLevel.value.coerceAtLeast(0.45f),
+                        hyperAwarenessEnabled = true
+                    )
+                    if (decision.shouldFlushTtsAndCancelJobImmediately) {
+                        hardStopAllAudioAndJobs()
+                        if (decision.shouldEmitSubtleTickHaptic) {
+                            VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
+                        }
+                    }
+                }
             }
 
             override fun onFinalUtterance(text: String) {
@@ -606,11 +650,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             override fun onAudioOutput(pcm24kBytes: ByteArray): Unit {
+                if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) {
+                    return
+                }
                 audioEngine.enqueuePlaybackPcm(pcm24kBytes)
             }
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
+                offlineTts.stop()
+                runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
                 greetingSegmentGuard.markBargeInInterrupt()
                 if (pendingReturnGreetingTurn.get()) {
                     greetingInterruptedByBargeIn.set(true)
@@ -631,12 +680,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         hyperAwarenessEnabled = cfg.liveVoiceHyperAwarenessEnabled
                     )
                     if (decision.shouldFlushTtsAndCancelJobImmediately) {
-                        audioEngine.interruptPlayback()
-                        offlineTts.stop()
-                        speakJob?.cancel()
+                        hardStopAllAudioAndJobs()
+                        _liveState.update { cur ->
+                            cur.copy(
+                                liveUserTranscript = text,
+                                liveAssistantTranscript = if (DirectedSpeechGate.isSpokenHoldNoiseOnly(cur.liveAssistantTranscript)) "" else cur.liveAssistantTranscript
+                            )
+                        }
                     }
                     if (decision.shouldEmitSubtleTickHaptic) {
                         VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
+                    }
+                    if (decision.shouldFlushTtsAndCancelJobImmediately || !decision.shouldForwardToLlm) {
+                        _liveState.update { it.copy(liveUserTranscript = text) }
+                        return
                     }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
                         macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
@@ -671,19 +728,43 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onAssistantTranscript(text: String, turnComplete: Boolean) {
                 if (text.isNotBlank()) {
-                    val parsedChunk = ConversationalHyperAwarenessEngine.applyLlmSilentContract(text)
-                    val cleanChunk = parsedChunk.cleanedText
-                    if (cleanChunk.isNotBlank()) {
-                        if (assistantTurnBuffer.isNotEmpty() && !assistantTurnBuffer.endsWith(" ")) {
-                            assistantTurnBuffer.append(' ')
-                        }
-                        assistantTurnBuffer.append(cleanChunk)
-                        _liveState.update { it.copy(liveAssistantTranscript = assistantTurnBuffer.toString().trim()) }
+                    appendStreamingTranscriptChunk(text)
+                    val parsedSoFar = ConversationalHyperAwarenessEngine.applyLlmSilentContract(assistantTurnBuffer.toString())
+                    val isSilentTag = parsedSoFar.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SILENT_HOLD ||
+                        parsedSoFar.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SILENT_HUMAN_TALK ||
+                        parsedSoFar.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SKIP_PROACTIVE ||
+                        parsedSoFar.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.WAIT_MORE
+                    if (isSilentTag ||
+                        (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput() &&
+                            DirectedSpeechGate.isSpokenHoldNoiseOnly(parsedSoFar.cleanedText))
+                    ) {
+                        audioEngine.interruptPlayback()
+                        offlineTts.stop()
+                        runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
+                        assistantTurnBuffer.clear()
+                        _liveState.update { it.copy(liveAssistantTranscript = "") }
+                        return
+                    }
+                    val cleanText = parsedSoFar.cleanedText
+                    if (cleanText.isNotBlank()) {
+                        _liveState.update { it.copy(liveAssistantTranscript = cleanText) }
                     }
                 }
                 if (turnComplete) {
                     val rawCompleted = assistantTurnBuffer.toString().trim()
                     val parsedFull = ConversationalHyperAwarenessEngine.applyLlmSilentContract(rawCompleted)
+                    val isSilentTag = parsedFull.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SILENT_HOLD ||
+                        parsedFull.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SILENT_HUMAN_TALK ||
+                        parsedFull.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SKIP_PROACTIVE ||
+                        parsedFull.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.WAIT_MORE
+                    if (isSilentTag ||
+                        (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput() &&
+                            DirectedSpeechGate.isSpokenHoldNoiseOnly(parsedFull.cleanedText))
+                    ) {
+                        assistantTurnBuffer.clear()
+                        _liveState.update { it.copy(liveAssistantTranscript = "") }
+                        return
+                    }
                     val completedText = parsedFull.cleanedText
                     if (completedText.isNotEmpty()) {
                         val userLine = _liveState.value.liveUserTranscript.trim()
@@ -757,12 +838,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         // Phase 4 Hyper-Awareness <100ms instant Silent Hold & Hardware Shield initialization
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(
             onImmediateSilentHold = {
-                audioEngine.interruptPlayback()
-                offlineTts.stop()
-                speakJob?.cancel()
+                hardStopAllAudioAndJobs()
             },
-            onSilentHoldBackoff = {
-                ProactivePresenceEngine.onUserDismissedOrToldChup(appContext, toldChup = true)
+            onSilentHoldBackoff = { ts ->
+                if (ts - lastHoldBackoffRecordedAtMs >= 2_500L) {
+                    lastHoldBackoffRecordedAtMs = ts
+                    ProactivePresenceEngine.onUserDismissedOrToldChup(appContext, toldChup = true)
+                }
             }
         )
         viewModelScope.launch(Dispatchers.IO) {
@@ -1085,6 +1167,29 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun handleOfflineUtterance(utterance: String) {
         val lang = settings.value.language
         _liveState.update { it.copy(liveUserTranscript = utterance) }
+
+        val cfg = autoReplyConfig.value
+        val contactFirstNames = contacts.value
+            .mapNotNull { it.name.trim().split(" ").firstOrNull()?.lowercase()?.takeIf { n -> n.length >= 2 } }
+            .toSet()
+        val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
+            transcript = utterance,
+            inputRms = _combinedAudioLevel.value.coerceAtLeast(0.45f),
+            savedContactFirstNames = contactFirstNames,
+            hyperAwarenessEnabled = cfg.liveVoiceHyperAwarenessEnabled
+        )
+        if (decision.shouldFlushTtsAndCancelJobImmediately) {
+            hardStopAllAudioAndJobs()
+            if (decision.shouldEmitSubtleTickHaptic) {
+                VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
+            }
+            _liveState.update { it.copy(liveAssistantTranscript = "") }
+            return
+        }
+        if (!decision.shouldForwardToLlm) {
+            return
+        }
+
         if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(utterance)) {
             macroOrchestrator.cancelActiveMacro("Cancelled by offline voice command")
             val stopReply = "Macro stopped."
@@ -1104,6 +1209,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 res.optString("message", res.optString("error", "Done."))
             } else {
                 OfflineCommandRouter.buildLocalizedOfflineFallbackReply(utterance, lang)
+            }
+            if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) {
+                return@launch
             }
             _liveState.update { it.copy(liveAssistantTranscript = reply) }
             recordInternalLiveTurn(mode = "offline_voice", userText = utterance, assistantText = reply)
@@ -2354,7 +2462,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun speakReply(text: String) {
-        val cleanText = text.trim()
+        if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) return
+        val parsed = ConversationalHyperAwarenessEngine.applyLlmSilentContract(text)
+        if (!parsed.shouldSpeak) return
+        val cleanText = parsed.cleanedText.trim()
         if (cleanText.isEmpty()) return
         stopAnySpokenReply()
         val currentSettings = settings.value

@@ -64,7 +64,7 @@ object ReminderVoiceCacheManager {
     const val CACHE_DIR_NAME = "reminder_voice_cache"
     const val MIN_VALID_WAV_BYTES = 1024L
     const val DEFAULT_PREFETCH_TIMEOUT_MS = 12_000
-    const val LIVE_FALLBACK_TIMEOUT_MS = 3_500
+    const val LIVE_FALLBACK_TIMEOUT_MS = 9_000
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -213,16 +213,33 @@ object ReminderVoiceCacheManager {
         }
 
         val script = buildSpokenScript(reminder, language, userTitle)
-        val wavBytes = runCatching {
-            activeSynthesizer().synthesizeWavSync(
-                context = context.applicationContext,
-                script = script,
-                languageCode = language.wireValue,
-                timeoutMs = timeoutMs
-            )
-        }.onFailure { err ->
-            Log.w(TAG, "Original voice synthesis failed for ${reminder.id}: ${err.message}")
-        }.getOrNull()
+        val appCtx = context.applicationContext
+        var wavBytes: ByteArray? = null
+        for (attempt in 0..1) {
+            wavBytes = runCatching {
+                activeSynthesizer().synthesizeWavSync(
+                    context = appCtx,
+                    script = script,
+                    languageCode = language.wireValue,
+                    timeoutMs = timeoutMs
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Original voice synthesis attempt #${attempt + 1} failed for ${reminder.id}: ${err.message}")
+            }.getOrNull()
+
+            if (wavBytes != null && wavBytes.size.toLong() > MIN_VALID_WAV_BYTES) {
+                break
+            }
+            val canRetry = attempt == 0 && (
+                synthesizerOverrideForTesting != null ||
+                    CallerIntelligencePipeline.isNetworkAvailable(appCtx)
+                )
+            if (canRetry) {
+                runCatching { Thread.sleep(250L) }
+            } else {
+                break
+            }
+        }
 
         if (wavBytes == null || wavBytes.size.toLong() <= MIN_VALID_WAV_BYTES) {
             return null

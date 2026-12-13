@@ -5,38 +5,32 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CompletableDeferred
+import com.jarvis.assistant.hyperawareness.ArbitratorPriorityTier
+import com.jarvis.assistant.hyperawareness.JarvisGlobalArbitrator
+import com.jarvis.assistant.reminders.JarvisPrimaryVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
-import java.util.UUID
 
 /**
- * Short-lived Android 14-16 compliant `mediaPlayback` Foreground Service for speaking proactive
- * commitment reminders cleanly in the background/screen-off.
+ * Short-lived Android 14-17 compliant `mediaPlayback` Foreground Service for speaking proactive
+ * commitment reminders and 5-Second Voice Tests in JARVIS's original neural voice.
  *
  * Hard Guarantees:
+ * - Coordinates P3 `JarvisGlobalArbitrator` lease (`P1` call/emergency always preempts/defers).
+ * - Uses [JarvisPrimaryVoiceEngine] (original neural voice WAV first, 9s timeout + 1 retry)
+ *   and falls back to local `TextToSpeech` strictly as last resort with diagnostic logging.
  * - Strictly bounded 20-second `PARTIAL_WAKE_LOCK`, ALWAYS released in `finally`.
- * - `AudioFocusRequest` (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, `USAGE_ASSISTANT`, `CONTENT_TYPE_SPEECH`)
- *   ALWAYS abandoned in `finally`.
- * - `TextToSpeech` ALWAYS stopped & shut down in `finally`.
- * - Explicit `ForegroundServiceStartNotAllowedException` fallback in `startForCommitment` / `startCatchUp`
- *   that posts an actionable notification instead of crashing.
+ * - Enters foreground with exact `FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK` and posts a clickable
+ *   notification fallback if blocked by OS `ForegroundServiceStartNotAllowedException`.
  */
 class CommitmentReminderPlaybackService : Service() {
 
@@ -47,7 +41,7 @@ class CommitmentReminderPlaybackService : Service() {
     private var activeFollowUpId: String? = null
 
     @Volatile
-    private var activeTts: TextToSpeech? = null
+    private var activeVoiceHandle: JarvisPrimaryVoiceEngine.PlaybackHandle? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,7 +56,14 @@ class CommitmentReminderPlaybackService : Service() {
         }
 
         // Immediately enter foreground with mediaPlayback type so API 35-37 FGS start SLA never times out
-        enterForegroundSafely("Preparing follow-up reminder...")
+        if (!enterForegroundSafely("Preparing follow-up reminder...")) {
+            val followUpId = intent?.getStringExtra(CommitmentReminderScheduler.EXTRA_FOLLOW_UP_ID)?.trim().orEmpty()
+            if (followUpId.isNotEmpty()) {
+                postFallbackNotificationForSingle(applicationContext, followUpId)
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_PLAY_CATCH_UP -> {
@@ -73,6 +74,7 @@ class CommitmentReminderPlaybackService : Service() {
                     stopPlaybackAndSelf()
                     return START_NOT_STICKY
                 }
+                activeVoiceHandle?.cancel()
                 activePlaybackJob?.cancel()
                 activePlaybackJob = serviceScope.launch {
                     try {
@@ -94,6 +96,7 @@ class CommitmentReminderPlaybackService : Service() {
                     return START_NOT_STICKY
                 }
                 activeFollowUpId = followUpId
+                activeVoiceHandle?.cancel()
                 activePlaybackJob?.cancel()
                 activePlaybackJob = serviceScope.launch {
                     try {
@@ -107,23 +110,27 @@ class CommitmentReminderPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun enterForegroundSafely(subtitle: String) {
+    private fun enterForegroundSafely(subtitle: String): Boolean {
         val notif = CommitmentReminderNotificationHelper.buildFgsNotification(this, subtitle)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     CommitmentReminderNotificationHelper.FGS_NOTIFICATION_ID,
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 )
-            }.onFailure {
+            } else {
+                startForeground(CommitmentReminderNotificationHelper.FGS_NOTIFICATION_ID, notif)
+            }
+            true
+        } catch (ex: Exception) {
+            Log.w(TAG, "startForeground(mediaPlayback) denied on current OS state: ${ex.message}")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 runCatching {
                     startForeground(CommitmentReminderNotificationHelper.FGS_NOTIFICATION_ID, notif)
-                }
-            }
-        } else {
-            runCatching {
-                startForeground(CommitmentReminderNotificationHelper.FGS_NOTIFICATION_ID, notif)
+                }.isSuccess
+            } else {
+                false
             }
         }
     }
@@ -186,30 +193,90 @@ class CommitmentReminderPlaybackService : Service() {
             }
 
             is SpeechArbiterDecision.SpeakPrivacySafe -> {
-                CommitmentReminderNotificationHelper.postCommitmentNotification(
-                    context = applicationContext,
-                    followUp = followUp,
-                    statusNote = "Privacy-safe lockscreen alert",
-                    redactLockscreen = true,
-                    silent = false
+                val arb = JarvisGlobalArbitrator.requestExecutionSync(
+                    tier = ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                    ownerTag = "commitment_playback",
+                    detail = followUp.id
                 )
-                speakWithBoundedResources(decision.spokenText)
-                db.updateCommitmentStatus(followUp.id, CommitmentReminderStatus.SPOKEN)
+                if (!arb.granted && arb.blockedByTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL) {
+                    CommitmentReminderNotificationHelper.postCommitmentNotification(
+                        context = applicationContext,
+                        followUp = followUp,
+                        statusNote = "Voice deferred (active call/emergency) · Retrying in 5m",
+                        redactLockscreen = true,
+                        silent = true
+                    )
+                    CommitmentReminderScheduler.scheduleDeferredRetry(
+                        context = applicationContext,
+                        followUpId = followUp.id,
+                        delayMs = CommitmentReminderScheduler.DEFERRED_RETRY_MS,
+                        nowMs = nowMs
+                    )
+                    return
+                }
+                try {
+                    CommitmentReminderNotificationHelper.postCommitmentNotification(
+                        context = applicationContext,
+                        followUp = followUp,
+                        statusNote = "Privacy-safe lockscreen alert",
+                        redactLockscreen = true,
+                        silent = false
+                    )
+                    speakWithBoundedResources(decision.spokenText)
+                    db.updateCommitmentStatus(followUp.id, CommitmentReminderStatus.SPOKEN)
+                } finally {
+                    if (arb.granted) {
+                        JarvisGlobalArbitrator.release(
+                            ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                            "commitment_playback"
+                        )
+                    }
+                }
             }
 
             is SpeechArbiterDecision.SpeakFull -> {
-                CommitmentReminderNotificationHelper.postCommitmentNotification(
-                    context = applicationContext,
-                    followUp = followUp,
-                    statusNote = if (isTestReminder) "5-Second Test Voice Reminder" else "",
-                    redactLockscreen = decision.redactNotification,
-                    silent = false
+                val arb = JarvisGlobalArbitrator.requestExecutionSync(
+                    tier = ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                    ownerTag = "commitment_playback",
+                    detail = followUp.id
                 )
-                speakWithBoundedResources(decision.spokenText)
-                if (isTestReminder) {
-                    db.resolveCommitment(followUp.id)
-                } else {
-                    db.updateCommitmentStatus(followUp.id, CommitmentReminderStatus.SPOKEN)
+                if (!arb.granted && arb.blockedByTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL) {
+                    CommitmentReminderNotificationHelper.postCommitmentNotification(
+                        context = applicationContext,
+                        followUp = followUp,
+                        statusNote = "Voice deferred (active call/emergency) · Retrying in 5m",
+                        redactLockscreen = decision.redactNotification,
+                        silent = true
+                    )
+                    CommitmentReminderScheduler.scheduleDeferredRetry(
+                        context = applicationContext,
+                        followUpId = followUp.id,
+                        delayMs = CommitmentReminderScheduler.DEFERRED_RETRY_MS,
+                        nowMs = nowMs
+                    )
+                    return
+                }
+                try {
+                    CommitmentReminderNotificationHelper.postCommitmentNotification(
+                        context = applicationContext,
+                        followUp = followUp,
+                        statusNote = if (isTestReminder) "5-Second Test Voice Reminder" else "",
+                        redactLockscreen = decision.redactNotification,
+                        silent = false
+                    )
+                    speakWithBoundedResources(decision.spokenText)
+                    if (isTestReminder) {
+                        db.resolveCommitment(followUp.id)
+                    } else {
+                        db.updateCommitmentStatus(followUp.id, CommitmentReminderStatus.SPOKEN)
+                    }
+                } finally {
+                    if (arb.granted) {
+                        JarvisGlobalArbitrator.release(
+                            ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                            "commitment_playback"
+                        )
+                    }
                 }
             }
         }
@@ -280,15 +347,46 @@ class CommitmentReminderPlaybackService : Service() {
 
                     is SpeechArbiterDecision.SpeakPrivacySafe,
                     is SpeechArbiterDecision.SpeakFull -> {
-                        CommitmentReminderNotificationHelper.postConsolidatedCatchUpNotification(
-                            context = applicationContext,
-                            items = action.items,
-                            redactLockscreen = redactForPrivacy,
-                            silent = false
+                        val arb = JarvisGlobalArbitrator.requestExecutionSync(
+                            tier = ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                            ownerTag = "commitment_playback",
+                            detail = "catchup_${action.items.size}"
                         )
-                        speakWithBoundedResources(action.spokenSummary)
-                        for (item in action.items) {
-                            db.updateCommitmentStatus(item.id, CommitmentReminderStatus.SPOKEN)
+                        if (!arb.granted && arb.blockedByTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL) {
+                            CommitmentReminderNotificationHelper.postConsolidatedCatchUpNotification(
+                                context = applicationContext,
+                                items = action.items,
+                                redactLockscreen = redactForPrivacy,
+                                silent = true
+                            )
+                            for (item in action.items) {
+                                CommitmentReminderScheduler.scheduleDeferredRetry(
+                                    context = applicationContext,
+                                    followUpId = item.id,
+                                    delayMs = CommitmentReminderScheduler.DEFERRED_RETRY_MS,
+                                    nowMs = nowMs
+                                )
+                            }
+                            return
+                        }
+                        try {
+                            CommitmentReminderNotificationHelper.postConsolidatedCatchUpNotification(
+                                context = applicationContext,
+                                items = action.items,
+                                redactLockscreen = redactForPrivacy,
+                                silent = false
+                            )
+                            speakWithBoundedResources(action.spokenSummary)
+                            for (item in action.items) {
+                                db.updateCommitmentStatus(item.id, CommitmentReminderStatus.SPOKEN)
+                            }
+                        } finally {
+                            if (arb.granted) {
+                                JarvisGlobalArbitrator.release(
+                                    ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER,
+                                    "commitment_playback"
+                                )
+                            }
                         }
                     }
                 }
@@ -297,9 +395,9 @@ class CommitmentReminderPlaybackService : Service() {
     }
 
     /**
-     * Speaks [spokenText] under a strictly bounded 20s `PARTIAL_WAKE_LOCK` and transient ducking
-     * `AudioFocusRequest` (`USAGE_ASSISTANT`, `CONTENT_TYPE_SPEECH`).
-     * Every single hardware resource is unconditionally released in `finally`.
+     * Speaks [spokenText] via [JarvisPrimaryVoiceEngine] (JARVIS Original Neural Voice first,
+     * falling back strictly to last-resort local TTS only if offline/synthesis fails) under a
+     * strictly bounded 20s `PARTIAL_WAKE_LOCK` released unconditionally in `finally`.
      */
     private suspend fun speakWithBoundedResources(spokenText: String) {
         val cleanText = spokenText.trim()
@@ -316,103 +414,31 @@ class CommitmentReminderPlaybackService : Service() {
             }
         }.getOrNull()
 
-        val audioManager = applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
+        val handle = JarvisPrimaryVoiceEngine.PlaybackHandle()
+        activeVoiceHandle = handle
 
-        var focusRequest: AudioFocusRequest? = null
-        var ttsInstance: TextToSpeech? = null
         try {
-            if (audioManager != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                        .setAudioAttributes(audioAttributes)
-                        .setAcceptsDelayedFocusGain(false)
-                        .setOnAudioFocusChangeListener { }
-                        .build()
-                    focusRequest = req
-                    runCatching { audioManager.requestAudioFocus(req) }
-                } else {
-                    @Suppress("DEPRECATION")
-                    runCatching {
-                        audioManager.requestAudioFocus(
-                            null,
-                            AudioManager.STREAM_MUSIC,
-                            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                        )
-                    }
-                }
-            }
-
-            val initDeferred = CompletableDeferred<Boolean>()
-            val tts = TextToSpeech(applicationContext) { status ->
-                initDeferred.complete(status == TextToSpeech.SUCCESS)
-            }
-            ttsInstance = tts
-            activeTts = tts
-
-            val initialized = withTimeoutOrNull(4_000L) { initDeferred.await() } == true
-            if (!initialized) {
-                Log.w(TAG, "TTS initialization failed or timed out for commitment reminder.")
-                return
-            }
-
-            runCatching { tts.setAudioAttributes(audioAttributes) }
-            runCatching {
-                val indianEn = Locale("en", "IN")
-                val res = tts.setLanguage(indianEn)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.US)
-                }
-            }
-
-            val utteranceId = "jarvis_commit_${UUID.randomUUID()}"
-            val speakDone = CompletableDeferred<Boolean>()
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) = Unit
-                override fun onDone(id: String?) {
-                    if (id == utteranceId) speakDone.complete(true)
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (id == utteranceId) speakDone.complete(false)
-                }
-
-                override fun onError(id: String?, errorCode: Int) {
-                    if (id == utteranceId) speakDone.complete(false)
-                }
-            })
-
-            val speakCode = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (speakCode == TextToSpeech.SUCCESS) {
-                withTimeoutOrNull(MAX_SPEAK_TIMEOUT_MS) { speakDone.await() }
+            val result = JarvisPrimaryVoiceEngine.speakScript(
+                context = applicationContext,
+                script = cleanText,
+                useAlarmStream = false,
+                liftVolumeForUrgent = false,
+                sessionOwnerTag = "commitment_reminder_tts",
+                timeoutMs = JarvisPrimaryVoiceEngine.SYNTHESIS_TIMEOUT_MS,
+                handle = handle
+            )
+            if (result.path == JarvisPrimaryVoiceEngine.VoicePlaybackPath.LAST_RESORT_LOCAL_TTS) {
+                Log.w(TAG, "Commitment reminder used last-resort local TTS (${result.diagnosticReason})")
+            } else if (!result.spoken && result.path == JarvisPrimaryVoiceEngine.VoicePlaybackPath.FAILED) {
+                Log.w(TAG, "Commitment reminder voice playback failed (${result.diagnosticReason})")
             }
         } catch (ex: Exception) {
             Log.w(TAG, "Error during commitment spoken playback: ${ex.message}")
         } finally {
-            // 1. Always stop & shut down TTS
-            runCatching {
-                ttsInstance?.stop()
-                ttsInstance?.shutdown()
+            if (activeVoiceHandle === handle) {
+                activeVoiceHandle = null
             }
-            if (activeTts === ttsInstance) {
-                activeTts = null
-            }
-            // 2. Always abandon AudioFocus
-            val am = audioManager
-            val req = focusRequest
-            if (am != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null) {
-                    runCatching { am.abandonAudioFocusRequest(req) }
-                } else {
-                    @Suppress("DEPRECATION")
-                    runCatching { am.abandonAudioFocus(null) }
-                }
-            }
-            // 3. Always release PARTIAL_WAKE_LOCK
+            handle.cancel()
             val wl = wakeLock
             if (wl != null && wl.isHeld) {
                 runCatching { wl.release() }
@@ -421,7 +447,8 @@ class CommitmentReminderPlaybackService : Service() {
     }
 
     private fun stopPlaybackAndSelf() {
-        runCatching { activeTts?.stop() }
+        activeVoiceHandle?.cancel()
+        activeVoiceHandle = null
         activeFollowUpId = null
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -435,12 +462,9 @@ class CommitmentReminderPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        activeVoiceHandle?.cancel()
+        activeVoiceHandle = null
         activePlaybackJob?.cancel()
-        runCatching {
-            activeTts?.stop()
-            activeTts?.shutdown()
-        }
-        activeTts = null
         activeFollowUpId = null
         serviceScope.cancel()
         super.onDestroy()
@@ -452,7 +476,6 @@ class CommitmentReminderPlaybackService : Service() {
         private const val ACTION_PLAY_CATCH_UP = "com.jarvis.assistant.autoreply.ACTION_PLAY_COMMITMENT_CATCH_UP"
         private const val ACTION_STOP = "com.jarvis.assistant.autoreply.ACTION_STOP_COMMITMENT_PLAYBACK"
         private const val MAX_WAKELOCK_MS = 20_000L
-        private const val MAX_SPEAK_TIMEOUT_MS = 14_000L
 
         fun startForCommitment(
             context: Context,
