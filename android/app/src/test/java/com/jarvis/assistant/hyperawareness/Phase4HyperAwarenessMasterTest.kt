@@ -637,13 +637,21 @@ class Phase4HyperAwarenessMasterTest {
         JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL, "gsm_call")
 
         // Silent background RemoteInput Auto-Reply is NEVER blocked by MacroExecutionLock
-        MacroExecutionLock.tryAcquire("test_macro_owner", "Opening WhatsApp")
+        val macroToken = MacroExecutionLock.acquire("test_macro_owner")
+        assertTrue(MacroExecutionLock.isActiveNow())
         val silentReplyAllowed = JarvisGlobalArbitrator.requestExecutionSync(
             tier = ArbitratorPriorityTier.P5_AUTOREPLY_AND_BRIEFING,
             ownerTag = "remote_input_reply",
             isSilentBackgroundAutoReply = true
         )
         assertTrue("Silent RemoteInput auto-reply must run in parallel with Macro lock", silentReplyAllowed.granted)
+        val companionBlockedByMacro = JarvisGlobalArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION,
+            ownerTag = "companion_while_macro"
+        )
+        assertFalse("Companion P6 must yield to active P4 Macro lock", companionBlockedByMacro.granted)
+        assertEquals(ArbitratorPriorityTier.P4_MACRO_AGENT, companionBlockedByMacro.blockedByTier)
+        MacroExecutionLock.release(macroToken)
         MacroExecutionLock.resetForTesting()
 
         // Seed auto-replied activity + pending follow-up and trigger Gaming -> Available Proactive Briefing
