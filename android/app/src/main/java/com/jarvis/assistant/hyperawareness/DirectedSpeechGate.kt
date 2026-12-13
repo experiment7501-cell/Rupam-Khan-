@@ -78,7 +78,7 @@ object DirectedSpeechGate {
     )
 
     private val ALL_CONTROL_TAGS_REGEX = Regex(
-        "\\[(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE)\\]\\s*",
+        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history)\\s*>)\\s*",
         RegexOption.IGNORE_CASE
     )
 

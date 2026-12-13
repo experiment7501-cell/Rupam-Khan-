@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
 import android.util.Log
+import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
 import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryRecord
@@ -2602,11 +2603,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun recordProactiveCheckIn(record: ProactiveCheckInRecord): ProactiveCheckInRecord {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val sanitizedOpener = DirectedSpeechGate.stripControlTags(record.openerText).trim().take(320)
         val finalRecord = record.copy(
             id = record.id.ifBlank { "chk_${UUID.randomUUID().toString().take(10)}" },
             topicHash = record.topicHash.trim(),
             contextTrigger = record.contextTrigger.trim().take(80),
-            openerText = record.openerText.trim().take(320)
+            openerText = sanitizedOpener
         )
         val cv = ContentValues().apply {
             put("id", finalRecord.id)
