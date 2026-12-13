@@ -5,13 +5,20 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.Log
+import com.jarvis.assistant.hyperawareness.BondEscalationEngine
+import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
+import com.jarvis.assistant.hyperawareness.PlayfulTtsModulator
+import com.jarvis.assistant.hyperawareness.ProsodyChunk
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -92,15 +99,118 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         }
     }
 
+    fun prepareForModulatedPlayback() {
+        playbackCancelled.set(false)
+        currentlySpeaking.set(true)
+    }
+
+    fun finishModulatedPlayback() {
+        currentlySpeaking.set(false)
+    }
+
+    fun isPlaybackCancelled(): Boolean = playbackCancelled.get()
+
+    fun fetchGeminiTtsWavForModulator(
+        chunkText: String,
+        languageCode: String,
+        readTimeoutMs: Int = 7_500
+    ): ByteArray? {
+        val clean = normalizeTextForSpeech(chunkText, maxChars = 420)
+        if (clean.isEmpty() || playbackCancelled.get()) return null
+        return fetchGeminiTtsWavSync(
+            text = clean,
+            languageCode = languageCode,
+            context = appContext,
+            readTimeoutMs = readTimeoutMs
+        )
+    }
+
+    fun playWavBytesWithModulation(
+        wavBytes: ByteArray,
+        pitch: Float = 1.0f,
+        rate: Float = 1.0f
+    ): Boolean {
+        return playWavBytesInApp(
+            wavBytes = wavBytes,
+            pitch = PlayfulTtsModulator.clampPlaybackParam(pitch),
+            rate = PlayfulTtsModulator.clampPlaybackParam(rate),
+            keepSpeakingActiveAfterChunk = true
+        )
+    }
+
+    /**
+     * Speaks ordered [ProsodyChunk]s through offline Android [TextToSpeech] strictly as a logged
+     * offline last resort. ALWAYS resets pitch and speech rate back to `1.0f` in `finally`.
+     */
+    fun speakModulatedOfflineFallback(
+        chunks: List<ProsodyChunk>,
+        languageCode: String
+    ): Boolean {
+        val engine = fallbackTts
+        if (engine == null || !fallbackTtsReady || chunks.isEmpty()) {
+            currentlySpeaking.set(false)
+            return false
+        }
+        return try {
+            var anySpoken = false
+            for (chunk in chunks) {
+                if (playbackCancelled.get()) break
+                if (chunk.pauseBeforeMs > 0L) {
+                    try {
+                        Thread.sleep(chunk.pauseBeforeMs.coerceAtMost(PlayfulTtsModulator.MAX_COMBINED_PAUSE_MS))
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+                if (playbackCancelled.get()) break
+                val safePitch = PlayfulTtsModulator.clampPlaybackParam(chunk.pitch)
+                val safeRate = PlayfulTtsModulator.clampPlaybackParam(chunk.rate)
+                runCatching {
+                    engine.setPitch(safePitch)
+                    engine.setSpeechRate(safeRate)
+                }
+                val ok = speakWithOfflineFallbackTts(
+                    text = chunk.text,
+                    languageCode = languageCode,
+                    resetCancellationFlag = false
+                )
+                if (ok) anySpoken = true
+            }
+            anySpoken && !playbackCancelled.get()
+        } finally {
+            runCatching {
+                engine.setPitch(1.0f)
+                engine.setSpeechRate(1.0f)
+            }
+            currentlySpeaking.set(false)
+        }
+    }
+
     /**
      * Speaks text in JARVIS's Gemini AI voice (direct Gemini TTS REST or backend `/api/tts` -> AudioTrack).
-     * Android `TextToSpeech` is used strictly when the device is offline.
+     * Automatically engages [PlayfulTtsModulator] with parallel chunk prefetch when prosody markup
+     * tags are present. Android `TextToSpeech` is used strictly when the device is offline.
      */
     fun speakAndAwaitCompletion(
         text: String,
         languageCode: String,
         @Suppress("UNUSED_PARAMETER") forInAppAssistant: Boolean = true
     ): Boolean {
+        if (PlayfulTtsModulator.containsProsodyTags(text)) {
+            val bondStage = runCatching {
+                BondEscalationEngine.getCurrentState(appContext).effectiveStageAt(System.currentTimeMillis())
+            }.getOrDefault(com.jarvis.assistant.hyperawareness.BondStage.STAGE_2_PLAYFUL_BUDDY)
+            val result = runBlocking {
+                PlayfulTtsModulator.speakViaPipeline(
+                    context = appContext,
+                    rawText = text,
+                    languageCode = languageCode,
+                    bondStage = bondStage
+                )
+            }
+            return result.played
+        }
+
         val cleanText = normalizeTextForSpeech(text, maxChars = 650)
         if (cleanText.isEmpty()) return false
 
@@ -169,11 +279,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         return speakWithOfflineFallbackTts(cleanText, languageCode)
     }
 
-    private fun playWavBytesInApp(wavBytes: ByteArray): Boolean {
+    private fun playWavBytesInApp(
+        wavBytes: ByteArray,
+        pitch: Float = 1.0f,
+        rate: Float = 1.0f,
+        keepSpeakingActiveAfterChunk: Boolean = false
+    ): Boolean {
         if (playbackCancelled.get()) {
             currentlySpeaking.set(false)
             return false
         }
+        currentlySpeaking.set(true)
 
         var track: AudioTrack? = null
         val assistantFocus = com.jarvis.assistant.voice.AssistantAudioFocusController.getInstance(appContext)
@@ -228,6 +344,21 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 track.setVolume(AudioTrack.getMaxVolume())
             } catch (_: Exception) {
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (pitch != 1.0f || rate != 1.0f)) {
+                val safePitch = PlayfulTtsModulator.clampPlaybackParam(pitch)
+                val safeRate = PlayfulTtsModulator.clampPlaybackParam(rate)
+                try {
+                    val params = PlaybackParams()
+                        .setPitch(safePitch)
+                        .setSpeed(safeRate)
+                    track.playbackParams = params
+                } catch (ex: Exception) {
+                    Log.w(TAG, "Hardware rejected PlaybackParams(pitch=$safePitch, rate=$safeRate); falling back to 1.0f: ${ex.message}")
+                    runCatching {
+                        track.playbackParams = PlaybackParams().setPitch(1.0f).setSpeed(1.0f)
+                    }
+                }
+            }
             activeAudioTrackRef.set(track)
             track.play()
 
@@ -256,7 +387,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         } catch (_: Exception) {
             false
         } finally {
-            currentlySpeaking.set(false)
+            if (!keepSpeakingActiveAfterChunk || playbackCancelled.get()) {
+                currentlySpeaking.set(false)
+            }
             activeAudioTrackRef.set(null)
             try {
                 track?.pause()
@@ -326,14 +459,24 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             ((b[offset + 1].toInt() and 0xFF) shl 8)
     }
 
-    private fun speakWithOfflineFallbackTts(text: String, languageCode: String): Boolean {
+    private fun speakWithOfflineFallbackTts(
+        text: String,
+        languageCode: String,
+        resetCancellationFlag: Boolean = true
+    ): Boolean {
         val engine = fallbackTts
         if (engine == null || !fallbackTtsReady || text.isBlank()) {
             currentlySpeaking.set(false)
             return false
         }
+        if (!resetCancellationFlag && playbackCancelled.get()) {
+            currentlySpeaking.set(false)
+            return false
+        }
         return try {
-            playbackCancelled.set(false)
+            if (resetCancellationFlag) {
+                playbackCancelled.set(false)
+            }
             currentlySpeaking.set(true)
             engine.language = resolveLocaleForCode(languageCode)
             val utteranceId = "jarvis_inapp_${UUID.randomUUID()}"
@@ -681,7 +824,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         @JvmStatic
         fun normalizeTextForSpeech(rawText: String, maxChars: Int = 650): String {
-            val trimmed = rawText.trim()
+            val trimmed = DirectedSpeechGate.stripControlTags(rawText).trim()
             if (trimmed.isEmpty()) return ""
             var cleaned = trimmed
                 .replace(Regex("```[\\s\\S]*?```"), ", code snippet, ")

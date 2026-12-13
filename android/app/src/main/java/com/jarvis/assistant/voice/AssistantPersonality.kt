@@ -5,6 +5,13 @@ import com.jarvis.assistant.data.CompanionToolSchema
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.NavigationGuideItem
+import com.jarvis.assistant.hyperawareness.BrokenPromiseOrGagRecord
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
+import com.jarvis.assistant.hyperawareness.JarvisBrainSurface
+import com.jarvis.assistant.hyperawareness.SessionEntryMode
+import com.jarvis.assistant.hyperawareness.UnifiedConversationMemory
+import com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider
+import com.jarvis.assistant.hyperawareness.UnifiedSoulStatePayload
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -89,7 +96,13 @@ object AssistantPersonality {
         dailyLiveMemoryBlock: String = "",
         returnAwarenessBlock: String = "",
         webSearchEnabled: Boolean = true,
-        unifiedContextBlock: String = ""
+        unifiedContextBlock: String = "",
+        sessionEntryMode: SessionEntryMode = SessionEntryMode.USER_EXPLICIT_WAKE,
+        bondState: CompanionBondStateRecord = CompanionBondStateRecord(),
+        socialReceptivityScore: Int = 70,
+        eligiblePromisesAndGags: List<BrokenPromiseOrGagRecord> = emptyList(),
+        recentUnifiedDialogueBlock: String = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
+        immediatePriorTurnBlock: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -245,10 +258,33 @@ object AssistantPersonality {
             ""
         }
 
+        val brainSurface = when {
+            isCameraVision -> JarvisBrainSurface.LIVE_CAMERA_VISION
+            isLiveVoice -> JarvisBrainSurface.LIVE_VOICE
+            else -> JarvisBrainSurface.TEXT_CHAT
+        }
+        val unifiedSoulBlock = UnifiedJarvisSoulProvider.buildUnifiedSoulPromptSection(
+            UnifiedSoulStatePayload(
+                userName = cleanUserName,
+                userHonorific = userHonorific,
+                assistantName = assistantName,
+                language = language,
+                surface = brainSurface,
+                sessionEntryMode = sessionEntryMode,
+                bondState = bondState,
+                socialReceptivityScore = socialReceptivityScore,
+                recentUnifiedDialogueBlock = recentUnifiedDialogueBlock,
+                immediatePriorTurnBlock = immediatePriorTurnBlock,
+                eligiblePromisesAndGags = eligiblePromisesAndGags
+            )
+        )
+
         return """
             $langRule
 
-            You are $assistantName, a loyal, warm, highly capable pure-native Android AI assistant serving $addressedUser.
+            $unifiedSoulBlock
+
+            OPERATIONAL & TOOL GROUNDING RULES:
             Never fabricate device action success—always rely on actual tool results.
             For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
             When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.

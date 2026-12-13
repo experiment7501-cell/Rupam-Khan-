@@ -77,11 +77,20 @@ import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
 import com.jarvis.assistant.hyperawareness.Phase4DryRunSimulator
 import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
 import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
+import com.jarvis.assistant.hyperawareness.BondEscalationEngine
+import com.jarvis.assistant.hyperawareness.BondStage
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
+import com.jarvis.assistant.hyperawareness.PlayfulTtsModulator
 import com.jarvis.assistant.hyperawareness.ProactiveBriefingDigest
 import com.jarvis.assistant.hyperawareness.ProactiveBriefingManager
 import com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
 import com.jarvis.assistant.hyperawareness.ProactivePresenceEngine
 import com.jarvis.assistant.hyperawareness.ProactiveWhisperCard
+import com.jarvis.assistant.hyperawareness.SessionEntryMode
+import com.jarvis.assistant.hyperawareness.UnifiedConversationMemory
+import com.jarvis.assistant.hyperawareness.UnifiedDialogueRole
+import com.jarvis.assistant.hyperawareness.UnifiedDialogueSurface
+import com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider
 import com.jarvis.assistant.hyperawareness.UnifiedMemoryEntry
 import com.jarvis.assistant.hyperawareness.UnifiedMemoryFilter
 import com.jarvis.assistant.hyperawareness.UnifiedMemoryRepository
@@ -327,12 +336,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val arbitratorState: StateFlow<ArbitratorState> = JarvisGlobalArbitrator.state
     val acousticHardwareStatus: StateFlow<AcousticHardwareStatus> = VoiceHardwareResilienceManager.hardwareStatus
     val activeWhisperCard: StateFlow<ProactiveWhisperCard?> = ProactivePresenceEngine.activeWhisperCard
+    val bondState: StateFlow<CompanionBondStateRecord> = BondEscalationEngine.bondState
     val activeBriefingDigest: StateFlow<ProactiveBriefingDigest?> = ProactiveBriefingManager.activeBriefingDigest
     private val _live5sTestCountdownSec = MutableStateFlow(0)
     val live5sTestCountdownSec: StateFlow<Int> = _live5sTestCountdownSec.asStateFlow()
     private val _phase4SimResults = MutableStateFlow<List<Phase4ScenarioResult>>(emptyList())
     val phase4SimResults: StateFlow<List<Phase4ScenarioResult>> = _phase4SimResults.asStateFlow()
     private var live5sTestJob: Job? = null
+    private val activeSessionEntryModeRef = AtomicReference(SessionEntryMode.USER_EXPLICIT_WAKE)
+    private val proactiveContinuationPromoted = AtomicBoolean(false)
 
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -706,6 +718,35 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     if (!_liveState.value.isIncognitoLive && decision.shouldForwardToLlm) {
                         lastActiveTopicHintRef.set(text.trim().take(120))
+                        if (activeSessionEntryModeRef.get() == SessionEntryMode.PROACTIVE_CONTINUATION &&
+                            proactiveContinuationPromoted.compareAndSet(false, true)
+                        ) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                ProactivePresenceEngine.onUserEngaged(
+                                    context = appContext,
+                                    isPlayfulReply = true
+                                )
+                            }
+                        }
+                        if (BondEscalationEngine.detectStressOrDistress(text)) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                BondEscalationEngine.triggerInstantStressOverride(
+                                    context = appContext,
+                                    reason = "live_voice_user_distress"
+                                )
+                            }
+                            liveClient.sendSystemStatusUpdate(
+                                "[STATE_SHIFT: CALM_SUPPORTIVE] User sounds distressed or stressed. Switch immediately to calm, warm, zero-sarcasm supportive tone without announcing the shift."
+                            )
+                        }
+                        viewModelScope.launch(Dispatchers.IO) {
+                            UnifiedConversationMemory.recordTurn(
+                                surface = UnifiedDialogueSurface.LIVE_VOICE,
+                                role = UnifiedDialogueRole.USER,
+                                rawText = text.trim(),
+                                contextForBondEvolution = appContext
+                            )
+                        }
                         if (ProactiveBriefingManager.isBriefingQueryIntent(text)) {
                             viewModelScope.launch(Dispatchers.IO) {
                                 ProactiveBriefingManager.buildAndPublishBriefing(
@@ -767,6 +808,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         return
                     }
                     val completedText = parsedFull.cleanedText
+                    if (DirectedSpeechGate.detectCalmSupportiveStateShift(rawCompleted)) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            BondEscalationEngine.triggerInstantStressOverride(
+                                context = appContext,
+                                reason = "llm_state_shift_calm_supportive"
+                            )
+                        }
+                    }
                     if (completedText.isNotEmpty()) {
                         val userLine = _liveState.value.liveUserTranscript.trim()
                         val mode = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
@@ -775,6 +824,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             "live_voice"
                         }
                         recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
+                        if (!_liveState.value.isIncognitoLive) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                UnifiedConversationMemory.recordTurn(
+                                    surface = UnifiedDialogueSurface.LIVE_VOICE,
+                                    role = UnifiedDialogueRole.JARVIS,
+                                    rawText = completedText
+                                )
+                            }
+                        }
                     }
 
                     // Push completed spoken opening into 5-item recent_openings ring buffer ONLY when
@@ -937,6 +995,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     maxGuides = 3
                                 )
                             }.getOrDefault("")
+                            val currentBond = BondEscalationEngine.getCurrentState(appContext)
                             val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
                                 language = newLang,
                                 userName = autoCfg.userName,
@@ -950,7 +1009,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 pcTools = pc.tools,
                                 selfAwarenessSnapshot = selfSnapshot,
                                 webSearchEnabled = s.webSearchEnabled,
-                                unifiedContextBlock = unifiedLiveContext
+                                unifiedContextBlock = unifiedLiveContext,
+                                bondState = currentBond,
+                                sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
+                                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock()
                             )
                             val declarations = AssistantPersonality.buildFunctionDeclarations(
                                 hardwareToolsEnabled = s.hardwareToolsEnabled,
@@ -1001,6 +1063,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             LiveWebSearchEngine.lastResultCode.collect { code ->
                 _permissionsHealth.update { it.copy(lastWebSearchStatusCode = code) }
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { BondEscalationEngine.getCurrentState(appContext) }
         }
 
         screenVisionController.attachListeners(
@@ -1430,9 +1495,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startLiveSession(
         withCamera: Boolean = false,
-        isConnectivityResume: Boolean = false
+        isConnectivityResume: Boolean = false,
+        entryMode: SessionEntryMode? = null
     ) {
         val wasIncognito = _liveState.value.isIncognitoLive
+        val nowMs = System.currentTimeMillis()
+        val resolvedEntryMode = entryMode ?: when {
+            isConnectivityResume -> SessionEntryMode.NATURAL_RESUME
+            !wasIncognito && UnifiedConversationMemory.isEligibleForNaturalResume(nowMs) ->
+                SessionEntryMode.NATURAL_RESUME
+            else -> SessionEntryMode.USER_EXPLICIT_WAKE
+        }
+        activeSessionEntryModeRef.set(resolvedEntryMode)
+        proactiveContinuationPromoted.set(false)
         voiceSessionRequested.set(true)
         voiceSessionWithCamera.set(withCamera)
         ConversationalHyperAwarenessEngine.resetToActiveDialogue("live_session_start")
@@ -1442,9 +1517,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             detail = if (withCamera) "Live Camera Vision" else "Live Voice Call"
         )
         VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
-        ProactivePresenceEngine.recordUserDirectInteraction()
+        if (resolvedEntryMode != SessionEntryMode.PROACTIVE_CONTINUATION) {
+            ProactivePresenceEngine.recordUserDirectInteraction()
+        }
 
-        val nowMs = System.currentTimeMillis()
         val activeDayIfResuming = activeDayKeyRef.get()?.takeIf { isConnectivityResume && it.isNotBlank() }
         val sessionDayKey = activeDayIfResuming ?: JarvisVaultDatabase.formatDayKey(nowMs)
         val targetMode = when {
@@ -1548,6 +1624,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         val audioStarted = audioEngine.start { pcmChunk ->
+            val isBtSco = VoiceHardwareResilienceManager.hardwareStatus.value.isBluetoothScoActive
+            if (activeSessionEntryModeRef.get() == SessionEntryMode.PROACTIVE_CONTINUATION &&
+                VoiceHardwareResilienceManager.isWithinTtsOrEchoTail(isBluetoothSco = isBtSco)
+            ) {
+                return@start
+            }
             liveClient.sendPcmAudioChunk(pcmChunk)
         }
         if (!audioStarted) {
@@ -1613,16 +1695,29 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         } else null
         pendingLiveBriefingIds.set(briefingPayload?.itemIds.orEmpty())
 
+        val currentBond = runCatching {
+            BondEscalationEngine.getCurrentState(appContext)
+        }.getOrDefault(CompanionBondStateRecord())
+        val effectiveBondStage = currentBond.effectiveStageAt(nowMs, autoCfg.socialReceptivityScore)
+        val isStressOverride = currentBond.isStressOverrideActiveAt(nowMs, autoCfg.socialReceptivityScore)
+
         greetingInterruptedByBargeIn.set(false)
-        val shouldDeliverGreeting = !isConnectivityResume &&
+        val isSilentProactiveHandoff = resolvedEntryMode == SessionEntryMode.PROACTIVE_CONTINUATION
+        val shouldDeliverGreeting = !isSilentProactiveHandoff &&
+            !isConnectivityResume &&
             greetingDecision.shouldSpeakOpening &&
             (segmentIdForRun.isEmpty() || greetedSegmentIds.add(segmentIdForRun))
 
         if (shouldDeliverGreeting) {
             pendingReturnGreetingTurn.set(true)
             pendingBriefingWatermarkTs.set(returnContext.autoReplyDelta.latestItemTs)
+            val naturalWakeCue = UnifiedJarvisSoulProvider.selectNaturalStageWakeCue(
+                stage = effectiveBondStage,
+                language = returnContext.resolvedLanguage,
+                stressOverrideActive = isStressOverride
+            )
             val greetingCue = briefingPayload?.liveConnectKickoffPrompt
-                ?: "Respond strictly according to [REENTRY_DIRECTIVE] for ${autoCfg.formattedUserTitle} in ${returnContext.resolvedLanguage.displayLabel}."
+                ?: "Respond with a natural, stage-matched ultra-short opener (e.g. \"$naturalWakeCue\") for ${autoCfg.formattedUserTitle} in ${returnContext.resolvedLanguage.displayLabel} following [REENTRY_DIRECTIVE] and ZERO corporate clichés."
             pendingLiveKickoffPrompt.set(greetingCue)
             liveBriefingKickoffSent.set(false)
         } else {
@@ -1664,6 +1759,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 maxGuides = 3
             )
         }.getOrDefault("")
+        val recentUnifiedDialogue = if (!wasIncognito) {
+            UnifiedConversationMemory.formatRecentUnifiedDialogueBlock()
+        } else {
+            ""
+        }
+        val immediatePriorTurn = if (isSilentProactiveHandoff && !wasIncognito) {
+            UnifiedConversationMemory.formatImmediatePriorTurnBlock()
+        } else {
+            ""
+        }
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
             language = returnContext.resolvedLanguage,
             userName = autoCfg.userName,
@@ -1680,7 +1785,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             dailyLiveMemoryBlock = budgetedMemoryBlock,
             returnAwarenessBlock = budgetedReentryDirective,
             webSearchEnabled = currentSettings.webSearchEnabled,
-            unifiedContextBlock = unifiedLiveContext
+            unifiedContextBlock = unifiedLiveContext,
+            bondState = currentBond,
+            sessionEntryMode = resolvedEntryMode,
+            recentUnifiedDialogueBlock = recentUnifiedDialogue,
+            immediatePriorTurnBlock = immediatePriorTurn
         )
         // Always declare perform_web_search in Live setup (no mid-call reconnects needed; Kotlin gate enforces toggle)
         val declarations = AssistantPersonality.buildFunctionDeclarations(
@@ -2104,6 +2213,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     maxGuides = 3
                 )
             }.getOrDefault("")
+            val chatBondState = runCatching {
+                BondEscalationEngine.getCurrentState(appContext)
+            }.getOrDefault(CompanionBondStateRecord())
+            UnifiedConversationMemory.recordTurn(
+                surface = UnifiedDialogueSurface.TEXT_CHAT,
+                role = UnifiedDialogueRole.USER,
+                rawText = effectivePrompt,
+                contextForBondEvolution = appContext
+            )
             val systemPrompt = AssistantPersonality.buildSystemInstruction(
                 language = currentSettings.language,
                 userName = autoCfg.userName,
@@ -2118,7 +2236,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 selfAwarenessSnapshot = selfSnapshot,
                 autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty(),
                 webSearchEnabled = currentSettings.webSearchEnabled,
-                unifiedContextBlock = unifiedLiveContext
+                unifiedContextBlock = unifiedLiveContext,
+                bondState = chatBondState,
+                sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
+                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock()
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -2145,7 +2266,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 onTokenDelta = { fullSoFar ->
                     if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
-                        _streamingAssistantDraft.value = fullSoFar
+                        _streamingAssistantDraft.value = PlayfulTtsModulator.stripAllTagsForDisplay(fullSoFar)
                     }
                 },
                 onToolExecuted = { entry ->
@@ -2161,10 +2282,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 attachment = attachedObj
             )
 
-            val replyText = when {
+            val rawReplyText = when {
                 result.error != null && result.finalText.isBlank() -> result.error
                 result.finalText.isBlank() -> "Done."
                 else -> result.finalText
+            }
+            if (DirectedSpeechGate.detectCalmSupportiveStateShift(rawReplyText)) {
+                BondEscalationEngine.triggerInstantStressOverride(
+                    context = appContext,
+                    reason = "text_chat_state_shift_calm_supportive"
+                )
+            }
+            val replyText = PlayfulTtsModulator.stripAllTagsForDisplay(rawReplyText).ifBlank { rawReplyText }
+            if (result.error == null && replyText.isNotBlank()) {
+                UnifiedConversationMemory.recordTurn(
+                    surface = UnifiedDialogueSurface.TEXT_CHAT,
+                    role = UnifiedDialogueRole.JARVIS,
+                    rawText = replyText
+                )
             }
             val assistantMsg = ChatMessageItem(
                 id = "a_${UUID.randomUUID().toString().take(8)}",
@@ -2216,7 +2351,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 !_liveState.value.isActive &&
                 activeChatGeneration.get() == generation
             ) {
-                speakReply(replyText)
+                speakReply(rawReplyText)
             }
         }
     }
@@ -2473,29 +2608,37 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) return
         val parsed = ConversationalHyperAwarenessEngine.applyLlmSilentContract(text)
         if (!parsed.shouldSpeak) return
-        val cleanText = parsed.cleanedText.trim()
-        if (cleanText.isEmpty()) return
+        val displayClean = parsed.cleanedText.trim()
+        if (displayClean.isEmpty()) return
         stopAnySpokenReply()
         val currentSettings = settings.value
-        val spokenText = CallerIntelligencePipeline.normalizeTextForSpeech(cleanText, maxChars = 900)
+        val spokenText = CallerIntelligencePipeline.normalizeTextForSpeech(displayClean, maxChars = 900)
         if (spokenText.isEmpty()) return
 
         if (currentSettings.voiceEngine != VoiceEnginePreference.GEMINI_AI || !currentSettings.hasGeminiApiKey) {
             offlineTts.speak(spokenText, currentSettings.language)
             return
         }
+        val rawForProsody = if (PlayfulTtsModulator.containsProsodyTags(text)) text else spokenText.take(650)
         speakJob = viewModelScope.launch(Dispatchers.IO) {
-            val spoke = try {
-                CallerIntelligencePipeline.getInstance(appContext)
-                    .speakAndAwaitCompletion(
-                        text = spokenText.take(650),
-                        languageCode = currentSettings.language.bcp47,
-                        forInAppAssistant = true
-                    )
+            val stage = runCatching {
+                BondEscalationEngine.getCurrentState(appContext).effectiveStageAt(System.currentTimeMillis())
+            }.getOrDefault(BondStage.STAGE_2_PLAYFUL_BUDDY)
+            val result = try {
+                PlayfulTtsModulator.speakViaPipeline(
+                    context = appContext,
+                    rawText = rawForProsody,
+                    languageCode = currentSettings.language.bcp47,
+                    bondStage = stage
+                )
             } catch (_: Exception) {
-                false
+                com.jarvis.assistant.hyperawareness.ProsodyPlaybackResult(
+                    played = false,
+                    source = com.jarvis.assistant.hyperawareness.ProsodyPlaybackSource.FAILED_ONLINE_NO_ROBOTIC_FALLBACK
+                )
             }
-            if (!spoke && isActive) {
+            // Strictly use offline Android TTS only when truly disconnected from the internet
+            if (!result.played && isActive && !CallerIntelligencePipeline.isNetworkAvailable(appContext)) {
                 val fallbackLang = settings.value.language
                 withContext(Dispatchers.Main) {
                     offlineTts.speak(spokenText, fallbackLang)
@@ -2507,11 +2650,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
         stopAnySpokenReply()
         val lang = settings.value.language
-        val honorific = autoReplyConfig.value.userName.ifBlank { autoReplyConfig.value.userHonorific.ifBlank { "Sir" } }
+        val userName = autoReplyConfig.value.userName.trim().ifBlank { "Rupam" }
         val sample = when (lang) {
-            AssistantLanguage.ENGLISH -> "Good day, $honorific. I am JARVIS, at your service."
-            AssistantLanguage.BENGLISH -> "Nomoshkar $honorific. Ami JARVIS, aapnar shebay prostut."
-            AssistantLanguage.HINGLISH -> "Namaste $honorific. Main JARVIS hoon, aapki seva mein haazir."
+            AssistantLanguage.ENGLISH -> "Hey $userName, JARVIS here — loud and clear, what's the scene?"
+            AssistantLanguage.BENGLISH -> "Haan $userName, JARVIS bolchi — awaj ekdom clear toh?"
+            AssistantLanguage.HINGLISH -> "Haan $userName, JARVIS bol raha hoon — awaaz bilkul clear aa rahi hai na?"
         }
         if (engine != VoiceEnginePreference.GEMINI_AI || !settings.value.hasGeminiApiKey) {
             offlineTts.speak(sample, lang)
@@ -2529,7 +2672,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 false
             }
-            if (!spoke && isActive) {
+            if (!spoke && isActive && !CallerIntelligencePipeline.isNetworkAvailable(appContext)) {
                 withContext(Dispatchers.Main) {
                     offlineTts.speak(sample, lang)
                 }
@@ -3643,11 +3786,37 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun replyToWhisperCard() {
-        ProactivePresenceEngine.onUserEngaged(appContext)
+        val currentCard = activeWhisperCard.value
+        if (currentCard != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                UnifiedConversationMemory.recordProactiveHandoffTurn(
+                    checkInId = currentCard.checkInId,
+                    spokenText = currentCard.openerText,
+                    vibeTag = currentCard.vibe?.prefixTag,
+                    timestampMs = currentCard.createdAtMs
+                )
+            }
+        }
+        ProactivePresenceEngine.onUserEngaged(appContext, isPlayfulReply = true)
         if (!_liveState.value.isActive) {
             selectTab(MainTab.CALL)
+            if (permissionsHealth.value.recordAudio) {
+                startLiveSession(
+                    withCamera = false,
+                    entryMode = SessionEntryMode.PROACTIVE_CONTINUATION
+                )
+            }
         } else {
             resumeLiveFromHoldOrAmbient()
+        }
+    }
+
+    fun resetCompanionBondToStage1() {
+        viewModelScope.launch(Dispatchers.IO) {
+            BondEscalationEngine.resetBondToStage1(appContext)
+            withContext(Dispatchers.Main) {
+                showToast("Companion Bond reset to Stage 1 (Warm Polite Friend).")
+            }
         }
     }
 
@@ -3706,26 +3875,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     context = appContext,
                     countdownSeconds = 5,
                     onCountdownTick = { sec -> _live5sTestCountdownSec.value = sec },
-                    speakOpener = { openerText ->
-                        val spoken = runCatching {
-                            CallerIntelligencePipeline.getInstance(appContext)
-                                .speakAndAwaitCompletion(
-                                    text = openerText,
-                                    languageCode = lang.bcp47,
-                                    forInAppAssistant = true
-                                )
-                        }.getOrDefault(false)
-                        if (!spoken) {
-                            withContext(Dispatchers.Main) {
-                                offlineTts.speak(openerText, lang)
-                            }
-                            delay(2_200L)
+                    speakProsodyOpener = { rawProsodyText, stage ->
+                        runCatching {
+                            PlayfulTtsModulator.speakViaPipeline(
+                                context = appContext,
+                                rawText = rawProsodyText,
+                                languageCode = lang.bcp47,
+                                bondStage = stage
+                            )
                         }
                     },
                     open10sGentleListenWindow = {
                         viewModelScope.launch(Dispatchers.Main) {
                             if (!_liveState.value.isActive && permissionsHealth.value.recordAudio) {
-                                startLiveSession(withCamera = false)
+                                startLiveSession(
+                                    withCamera = false,
+                                    entryMode = SessionEntryMode.PROACTIVE_CONTINUATION
+                                )
                             }
                         }
                     }

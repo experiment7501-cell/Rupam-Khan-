@@ -65,15 +65,15 @@ class ProactiveCompanionWorker(
             evaluateAndTriggerCompanionCheckIn(
                 context = applicationContext,
                 isLive5sTest = false,
-                speakOpener = { openerText ->
+                speakProsodyOpener = { rawProsodyText, bondStage ->
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            CallerIntelligencePipeline.getInstance(applicationContext)
-                                .speakAndAwaitCompletion(
-                                    text = openerText,
-                                    languageCode = langCode,
-                                    forInAppAssistant = true
-                                )
+                            PlayfulTtsModulator.speakViaPipeline(
+                                context = applicationContext,
+                                rawText = rawProsodyText,
+                                languageCode = langCode,
+                                bondStage = bondStage
+                            )
                         }
                     }
                 }
@@ -103,6 +103,7 @@ class ProactiveCompanionWorker(
                     ExistingPeriodicWorkPolicy.KEEP,
                     req
                 )
+                NightlyRoastSynthesizerWorker.scheduleNightlySynthesis(context.applicationContext)
             }.onFailure { err ->
                 Log.w(TAG, "Unable to schedule periodic companion heartbeat: ${err.message}")
             }
@@ -112,6 +113,7 @@ class ProactiveCompanionWorker(
             runCatching {
                 WorkManager.getInstance(context.applicationContext)
                     .cancelUniqueWork(UNIQUE_PERIODIC_WORK)
+                NightlyRoastSynthesizerWorker.cancelNightlySynthesis(context.applicationContext)
             }
         }
 
@@ -127,6 +129,7 @@ class ProactiveCompanionWorker(
             countdownSeconds: Int = 5,
             onCountdownTick: ((Int) -> Unit)? = null,
             speakOpener: (suspend (String) -> Unit)? = null,
+            speakProsodyOpener: (suspend (String, BondStage) -> Unit)? = null,
             open10sGentleListenWindow: (() -> Unit)? = null
         ): LiveCompanionCheckInRunResult {
             for (sec in countdownSeconds downTo 1) {
@@ -138,6 +141,7 @@ class ProactiveCompanionWorker(
                 context = context,
                 isLive5sTest = true,
                 speakOpener = speakOpener,
+                speakProsodyOpener = speakProsodyOpener,
                 open10sGentleListenWindow = open10sGentleListenWindow
             )
         }
@@ -151,6 +155,7 @@ class ProactiveCompanionWorker(
             isLive5sTest: Boolean = false,
             llmOpenerGenerator: (suspend (String) -> String?)? = null,
             speakOpener: (suspend (String) -> Unit)? = null,
+            speakProsodyOpener: (suspend (String, BondStage) -> Unit)? = null,
             open10sGentleListenWindow: (() -> Unit)? = null,
             evalCtxOverride: ProactiveEvaluationContext? = null,
             configOverride: UserPersonalizationConfig? = null,
@@ -162,6 +167,9 @@ class ProactiveCompanionWorker(
             val nowMs = evalCtxOverride?.nowMs ?: System.currentTimeMillis()
             val config = configOverride ?: UserConfigRepository.getInstance(appCtx).currentConfig
             val memoryRepo = memoryRepoOverride ?: UnifiedMemoryRepository.getInstance(appCtx)
+            val db = JarvisAutonomousDatabase.getInstance(appCtx)
+            val bondState = BondEscalationEngine.getCurrentState(appCtx)
+            val effectiveBondStage = bondState.effectiveStageAt(nowMs, config.socialReceptivityScore)
 
             val evalCtx = evalCtxOverride ?: run {
                 // On-demand ~360ms transient sensor burst (auto-unregisters in finally)
@@ -193,14 +201,24 @@ class ProactiveCompanionWorker(
                 val isLocked = runCatching { keyguardManager?.isKeyguardLocked ?: false }.getOrDefault(false)
                 val isBatterySaver = runCatching { powerManager?.isPowerSaveMode ?: false }.getOrDefault(false)
                 val batteryPct = readBatteryPercent(appCtx, sensorSnapshot.batteryPercent)
+                val isCharging = readIsCharging(appCtx)
                 val isOnline = isNetworkOnline(appCtx)
                 val isAmbientGuard = ConversationalHyperAwarenessEngine.currentState ==
                     LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD
                 val isGamingOrVideo = sensorSnapshot.deviceAudioState == SensorDeviceAudioState.FULLSCREEN_GAMING_OR_MEDIA
 
+                // V2.5 Zero-Polling On-Demand Habit Observer (only runs at wake boundary)
+                val realLifeObs = RealLifeHabitObserver.observeOnDemand(
+                    context = appCtx,
+                    nowMs = nowMs,
+                    batteryPercent = batteryPct,
+                    isCharging = isCharging
+                )
+
                 val trigger = when {
                     isLive5sTest -> CompanionContextTrigger.LIVE_5S_DEVICE_TEST
                     batteryPct in 1..9 -> CompanionContextTrigger.LOW_BATTERY_CARE
+                    realLifeObs.isImmediateEventTrigger -> realLifeObs.signal.preferredTrigger
                     else -> inferTimeOrIdleTrigger(nowMs)
                 }
 
@@ -219,7 +237,8 @@ class ProactiveCompanionWorker(
                     batteryPercent = batteryPct,
                     isBatterySaverOn = isBatterySaver,
                     sensorSnapshot = sensorSnapshot,
-                    isLiveTestBypassIdle = isLive5sTest
+                    isLiveTestBypassIdle = isLive5sTest,
+                    humanContextPhraseOverride = realLifeObs.humanContextPhrase
                 )
             }
 
@@ -266,21 +285,27 @@ class ProactiveCompanionWorker(
                 val unexpiredEpisodic = memoryRepo.getAllUnexpiredEpisodicMemories(nowMs)
                 val hasEligibleUnexpiredEpisodic = memoryRepo.hasEligibleUnexpiredEpisodicMemory(nowMs)
 
-                // Local Zero-Token Vibe Selection (MoodGuard + Empty-Memory PROJECT_NUDGE fallback + Anti-Repeat)
+                // Local Zero-Token Vibe Selection (MoodGuard + Stress-Override + Anti-Repeat)
                 val vibeSelection = CompanionVibeSelector.selectVibe(
                     socialReceptivityScore = config.socialReceptivityScore,
                     episodicMemories = unexpiredEpisodic,
                     recentCheckIns = recentCheckIns,
                     hasEligibleUnexpiredMemory = hasEligibleUnexpiredEpisodic,
                     nowMs = nowMs,
+                    bondState = bondState,
                     randomRoll = randomRoll
                 )
 
-                val untimedHint = JarvisAutonomousDatabase.getInstance(appCtx)
-                    .getUntimedCommitments(limit = 1)
+                val untimedHint = db.getUntimedCommitments(limit = 1)
                     .firstOrNull()
                     ?.let { "${it.senderName}: ${it.summary}" }
                     .orEmpty()
+                val eligiblePromises = runCatching {
+                    db.getEligiblePromisesAndGags(nowMs = nowMs, limit = 3)
+                }.getOrDefault(emptyList())
+                val curiosityItems = runCatching {
+                    db.peekUnconsumedCuriosityItems(nowMs = nowMs, limit = 3)
+                }.getOrDefault(emptyList())
 
                 val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
                     config = config,
@@ -288,7 +313,10 @@ class ProactiveCompanionWorker(
                     candidateMemories = gate.candidateMemories,
                     recentCheckIns = recentCheckIns,
                     untimedFollowUpSummary = untimedHint,
-                    selectedVibe = vibeSelection.vibe
+                    selectedVibe = vibeSelection.vibe,
+                    bondState = bondState,
+                    eligiblePromisesAndGags = eligiblePromises,
+                    curiosityQueueItems = curiosityItems
                 )
 
                 val effectiveGenerator: suspend (String) -> String? = llmOpenerGenerator ?: { promptText ->
@@ -306,7 +334,8 @@ class ProactiveCompanionWorker(
                     evalCtx = evalCtx,
                     memoryRepo = memoryRepo,
                     llmRawOutput = llmOutput,
-                    selectedVibe = vibeSelection.vibe
+                    selectedVibe = vibeSelection.vibe,
+                    bondState = bondState
                 ) ?: return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = CompanionDeliveryMode.SKIP,
@@ -316,20 +345,55 @@ class ProactiveCompanionWorker(
                     gentleListenWindowOpened = false
                 )
 
+                // Consume top curiosity item / mark referenced promise/gag used so cooldowns & max-uses apply
+                runCatching {
+                    val openerLower = card.openerText.lowercase()
+                    eligiblePromises.firstOrNull { item ->
+                        item.summary.lowercase().split(" ")
+                            .filter { it.length >= 4 }
+                            .any { word -> openerLower.contains(word) }
+                    }?.let { matched ->
+                        db.markPromiseOrGagUsed(matched.id, nowMs)
+                    }
+                    curiosityItems.firstOrNull()?.let { topCuriosity ->
+                        if (topCuriosity.realLifePromptAngle.lowercase().split(" ")
+                                .filter { it.length >= 4 }
+                                .any { word -> openerLower.contains(word) }
+                        ) {
+                            db.consumeCuriosityItem(topCuriosity.id)
+                        }
+                    }
+                }
+
+                // V2.5 MANDATORY WRITE-BEFORE-HANDOFF:
+                // Persist spoken/whisper proactive opener into UnifiedConversationMemory BEFORE
+                // Live Voice handoff opens so <immediate_prior_turn> is 100% deterministic.
+                UnifiedConversationMemory.recordProactiveHandoffTurn(
+                    checkInId = card.checkInId,
+                    spokenText = card.openerText,
+                    vibeTag = card.vibe?.prefixTag,
+                    timestampMs = nowMs
+                )
+
                 var settledWithBtDelay = false
                 var openedListenWindow = false
+                val hasSpeakerCallback = speakProsodyOpener != null || speakOpener != null
 
-                if (card.deliveryMode == CompanionDeliveryMode.SPEAK_AND_WHISPER_CARD && speakOpener != null) {
+                if (card.deliveryMode == CompanionDeliveryMode.SPEAK_AND_WHISPER_CARD && hasSpeakerCallback) {
                     AudioSessionCoordinator.withAudioSession("companion_proactive_tts") {
                         VoiceHardwareResilienceManager.onTtsStarted(card.openerText)
                         try {
-                            speakOpener.invoke(card.openerText)
+                            if (speakProsodyOpener != null) {
+                                speakProsodyOpener.invoke(card.rawProsodyOpenerText, effectiveBondStage)
+                            } else {
+                                speakOpener?.invoke(card.openerText)
+                            }
                         } finally {
                             VoiceHardwareResilienceManager.onTtsFinished()
                         }
                     }
 
-                    // Confirmed Decision 2 + Refinement 2: 350ms BT A2DP->SCO route-settle + EFFECT_TICK + 10s listen window
+                    // V2.5: 450ms BT A2DP->SCO route-settle guard + EFFECT_TICK + silent Live handoff
                     if (card.shouldAutoOpen10sListenWindow && open10sGentleListenWindow != null) {
                         AudioSessionCoordinator.settleRouteBeforeGentleListen(
                             context = appCtx,
@@ -379,6 +443,14 @@ class ProactiveCompanionWorker(
                     if (lvl >= 0 && scale > 0) ((lvl * 100f) / scale).toInt().coerceIn(0, 100) else 80
                 }
             }.getOrDefault(80)
+        }
+
+        private fun readIsCharging(context: Context): Boolean {
+            return runCatching {
+                val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            }.getOrDefault(false)
         }
 
         private fun isNetworkOnline(context: Context): Boolean {

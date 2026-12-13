@@ -88,7 +88,12 @@ object DirectedSpeechGate {
     )
 
     private val ALL_CONTROL_TAGS_REGEX = Regex(
-        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history)\\s*>)\\s*",
+        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE|YELL|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|STATE_SHIFT\\s*:\\s*[A-Z0-9_\\s-]+)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history|recent_unified_dialogue|immediate_prior_turn|eligible_promises_and_gags)\\s*>)\\s*",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val STATE_SHIFT_CALM_REGEX = Regex(
+        "\\[\\s*STATE_SHIFT\\s*:\\s*CALM_SUPPORTIVE\\s*\\]",
         RegexOption.IGNORE_CASE
     )
 
@@ -315,9 +320,14 @@ object DirectedSpeechGate {
         }
     }
 
-    /** Hard regex scrubber removing any stray bracket control tags anywhere in the string. */
+    /** Hard regex scrubber removing any stray bracket control, prosody, or state-shift tags anywhere in the string. */
     fun stripControlTags(raw: String): String {
         return raw.replace(ALL_CONTROL_TAGS_REGEX, "").replace(Regex("\\s{2,}"), " ").trim()
+    }
+
+    /** Detects silent mid-session empathy shift tag `[STATE_SHIFT: CALM_SUPPORTIVE]`. */
+    fun detectCalmSupportiveStateShift(raw: String): Boolean {
+        return STATE_SHIFT_CALM_REGEX.containsMatchIn(raw)
     }
 
     /** System prompt addendum teaching Gemini Live / Chat the strict machine-prefix silent contract. */

@@ -219,7 +219,7 @@ class CompanionPlayfulBanterTest {
 
     @Test
     fun consecutiveCheckIns_neverRepeatSameVibeInV15_andPreserve12HourCooldownAcrossRestart() {
-        assertEquals("SQLite schema version must remain strictly v15", 15, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals("SQLite schema version must be additive v16", 16, JarvisAutonomousDatabase.DB_VERSION)
 
         val (clockT0, t0Ms) = fixedClockAt(hour24 = 10, minute = 0)
         val zone = ZoneId.systemDefault()

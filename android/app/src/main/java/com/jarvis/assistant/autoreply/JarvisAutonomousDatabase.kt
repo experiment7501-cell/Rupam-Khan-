@@ -8,14 +8,20 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
 import android.util.Log
+import com.jarvis.assistant.hyperawareness.BrokenPromiseOrGagRecord
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
+import com.jarvis.assistant.hyperawareness.CuriosityQueueItem
 import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
 import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryRecord
 import com.jarvis.assistant.hyperawareness.EpisodicSourceType
+import com.jarvis.assistant.hyperawareness.JarvisCompanionMood
 import com.jarvis.assistant.hyperawareness.MemoryTopicHasher
 import com.jarvis.assistant.hyperawareness.ProactiveCheckInOutcome
 import com.jarvis.assistant.hyperawareness.ProactiveCheckInRecord
+import com.jarvis.assistant.hyperawareness.PromiseAndGagSanitizer
+import com.jarvis.assistant.hyperawareness.PromiseOrGagType
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -412,6 +418,51 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V2.5 Additive Encrypted SQLite v16 Tables (Zero destructive migration; v13-v15 untouched)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_COMPANION_BOND_STATE (
+                id TEXT PRIMARY KEY,
+                bond_score INTEGER NOT NULL DEFAULT 15,
+                roast_tolerance INTEGER NOT NULL DEFAULT 20,
+                current_jarvis_mood TEXT NOT NULL DEFAULT 'CHILL',
+                banter_streak INTEGER NOT NULL DEFAULT 0,
+                last_escalation_at_ms INTEGER NOT NULL DEFAULT 0,
+                stress_override_until_ms INTEGER NOT NULL DEFAULT 0,
+                silence_cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                highest_unlocked_stage INTEGER NOT NULL DEFAULT 1,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_BROKEN_PROMISES_AND_GAGS (
+                id TEXT PRIMARY KEY,
+                type TEXT NOT NULL DEFAULT 'PROMISE',
+                summary_enc TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                times_used INTEGER NOT NULL DEFAULT 0,
+                expires_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_CURIOSITY_QUEUE (
+                id TEXT PRIMARY KEY,
+                vibe_tag TEXT NOT NULL DEFAULT '[VIBE]',
+                real_life_prompt_angle_enc TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER NOT NULL,
+                consumed INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -515,6 +566,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_MENTIONED ON $TABLE_EPISODIC_MEMORIES(last_mentioned_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TOPIC_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(topic_hash, timestamp_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PROMISES_GAGS_ELIGIBLE ON $TABLE_BROKEN_PROMISES_AND_GAGS(times_used, cooldown_until_ms, expires_at_ms)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CURIOSITY_QUEUE_ACTIVE ON $TABLE_CURIOSITY_QUEUE(consumed, expires_at_ms)")
         }
         supplementalSchemaEnsured = true
     }
@@ -602,6 +655,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EPISODIC_MENTIONED ON $TABLE_EPISODIC_MEMORIES(last_mentioned_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TOPIC_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(topic_hash, timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PROMISES_GAGS_ELIGIBLE ON $TABLE_BROKEN_PROMISES_AND_GAGS(times_used, cooldown_until_ms, expires_at_ms)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CURIOSITY_QUEUE_ACTIVE ON $TABLE_CURIOSITY_QUEUE(consumed, expires_at_ms)")
     }
 
     @Synchronized
@@ -2581,21 +2636,13 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     private fun pruneEpisodicMemoriesLocked(nowMs: Long) {
+        // V2.5 Unlimited Long-Term Episodic Memory: remove hard 120-row pruning ceiling.
+        // Only clean up explicitly expired TTL entries; Top-K (10-12) retrieval controls LLM prompt budget.
         runCatching {
             writableDatabase.delete(
                 TABLE_EPISODIC_MEMORIES,
                 "expires_at_ms IS NOT NULL AND expires_at_ms <= ?",
                 arrayOf(nowMs.toString())
-            )
-            writableDatabase.execSQL(
-                """
-                DELETE FROM $TABLE_EPISODIC_MEMORIES
-                WHERE id NOT IN (
-                    SELECT id FROM $TABLE_EPISODIC_MEMORIES
-                    ORDER BY salience_score DESC, created_at_ms DESC
-                    LIMIT $MAX_EPISODIC_MEMORY_ROWS
-                )
-                """.trimIndent()
             )
         }
     }
@@ -2744,6 +2791,348 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    // =========================================================================
+    // V2.5 Encrypted SQLite v16 CRUD: Bond State, Promises/Gags & Curiosity Queue
+    // =========================================================================
+
+    @Synchronized
+    fun getCompanionBondState(): CompanionBondStateRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            """
+            SELECT bond_score, roast_tolerance, current_jarvis_mood, banter_streak,
+                   last_escalation_at_ms, stress_override_until_ms, silence_cooldown_until_ms,
+                   highest_unlocked_stage, updated_at_ms
+            FROM $TABLE_COMPANION_BOND_STATE
+            WHERE id = ?
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(BOND_STATE_PRIMARY_ID)
+        ).use { c ->
+            if (!c.moveToFirst()) {
+                return CompanionBondStateRecord()
+            }
+            return CompanionBondStateRecord(
+                bondScore = c.getInt(0).coerceIn(0, 100),
+                roastTolerance = c.getInt(1).coerceIn(0, 100),
+                currentJarvisMood = JarvisCompanionMood.fromWire(c.getString(2)),
+                banterStreak = c.getInt(3).coerceAtLeast(0),
+                lastEscalationAtMs = c.getLong(4).coerceAtLeast(0L),
+                stressOverrideUntilMs = c.getLong(5).coerceAtLeast(0L),
+                silenceCooldownUntilMs = c.getLong(6).coerceAtLeast(0L),
+                highestUnlockedStage = c.getInt(7).coerceIn(1, 5),
+                updatedAtMs = c.getLong(8).coerceAtLeast(0L)
+            )
+        }
+    }
+
+    @Synchronized
+    fun upsertCompanionBondState(state: CompanionBondStateRecord): CompanionBondStateRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val clamped = state.copy(
+            bondScore = state.bondScore.coerceIn(0, 100),
+            roastTolerance = state.roastTolerance.coerceIn(0, 100),
+            banterStreak = state.banterStreak.coerceAtLeast(0),
+            highestUnlockedStage = maxOf(
+                state.highestUnlockedStage.coerceIn(1, 5),
+                state.rawStage.stageNumber
+            )
+        )
+        val cv = ContentValues().apply {
+            put("id", BOND_STATE_PRIMARY_ID)
+            put("bond_score", clamped.bondScore)
+            put("roast_tolerance", clamped.roastTolerance)
+            put("current_jarvis_mood", clamped.currentJarvisMood.wireValue)
+            put("banter_streak", clamped.banterStreak)
+            put("last_escalation_at_ms", clamped.lastEscalationAtMs)
+            put("stress_override_until_ms", clamped.stressOverrideUntilMs)
+            put("silence_cooldown_until_ms", clamped.silenceCooldownUntilMs)
+            put("highest_unlocked_stage", clamped.highestUnlockedStage)
+            put("updated_at_ms", clamped.updatedAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_COMPANION_BOND_STATE,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return clamped
+    }
+
+    @Synchronized
+    fun resetCompanionBondState(nowMs: Long = System.currentTimeMillis()): CompanionBondStateRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val fresh = CompanionBondStateRecord(
+            bondScore = CompanionBondStateRecord.DEFAULT_BOND_SCORE,
+            roastTolerance = CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE,
+            currentJarvisMood = JarvisCompanionMood.CHILL,
+            banterStreak = 0,
+            lastEscalationAtMs = 0L,
+            stressOverrideUntilMs = 0L,
+            silenceCooldownUntilMs = 0L,
+            highestUnlockedStage = 1,
+            updatedAtMs = nowMs
+        )
+        val cv = ContentValues().apply {
+            put("id", BOND_STATE_PRIMARY_ID)
+            put("bond_score", fresh.bondScore)
+            put("roast_tolerance", fresh.roastTolerance)
+            put("current_jarvis_mood", fresh.currentJarvisMood.wireValue)
+            put("banter_streak", fresh.banterStreak)
+            put("last_escalation_at_ms", fresh.lastEscalationAtMs)
+            put("stress_override_until_ms", fresh.stressOverrideUntilMs)
+            put("silence_cooldown_until_ms", fresh.silenceCooldownUntilMs)
+            put("highest_unlocked_stage", fresh.highestUnlockedStage)
+            put("updated_at_ms", fresh.updatedAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_COMPANION_BOND_STATE,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return fresh
+    }
+
+    @Synchronized
+    fun insertPromiseOrGag(
+        record: BrokenPromiseOrGagRecord,
+        nowMs: Long = System.currentTimeMillis()
+    ): BrokenPromiseOrGagRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredPromisesAndGagsLocked(nowMs)
+        val sanitized = PromiseAndGagSanitizer.sanitizeZeroLeak(record.summary)
+        if (sanitized.isBlank()) return null
+
+        val normKey = MemoryTopicHasher.normalizeFactKey(sanitized)
+        val existing = getAllActivePromisesAndGagsLocked(nowMs).firstOrNull {
+            MemoryTopicHasher.normalizeFactKey(it.summary) == normKey
+        }
+        if (existing != null) {
+            return existing
+        }
+
+        val finalCreated = if (record.createdAtMs > 0L) record.createdAtMs else nowMs
+        val finalExpires = if (record.expiresAtMs > finalCreated) {
+            record.expiresAtMs
+        } else {
+            finalCreated + BrokenPromiseOrGagRecord.DEFAULT_TTL_MS
+        }
+        val finalRecord = record.copy(
+            id = record.id.ifBlank { "pg_${UUID.randomUUID().toString().take(10)}" },
+            summary = sanitized,
+            createdAtMs = finalCreated,
+            cooldownUntilMs = record.cooldownUntilMs.coerceAtLeast(0L),
+            timesUsed = record.timesUsed.coerceIn(0, BrokenPromiseOrGagRecord.MAX_USES),
+            expiresAtMs = finalExpires
+        )
+        val cv = ContentValues().apply {
+            put("id", finalRecord.id)
+            put("type", finalRecord.type.wireValue)
+            put("summary_enc", encryptField(finalRecord.summary))
+            put("created_at_ms", finalRecord.createdAtMs)
+            put("cooldown_until_ms", finalRecord.cooldownUntilMs)
+            put("times_used", finalRecord.timesUsed)
+            put("expires_at_ms", finalRecord.expiresAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_BROKEN_PROMISES_AND_GAGS,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return finalRecord
+    }
+
+    @Synchronized
+    fun getEligiblePromisesAndGags(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 6
+    ): List<BrokenPromiseOrGagRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredPromisesAndGagsLocked(nowMs)
+        return getAllActivePromisesAndGagsLocked(nowMs)
+            .filter { it.isEligibleAt(nowMs) }
+            .sortedWith(
+                compareBy<BrokenPromiseOrGagRecord> { it.timesUsed }
+                    .thenByDescending { it.createdAtMs }
+            )
+            .take(limit.coerceIn(1, 20))
+    }
+
+    @Synchronized
+    fun getAllActivePromisesAndGags(nowMs: Long = System.currentTimeMillis()): List<BrokenPromiseOrGagRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredPromisesAndGagsLocked(nowMs)
+        return getAllActivePromisesAndGagsLocked(nowMs)
+    }
+
+    private fun getAllActivePromisesAndGagsLocked(nowMs: Long): List<BrokenPromiseOrGagRecord> {
+        val out = mutableListOf<BrokenPromiseOrGagRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, type, summary_enc, created_at_ms, cooldown_until_ms, times_used, expires_at_ms
+            FROM $TABLE_BROKEN_PROMISES_AND_GAGS
+            WHERE expires_at_ms > ?
+            ORDER BY created_at_ms DESC
+            """.trimIndent(),
+            arrayOf(nowMs.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val summary = decryptField(c.getString(2).orEmpty())
+                if (summary.isNotBlank()) {
+                    out.add(
+                        BrokenPromiseOrGagRecord(
+                            id = c.getString(0),
+                            type = PromiseOrGagType.fromWire(c.getString(1)),
+                            summary = summary,
+                            createdAtMs = c.getLong(3),
+                            cooldownUntilMs = c.getLong(4),
+                            timesUsed = c.getInt(5),
+                            expiresAtMs = c.getLong(6)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markPromiseOrGagUsed(
+        id: String,
+        nowMs: Long = System.currentTimeMillis(),
+        cooldownMs: Long = BrokenPromiseOrGagRecord.DEFAULT_COOLDOWN_MS
+    ): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val effectiveCooldown = cooldownMs.coerceAtLeast(BrokenPromiseOrGagRecord.DEFAULT_COOLDOWN_MS)
+        var currentUses = 0
+        readableDatabase.rawQuery(
+            "SELECT times_used FROM $TABLE_BROKEN_PROMISES_AND_GAGS WHERE id = ? LIMIT 1",
+            arrayOf(cleanId)
+        ).use { c ->
+            if (!c.moveToFirst()) return 0
+            currentUses = c.getInt(0)
+        }
+        val cv = ContentValues().apply {
+            put("times_used", (currentUses + 1).coerceAtMost(BrokenPromiseOrGagRecord.MAX_USES))
+            put("cooldown_until_ms", nowMs + effectiveCooldown)
+        }
+        return writableDatabase.update(TABLE_BROKEN_PROMISES_AND_GAGS, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun pruneExpiredPromisesAndGags(nowMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return pruneExpiredPromisesAndGagsLocked(nowMs)
+    }
+
+    private fun pruneExpiredPromisesAndGagsLocked(nowMs: Long): Int {
+        return runCatching {
+            writableDatabase.delete(
+                TABLE_BROKEN_PROMISES_AND_GAGS,
+                "expires_at_ms <= ?",
+                arrayOf(nowMs.toString())
+            )
+        }.getOrDefault(0)
+    }
+
+    @Synchronized
+    fun enqueueCuriosityItems(
+        items: List<CuriosityQueueItem>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredCuriosityQueueLocked(nowMs)
+        var inserted = 0
+        for (item in items) {
+            val cleanAngle = PromiseAndGagSanitizer.sanitizeZeroLeak(item.realLifePromptAngle)
+            if (cleanAngle.isBlank()) continue
+            val created = if (item.createdAtMs > 0L) item.createdAtMs else nowMs
+            val expires = if (item.expiresAtMs > created) item.expiresAtMs else created + CuriosityQueueItem.DEFAULT_TTL_MS
+            val cv = ContentValues().apply {
+                put("id", item.id.ifBlank { "cur_${UUID.randomUUID().toString().take(10)}" })
+                put("vibe_tag", item.vibeTag.trim().ifEmpty { "[VIBE]" })
+                put("real_life_prompt_angle_enc", encryptField(cleanAngle))
+                put("created_at_ms", created)
+                put("expires_at_ms", expires)
+                put("consumed", if (item.consumed) 1 else 0)
+            }
+            val rowId = writableDatabase.insertWithOnConflict(
+                TABLE_CURIOSITY_QUEUE,
+                null,
+                cv,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            if (rowId != -1L) inserted++
+        }
+        return inserted
+    }
+
+    @Synchronized
+    fun peekUnconsumedCuriosityItems(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 5
+    ): List<CuriosityQueueItem> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredCuriosityQueueLocked(nowMs)
+        val out = mutableListOf<CuriosityQueueItem>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, vibe_tag, real_life_prompt_angle_enc, created_at_ms, expires_at_ms, consumed
+            FROM $TABLE_CURIOSITY_QUEUE
+            WHERE consumed = 0 AND expires_at_ms > ?
+            ORDER BY created_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(nowMs.toString(), limit.coerceIn(1, 20).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val angle = decryptField(c.getString(2).orEmpty())
+                if (angle.isNotBlank()) {
+                    out.add(
+                        CuriosityQueueItem(
+                            id = c.getString(0),
+                            vibeTag = c.getString(1).orEmpty(),
+                            realLifePromptAngle = angle,
+                            createdAtMs = c.getLong(3),
+                            expiresAtMs = c.getLong(4),
+                            consumed = c.getInt(5) != 0
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun consumeCuriosityItem(id: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply { put("consumed", 1) }
+        return writableDatabase.update(TABLE_CURIOSITY_QUEUE, cv, "id = ?", arrayOf(cleanId))
+    }
+
+    @Synchronized
+    fun pruneExpiredCuriosityQueue(nowMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return pruneExpiredCuriosityQueueLocked(nowMs)
+    }
+
+    private fun pruneExpiredCuriosityQueueLocked(nowMs: Long): Int {
+        return runCatching {
+            writableDatabase.delete(
+                TABLE_CURIOSITY_QUEUE,
+                "expires_at_ms <= ?",
+                arrayOf(nowMs.toString())
+            )
+        }.getOrDefault(0)
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -2794,7 +3183,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 15
+        const val DB_VERSION = 16
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -2807,6 +3196,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_PENDING_FOLLOW_UPS = "pending_follow_ups"
         const val TABLE_EPISODIC_MEMORIES = "episodic_memories"
         const val TABLE_PROACTIVE_CHECKIN_HISTORY = "proactive_checkin_history"
+        const val TABLE_COMPANION_BOND_STATE = "companion_bond_state"
+        const val TABLE_BROKEN_PROMISES_AND_GAGS = "broken_promises_and_gags"
+        const val TABLE_CURIOSITY_QUEUE = "curiosity_queue"
+        private const val BOND_STATE_PRIMARY_ID = "primary"
 
         const val IDX_HISTORY_TS = "idx_reply_history_ts"
         const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
@@ -2820,6 +3213,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_EPISODIC_MENTIONED = "idx_episodic_memories_mentioned"
         const val IDX_CHECKIN_TOPIC_TS = "idx_proactive_checkin_topic_ts"
         const val IDX_CHECKIN_TS = "idx_proactive_checkin_ts"
+        const val IDX_PROMISES_GAGS_ELIGIBLE = "idx_promises_gags_eligible"
+        const val IDX_CURIOSITY_QUEUE_ACTIVE = "idx_curiosity_queue_active"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,
@@ -2836,8 +3231,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         private const val MAX_FINGERPRINT_ROWS = 1500
         private const val FINGERPRINT_TTL_MS = 14L * 24L * 3600_000L // 14 days
         private const val MAX_FOLLOW_UP_ROWS = 80
-        private const val MAX_EPISODIC_MEMORY_ROWS = 120
-        const val MAX_CHECKIN_HISTORY_ROWS = 20
+        const val MAX_CHECKIN_HISTORY_ROWS = 40
         private const val DUAL_SOURCE_MERGE_WINDOW_MS = 5L * 60_000L
 
         @Volatile

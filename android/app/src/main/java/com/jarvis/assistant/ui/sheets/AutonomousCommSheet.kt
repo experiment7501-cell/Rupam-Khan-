@@ -83,6 +83,7 @@ import com.jarvis.assistant.autoreply.UserConfigRepository
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
 import com.jarvis.assistant.hyperawareness.ArbitratorState
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
 import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
 import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
@@ -173,7 +174,9 @@ fun AutonomousCommSheet(
     onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
     onRunPhase4DryRunScenario: (Phase4SimulationScenario) -> Unit = {},
     onRunAllPhase4DryRunScenarios: () -> Unit = {},
-    onTriggerLive5sCompanionTest: () -> Unit = {}
+    onTriggerLive5sCompanionTest: () -> Unit = {},
+    bondState: CompanionBondStateRecord = CompanionBondStateRecord(),
+    onResetCompanionBond: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -2874,6 +2877,14 @@ fun AutonomousCommSheet(
                         )
                     }
                 }
+            }
+
+            item(key = "comm_device_v25_bond_status") {
+                Phase4DeviceBondStatusCard(
+                    bondState = bondState,
+                    socialReceptivityScore = config.socialReceptivityScore,
+                    onResetBond = onResetCompanionBond
+                )
             }
 
             item(key = "comm_device_phase4_arbitrator") {

@@ -268,7 +268,8 @@ object Phase4DryRunSimulator {
                 sensorSnapshot = SensorContextSnapshot(environmentState = SensorEnvironmentState.VISIBLE_OPEN_ENVIRONMENT)
             ),
             memoryRepo = memoryRepo,
-            arbitratorOverride = sandboxArbitrator
+            arbitratorOverride = sandboxArbitrator,
+            bondStateOverride = CompanionBondStateRecord()
         )
         steps.add("Locked + HideReply + No Headset -> mode=${lockedNoHeadset.deliveryMode} (${lockedNoHeadset.reason})")
 
@@ -285,7 +286,8 @@ object Phase4DryRunSimulator {
                 sensorSnapshot = SensorContextSnapshot(environmentState = SensorEnvironmentState.VISIBLE_OPEN_ENVIRONMENT)
             ),
             memoryRepo = memoryRepo,
-            arbitratorOverride = sandboxArbitrator
+            arbitratorOverride = sandboxArbitrator,
+            bondStateOverride = CompanionBondStateRecord()
         )
         steps.add("Silent Ringer + Public Speaker Guard ON -> mode=${silentPublic.deliveryMode} (${silentPublic.reason})")
 

@@ -86,8 +86,12 @@ object CompanionVibeSelector {
     fun evaluateMoodGuard(
         socialReceptivityScore: Int,
         episodicMemories: List<EpisodicMemoryRecord>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        bondState: CompanionBondStateRecord? = null
     ): Pair<Boolean, String> {
+        if (bondState != null && bondState.isStressOverrideActiveAt(nowMs, socialReceptivityScore)) {
+            return true to "mood_guard_bond_stress_override"
+        }
         if (socialReceptivityScore < MOOD_GUARD_RECEPTIVITY_THRESHOLD) {
             return true to "mood_guard_low_receptivity_$socialReceptivityScore"
         }
@@ -132,12 +136,14 @@ object CompanionVibeSelector {
         recentCheckIns: List<ProactiveCheckInRecord>,
         hasEligibleUnexpiredMemory: Boolean,
         nowMs: Long = System.currentTimeMillis(),
-        randomRoll: () -> Double = { Random.nextDouble() }
+        randomRoll: () -> Double = { Random.nextDouble() },
+        bondState: CompanionBondStateRecord? = null
     ): CompanionVibeSelectionResult {
         val (moodGuardActive, moodReason) = evaluateMoodGuard(
             socialReceptivityScore = socialReceptivityScore,
             episodicMemories = episodicMemories,
-            nowMs = nowMs
+            nowMs = nowMs,
+            bondState = bondState
         )
         if (moodGuardActive) {
             return CompanionVibeSelectionResult(

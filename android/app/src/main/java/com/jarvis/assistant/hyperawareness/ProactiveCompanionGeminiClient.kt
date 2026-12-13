@@ -91,15 +91,21 @@ object ProactiveCompanionGeminiClient {
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
 
+            var hitRateLimit429 = false
             val candidateText = try {
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        if (resp.code == 429) {
+                            hitRateLimit429 = true
+                            ProactivePresenceEngine.recordHttp429RateLimit()
+                        }
                         runCatching {
                             Log.w(TAG, "Proactive banter failed on $modelId: HTTP ${resp.code}")
                         }
                         return@use null
                     }
+                    ProactivePresenceEngine.clearHttp429Backoff()
                     extractTextFromGenerateContentBody(body)
                 }
             } catch (ex: Exception) {
@@ -109,6 +115,9 @@ object ProactiveCompanionGeminiClient {
                 null
             }
 
+            if (hitRateLimit429) {
+                return@withContext null
+            }
             if (!candidateText.isNullOrBlank()) {
                 return@withContext candidateText
             }

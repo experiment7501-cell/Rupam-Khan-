@@ -113,7 +113,7 @@ object AudioSessionCoordinator {
 object VoiceHardwareResilienceManager {
 
     const val POST_TTS_ECHO_TAIL_MS = 350L
-    const val BT_A2DP_TO_SCO_SETTLE_MS = 350L
+    const val BT_A2DP_TO_SCO_SETTLE_MS = 450L
     const val MIN_VALID_SPEECH_DURATION_MS = 350L
     const val BASE_ENDPOINT_SILENCE_MS = 1_200L
     const val EXTENDED_THINKING_PAUSE_MS = 2_600L
@@ -217,10 +217,14 @@ object VoiceHardwareResilienceManager {
         }
     }
 
-    fun isWithinTtsOrEchoTail(currentMs: Long = nowMs()): Boolean {
+    fun isWithinTtsOrEchoTail(
+        currentMs: Long = nowMs(),
+        isBluetoothSco: Boolean = _hardwareStatus.value.isBluetoothScoActive
+    ): Boolean {
         synchronized(lock) {
             if (ttsSpeakingActive) return true
-            return ttsEndedAtMs > 0L && (currentMs - ttsEndedAtMs) in 0L..POST_TTS_ECHO_TAIL_MS
+            val tailWindowMs = if (isBluetoothSco) BT_A2DP_TO_SCO_SETTLE_MS else POST_TTS_ECHO_TAIL_MS
+            return ttsEndedAtMs > 0L && (currentMs - ttsEndedAtMs) in 0L..tailWindowMs
         }
     }
 

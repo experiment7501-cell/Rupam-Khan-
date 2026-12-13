@@ -197,6 +197,11 @@ object JarvisPrimaryVoiceEngine {
                 }
             }
             if (wavPlayed) {
+                com.jarvis.assistant.hyperawareness.UnifiedConversationMemory.recordTurn(
+                    surface = com.jarvis.assistant.hyperawareness.UnifiedDialogueSurface.REMINDER,
+                    role = com.jarvis.assistant.hyperawareness.UnifiedDialogueRole.JARVIS,
+                    rawText = cleanText
+                )
                 return VoicePlaybackResult(
                     spoken = true,
                     path = VoicePlaybackPath.ORIGINAL_JARVIS_WAV,

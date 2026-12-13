@@ -86,12 +86,18 @@ enum class MediaReelsHandlingMode(val wireValue: String, val displayLabel: Strin
 enum class AutonomousCompanionMode(
     val wireValue: String,
     val displayLabel: String,
-    val maxDailySpokenCap: Int
+    val dailySpokenCap: Int?
 ) {
     OFF("off", "Off", 0),
     WHISPER_CARDS_ONLY("whisper_cards_only", "Whisper", 0),
     BALANCED("balanced", "Balanced", 5),
-    ALIVE("alive", "Alive", 8);
+    ALIVE("alive", "Alive", null);
+
+    val isUnlimitedSpoken: Boolean
+        get() = dailySpokenCap == null
+
+    val maxDailySpokenCap: Int
+        get() = dailySpokenCap ?: Int.MAX_VALUE
 
     companion object {
         fun fromWire(raw: String?): AutonomousCompanionMode {

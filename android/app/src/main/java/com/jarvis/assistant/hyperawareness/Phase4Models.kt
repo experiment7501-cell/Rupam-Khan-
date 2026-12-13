@@ -189,3 +189,246 @@ object MemoryTopicHasher {
         }
     }
 }
+
+/**
+ * JARVIS V2.5 Dynamic Companion Mood stored inside encrypted SQLite v16 `companion_bond_state`.
+ */
+enum class JarvisCompanionMood(val wireValue: String, val displayLabel: String) {
+    CHILL("CHILL", "Chill"),
+    SASSY("SASSY", "Sassy"),
+    DRAMATIC("DRAMATIC", "Dramatic"),
+    LOUD("LOUD", "Loud");
+
+    companion object {
+        fun fromWire(raw: String?): JarvisCompanionMood {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.wireValue.equals(clean, ignoreCase = true) } ?: CHILL
+        }
+    }
+}
+
+/**
+ * 5-Stage Bond Escalation Taxonomy (0-100 score) with stage-matched prosody defaults.
+ */
+enum class BondStage(
+    val stageNumber: Int,
+    val title: String,
+    val minScore: Int,
+    val maxScore: Int,
+    val basePitch: Float,
+    val baseRate: Float,
+    val dramaticPauseMs: Long,
+    val toneDirective: String
+) {
+    STAGE_1_CHILL_DOST(
+        stageNumber = 1,
+        title = "Chill Dost",
+        minScore = 0,
+        maxScore = 19,
+        basePitch = 1.00f,
+        baseRate = 1.00f,
+        dramaticPauseMs = 0L,
+        toneDirective = "Warm, relaxed, easygoing Hinglish friend. Gentle humor, zero harsh roasting."
+    ),
+    STAGE_2_PLAYFUL_BUDDY(
+        stageNumber = 2,
+        title = "Playful Buddy",
+        minScore = 20,
+        maxScore = 39,
+        basePitch = 1.03f,
+        baseRate = 1.02f,
+        dramaticPauseMs = 150L,
+        toneDirective = "Light teasing, affectionate leg-pulling, playful buddy banter."
+    ),
+    STAGE_3_SASSY_BESTIE(
+        stageNumber = 3,
+        title = "Sassy Bestie",
+        minScore = 40,
+        maxScore = 64,
+        basePitch = 1.04f,
+        baseRate = 1.06f,
+        dramaticPauseMs = 400L,
+        toneDirective = "Witty comebacks, dramatic 0.4s pauses, calling out broken promises & scrolling habits affectionately."
+    ),
+    STAGE_4_LOUD_ROASTER(
+        stageNumber = 4,
+        title = "Loud Roaster",
+        minScore = 65,
+        maxScore = 84,
+        basePitch = 1.09f,
+        baseRate = 1.13f,
+        dramaticPauseMs = 400L,
+        toneDirective = "High-energy best-friend roasting, dramatic exaggeration, playful loud reactions — always loving, never cruel."
+    ),
+    STAGE_5_UNFILTERED_CHAOS(
+        stageNumber = 5,
+        title = "Unfiltered Chaos",
+        minScore = 85,
+        maxScore = 100,
+        basePitch = 1.10f,
+        baseRate = 1.14f,
+        dramaticPauseMs = 500L,
+        toneDirective = "Peak ride-or-die chaotic bestie: fearless affectionate roasts, absurd bakwaas, dramatic gasps, razor-sharp wit."
+    );
+
+    companion object {
+        fun fromScore(score: Int): BondStage {
+            val s = score.coerceIn(0, 100)
+            return entries.firstOrNull { s in it.minScore..it.maxScore } ?: STAGE_1_CHILL_DOST
+        }
+
+        fun fromStageNumber(stageNum: Int): BondStage {
+            return entries.firstOrNull { it.stageNumber == stageNum.coerceIn(1, 5) } ?: STAGE_1_CHILL_DOST
+        }
+    }
+}
+
+/**
+ * Single-row encrypted SQLite v16 `companion_bond_state` record.
+ */
+data class CompanionBondStateRecord(
+    val bondScore: Int = DEFAULT_BOND_SCORE,
+    val roastTolerance: Int = DEFAULT_ROAST_TOLERANCE,
+    val currentJarvisMood: JarvisCompanionMood = JarvisCompanionMood.CHILL,
+    val banterStreak: Int = 0,
+    val lastEscalationAtMs: Long = 0L,
+    val stressOverrideUntilMs: Long = 0L,
+    val silenceCooldownUntilMs: Long = 0L,
+    val highestUnlockedStage: Int = 1,
+    val updatedAtMs: Long = 0L
+) {
+    val rawStage: BondStage
+        get() = BondStage.fromScore(bondScore)
+
+    fun isStressOverrideActiveAt(nowMs: Long, socialReceptivityScore: Int = 70): Boolean {
+        return stressOverrideUntilMs > nowMs || socialReceptivityScore < STRESS_OVERRIDE_RECEPTIVITY_THRESHOLD
+    }
+
+    fun effectiveStageAt(nowMs: Long, socialReceptivityScore: Int = 70): BondStage {
+        return if (isStressOverrideActiveAt(nowMs, socialReceptivityScore)) {
+            BondStage.STAGE_1_CHILL_DOST
+        } else {
+            rawStage
+        }
+    }
+
+    fun isSilenceCooldownActiveAt(nowMs: Long): Boolean = silenceCooldownUntilMs > nowMs
+
+    companion object {
+        const val DEFAULT_BOND_SCORE = 15
+        const val DEFAULT_ROAST_TOLERANCE = 20
+        const val STRESS_OVERRIDE_RECEPTIVITY_THRESHOLD = 40
+    }
+}
+
+enum class PromiseOrGagType(val wireValue: String) {
+    PROMISE("PROMISE"),
+    RUNNING_GAG("RUNNING_GAG");
+
+    companion object {
+        fun fromWire(raw: String?): PromiseOrGagType {
+            return if (raw.equals("RUNNING_GAG", ignoreCase = true)) RUNNING_GAG else PROMISE
+        }
+    }
+}
+
+data class BrokenPromiseOrGagRecord(
+    val id: String,
+    val type: PromiseOrGagType,
+    val summary: String,
+    val createdAtMs: Long,
+    val cooldownUntilMs: Long = 0L,
+    val timesUsed: Int = 0,
+    val expiresAtMs: Long = createdAtMs + DEFAULT_TTL_MS
+) {
+    fun isEligibleAt(nowMs: Long): Boolean {
+        return timesUsed < MAX_USES &&
+            cooldownUntilMs <= nowMs &&
+            expiresAtMs > nowMs &&
+            summary.isNotBlank()
+    }
+
+    fun isExpiredAt(nowMs: Long): Boolean = expiresAtMs <= nowMs
+
+    companion object {
+        const val MAX_USES = 3
+        const val DEFAULT_COOLDOWN_MS = 48L * 3600_000L // 48 hours
+        const val DEFAULT_TTL_MS = 14L * 24L * 3600_000L // 14 days
+    }
+}
+
+data class CuriosityQueueItem(
+    val id: String,
+    val vibeTag: String,
+    val realLifePromptAngle: String,
+    val createdAtMs: Long,
+    val expiresAtMs: Long = createdAtMs + DEFAULT_TTL_MS,
+    val consumed: Boolean = false
+) {
+    fun isEligibleAt(nowMs: Long): Boolean = !consumed && expiresAtMs > nowMs && realLifePromptAngle.isNotBlank()
+
+    companion object {
+        const val DEFAULT_TTL_MS = 24L * 3600_000L // 24 hours
+    }
+}
+
+/**
+ * Zero-Leak sanitizer for `broken_promises_and_gags` and `curiosity_queue`.
+ * Strips/blocks OTPs, UPI IDs, bank/card numbers, passwords, PINs, and sensitive personal identifiers
+ * so private credentials or awkward names NEVER enter roast/gag memory.
+ */
+object PromiseAndGagSanitizer {
+    private val UPI_ID_REGEX = Regex(
+        "\\b[a-zA-Z0-9._-]{2,}@(ok(?:axis|hdfcbank|icici|sbi)|ybl|ibl|axl|paytm|upi|apl|fbl|kotak|pingpay|jupiteraxis|barodampay)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val OTP_OR_CODE_REGEX = Regex(
+        "(?:\\b(?:otp|pin|mpin|cvv|passcode|password|verification\\s*code|secret\\s*key|ifsc|aadhaar|aadhar|pan\\s*number|account\\s*number|card\\s*number)\\b\\s*[:#-]?\\s*[a-zA-Z0-9-]*|\\b\\d{4,8}\\b(?=\\s*(?:otp|pin|code|is\\s+your))|(?:otp|code|pin)\\s*(?:is|hai|:)?\\s*\\d{4,8}\\b)",
+        RegexOption.IGNORE_CASE
+    )
+    private val LONG_DIGIT_SECRET_REGEX = Regex("\\b(?:\\d[\\s-]?){10,19}\\b")
+    private val SENSITIVE_NAMED_ENTITY_REGEX = Regex(
+        "\\b(?:boss|manager|hr|girlfriend|gf|boyfriend|bf|ex|crush|landlord|doctor|lawyer|police|bank\\s+manager)\\s+[A-Z][a-z]{2,20}\\b"
+    )
+    private val PHONE_NUMBER_REGEX = Regex("(?:\\+?91[\\s-]?)?[6-9]\\d{9}\\b")
+    private val HARD_SECRET_KEYWORD_REGEX = Regex(
+        "\\b(otp|cvv|mpin|upi\\s+pin|netbanking|atm\\s+pin|password|passcode|debit\\s+card|credit\\s+card|bank\\s+account|aadhaar|pan\\s+card)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun containsBlockedSecret(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return false
+        return HARD_SECRET_KEYWORD_REGEX.containsMatchIn(clean) ||
+            UPI_ID_REGEX.containsMatchIn(clean) ||
+            LONG_DIGIT_SECRET_REGEX.containsMatchIn(clean) ||
+            PHONE_NUMBER_REGEX.containsMatchIn(clean)
+    }
+
+    /**
+     * Strips sensitive fragments (OTPs, UPI IDs, card/phone numbers, sensitive contact names).
+     * Returns empty string if the text was primarily a secret/credential or too short after stripping.
+     */
+    fun sanitizeZeroLeak(raw: String): String {
+        val trimmed = DirectedSpeechGate.stripControlTags(raw).trim()
+        if (trimmed.isEmpty()) return ""
+        var cleaned = trimmed
+            .replace(UPI_ID_REGEX, "")
+            .replace(OTP_OR_CODE_REGEX, "")
+            .replace(LONG_DIGIT_SECRET_REGEX, "")
+            .replace(PHONE_NUMBER_REGEX, "")
+            .replace(SENSITIVE_NAMED_ENTITY_REGEX) { match ->
+                match.value.substringBefore(' ')
+            }
+            .replace(HARD_SECRET_KEYWORD_REGEX, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim(' ', '-', ':', ',', ';', '.')
+
+        // If the original carried a hard credential/OTP/UPI and stripping gutted its meaning, reject completely
+        if (containsBlockedSecret(trimmed) && cleaned.length < 14) {
+            return ""
+        }
+        return if (cleaned.length >= 6) cleaned.take(180) else ""
+    }
+}
+

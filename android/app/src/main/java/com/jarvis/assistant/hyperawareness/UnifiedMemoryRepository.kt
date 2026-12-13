@@ -185,40 +185,65 @@ class UnifiedMemoryRepository(
     }
 
     /**
-     * Gate 7 Memory Selector: returns grounded Core + Episodic memories strictly respecting the
-     * persistent 12-hour cooldown (`MEMORY_MENTION_COOLDOWN_MS`) across restarts and reboots.
+     * Gate 7 & V2.5 Top-K Memory Selector:
+     * - Deterministic Top-K retrieval (max 10-12 facts per LLM call) over unlimited long-term storage.
+     * - Dynamic cooldown: 3 hours for active episodic threads/gags, 12 hours for Core memories
+     *   (surviving restarts and Pin-to-Core carryover).
      */
     @Synchronized
     fun getEligibleGroundedMemoriesForProactive(
         nowMs: Long = nowMs(),
-        limit: Int = 3
+        limit: Int = DEFAULT_PROACTIVE_TOP_K,
+        queryHint: String = ""
     ): List<UnifiedMemoryEntry> {
         val all = refresh()
         val topicCooldowns = autonomousDb.getTopicHashLastMentionedMap()
-        val recentTop10Hashes = autonomousDb.getRecentProactiveCheckIns(10)
-            .filter { (nowMs - it.timestampMillis) in 0L until MEMORY_MENTION_COOLDOWN_MS }
-            .map { MemoryTopicHasher.stripVibePrefix(it.topicHash) }
-            .filter { it.isNotEmpty() }
+        val recentCheckIns = autonomousDb.getRecentProactiveCheckIns(JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS)
+        val recentByHash = HashMap<String, Long>()
+        for (rec in recentCheckIns) {
+            val base = MemoryTopicHasher.stripVibePrefix(rec.topicHash)
+            if (base.isNotEmpty()) {
+                val prev = recentByHash[base]
+                if (prev == null || rec.timestampMillis > prev) {
+                    recentByHash[base] = rec.timestampMillis
+                }
+            }
+        }
+
+        val queryTokens = queryHint
+            .lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 }
             .toSet()
 
         val eligible = all.filter { entry ->
+            val cooldownMs = effectiveCooldownMsFor(entry)
             val persistedTs = topicCooldowns[entry.topicHash] ?: 0L
-            val latestMention = maxOf(entry.lastMentionedAtMillis, persistedTs)
-            val within12hCooldown = latestMention > 0L && (nowMs - latestMention) < MEMORY_MENTION_COOLDOWN_MS
-            val inRecentHistory = entry.topicHash in recentTop10Hashes
-            !within12hCooldown && !inRecentHistory
+            val recentTs = recentByHash[entry.topicHash] ?: 0L
+            val latestMention = maxOf(entry.lastMentionedAtMillis, persistedTs, recentTs)
+            val withinCooldown = latestMention > 0L && (nowMs - latestMention) in 0L until cooldownMs
+            !withinCooldown
         }
 
         return eligible
             .sortedWith(
-                compareByDescending<UnifiedMemoryEntry> { it.salienceScore }
+                compareByDescending<UnifiedMemoryEntry> { entry ->
+                    val relevanceBoost = if (queryTokens.isEmpty()) {
+                        0f
+                    } else {
+                        val lowerFact = entry.fact.lowercase(Locale.ROOT)
+                        val hits = queryTokens.count { tok -> lowerFact.contains(tok) }
+                        (hits * 0.18f).coerceAtMost(0.54f)
+                    }
+                    entry.salienceScore + relevanceBoost
+                }
                     .thenByDescending { it.createdAtMillis }
             )
-            .take(limit.coerceIn(1, 6))
+            .take(limit.coerceIn(1, MAX_TOP_K_PER_LLM_CALL))
     }
 
     /**
-     * Returns all unexpired rows from encrypted v15 `episodic_memories` for zero-token
+     * Returns all unexpired rows from encrypted v16 `episodic_memories` for zero-token
      * `CompanionVibeSelector` MoodGuard evaluation.
      */
     @Synchronized
@@ -227,8 +252,8 @@ class UnifiedMemoryRepository(
     }
 
     /**
-     * Returns true iff at least one unexpired `episodic_memories` row exists outside the 12-hour
-     * mention cooldown (used by `CompanionVibeSelector` to exclude `PROJECT_NUDGE` on empty memory).
+     * Returns true iff at least one unexpired `episodic_memories` row exists outside the 3-hour
+     * dynamic active-thread mention cooldown.
      */
     @Synchronized
     fun hasEligibleUnexpiredEpisodicMemory(nowMs: Long = nowMs()): Boolean {
@@ -239,7 +264,7 @@ class UnifiedMemoryRepository(
             val baseHash = MemoryTopicHasher.forEpisodicMemory(ep.id, ep.factSummary)
             val persistedTs = topicCooldowns[baseHash] ?: 0L
             val latestMention = maxOf(ep.lastMentionedAtMillis, persistedTs)
-            latestMention <= 0L || (nowMs - latestMention) >= MEMORY_MENTION_COOLDOWN_MS
+            latestMention <= 0L || (nowMs - latestMention) >= ACTIVE_THREAD_COOLDOWN_MS
         }
     }
 
@@ -346,7 +371,7 @@ class UnifiedMemoryRepository(
         return deleted
     }
 
-    fun getRecentCheckIns(limit: Int = 20): List<ProactiveCheckInRecord> =
+    fun getRecentCheckIns(limit: Int = JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS): List<ProactiveCheckInRecord> =
         autonomousDb.getRecentProactiveCheckIns(limit)
 
     fun updateCheckInOutcome(checkInId: String, outcome: ProactiveCheckInOutcome) {
@@ -354,7 +379,18 @@ class UnifiedMemoryRepository(
     }
 
     companion object {
-        const val MEMORY_MENTION_COOLDOWN_MS = 12L * 60L * 60L * 1000L // 12 hours
+        const val MEMORY_MENTION_COOLDOWN_MS = 12L * 60L * 60L * 1000L // 12 hours (Core & Pin-to-Core carryover)
+        const val ACTIVE_THREAD_COOLDOWN_MS = 3L * 60L * 60L * 1000L // 3 hours dynamic (Active episodic threads & gags)
+        const val DEFAULT_PROACTIVE_TOP_K = 10
+        const val MAX_TOP_K_PER_LLM_CALL = 12
+
+        fun effectiveCooldownMsFor(entry: UnifiedMemoryEntry): Long {
+            return if (entry.tier == UnifiedMemoryTier.EPISODIC) {
+                ACTIVE_THREAD_COOLDOWN_MS
+            } else {
+                MEMORY_MENTION_COOLDOWN_MS
+            }
+        }
 
         private val SECRET_MEMORY_BLOCK_REGEX = Regex(
             "(?:\\b(?:otp|pin|cvv|password|passcode|mpin|upi\\s+pin|secret\\s+key|card\\s+number|netbanking|atm\\s+pin)\\b|\\b\\d{4}[-\\s]?\\d{4}[-\\s]?\\d{4}[-\\s]?\\d{4}\\b)",

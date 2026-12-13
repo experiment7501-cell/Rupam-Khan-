@@ -16,10 +16,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +43,7 @@ import com.jarvis.assistant.autoreply.AutonomousCompanionMode
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
 import com.jarvis.assistant.hyperawareness.ArbitratorState
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
 import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
 import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
@@ -187,10 +190,11 @@ fun Phase4RulesCompanionBrainCard(
                     color = palette.ink
                 )
                 Text(
-                    text = if (isMutedToday) {
-                        "Muted until tomorrow morning · 8 safety gates active"
-                    } else {
-                        "Today: $spokenToday/$capToday spoken · 10s gentle handoff"
+                    text = when {
+                        isMutedToday -> "Muted until tomorrow morning · 8 safety gates active"
+                        config.companionMode.isUnlimitedSpoken ->
+                            "Today: $spokenToday spoken · Unlimited · silent Live handoff"
+                        else -> "Today: $spokenToday/$capToday spoken · 10s gentle handoff"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = palette.inkMuted
@@ -315,6 +319,176 @@ fun Phase4RulesCompanionBrainCard(
                     contentDescription = "Manage episodic memories in unified Memory Bank",
                     tint = palette.inkMuted,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Device Tab · V2.5 Diagnostics Card: Live Companion Bond Stage (1–5), Mood, Roast Tolerance,
+ * Stress-Override Status & 1-Tap Reset Bond to Stage 1.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Phase4DeviceBondStatusCard(
+    bondState: CompanionBondStateRecord,
+    socialReceptivityScore: Int,
+    onResetBond: () -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val nowMs = System.currentTimeMillis()
+    val effectiveStage = bondState.effectiveStageAt(nowMs)
+    val isStressOverride = bondState.isStressOverrideActiveAt(nowMs)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+            .padding(14.dp)
+            .testTag("device_v25_bond_status_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Favorite,
+                    contentDescription = null,
+                    tint = palette.terracottaAccentText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Companion Bond & Mood Status",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                Text(
+                    text = "Stage ${effectiveStage.stageNumber}/5 · ${effectiveStage.title}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = palette.inkMuted
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clayInset(palette, cornerRadius = 15.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Bond Score", style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+                Text(
+                    text = "${bondState.bondScore}/100 (Stage ${bondState.rawStage.stageNumber})",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = palette.terracottaAccentText
+                )
+            }
+            LinearProgressIndicator(
+                progress = { (bondState.bondScore / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = palette.terracottaAccentText,
+                trackColor = palette.insetBottom
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Roast Tolerance", style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+                Text(
+                    text = "${bondState.roastTolerance}/100",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = palette.ink
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Current Mood", style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+                Text(
+                    text = bondState.currentJarvisMood.displayLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = palette.tealAccentText
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Social Receptivity", style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+                Text(
+                    text = "$socialReceptivityScore/100",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = palette.ink
+                )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TelemetryStatusChip(
+                label = if (isStressOverride) "Stress Override: Stage 1 Calm" else "Stress Override: Clear",
+                active = !isStressOverride
+            )
+            TelemetryStatusChip(
+                label = "Floor: Stage ${bondState.highestUnlockedStage}",
+                active = true
+            )
+        }
+
+        ClayButtonContainer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("device_v25_reset_bond_button"),
+            tone = ClayTone.SOFT,
+            cornerRadius = 15.dp,
+            onClick = onResetBond
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Reset companion bond to Stage 1",
+                    tint = palette.terracottaAccentText,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Reset Bond to Stage 1",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
                 )
             }
         }

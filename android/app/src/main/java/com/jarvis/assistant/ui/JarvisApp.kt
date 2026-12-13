@@ -157,6 +157,7 @@ fun JarvisApp(
     val arbitratorState by viewModel.arbitratorState.collectAsStateWithLifecycle()
     val acousticHardwareStatus by viewModel.acousticHardwareStatus.collectAsStateWithLifecycle()
     val activeWhisperCard by viewModel.activeWhisperCard.collectAsStateWithLifecycle()
+    val bondState by viewModel.bondState.collectAsStateWithLifecycle()
     val activeBriefingDigest by viewModel.activeBriefingDigest.collectAsStateWithLifecycle()
     val live5sTestCountdownSec by viewModel.live5sTestCountdownSec.collectAsStateWithLifecycle()
     val phase4SimResults by viewModel.phase4SimResults.collectAsStateWithLifecycle()
@@ -879,7 +880,9 @@ fun JarvisApp(
                             },
                             onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
                             onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
-                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest
+                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest,
+                            bondState = bondState,
+                            onResetCompanionBond = viewModel::resetCompanionBondToStage1
                         )
 
                         ActiveModalSheet.HISTORY,

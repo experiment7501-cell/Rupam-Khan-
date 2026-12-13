@@ -468,8 +468,8 @@ class Phase4HyperAwarenessMasterTest {
         val zone = ZoneId.systemDefault()
         VoiceHardwareResilienceManager.clockOverrideForTesting = clockT0
 
-        // 1. BT A2DP->SCO route settle constant locked to 350ms
-        assertEquals(350L, VoiceHardwareResilienceManager.BT_A2DP_TO_SCO_SETTLE_MS)
+        // 1. BT A2DP->SCO route settle constant upgraded to 450ms in V2.5
+        assertEquals(450L, VoiceHardwareResilienceManager.BT_A2DP_TO_SCO_SETTLE_MS)
 
         // 2. Dual-layer Anti-Self-Echo Lockout (during TTS, 350ms tail, Levenshtein match)
         VoiceHardwareResilienceManager.onTtsStarted("Sir, your 5 PM meeting with Rahul is confirmed")
@@ -539,10 +539,12 @@ class Phase4HyperAwarenessMasterTest {
         val repo = UnifiedMemoryRepository(context, clockT0)
         repo.captureEpisodicMemory("Finishing portfolio redesign before weekend")
 
-        // Confirmed Decision 1 & Refinement 3 defaults
+        // Confirmed Decision 1, Refinement 3 & V2.5 Unlimited ALIVE defaults
         val defaults = UserPersonalizationConfig()
         assertEquals(AutonomousCompanionMode.ALIVE, defaults.companionMode)
-        assertEquals(8, defaults.companionMode.maxDailySpokenCap)
+        assertNull(defaults.companionMode.dailySpokenCap)
+        assertTrue(defaults.companionMode.isUnlimitedSpoken)
+        assertEquals(5, AutonomousCompanionMode.BALANCED.dailySpokenCap)
         assertTrue(defaults.publicSpeakerGuardEnabled)
 
         val config = defaults.copy(quietHoursEnabled = false)
