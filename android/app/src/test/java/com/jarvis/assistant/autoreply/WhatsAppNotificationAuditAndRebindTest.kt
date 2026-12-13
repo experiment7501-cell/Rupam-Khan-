@@ -135,13 +135,11 @@ class WhatsAppNotificationAuditAndRebindTest {
         val selfPerson = Person.Builder().setName("You").setKey("self_user").build()
         val peerPerson = Person.Builder().setName(senderName).setKey(senderKey).build()
         val style = NotificationCompat.MessagingStyle(selfPerson)
-            .apply {
-                if (!conversationTitle.isNullOrBlank()) {
-                    setConversationTitle(conversationTitle)
-                    setGroupConversation(true)
-                }
-            }
-            .addMessage(messageText, timestampMs, peerPerson)
+        if (!conversationTitle.isNullOrBlank()) {
+            style.setConversationTitle(conversationTitle)
+            style.setGroupConversation(true)
+        }
+        style.addMessage(messageText, timestampMs, peerPerson)
 
         val builder = NotificationCompat.Builder(context, "whatsapp_messages")
             .setSmallIcon(android.R.drawable.ic_dialog_email)
@@ -174,6 +172,7 @@ class WhatsAppNotificationAuditAndRebindTest {
         notification: Notification,
         postTime: Long = System.currentTimeMillis()
     ): StatusBarNotification {
+        @Suppress("DEPRECATION")
         return StatusBarNotification(
             pkg,
             pkg,
@@ -181,9 +180,9 @@ class WhatsAppNotificationAuditAndRebindTest {
             tag,
             10010,
             10010,
+            0,
             notification,
             Process.myUserHandle(),
-            null,
             postTime
         )
     }
