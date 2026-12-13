@@ -68,6 +68,7 @@ import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
 import com.jarvis.assistant.hyperawareness.ArbitratorPriorityTier
 import com.jarvis.assistant.hyperawareness.ArbitratorState
 import com.jarvis.assistant.hyperawareness.ConversationalHyperAwarenessEngine
+import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
 import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
 import com.jarvis.assistant.hyperawareness.EpisodicSourceType

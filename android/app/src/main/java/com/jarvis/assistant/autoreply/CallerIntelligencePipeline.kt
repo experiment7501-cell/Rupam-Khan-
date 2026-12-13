@@ -426,7 +426,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         private val activeHttpConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
         @Volatile
-        private var lastVoiceDiagnosticMessage: String = ""
+        var lastVoiceDiagnosticMessage: String = ""
+            private set
         @Volatile
         private var lastBackendHttpStatus: Int = 0
         @Volatile
