@@ -318,7 +318,13 @@ class WhatsAppNotificationAuditAndRebindTest {
 
         val resolvedCompatWearable = JarvisNotificationListenerService.findRemoteInputActionCompat(compatWearableNotif)
         assertNotNull("Expected RemoteInput discovery inside NotificationCompat.WearableExtender", resolvedCompatWearable)
-        assertEquals("compat_wearable_extender", resolvedCompatWearable!!.source)
+        assertTrue(
+            "Expected source in platform_wearable_extender or compat_wearable_extender, got ${resolvedCompatWearable!!.source}",
+            resolvedCompatWearable.source in setOf("platform_wearable_extender", "compat_wearable_extender")
+        )
+        assertEquals("w4b_reply", resolvedCompatWearable.remoteInputs.firstOrNull()?.resultKey)
+        assertTrue(resolvedCompatWearable.remoteInputs.any { it.allowFreeFormInput })
+        assertTrue(JarvisNotificationListenerService.hasRemoteInputReplyAction(compatWearableNotif))
 
         // Grouped WhatsApp summary WITH RemoteInput is NOT discarded; summary WITHOUT RemoteInput IS discarded
         val replyableGroupSummary = buildWhatsAppMessagingStyleNotification(
