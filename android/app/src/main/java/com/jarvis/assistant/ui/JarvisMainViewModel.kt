@@ -889,6 +889,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        viewModelScope.launch {
+            JarvisNotificationListenerService.isBoundFlow.collect {
+                refreshPermissionsHealth()
+                refreshOemCompatibilityReport()
+            }
+        }
+
         // Reactively enforce active language lock across Live Voice, Offline STT/TTS & All-Time Background Voice
         viewModelScope.launch {
             var previousLang: AssistantLanguage = settingsStore.current.language

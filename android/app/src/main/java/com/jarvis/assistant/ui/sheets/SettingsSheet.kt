@@ -94,6 +94,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.automation.AccessibilityHealthState
 import com.jarvis.assistant.automation.AccessibilityServiceHealth
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.companion.ExportedBridgeFile
 import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.data.AssistantLanguage
@@ -1708,12 +1709,17 @@ fun SettingsSheet(
                         onOpenAccessibilitySettings = { onOpenSystemSettings("accessibility") }
                     )
                     HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-                    PermissionHealthRow(
-                        label = "Notification Access",
-                        granted = permissions.notificationListenerEnabled,
-                        actionLabel = "Enable",
-                        primaryAction = !permissions.notificationListenerEnabled,
-                        onAction = { onOpenSystemSettings("notification_listener") }
+                    NotificationListenerHealthRow(
+                        permissionGranted = permissions.notificationListenerEnabled,
+                        isBound = permissions.isNotificationListenerBound,
+                        onRebind = {
+                            val requested = JarvisNotificationListenerService.requestRebindIfPermitted(context)
+                            onRefreshPermissions()
+                            if (!requested) {
+                                onOpenSystemSettings("notification_listener")
+                            }
+                        },
+                        onOpenSettings = { onOpenSystemSettings("notification_listener") }
                     )
                     HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
                     PermissionHealthRow(
@@ -1769,8 +1775,13 @@ fun SettingsSheet(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                 color = palette.ink
                             )
+                            val nlsTag = when {
+                                permissions.isNotificationListenerBound -> "NLS: Bound"
+                                permissions.notificationListenerEnabled -> "NLS: Detached"
+                                else -> "NLS: Off"
+                            }
                             Text(
-                                text = "API ${android.os.Build.VERSION.SDK_INT} · ${permissions.oemSkin} · Search: ${permissions.lastWebSearchStatusCode}",
+                                text = "API ${android.os.Build.VERSION.SDK_INT} · ${permissions.oemSkin} · $nlsTag · Search: ${permissions.lastWebSearchStatusCode}",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.5.sp
@@ -1793,7 +1804,9 @@ fun SettingsSheet(
                                         oemUi = permissions.oemSkin,
                                         lastWebSearchResultCode = permissions.lastWebSearchStatusCode,
                                         healthStateOverride = permissions.accessibilityState,
-                                        lastErrorOverride = permissions.accessibilityLastError
+                                        lastErrorOverride = permissions.accessibilityLastError,
+                                        notificationListenerGrantedOverride = permissions.notificationListenerEnabled,
+                                        notificationListenerBoundOverride = permissions.isNotificationListenerBound
                                     ).toRedactedReport()
                                 clipboard.setText(AnnotatedString(report))
                                 JarvisHaptics.perform(context, HapticStyle.SUCCESS)
@@ -3440,6 +3453,145 @@ private fun AccessibilityHealthRow(
                 color = palette.inkMuted,
                 modifier = Modifier.padding(start = 25.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun NotificationListenerHealthRow(
+    permissionGranted: Boolean,
+    isBound: Boolean,
+    onRebind: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val palette = JarvisTheme.clay
+    val amberTint = Color(0xFFD97706)
+    val detachedAfterUpdate = permissionGranted && !isBound
+    val statusTint = when {
+        isBound -> palette.tealAccentText
+        detachedAfterUpdate -> amberTint
+        else -> palette.terracottaAccentText
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_nls_health_row"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isBound) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                    contentDescription = when {
+                        isBound -> "Notification Listener Bound"
+                        detachedAfterUpdate -> "Notification Listener Detached"
+                        else -> "Notification Listener Disabled"
+                    },
+                    tint = statusTint,
+                    modifier = Modifier.size(17.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Notification Access",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                        color = palette.ink
+                    )
+                    if (detachedAfterUpdate) {
+                        Text(
+                            text = "Binder Detached (common after APK update)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            ),
+                            color = amberTint
+                        )
+                    } else if (isBound) {
+                        Text(
+                            text = "Binder Live & Connected",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = palette.tealAccentText
+                        )
+                    }
+                }
+            }
+
+            when {
+                isBound -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.tealMid.copy(alpha = 0.14f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Bound",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.tealAccentText
+                        )
+                    }
+                }
+
+                detachedAfterUpdate -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ClayButtonContainer(
+                            modifier = Modifier.testTag("settings_nls_rebind_button"),
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onRebind
+                        ) {
+                            Text(
+                                text = "Rebind",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier.testTag("settings_nls_settings_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onOpenSettings
+                        ) {
+                            Text(
+                                text = "Settings",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp),
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    ClayButtonContainer(
+                        modifier = Modifier.testTag("settings_nls_enable_button"),
+                        tone = ClayTone.PRIMARY,
+                        cornerRadius = 11.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = onOpenSettings
+                    ) {
+                        Text(
+                            text = "Enable",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

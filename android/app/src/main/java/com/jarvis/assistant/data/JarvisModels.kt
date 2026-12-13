@@ -708,7 +708,8 @@ data class DevicePermissionsHealth(
     },
     val accessibilityLastError: String = "",
     val lastWebSearchStatusCode: String = "NONE",
-    val likelySideloadedRestricted: Boolean = false
+    val likelySideloadedRestricted: Boolean = false,
+    val isNotificationListenerBound: Boolean = false
 ) {
     val coreGrantedCount: Int
         get() = listOf(

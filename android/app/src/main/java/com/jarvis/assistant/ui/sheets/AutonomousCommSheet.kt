@@ -73,6 +73,7 @@ import com.jarvis.assistant.autoreply.ContactAutoReplyRuleMode
 import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
 import com.jarvis.assistant.autoreply.IncomingChatNotification
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.autoreply.MediaReelsHandlingMode
 import com.jarvis.assistant.autoreply.MessagingAutoReplyMode
 import com.jarvis.assistant.autoreply.OemCompatibilityReport
@@ -2545,6 +2546,70 @@ fun AutonomousCommSheet(
                                 .clayInset(palette, cornerRadius = 12.dp)
                                 .padding(10.dp)
                         )
+
+                        val nlsBound = report.isNotificationListenerBound
+                        val nlsDetached = report.notificationListenerPermissionGranted && !nlsBound
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clayInset(palette, cornerRadius = 12.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("comm_nls_bound_status"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = when {
+                                        nlsBound -> "Notification Binder: Bound & Live"
+                                        nlsDetached -> "Notification Binder: Detached (APK update)"
+                                        else -> "Notification Binder: Disabled"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = when {
+                                        nlsBound -> palette.tealAccentText
+                                        nlsDetached -> Color(0xFFD97706)
+                                        else -> palette.terracottaAccentText
+                                    }
+                                )
+                                Text(
+                                    text = when {
+                                        nlsBound -> "isNotificationListenerBound = true"
+                                        nlsDetached -> "isNotificationListenerBound = false · Tap Rebind or toggle Notification Access"
+                                        else -> "isNotificationListenerBound = false · Enable Notification Access below"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = palette.inkMuted
+                                )
+                            }
+                            if (nlsDetached) {
+                                ClayButtonContainer(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("comm_nls_rebind_button"),
+                                    tone = ClayTone.PRIMARY,
+                                    cornerRadius = 10.dp,
+                                    enforceMinTouchTarget = false,
+                                    onClick = {
+                                        val ok = JarvisNotificationListenerService.requestRebindIfPermitted(context)
+                                        onRefreshOemReport()
+                                        if (!ok) {
+                                            onOpenOemPermissionScreen("notification_listener")
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Rebind",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         report.checks.forEachIndexed { idx, check ->
                             Row(

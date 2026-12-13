@@ -7,6 +7,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import com.jarvis.assistant.JarvisAccessibilityService
+import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +43,9 @@ data class HealthDiagnosticsSnapshot(
     val oemUi: String,
     val accessibilityState: AccessibilityHealthState,
     val accessibilityLastError: String,
-    val lastWebSearchResultCode: String
+    val lastWebSearchResultCode: String,
+    val notificationListenerPermissionGranted: Boolean = false,
+    val isNotificationListenerBound: Boolean = false
 ) {
     fun toRedactedReport(): String {
         val safeOem = AccessibilityServiceHealth.sanitizeDiagnosticText(oemUi.ifBlank { "Android" }, 48)
@@ -53,11 +56,17 @@ data class HealthDiagnosticsSnapshot(
             48
         ).uppercase(Locale.ROOT)
         val safeRelease = AccessibilityServiceHealth.sanitizeDiagnosticText(androidRelease.ifBlank { "?" }, 16)
+        val nlsStatus = when {
+            isNotificationListenerBound -> "BOUND"
+            notificationListenerPermissionGranted -> "DETACHED_UNBOUND"
+            else -> "DISABLED"
+        }
         return buildString {
             appendLine("JARVIS Android Diagnostics")
             appendLine("API Level: $apiLevel (Android $safeRelease)")
             appendLine("OEM UI: $safeOem")
             appendLine("Accessibility: ${accessibilityState.name}")
+            appendLine("Notification Listener: $nlsStatus")
             appendLine("Last A11y Error: $safeA11yErr")
             append("Last Web Search: $safeSearchCode")
         }
@@ -249,17 +258,25 @@ object AccessibilityServiceHealth {
         oemUi: String,
         lastWebSearchResultCode: String,
         healthStateOverride: AccessibilityHealthState? = null,
-        lastErrorOverride: String? = null
+        lastErrorOverride: String? = null,
+        notificationListenerGrantedOverride: Boolean? = null,
+        notificationListenerBoundOverride: Boolean? = null
     ): HealthDiagnosticsSnapshot {
         val state = healthStateOverride ?: inspectHealthState(context)
         val diagLine = lastErrorOverride ?: getLastDiagnostic(context)?.toCompactLine().orEmpty()
+        val nlsGranted = notificationListenerGrantedOverride
+            ?: JarvisNotificationListenerService.isPermissionGranted(context)
+        val nlsBound = notificationListenerBoundOverride
+            ?: JarvisNotificationListenerService.isNotificationListenerBound()
         return HealthDiagnosticsSnapshot(
             apiLevel = Build.VERSION.SDK_INT,
             androidRelease = Build.VERSION.RELEASE.orEmpty(),
             oemUi = oemUi,
             accessibilityState = state,
             accessibilityLastError = diagLine,
-            lastWebSearchResultCode = lastWebSearchResultCode
+            lastWebSearchResultCode = lastWebSearchResultCode,
+            notificationListenerPermissionGranted = nlsGranted,
+            isNotificationListenerBound = nlsBound
         )
     }
 

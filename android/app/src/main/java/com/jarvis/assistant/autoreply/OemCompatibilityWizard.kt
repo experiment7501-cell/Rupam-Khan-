@@ -41,7 +41,9 @@ data class OemCompatibilityReport(
     val oemFamily: String,
     val guidanceSummary: String,
     val allCriticalReady: Boolean,
-    val checks: List<OemPermissionCheckItem>
+    val checks: List<OemPermissionCheckItem>,
+    val notificationListenerPermissionGranted: Boolean = false,
+    val isNotificationListenerBound: Boolean = false
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -52,6 +54,8 @@ data class OemCompatibilityReport(
             put("oemFamily", oemFamily)
             put("guidanceSummary", guidanceSummary)
             put("allCriticalReady", allCriticalReady)
+            put("notificationListenerPermissionGranted", notificationListenerPermissionGranted)
+            put("isNotificationListenerBound", isNotificationListenerBound)
             val arr = JSONArray()
             checks.forEach { arr.put(it.toJsonObject()) }
             put("checks", arr)
@@ -136,9 +140,23 @@ object OemCompatibilityWizard {
         }
 
         val accessibilityEnabled = isAccessibilityServiceEnabled(appCtx)
-        val notificationListenerEnabled = isNotificationListenerEnabled(appCtx)
+        val notificationListenerPermGranted = isNotificationListenerPermissionGranted(appCtx)
+        val notificationListenerBound = JarvisNotificationListenerService.isNotificationListenerBound()
+        if (notificationListenerPermGranted && !notificationListenerBound) {
+            JarvisNotificationListenerService.requestRebindIfPermitted(appCtx)
+        }
+        val notificationListenerReady = notificationListenerPermGranted && notificationListenerBound
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
         val overlayGranted = Settings.canDrawOverlays(appCtx)
+
+        val nlsDescription = when {
+            notificationListenerReady ->
+                "Binder live & actively monitoring incoming chat messages"
+            notificationListenerPermGranted ->
+                "Permission granted, but Android detached the binder (common after APK update). Tap Fix or Rebind."
+            else ->
+                "Monitors incoming chat messages and filters out story likes/emoji reactions"
+        }
 
         val checks = listOf(
             OemPermissionCheckItem(
@@ -162,8 +180,8 @@ object OemCompatibilityWizard {
             OemPermissionCheckItem(
                 key = "notification_listener",
                 title = "Notification Listener (Messaging Auto-Reply)",
-                granted = notificationListenerEnabled,
-                description = "Monitors incoming chat messages and filters out story likes/emoji reactions"
+                granted = notificationListenerReady,
+                description = nlsDescription
             ),
             OemPermissionCheckItem(
                 key = "battery_unrestricted",
@@ -179,7 +197,7 @@ object OemCompatibilityWizard {
             )
         )
 
-        val allCritical = voiceAndDialGranted && accessibilityEnabled && notificationListenerEnabled && batteryUnrestricted
+        val allCritical = voiceAndDialGranted && accessibilityEnabled && notificationListenerReady && batteryUnrestricted
 
         return OemCompatibilityReport(
             manufacturer = manufacturer,
@@ -189,7 +207,9 @@ object OemCompatibilityWizard {
             oemFamily = oemFamily,
             guidanceSummary = guidance,
             allCriticalReady = allCritical,
-            checks = checks
+            checks = checks,
+            notificationListenerPermissionGranted = notificationListenerPermGranted,
+            isNotificationListenerBound = notificationListenerBound
         )
     }
 
@@ -275,6 +295,9 @@ object OemCompatibilityWizard {
 
     @JvmStatic
     fun openNotificationListenerSettings(context: Context): Boolean {
+        if (!JarvisNotificationListenerService.isNotificationListenerBound()) {
+            JarvisNotificationListenerService.requestRebindIfPermitted(context)
+        }
         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         return tryStartIntent(context, intent) || openAppDetailsSettings(context)
     }
@@ -327,17 +350,9 @@ object OemCompatibilityWizard {
         return AccessibilityServiceHealth.inspectHealthState(context) == AccessibilityHealthState.ACTIVE
     }
 
-    private fun isNotificationListenerEnabled(context: Context): Boolean {
-        return try {
-            val enabledListeners = Settings.Secure.getString(
-                context.contentResolver,
-                "enabled_notification_listeners"
-            ) ?: ""
-            enabledListeners.contains(context.packageName, ignoreCase = true) ||
-                JarvisNotificationListenerService.isConnected()
-        } catch (_: Exception) {
-            JarvisNotificationListenerService.isConnected()
-        }
+    private fun isNotificationListenerPermissionGranted(context: Context): Boolean {
+        return JarvisNotificationListenerService.isPermissionGranted(context) ||
+            JarvisNotificationListenerService.isNotificationListenerBound()
     }
 
     private fun isIgnoringBatteryOptimizations(context: Context): Boolean {

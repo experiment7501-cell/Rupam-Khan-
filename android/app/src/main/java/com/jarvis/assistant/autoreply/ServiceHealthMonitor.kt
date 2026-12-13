@@ -61,13 +61,8 @@ object ServiceHealthMonitor {
                     JarvisAutoReplyService.ensureRunning(appCtx)
                 }
             }
-            if (!JarvisNotificationListenerService.isConnected()) {
-                try {
-                    NotificationListenerService.requestRebind(
-                        ComponentName(appCtx, JarvisNotificationListenerService::class.java)
-                    )
-                } catch (_: Exception) {
-                }
+            if (!JarvisNotificationListenerService.isNotificationListenerBound()) {
+                JarvisNotificationListenerService.requestRebindIfPermitted(appCtx)
             }
         } catch (_: Exception) {
         }

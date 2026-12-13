@@ -64,6 +64,12 @@ class NativeDeviceController(private val appContext: Context) {
             true
         }
 
+        val nlsBound = JarvisNotificationListenerService.isNotificationListenerBound()
+        val nlsPermissionGranted = JarvisNotificationListenerService.isPermissionGranted(appContext)
+        if (nlsPermissionGranted && !nlsBound) {
+            JarvisNotificationListenerService.requestRebindIfPermitted(appContext)
+        }
+
         return DevicePermissionsHealth(
             recordAudio = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED,
@@ -75,8 +81,7 @@ class NativeDeviceController(private val appContext: Context) {
                 PackageManager.PERMISSION_GRANTED,
             notifications = notificationsGranted,
             accessibilityEnabled = AccessibilityServiceHealth.inspectHealthState(appContext) == AccessibilityHealthState.ACTIVE,
-            notificationListenerEnabled = JarvisNotificationListenerService.isPermissionGranted(appContext) ||
-                JarvisNotificationListenerService.isConnected(),
+            notificationListenerEnabled = nlsPermissionGranted || nlsBound,
             overlayAllowed = Settings.canDrawOverlays(appContext),
             writeSettingsAllowed = Settings.System.canWrite(appContext),
             batteryOptimizationIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false,
@@ -85,7 +90,8 @@ class NativeDeviceController(private val appContext: Context) {
             oemSkin = detectOemSkin(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty()),
             accessibilityState = AccessibilityServiceHealth.inspectHealthState(appContext),
             accessibilityLastError = AccessibilityServiceHealth.getLastDiagnostic(appContext)?.toCompactLine().orEmpty(),
-            likelySideloadedRestricted = AccessibilityServiceHealth.isLikelySideloadedRestricted(appContext)
+            likelySideloadedRestricted = AccessibilityServiceHealth.isLikelySideloadedRestricted(appContext),
+            isNotificationListenerBound = nlsBound
         )
     }
 
@@ -133,7 +139,12 @@ class NativeDeviceController(private val appContext: Context) {
         }
         val intent = when (target) {
             "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            "notification_listener" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            "notification_listener" -> {
+                if (!JarvisNotificationListenerService.isNotificationListenerBound()) {
+                    JarvisNotificationListenerService.requestRebindIfPermitted(appContext)
+                }
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            }
             "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${appContext.packageName}"))
             "write_settings" -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${appContext.packageName}"))
             "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${appContext.packageName}"))
