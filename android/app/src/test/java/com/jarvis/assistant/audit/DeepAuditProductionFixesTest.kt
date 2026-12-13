@@ -39,7 +39,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class DeepAuditProductionFixesTest {
 
     private lateinit var context: Context
