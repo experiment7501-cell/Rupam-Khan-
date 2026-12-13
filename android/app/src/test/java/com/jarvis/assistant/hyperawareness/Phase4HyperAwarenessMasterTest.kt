@@ -724,11 +724,31 @@ class Phase4HyperAwarenessMasterTest {
         val episodicBefore = db.getAllEpisodicMemories(includeExpired = true).size
         val checkInsBefore = db.getRecentProactiveCheckIns(20).size
 
+        // Simulate an active live voice session holding P2 on the production arbitrator singleton
+        val liveLease = JarvisGlobalArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT,
+            ownerTag = "live_voice_session",
+            detail = "Live Voice Call"
+        )
+        assertTrue(liveLease.granted)
+
         val results = Phase4DryRunSimulator.runAllScenarios(context)
         assertEquals(6, results.size)
         for (res in results) {
             assertTrue("Scenario ${res.scenario.shortTitle} failed: ${res.summary} | ${res.traceSteps}", res.passed)
         }
+
+        val scenario4 = results.first { it.scenario == Phase4SimulationScenario.GSM_CALL_PREEMPTION }
+        val traceJoined = scenario4.traceSteps.joinToString("\n")
+        assertTrue(traceJoined.contains("Companion P6 lease -> granted=true"))
+        assertTrue(traceJoined.contains("granted=true, preempted=companion_checkin, voiceFSM=Call Guard"))
+        assertTrue(traceJoined.contains("During call -> spokenBriefingGranted=false, silentRemoteInputAllowed=true"))
+        assertTrue(traceJoined.contains("Call ended -> recovered voiceFSM=Active"))
+
+        // Production live_voice_session lease MUST remain completely undisturbed
+        assertEquals(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT, JarvisGlobalArbitrator.state.value.activeTier)
+        assertEquals("live_voice_session", JarvisGlobalArbitrator.state.value.activeOwner)
+        JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT, "live_voice_session")
 
         // Zero side-effects guarantee on persistent storage
         assertEquals(episodicBefore, db.getAllEpisodicMemories(includeExpired = true).size)

@@ -80,74 +80,66 @@ object Phase4DryRunSimulator {
 
     private fun runScenario1SilentHold(): Phase4ScenarioResult {
         val steps = mutableListOf<String>()
-        val prevState = ConversationalHyperAwarenessEngine.currentState
-        return try {
-            ConversationalHyperAwarenessEngine.resetToActiveDialogue("sim_start")
-            val t0 = System.nanoTime()
-            val d1 = ConversationalHyperAwarenessEngine.onIncomingSpeech("Chup ho ja")
-            val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
-            steps.add("Input \"Chup ho ja\" -> state=${d1.stateAfter.badgeLabel}, flushTTS=${d1.shouldFlushTtsAndCancelJobImmediately}, tickHaptic=${d1.shouldEmitSubtleTickHaptic}, forwardLLM=${d1.shouldForwardToLlm} (${String.format(Locale.US, "%.2f", elapsedMs)}ms)")
+        val sandboxVoiceFsm = ConversationalHyperAwarenessEngine.createIsolatedSandbox()
+        sandboxVoiceFsm.resetToActiveDialogue("sim_start")
+        val t0 = System.nanoTime()
+        val d1 = sandboxVoiceFsm.onIncomingSpeech("Chup ho ja")
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+        steps.add("Input \"Chup ho ja\" -> state=${d1.stateAfter.badgeLabel}, flushTTS=${d1.shouldFlushTtsAndCancelJobImmediately}, tickHaptic=${d1.shouldEmitSubtleTickHaptic}, forwardLLM=${d1.shouldForwardToLlm} (${String.format(Locale.US, "%.2f", elapsedMs)}ms)")
 
-            val d2 = ConversationalHyperAwarenessEngine.onIncomingSpeech("Aaj mausam kaisa hai")
-            steps.add("Follow-up chatter during hold -> state=${d2.stateAfter.badgeLabel}, forwardLLM=${d2.shouldForwardToLlm} (0 API calls)")
+        val d2 = sandboxVoiceFsm.onIncomingSpeech("Aaj mausam kaisa hai")
+        steps.add("Follow-up chatter during hold -> state=${d2.stateAfter.badgeLabel}, forwardLLM=${d2.shouldForwardToLlm} (0 API calls)")
 
-            val d3 = ConversationalHyperAwarenessEngine.onIncomingSpeech("Jarvis ab batao")
-            steps.add("Wake cue \"Jarvis ab batao\" -> state=${d3.stateAfter.badgeLabel}, forwardLLM=${d3.shouldForwardToLlm}")
+        val d3 = sandboxVoiceFsm.onIncomingSpeech("Jarvis ab batao")
+        steps.add("Wake cue \"Jarvis ab batao\" -> state=${d3.stateAfter.badgeLabel}, forwardLLM=${d3.shouldForwardToLlm}")
 
-            val ok = d1.stateAfter == LiveVoiceAwarenessState.SILENT_HOLD &&
-                d1.shouldFlushTtsAndCancelJobImmediately &&
-                d1.shouldEmitSubtleTickHaptic &&
-                !d1.shouldForwardToLlm &&
-                elapsedMs < 100.0 &&
-                !d2.shouldForwardToLlm &&
-                d3.stateAfter == LiveVoiceAwarenessState.ACTIVE_DIALOGUE &&
-                d3.shouldForwardToLlm
+        val ok = d1.stateAfter == LiveVoiceAwarenessState.SILENT_HOLD &&
+            d1.shouldFlushTtsAndCancelJobImmediately &&
+            d1.shouldEmitSubtleTickHaptic &&
+            !d1.shouldForwardToLlm &&
+            elapsedMs < 100.0 &&
+            !d2.shouldForwardToLlm &&
+            d3.stateAfter == LiveVoiceAwarenessState.ACTIVE_DIALOGUE &&
+            d3.shouldForwardToLlm
 
-            Phase4ScenarioResult(
-                scenario = Phase4SimulationScenario.INSTANT_SILENT_HOLD,
-                passed = ok,
-                summary = if (ok) "Instant <100ms zero-talk hold & wake resume verified." else "Silent Hold transition check failed.",
-                traceSteps = steps
-            )
-        } finally {
-            restoreVoiceState(prevState)
-        }
+        return Phase4ScenarioResult(
+            scenario = Phase4SimulationScenario.INSTANT_SILENT_HOLD,
+            passed = ok,
+            summary = if (ok) "Instant <100ms zero-talk hold & wake resume verified." else "Silent Hold transition check failed.",
+            traceSteps = steps
+        )
     }
 
     private fun runScenario2AmbientHumanGuard(): Phase4ScenarioResult {
         val steps = mutableListOf<String>()
-        val prevState = ConversationalHyperAwarenessEngine.currentState
-        return try {
-            ConversationalHyperAwarenessEngine.resetToActiveDialogue("sim_start")
-            val d1 = ConversationalHyperAwarenessEngine.onIncomingSpeech(
-                transcript = "Bhaiya ye kitne ka hai?",
-                inputRms = 0.25f,
-                savedContactFirstNames = setOf("rahul", "priya")
-            )
-            val canSaveAmbient = ConversationalHyperAwarenessEngine.canPersistToEpisodicMemory("Bhaiya ye kitne ka hai?")
-            val canSaveExplicit = ConversationalHyperAwarenessEngine.canPersistToEpisodicMemory("Jarvis yaad rakhna milk lena hai")
-            steps.add("Shop phrase -> state=${d1.stateAfter.badgeLabel}, forwardLLM=${d1.shouldForwardToLlm}")
-            steps.add("Episodic memory save check -> ambientAllowed=$canSaveAmbient, explicitRememberAllowed=$canSaveExplicit")
+        val sandboxVoiceFsm = ConversationalHyperAwarenessEngine.createIsolatedSandbox()
+        sandboxVoiceFsm.resetToActiveDialogue("sim_start")
+        val d1 = sandboxVoiceFsm.onIncomingSpeech(
+            transcript = "Bhaiya ye kitne ka hai?",
+            inputRms = 0.25f,
+            savedContactFirstNames = setOf("rahul", "priya")
+        )
+        val canSaveAmbient = sandboxVoiceFsm.canPersistToEpisodicMemory("Bhaiya ye kitne ka hai?")
+        val canSaveExplicit = sandboxVoiceFsm.canPersistToEpisodicMemory("Jarvis yaad rakhna milk lena hai")
+        steps.add("Shop phrase -> state=${d1.stateAfter.badgeLabel}, forwardLLM=${d1.shouldForwardToLlm}")
+        steps.add("Episodic memory save check -> ambientAllowed=$canSaveAmbient, explicitRememberAllowed=$canSaveExplicit")
 
-            val stage2Strip = DirectedSpeechGate.parseAndStripLlmResponse("[SILENT_HUMAN_TALK] ignore")
-            steps.add("Stage 2 tag strip -> tag=${stage2Strip.tag}, cleaned=\"${stage2Strip.cleanedText}\", shouldSpeak=${stage2Strip.shouldSpeak}")
+        val stage2Strip = DirectedSpeechGate.parseAndStripLlmResponse("[SILENT_HUMAN_TALK] ignore")
+        steps.add("Stage 2 tag strip -> tag=${stage2Strip.tag}, cleaned=\"${stage2Strip.cleanedText}\", shouldSpeak=${stage2Strip.shouldSpeak}")
 
-            val ok = d1.stateAfter == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD &&
-                !d1.shouldForwardToLlm &&
-                !canSaveAmbient &&
-                canSaveExplicit &&
-                !stage2Strip.shouldSpeak &&
-                stage2Strip.cleanedText.isBlank()
+        val ok = d1.stateAfter == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD &&
+            !d1.shouldForwardToLlm &&
+            !canSaveAmbient &&
+            canSaveExplicit &&
+            !stage2Strip.shouldSpeak &&
+            stage2Strip.cleanedText.isBlank()
 
-            Phase4ScenarioResult(
-                scenario = Phase4SimulationScenario.AMBIENT_HUMAN_GUARD,
-                passed = ok,
-                summary = if (ok) "Ambient human talk silenced & zero episodic leak confirmed." else "Ambient Human Guard failed.",
-                traceSteps = steps
-            )
-        } finally {
-            restoreVoiceState(prevState)
-        }
+        return Phase4ScenarioResult(
+            scenario = Phase4SimulationScenario.AMBIENT_HUMAN_GUARD,
+            passed = ok,
+            summary = if (ok) "Ambient human talk silenced & zero episodic leak confirmed." else "Ambient Human Guard failed.",
+            traceSteps = steps
+        )
     }
 
     private fun runScenario3EchoAndFanVad(): Phase4ScenarioResult {
@@ -202,61 +194,60 @@ object Phase4DryRunSimulator {
 
     private fun runScenario4CallPreemption(): Phase4ScenarioResult {
         val steps = mutableListOf<String>()
-        val prevVoice = ConversationalHyperAwarenessEngine.currentState
-        return try {
-            ConversationalHyperAwarenessEngine.resetToActiveDialogue("sim_call_start")
-            val p6 = JarvisGlobalArbitrator.requestExecutionSync(
-                tier = ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION,
-                ownerTag = "sim_companion"
-            )
-            steps.add("Companion P6 lease -> granted=${p6.granted}")
+        val sandboxVoiceFsm = ConversationalHyperAwarenessEngine.createIsolatedSandbox()
+        val sandboxArbitrator = JarvisGlobalArbitrator.createIsolatedSandbox(
+            voiceStateProvider = { sandboxVoiceFsm.currentState }
+        )
 
-            val p1 = JarvisGlobalArbitrator.requestExecutionSync(
-                tier = ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL,
-                ownerTag = "sim_gsm_call",
-                detail = "Incoming GSM Call"
-            )
-            ConversationalHyperAwarenessEngine.suspendForHardwareOrCall("sim_gsm_call")
-            steps.add("GSM Call P1 -> granted=${p1.granted}, preempted=${p1.preemptedOwner}, voiceFSM=${ConversationalHyperAwarenessEngine.currentState.badgeLabel}")
+        sandboxVoiceFsm.resetToActiveDialogue("sim_call_start")
+        val p6 = sandboxArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION,
+            ownerTag = "companion_checkin"
+        )
+        steps.add("Companion P6 lease -> granted=${p6.granted}")
 
-            val p5Blocked = JarvisGlobalArbitrator.requestExecutionSync(
-                tier = ArbitratorPriorityTier.P5_AUTOREPLY_AND_BRIEFING,
-                ownerTag = "sim_briefing"
-            )
-            val p5SilentBg = JarvisGlobalArbitrator.requestExecutionSync(
-                tier = ArbitratorPriorityTier.P5_AUTOREPLY_AND_BRIEFING,
-                ownerTag = "sim_remote_input",
-                isSilentBackgroundAutoReply = true
-            )
-            steps.add("During call -> spokenBriefingGranted=${p5Blocked.granted}, silentRemoteInputAllowed=${p5SilentBg.granted}")
+        val p1 = sandboxArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL,
+            ownerTag = "sim_gsm_call",
+            detail = "Incoming GSM Call"
+        )
+        sandboxVoiceFsm.suspendForHardwareOrCall("sim_gsm_call")
+        steps.add("GSM Call P1 -> granted=${p1.granted}, preempted=${p1.preemptedOwner}, voiceFSM=${sandboxVoiceFsm.currentState.badgeLabel}")
 
-            JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL, "sim_gsm_call")
-            ConversationalHyperAwarenessEngine.resumeFromHardwareOrCall("sim_call_ended")
-            steps.add("Call ended -> recovered voiceFSM=${ConversationalHyperAwarenessEngine.currentState.badgeLabel}")
+        val p5Blocked = sandboxArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P5_AUTOREPLY_AND_BRIEFING,
+            ownerTag = "sim_briefing"
+        )
+        val p5SilentBg = sandboxArbitrator.requestExecutionSync(
+            tier = ArbitratorPriorityTier.P5_AUTOREPLY_AND_BRIEFING,
+            ownerTag = "sim_remote_input",
+            isSilentBackgroundAutoReply = true
+        )
+        steps.add("During call -> spokenBriefingGranted=${p5Blocked.granted}, silentRemoteInputAllowed=${p5SilentBg.granted}")
 
-            val ok = p6.granted &&
-                p1.granted &&
-                p1.preemptedOwner == "sim_companion" &&
-                !p5Blocked.granted &&
-                p5SilentBg.granted &&
-                ConversationalHyperAwarenessEngine.currentState == LiveVoiceAwarenessState.ACTIVE_DIALOGUE
+        sandboxArbitrator.release(ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL, "sim_gsm_call")
+        sandboxVoiceFsm.resumeFromHardwareOrCall("sim_call_ended")
+        steps.add("Call ended -> recovered voiceFSM=${sandboxVoiceFsm.currentState.badgeLabel}")
 
-            Phase4ScenarioResult(
-                scenario = Phase4SimulationScenario.GSM_CALL_PREEMPTION,
-                passed = ok,
-                summary = if (ok) "P1 Call preemption, silent RemoteInput exemption, & recovery verified." else "Call preemption check failed.",
-                traceSteps = steps
-            )
-        } finally {
-            JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL, "sim_gsm_call")
-            JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION, "sim_companion")
-            restoreVoiceState(prevVoice)
-        }
+        val ok = p6.granted &&
+            p1.granted &&
+            p1.preemptedOwner == "companion_checkin" &&
+            !p5Blocked.granted &&
+            p5SilentBg.granted &&
+            sandboxVoiceFsm.currentState == LiveVoiceAwarenessState.ACTIVE_DIALOGUE
+
+        return Phase4ScenarioResult(
+            scenario = Phase4SimulationScenario.GSM_CALL_PREEMPTION,
+            passed = ok,
+            summary = if (ok) "P1 Call preemption, silent RemoteInput exemption, & recovery verified." else "Call preemption check failed.",
+            traceSteps = steps
+        )
     }
 
     private fun runScenario5PublicSpeakerGuard(context: Context): Phase4ScenarioResult {
         val steps = mutableListOf<String>()
         val memoryRepo = UnifiedMemoryRepository.getInstance(context.applicationContext)
+        val sandboxArbitrator = JarvisGlobalArbitrator.createIsolatedSandbox()
         val simNow = System.currentTimeMillis()
         val cfg = UserPersonalizationConfig(
             companionMode = AutonomousCompanionMode.ALIVE,
@@ -276,7 +267,8 @@ object Phase4DryRunSimulator {
                 isPrivateHeadsetConnected = false,
                 sensorSnapshot = SensorContextSnapshot(environmentState = SensorEnvironmentState.VISIBLE_OPEN_ENVIRONMENT)
             ),
-            memoryRepo = memoryRepo
+            memoryRepo = memoryRepo,
+            arbitratorOverride = sandboxArbitrator
         )
         steps.add("Locked + HideReply + No Headset -> mode=${lockedNoHeadset.deliveryMode} (${lockedNoHeadset.reason})")
 
@@ -292,7 +284,8 @@ object Phase4DryRunSimulator {
                 isPrivateHeadsetConnected = false,
                 sensorSnapshot = SensorContextSnapshot(environmentState = SensorEnvironmentState.VISIBLE_OPEN_ENVIRONMENT)
             ),
-            memoryRepo = memoryRepo
+            memoryRepo = memoryRepo,
+            arbitratorOverride = sandboxArbitrator
         )
         steps.add("Silent Ringer + Public Speaker Guard ON -> mode=${silentPublic.deliveryMode} (${silentPublic.reason})")
 
@@ -309,73 +302,56 @@ object Phase4DryRunSimulator {
 
     private fun runScenario6BriefingAndDedup(): Phase4ScenarioResult {
         val steps = mutableListOf<String>()
+        val sandboxArbitrator = JarvisGlobalArbitrator.createIsolatedSandbox()
         val simNow = System.currentTimeMillis()
-        val prevBriefTs = JarvisGlobalArbitrator.state.value.lastBriefingDeliveredAtMs
-        return try {
-            val sampleFollowUps = listOf(
-                PendingFollowUp(
-                    id = "sim_fu_1",
-                    senderName = "Rahul",
-                    senderKey = "rahul",
-                    appPackage = "com.whatsapp",
-                    appLabel = "WhatsApp",
-                    summary = "Call back about weekend cricket plan",
-                    sourceOrigin = "incoming",
-                    dueHint = "5:00 PM",
-                    timingType = CommitmentTimingType.TIMED,
-                    triggerAtMillis = simNow - 900_000L,
-                    reminderStatus = CommitmentReminderStatus.OVERDUE,
-                    createdAtMs = simNow - 3_600_000L
-                )
+        val sampleFollowUps = listOf(
+            PendingFollowUp(
+                id = "sim_fu_1",
+                senderName = "Rahul",
+                senderKey = "rahul",
+                appPackage = "com.whatsapp",
+                appLabel = "WhatsApp",
+                summary = "Call back about weekend cricket plan",
+                sourceOrigin = "incoming",
+                dueHint = "5:00 PM",
+                timingType = CommitmentTimingType.TIMED,
+                triggerAtMillis = simNow - 900_000L,
+                reminderStatus = CommitmentReminderStatus.OVERDUE,
+                createdAtMs = simNow - 3_600_000L
             )
-            val digest = ProactiveBriefingManager.synthesizeDigest(
-                userTitle = "Sir",
-                triggerLabel = "Back from ${AvailabilityStatus.GAMING.displayLabel}",
-                autoSentCount = 3,
-                draftPendingCount = 1,
-                sendersByApp = mapOf("WhatsApp" to listOf("Rahul", "Priya")),
-                unbriefedIds = emptyList(),
-                followUps = sampleFollowUps,
-                memorySpark = null,
-                nowMs = simNow,
-                isSimulated = true
-            )
-            steps.add("Gaming->Available digest -> bullets=${digest?.bullets?.size ?: 0}, script=\"${digest?.spokenScript?.take(64)}...\"")
+        )
+        val digest = ProactiveBriefingManager.synthesizeDigest(
+            userTitle = "Sir",
+            triggerLabel = "Back from ${AvailabilityStatus.GAMING.displayLabel}",
+            autoSentCount = 3,
+            draftPendingCount = 1,
+            sendersByApp = mapOf("WhatsApp" to listOf("Rahul", "Priya")),
+            unbriefedIds = emptyList(),
+            followUps = sampleFollowUps,
+            memorySpark = null,
+            nowMs = simNow,
+            isSimulated = true
+        )
+        steps.add("Gaming->Available digest -> bullets=${digest?.bullets?.size ?: 0}, script=\"${digest?.spokenScript?.take(64)}...\"")
 
-            JarvisGlobalArbitrator.markProactiveBriefingDelivered(simNow)
-            val (compAllowed, compReason) = JarvisGlobalArbitrator.isClearForCompanion(simNow + 5 * 60_000L)
-            steps.add("Companion P6 check 5m after briefing -> allowed=$compAllowed ($compReason)")
+        sandboxArbitrator.markProactiveBriefingDelivered(simNow)
+        val (compAllowed, compReason) = sandboxArbitrator.isClearForCompanion(simNow + 5 * 60_000L)
+        steps.add("Companion P6 check 5m after briefing -> allowed=$compAllowed ($compReason)")
 
-            val (compLaterAllowed, _) = JarvisGlobalArbitrator.isClearForCompanion(simNow + 25 * 60_000L)
-            steps.add("Companion P6 check 25m after briefing -> allowed=$compLaterAllowed")
+        val (compLaterAllowed, _) = sandboxArbitrator.isClearForCompanion(simNow + 25 * 60_000L)
+        steps.add("Companion P6 check 25m after briefing -> allowed=$compLaterAllowed")
 
-            val ok = digest != null &&
-                digest.bullets.size in 3..4 &&
-                !compAllowed &&
-                compReason == "recent_proactive_briefing_dedup" &&
-                compLaterAllowed
+        val ok = digest != null &&
+            digest.bullets.size in 3..4 &&
+            !compAllowed &&
+            compReason == "recent_proactive_briefing_dedup" &&
+            compLaterAllowed
 
-            Phase4ScenarioResult(
-                scenario = Phase4SimulationScenario.GAMING_BRIEFING_DEDUP,
-                passed = ok,
-                summary = if (ok) "3-bullet Briefing Digest & 20m Companion de-dup verified." else "Briefing de-dup check failed.",
-                traceSteps = steps
-            )
-        } finally {
-            JarvisGlobalArbitrator.markProactiveBriefingDelivered(prevBriefTs)
-        }
-    }
-
-    private fun restoreVoiceState(prevState: LiveVoiceAwarenessState) {
-        when (prevState) {
-            LiveVoiceAwarenessState.ACTIVE_DIALOGUE -> ConversationalHyperAwarenessEngine.resetToActiveDialogue("sim_restore")
-            LiveVoiceAwarenessState.SILENT_HOLD -> ConversationalHyperAwarenessEngine.onIncomingSpeech("chup ho ja")
-            LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD -> {
-                ConversationalHyperAwarenessEngine.resetToActiveDialogue("sim_restore")
-                ConversationalHyperAwarenessEngine.onIncomingSpeech("Bhaiya ye kitne ka hai?")
-            }
-            LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL ->
-                ConversationalHyperAwarenessEngine.suspendForHardwareOrCall("sim_restore")
-        }
+        return Phase4ScenarioResult(
+            scenario = Phase4SimulationScenario.GAMING_BRIEFING_DEDUP,
+            passed = ok,
+            summary = if (ok) "3-bullet Briefing Digest & 20m Companion de-dup verified." else "Briefing de-dup check failed.",
+            traceSteps = steps
+        )
     }
 }

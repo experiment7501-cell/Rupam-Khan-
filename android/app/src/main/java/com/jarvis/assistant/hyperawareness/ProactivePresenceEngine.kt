@@ -151,7 +151,8 @@ object ProactivePresenceEngine {
     fun evaluate8Gates(
         config: UserPersonalizationConfig,
         evalCtx: ProactiveEvaluationContext,
-        memoryRepo: UnifiedMemoryRepository
+        memoryRepo: UnifiedMemoryRepository,
+        arbitratorOverride: JarvisArbitratorInstance = JarvisGlobalArbitrator
     ): CompanionGateEvaluation {
         val now = evalCtx.nowMs
 
@@ -174,7 +175,7 @@ object ProactivePresenceEngine {
         }
 
         // Gate 2: Global Arbitrator Clear + Active-Chat Guard + Full-Screen Gaming/Media
-        val (arbClear, arbReason) = JarvisGlobalArbitrator.isClearForCompanion(now)
+        val (arbClear, arbReason) = arbitratorOverride.isClearForCompanion(now)
         if (!arbClear) {
             return CompanionGateEvaluation(
                 deliveryMode = CompanionDeliveryMode.DEFER,

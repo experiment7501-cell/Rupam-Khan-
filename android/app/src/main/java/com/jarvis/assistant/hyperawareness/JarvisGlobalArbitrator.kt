@@ -47,7 +47,7 @@ data class ArbitratorRequestResult(
 )
 
 /**
- * Deterministic 6-Tier Global Cross-Module Arbitrator (Part D).
+ * Deterministic 6-Tier Global Cross-Module Arbitrator Engine (Part D).
  *
  * Strict Priority Order:
  * - P1 (Absolute): Emergency Escalation & Active Phone/VoIP Call Suspension
@@ -58,14 +58,16 @@ data class ArbitratorRequestResult(
  *       + Phase 4 Proactive Briefing
  * - P6 (Lowest — Always Yielding): Phase 4 Autonomous Companion Check-In
  */
-object JarvisGlobalArbitrator {
-
-    const val BRIEFING_COMPANION_DEDUP_WINDOW_MS = 20L * 60_000L // 20 mins de-dup between Briefing & Companion
+open class JarvisArbitratorInstance(
+    private val readExternalEmergency: (Long) -> Boolean,
+    private val readExternalMacroLock: () -> Boolean,
+    private val readExternalVoiceState: () -> LiveVoiceAwarenessState
+) {
 
     @Volatile
     var clockOverrideForTesting: Clock? = null
 
-    private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
+    protected fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
 
     private val mutex = Mutex()
     private val syncLock = Any()
@@ -110,8 +112,8 @@ object JarvisGlobalArbitrator {
             }
 
             // Refresh external truth signals (Emergency + Phase 2 MacroLock)
-            val extEmergency = UrgencyClassifier.isEmergencyAlertActiveNow(ts)
-            val extMacro = MacroExecutionLock.isActiveNow()
+            val extEmergency = readExternalEmergency(ts)
+            val extMacro = readExternalMacroLock()
 
             if (extEmergency && tier.level > ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL.level) {
                 publishStateLocked(ts, "blocked_by_active_emergency_alert")
@@ -122,7 +124,7 @@ object JarvisGlobalArbitrator {
                 )
             }
 
-            val voiceState = ConversationalHyperAwarenessEngine.currentState
+            val voiceState = readExternalVoiceState()
             if (voiceState == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL &&
                 tier.level > ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL.level
             ) {
@@ -226,7 +228,7 @@ object JarvisGlobalArbitrator {
     }
 
     fun shouldSuppressSpokenPostReplyAlert(): Boolean {
-        val voiceState = ConversationalHyperAwarenessEngine.currentState
+        val voiceState = readExternalVoiceState()
         if (voiceState == LiveVoiceAwarenessState.SILENT_HOLD ||
             voiceState == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD ||
             voiceState == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL
@@ -241,13 +243,13 @@ object JarvisGlobalArbitrator {
 
     fun isClearForCompanion(nowMs: Long = nowMs()): Pair<Boolean, String> {
         synchronized(syncLock) {
-            if (UrgencyClassifier.isEmergencyAlertActiveNow(nowMs)) {
+            if (readExternalEmergency(nowMs)) {
                 return false to "emergency_active"
             }
-            if (MacroExecutionLock.isActiveNow()) {
+            if (readExternalMacroLock()) {
                 return false to "macro_execution_lock_active"
             }
-            val voiceState = ConversationalHyperAwarenessEngine.currentState
+            val voiceState = readExternalVoiceState()
             if (voiceState == LiveVoiceAwarenessState.SILENT_HOLD ||
                 voiceState == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD ||
                 voiceState == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL
@@ -269,8 +271,8 @@ object JarvisGlobalArbitrator {
     private fun publishStateLocked(ts: Long, reason: String) {
         val highest = activeLeases.keys.minByOrNull { it.level }
         val lease = highest?.let { activeLeases[it] }
-        val extEmergency = UrgencyClassifier.isEmergencyAlertActiveNow(ts)
-        val extMacro = MacroExecutionLock.isActiveNow()
+        val extEmergency = readExternalEmergency(ts)
+        val extMacro = readExternalMacroLock()
         val effectiveTier = when {
             extEmergency -> ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL
             highest != null -> highest
@@ -282,7 +284,7 @@ object JarvisGlobalArbitrator {
             activeOwner = lease?.ownerTag ?: if (extEmergency) "emergency_alert" else if (extMacro) "macro_lock" else "none",
             activeDetail = lease?.detail?.ifBlank { effectiveTier.label } ?: effectiveTier.label,
             isEmergencyActive = extEmergency || activeLeases.containsKey(ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL),
-            isCallActive = ConversationalHyperAwarenessEngine.currentState == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL,
+            isCallActive = readExternalVoiceState() == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL,
             isLiveVoiceActive = activeLeases.containsKey(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT),
             isMacroActive = extMacro || activeLeases.containsKey(ArbitratorPriorityTier.P4_MACRO_AGENT),
             lastTransitionReason = reason,
@@ -297,5 +299,32 @@ object JarvisGlobalArbitrator {
             activeLeases.clear()
             _state.value = ArbitratorState()
         }
+    }
+
+    companion object {
+        const val BRIEFING_COMPANION_DEDUP_WINDOW_MS = 20L * 60_000L // 20 mins de-dup between Briefing & Companion
+    }
+}
+
+object JarvisGlobalArbitrator : JarvisArbitratorInstance(
+    readExternalEmergency = { ts -> UrgencyClassifier.isEmergencyAlertActiveNow(ts) },
+    readExternalMacroLock = { MacroExecutionLock.isActiveNow() },
+    readExternalVoiceState = { ConversationalHyperAwarenessEngine.currentState }
+) {
+    const val BRIEFING_COMPANION_DEDUP_WINDOW_MS =
+        JarvisArbitratorInstance.BRIEFING_COMPANION_DEDUP_WINDOW_MS
+
+    /**
+     * Creates a clean, freshly initialized in-memory arbitrator sandbox completely isolated
+     * from live `live_voice_session`, macro locks, and production state (used by Dry-Run Simulator).
+     */
+    fun createIsolatedSandbox(
+        voiceStateProvider: () -> LiveVoiceAwarenessState = { LiveVoiceAwarenessState.ACTIVE_DIALOGUE }
+    ): JarvisArbitratorInstance {
+        return JarvisArbitratorInstance(
+            readExternalEmergency = { false },
+            readExternalMacroLock = { false },
+            readExternalVoiceState = voiceStateProvider
+        )
     }
 }

@@ -42,12 +42,14 @@ data class LiveTranscriptDecision(
  * - Explicit re-entry ONLY via direct `"Jarvis..."` / `"Hey Jarvis..."` wake cue or manual orb tap.
  * - Automatic suspension during GSM/VoIP calls or AudioFocus loss (`SUSPENDED_HARDWARE_OR_CALL`).
  */
-object ConversationalHyperAwarenessEngine {
+open class ConversationalAwarenessFsm(
+    private val invokeExternalCallbacks: Boolean = true
+) {
 
     @Volatile
     var clockOverrideForTesting: Clock? = null
 
-    private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
+    protected fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
 
     private val stateLock = Any()
     private val _snapshot = MutableStateFlow(LiveVoiceAwarenessSnapshot())
@@ -142,8 +144,10 @@ object ConversationalHyperAwarenessEngine {
                     thinkingPauseExtendedMs = 0L,
                     isListeningWindowExtended = false
                 )
-                runCatching { onImmediateSilentHoldCallback?.invoke() }
-                runCatching { onSilentHoldBackoffCallback?.invoke(ts) }
+                if (invokeExternalCallbacks) {
+                    runCatching { onImmediateSilentHoldCallback?.invoke() }
+                    runCatching { onSilentHoldBackoffCallback?.invoke(ts) }
+                }
                 return LiveTranscriptDecision(
                     stateAfter = LiveVoiceAwarenessState.SILENT_HOLD,
                     shouldForwardToLlm = false,
@@ -257,8 +261,10 @@ object ConversationalHyperAwarenessEngine {
                         thinkingPauseExtendedMs = 0L,
                         isListeningWindowExtended = false
                     )
-                    runCatching { onImmediateSilentHoldCallback?.invoke() }
-                    runCatching { onSilentHoldBackoffCallback?.invoke(ts) }
+                    if (invokeExternalCallbacks) {
+                        runCatching { onImmediateSilentHoldCallback?.invoke() }
+                        runCatching { onSilentHoldBackoffCallback?.invoke(ts) }
+                    }
                 }
                 LlmSilentControlTag.SILENT_HUMAN_TALK -> {
                     _snapshot.value = cur.copy(
@@ -322,7 +328,9 @@ object ConversationalHyperAwarenessEngine {
                 isListeningWindowExtended = false
             )
         }
-        runCatching { onImmediateSilentHoldCallback?.invoke() }
+        if (invokeExternalCallbacks) {
+            runCatching { onImmediateSilentHoldCallback?.invoke() }
+        }
     }
 
     /** Safe auto-recovery after call ends or AudioFocus returns. */
@@ -368,4 +376,13 @@ object ConversationalHyperAwarenessEngine {
         if (inputRms <= 0.05f) return currentBaseline
         return (currentBaseline * 0.8f + inputRms.coerceIn(0.1f, 1.0f) * 0.2f).coerceIn(0.15f, 0.95f)
     }
+}
+
+object ConversationalHyperAwarenessEngine : ConversationalAwarenessFsm(invokeExternalCallbacks = true) {
+    /**
+     * Creates a clean, freshly initialized in-memory FSM sandbox that never fires live audio/TTS callbacks
+     * or disturbs active voice calls (used by Dry-Run Simulator).
+     */
+    fun createIsolatedSandbox(): ConversationalAwarenessFsm =
+        ConversationalAwarenessFsm(invokeExternalCallbacks = false)
 }
