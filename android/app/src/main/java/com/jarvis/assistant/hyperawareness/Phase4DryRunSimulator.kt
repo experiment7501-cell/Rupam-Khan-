@@ -130,13 +130,13 @@ object Phase4DryRunSimulator {
             steps.add("Episodic memory save check -> ambientAllowed=$canSaveAmbient, explicitRememberAllowed=$canSaveExplicit")
 
             val stage2Strip = DirectedSpeechGate.parseAndStripLlmResponse("[SILENT_HUMAN_TALK] ignore")
-            steps.add("Stage 2 tag strip -> tag=${stage2Strip.tag}, cleaned=\"${stage2Strip.cleanedText}\", shouldSpeak=${stage2Strip.shouldSpeakAloud}")
+            steps.add("Stage 2 tag strip -> tag=${stage2Strip.tag}, cleaned=\"${stage2Strip.cleanedText}\", shouldSpeak=${stage2Strip.shouldSpeak}")
 
             val ok = d1.stateAfter == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD &&
                 !d1.shouldForwardToLlm &&
                 !canSaveAmbient &&
                 canSaveExplicit &&
-                !stage2Strip.shouldSpeakAloud &&
+                !stage2Strip.shouldSpeak &&
                 stage2Strip.cleanedText.isBlank()
 
             Phase4ScenarioResult(
@@ -316,10 +316,11 @@ object Phase4DryRunSimulator {
                 PendingFollowUp(
                     id = "sim_fu_1",
                     senderName = "Rahul",
+                    senderKey = "rahul",
                     appPackage = "com.whatsapp",
                     appLabel = "WhatsApp",
                     summary = "Call back about weekend cricket plan",
-                    sourceType = "INCOMING",
+                    sourceOrigin = "incoming",
                     dueHint = "5:00 PM",
                     timingType = CommitmentTimingType.TIMED,
                     triggerAtMillis = simNow - 900_000L,

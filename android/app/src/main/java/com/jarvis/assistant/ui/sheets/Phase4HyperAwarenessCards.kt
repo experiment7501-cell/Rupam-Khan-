@@ -203,7 +203,7 @@ fun Phase4RulesCompanionBrainCard(
             selected = config.companionMode,
             onSelect = onSelectCompanionMode,
             activeLabelColor = palette.terracottaAccentText,
-            labelProvider = { it.shortLabel }
+            labelProvider = { it.displayLabel }
         )
 
         // Refinement 3: Explicit Public Speaker Guard ClaySwitch (ON by default)

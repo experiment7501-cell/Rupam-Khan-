@@ -11,13 +11,12 @@ import com.jarvis.assistant.autoreply.AutonomousCompanionMode
 import com.jarvis.assistant.autoreply.AvailabilityStatus
 import com.jarvis.assistant.autoreply.CommitmentExtractor
 import com.jarvis.assistant.autoreply.CommitmentReminderScheduler
-import com.jarvis.assistant.autoreply.CommitmentReminderStatus
 import com.jarvis.assistant.autoreply.CommitmentTimingType
 import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
+import com.jarvis.assistant.autoreply.ExtractedCommitment
 import com.jarvis.assistant.autoreply.IncomingChatNotification
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
-import com.jarvis.assistant.autoreply.PendingFollowUp
 import com.jarvis.assistant.autoreply.SensorContextSnapshot
 import com.jarvis.assistant.autoreply.SensorEnvironmentState
 import com.jarvis.assistant.autoreply.UrgencyClassifier
@@ -657,10 +656,11 @@ class Phase4HyperAwarenessMasterTest {
                 senderName = "Rahul",
                 messageText = "Kahan ho bhai?",
                 timestampMs = t0Ms - 10 * 60_000L,
+                hasDirectRemoteReply = true,
                 autoReplied = true,
-                replyText = "Currently gaming, will ping shortly.",
+                generatedReply = "Currently gaming, will ping shortly.",
                 status = "auto_sent",
-                decisionStatus = AutoReplyDecisionStatus.SENT
+                decisionStatus = AutoReplyDecisionStatus.SENT.wireValue
             )
         )
         db.recordAutoReplyOutcome(
@@ -675,18 +675,18 @@ class Phase4HyperAwarenessMasterTest {
             timestampMs = t0Ms - 10 * 60_000L
         )
         db.upsertPendingFollowUp(
-            PendingFollowUp(
-                id = "fu_brief_1",
-                senderName = "Mom",
-                senderKey = "mom",
-                appPackage = "com.whatsapp",
-                appLabel = "WhatsApp",
+            senderName = "Mom",
+            appPackage = "com.whatsapp",
+            appLabel = "WhatsApp",
+            commitment = ExtractedCommitment(
                 summary = "Call Mom back at 8 PM",
+                dueHint = "8:00 PM",
                 timingType = CommitmentTimingType.TIMED,
                 triggerAtMillis = t0Ms + 2L * 3600_000L,
-                reminderStatus = CommitmentReminderStatus.PENDING,
-                createdAtMs = t0Ms - 5 * 60_000L
-            )
+                intentFingerprint = "mom|call_back"
+            ),
+            createdAtMs = t0Ms - 5 * 60_000L,
+            id = "fu_brief_1"
         )
 
         val digest = ProactiveBriefingManager.onAvailabilityTransition(
