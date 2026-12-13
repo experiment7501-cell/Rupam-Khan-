@@ -35,6 +35,8 @@ class UnifiedMemoryRepository(
     private val clock: Clock = Clock.systemDefaultZone()
 ) {
     private val appContext = context.applicationContext
+    internal val appContextForDb: Context
+        get() = appContext
     private val vaultDb: JarvisVaultDatabase = JarvisVaultDatabase.getInstance(appContext)
     private val autonomousDb: JarvisAutonomousDatabase = JarvisAutonomousDatabase.getInstance(appContext)
 
@@ -352,6 +354,9 @@ class UnifiedMemoryRepository(
             UnifiedMemoryTier.CORE -> vaultDb.deleteMemory(entry.id)
             UnifiedMemoryTier.EPISODIC -> autonomousDb.deleteEpisodicMemory(entry.id)
         }
+        autonomousDb.deletePromisesOrGagsMatchingFact(entry.fact)
+        autonomousDb.deleteCuriosityItemsMatchingFact(entry.fact)
+        UnifiedConversationMemory.purgeTurnsMatchingFact(entry.fact)
         runCatching { onMemoryDeletedListener?.invoke(entry.id, entry.topicHash, entry.fact) }
         ProactivePresenceEngine.purgeActiveReferenceForMemory(entry.id, entry.topicHash, entry.fact)
         refresh()
@@ -363,7 +368,10 @@ class UnifiedMemoryRepository(
     fun clearAllEpisodicMemories(): Int {
         val currentEpisodic = _unifiedMemories.value.filter { it.tier == UnifiedMemoryTier.EPISODIC }
         val deleted = autonomousDb.clearAllEpisodicMemories()
+        autonomousDb.clearAllPromisesAndGags()
+        autonomousDb.clearAllCuriosityQueue()
         for (item in currentEpisodic) {
+            UnifiedConversationMemory.purgeTurnsMatchingFact(item.fact)
             runCatching { onMemoryDeletedListener?.invoke(item.id, item.topicHash, item.fact) }
             ProactivePresenceEngine.purgeActiveReferenceForMemory(item.id, item.topicHash, item.fact)
         }
@@ -419,6 +427,7 @@ class UnifiedMemoryRepository(
 
         internal fun containsBlockedPrivateSecret(text: String): Boolean {
             if (AutoReplyGuardrailEngine.containsSensitiveLeak(text)) return true
+            if (PromiseAndGagSanitizer.containsBlockedSecret(text)) return true
             return SECRET_MEMORY_BLOCK_REGEX.containsMatchIn(text)
         }
 

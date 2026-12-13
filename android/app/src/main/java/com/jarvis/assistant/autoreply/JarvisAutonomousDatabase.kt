@@ -3136,6 +3136,78 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }.getOrDefault(0)
     }
 
+    @Synchronized
+    fun deletePromisesOrGagsMatchingFact(fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        if (normFact.length < 6) return 0
+        val snippet = normFact.take(28)
+        val idsToDelete = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT id, summary_enc FROM $TABLE_BROKEN_PROMISES_AND_GAGS",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                val normRow = MemoryTopicHasher.normalizeFactKey(summary)
+                if (normRow == normFact ||
+                    normRow.contains(snippet) ||
+                    (normRow.length >= 10 && normFact.contains(normRow.take(28)))
+                ) {
+                    if (id.isNotBlank()) idsToDelete.add(id)
+                }
+            }
+        }
+        var deleted = 0
+        for (id in idsToDelete) {
+            deleted += writableDatabase.delete(TABLE_BROKEN_PROMISES_AND_GAGS, "id = ?", arrayOf(id))
+        }
+        return deleted
+    }
+
+    @Synchronized
+    fun deleteCuriosityItemsMatchingFact(fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        if (normFact.length < 6) return 0
+        val snippet = normFact.take(28)
+        val idsToDelete = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT id, real_life_prompt_angle_enc FROM $TABLE_CURIOSITY_QUEUE",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val angle = decryptField(c.getString(1).orEmpty())
+                val normRow = MemoryTopicHasher.normalizeFactKey(angle)
+                if (normRow == normFact ||
+                    normRow.contains(snippet) ||
+                    (normRow.length >= 10 && normFact.contains(normRow.take(28)))
+                ) {
+                    if (id.isNotBlank()) idsToDelete.add(id)
+                }
+            }
+        }
+        var deleted = 0
+        for (id in idsToDelete) {
+            deleted += writableDatabase.delete(TABLE_CURIOSITY_QUEUE, "id = ?", arrayOf(id))
+        }
+        return deleted
+    }
+
+    @Synchronized
+    fun clearAllPromisesAndGags(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_BROKEN_PROMISES_AND_GAGS, null, null)
+    }
+
+    @Synchronized
+    fun clearAllCuriosityQueue(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_CURIOSITY_QUEUE, null, null)
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {

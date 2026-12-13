@@ -193,7 +193,7 @@ object UnifiedConversationMemory {
         for (i in snapshot.lastIndex downTo 0) {
             val turn = snapshot[i]
             val speaker = if (turn.role == UnifiedDialogueRole.USER) "User" else "JARVIS"
-            val snippet = turn.text.take(110)
+            val snippet = DirectedSpeechGate.stripControlTags(turn.text).take(110)
             val line = "- [${turn.surface.wireValue}] $speaker: $snippet"
             val addedChars = line.length + 1
             if (selectedLines.isNotEmpty() && charCount + addedChars > maxChars) {
@@ -261,6 +261,33 @@ object UnifiedConversationMemory {
             seenTurnIds.add(cleanId)
             _recentTurnsFlow.value = turns.toList()
             return item
+        }
+    }
+
+    /**
+     * Purges any recorded cross-surface turns matching a deleted memory fact so erased facts
+     * cannot linger inside `<recent_unified_dialogue>` or `<immediate_prior_turn>`.
+     */
+    fun purgeTurnsMatchingFact(fact: String): Int {
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        if (normFact.length < 6) return 0
+        val snippet = normFact.take(28)
+        synchronized(syncLock) {
+            val iterator = turns.iterator()
+            var removed = 0
+            while (iterator.hasNext()) {
+                val item = iterator.next()
+                val normTurn = MemoryTopicHasher.normalizeFactKey(item.text)
+                if (normTurn == normFact || normTurn.contains(snippet) || normFact.contains(normTurn.take(28).ifEmpty { "\u0000" })) {
+                    iterator.remove()
+                    seenTurnIds.remove(item.turnId)
+                    removed++
+                }
+            }
+            if (removed > 0) {
+                _recentTurnsFlow.value = turns.toList()
+            }
+            return removed
         }
     }
 

@@ -296,7 +296,9 @@ object ProactivePresenceEngine {
                 reason = "gate5_receptivity_backoff_active"
             )
         }
-        val activeBondState = bondStateOverride ?: BondEscalationEngine.bondState.value
+        val activeBondState = bondStateOverride
+            ?: runCatching { BondEscalationEngine.getCurrentState(memoryRepo.appContextForDb) }
+                .getOrDefault(BondEscalationEngine.bondState.value)
         if (!evalCtx.isLiveTestBypassIdle && activeBondState.isSilenceCooldownActiveAt(now)) {
             return CompanionGateEvaluation(
                 deliveryMode = CompanionDeliveryMode.DEFER,
@@ -491,7 +493,10 @@ object ProactivePresenceEngine {
         synchronized(recentHistoryCacheLock) {
             for (cached in recentHumanReadableHistoryCache) {
                 if (lines.size >= maxItems) break
-                lines.add(cached)
+                val cleanCached = DirectedSpeechGate.stripControlTags(cached).trim()
+                if (cleanCached.isNotEmpty()) {
+                    lines.add(cleanCached)
+                }
             }
         }
         return lines.toList().take(maxItems)
@@ -791,5 +796,6 @@ object ProactivePresenceEngine {
         synchronized(recentHistoryCacheLock) {
             recentHumanReadableHistoryCache.clear()
         }
+        BondEscalationEngine.clearForTesting()
     }
 }

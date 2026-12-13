@@ -2650,7 +2650,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
         stopAnySpokenReply()
         val lang = settings.value.language
-        val userName = autoReplyConfig.value.userName.trim().ifBlank { "Rupam" }
+        val userName = autoReplyConfig.value.formattedUserTitle
         val sample = when (lang) {
             AssistantLanguage.ENGLISH -> "Hey $userName, JARVIS here — loud and clear, what's the scene?"
             AssistantLanguage.BENGLISH -> "Haan $userName, JARVIS bolchi — awaj ekdom clear toh?"

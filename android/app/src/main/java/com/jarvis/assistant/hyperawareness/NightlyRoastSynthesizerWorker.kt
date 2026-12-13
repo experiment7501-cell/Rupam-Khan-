@@ -89,7 +89,7 @@ class NightlyRoastSynthesizerWorker(
             val nowMs = clock.millis()
             val db = JarvisAutonomousDatabase.getInstance(appCtx)
             val cfg = UserConfigRepository.getInstance(appCtx).currentConfig
-            val friendName = UnifiedJarvisSoulProvider.resolveCompanionUserName(cfg.userName)
+            val friendName = UnifiedJarvisSoulProvider.resolveCompanionUserName(cfg.userName, cfg.userHonorific)
 
             val recentMemories = db.getAllEpisodicMemories(nowMs = nowMs, includeExpired = false).take(8)
             val eligibleGags = db.getEligiblePromisesAndGags(nowMs = nowMs, limit = 5)
