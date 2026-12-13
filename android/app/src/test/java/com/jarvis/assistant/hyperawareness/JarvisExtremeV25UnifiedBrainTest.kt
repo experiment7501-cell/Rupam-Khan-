@@ -61,7 +61,7 @@ class JarvisExtremeV25UnifiedBrainTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         JarvisAutonomousDatabase.getInstance(context).clearAllData()
-        JarvisVaultDatabase.getInstance(context).clearAllMemories()
+        JarvisVaultDatabase.getInstance(context).clearAllVaultData()
         UnifiedMemoryRepository.resetInstanceForTesting()
         UnifiedConversationMemory.clearForTesting()
         ProactivePresenceEngine.clearForTesting()
@@ -120,7 +120,7 @@ class JarvisExtremeV25UnifiedBrainTest {
         )
         val evalCtx = ProactiveEvaluationContext(
             nowMs = t0Ms,
-            minutesSinceLastUserTalk = 60L,
+            minutesSinceLastUserTalk = 120L,
             contextTrigger = CompanionContextTrigger.EXTENDED_SILENCE,
             isScreenOn = true,
             isDeviceLocked = false,
@@ -151,9 +151,9 @@ class JarvisExtremeV25UnifiedBrainTest {
         assertTrue(silentSpeakerGate.passedAll8Gates)
         assertEquals(CompanionDeliveryMode.WHISPER_CARD_ONLY, silentSpeakerGate.deliveryMode)
 
-        // HTTP 429 exponential cooldown: 15m -> 30m -> 60m -> 120m
+        // HTTP 429 exponential cooldown: 15m -> 30m -> 60m -> 120m (returns epoch cooldownUntilMs)
         val c1 = ProactivePresenceEngine.recordHttp429RateLimit(t0Ms)
-        assertEquals(15L * 60_000L, c1)
+        assertEquals(t0Ms + 15L * 60_000L, c1)
         val blocked429 = ProactivePresenceEngine.evaluate8Gates(
             aliveHighCountConfig,
             evalCtx.copy(nowMs = t0Ms + 5L * 60_000L),
@@ -161,10 +161,10 @@ class JarvisExtremeV25UnifiedBrainTest {
         )
         assertFalse("Active HTTP 429 cooldown must fail Gate 8", blocked429.passedAll8Gates)
         assertEquals(8, blocked429.failedGateNumber)
-        assertEquals(30L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
-        assertEquals(60L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
-        assertEquals(120L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
-        assertEquals(120L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
+        assertEquals(t0Ms + 30L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
+        assertEquals(t0Ms + 60L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
+        assertEquals(t0Ms + 120L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
+        assertEquals(t0Ms + 120L * 60_000L, ProactivePresenceEngine.recordHttp429RateLimit(t0Ms))
 
         ProactivePresenceEngine.clearHttp429Backoff()
         val unblockedAfter2xx = ProactivePresenceEngine.evaluate8Gates(aliveHighCountConfig, evalCtx, repo)
@@ -285,7 +285,7 @@ class JarvisExtremeV25UnifiedBrainTest {
             randomRoll = { 0.01 }
         )
         assertEquals(CompanionVibe.CASUAL_VIBE, vibeDuringStress.vibe)
-        assertTrue(vibeDuringStress.wasMoodGuardTriggered)
+        assertTrue(vibeDuringStress.moodGuardTriggered)
 
         // After 6h+1m, Stress-Override expires and Stage 5 returns
         val after6h = t0Ms + 100_000L + BondEscalationEngine.STRESS_OVERRIDE_DURATION_MS + 60_000L
@@ -513,6 +513,10 @@ class JarvisExtremeV25UnifiedBrainTest {
         val livePrompt = AssistantPersonality.buildSystemInstruction(
             language = AssistantLanguage.HINGLISH,
             userName = "Rupam",
+            userHonorific = "",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
             isLiveVoice = true,
             bondState = CompanionBondStateRecord(bondScore = 52, roastTolerance = 45),
             sessionEntryMode = SessionEntryMode.PROACTIVE_CONTINUATION,
@@ -527,6 +531,10 @@ class JarvisExtremeV25UnifiedBrainTest {
         val chatPrompt = AssistantPersonality.buildSystemInstruction(
             language = AssistantLanguage.HINGLISH,
             userName = "Rupam",
+            userHonorific = "",
+            assistantName = "JARVIS",
+            memories = emptyList(),
+            guides = emptyList(),
             isLiveVoice = false,
             bondState = CompanionBondStateRecord(bondScore = 52, roastTolerance = 45)
         )

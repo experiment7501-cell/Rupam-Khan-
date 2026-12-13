@@ -837,6 +837,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_PENDING_FOLLOW_UPS, null, null)
             writableDatabase.delete(TABLE_EPISODIC_MEMORIES, null, null)
             writableDatabase.delete(TABLE_PROACTIVE_CHECKIN_HISTORY, null, null)
+            writableDatabase.delete(TABLE_COMPANION_BOND_STATE, null, null)
+            writableDatabase.delete(TABLE_BROKEN_PROMISES_AND_GAGS, null, null)
+            writableDatabase.delete(TABLE_CURIOSITY_QUEUE, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()

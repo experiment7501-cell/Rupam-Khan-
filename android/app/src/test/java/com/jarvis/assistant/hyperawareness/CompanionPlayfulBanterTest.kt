@@ -500,9 +500,9 @@ class CompanionPlayfulBanterTest {
             // Gate 3: DND & Sleeping
             Triple(baseConfig, baseEvalCtx.copy(isSystemDndActive = true), JarvisGlobalArbitrator.createIsolatedSandbox()),
             Triple(baseConfig.copy(availabilityStatus = AvailabilityStatus.SLEEPING), baseEvalCtx, JarvisGlobalArbitrator.createIsolatedSandbox()),
-            // Gate 4: Idle threshold not reached & Daily cap reached
+            // Gate 4: Idle threshold not reached & BALANCED daily cap (5/day) reached (ALIVE is unlimited in V2.5)
             Triple(baseConfig, baseEvalCtx.copy(minutesSinceLastUserTalk = 5L), JarvisGlobalArbitrator.createIsolatedSandbox()),
-            Triple(baseConfig.copy(dailyProactiveSpokenCount = 8, dailyProactiveCountDate = "2026-06-15"), baseEvalCtx, JarvisGlobalArbitrator.createIsolatedSandbox()),
+            Triple(baseConfig.copy(companionMode = AutonomousCompanionMode.BALANCED, dailyProactiveSpokenCount = 5, dailyProactiveCountDate = "2026-06-15"), baseEvalCtx, JarvisGlobalArbitrator.createIsolatedSandbox()),
             // Gate 5: Backoff active & Receptivity < 15
             Triple(baseConfig.copy(companionBackoffUntilMs = t0Ms + 600_000L), baseEvalCtx, JarvisGlobalArbitrator.createIsolatedSandbox()),
             Triple(baseConfig.copy(socialReceptivityScore = 10), baseEvalCtx, JarvisGlobalArbitrator.createIsolatedSandbox()),
