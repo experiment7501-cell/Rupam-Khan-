@@ -197,7 +197,8 @@ class UnifiedMemoryRepository(
         val topicCooldowns = autonomousDb.getTopicHashLastMentionedMap()
         val recentTop10Hashes = autonomousDb.getRecentProactiveCheckIns(10)
             .filter { (nowMs - it.timestampMillis) in 0L until MEMORY_MENTION_COOLDOWN_MS }
-            .map { it.topicHash }
+            .map { MemoryTopicHasher.stripVibePrefix(it.topicHash) }
+            .filter { it.isNotEmpty() }
             .toSet()
 
         val eligible = all.filter { entry ->
@@ -217,8 +218,35 @@ class UnifiedMemoryRepository(
     }
 
     /**
+     * Returns all unexpired rows from encrypted v15 `episodic_memories` for zero-token
+     * `CompanionVibeSelector` MoodGuard evaluation.
+     */
+    @Synchronized
+    fun getAllUnexpiredEpisodicMemories(nowMs: Long = nowMs()): List<EpisodicMemoryRecord> {
+        return autonomousDb.getAllEpisodicMemories(nowMs = nowMs, includeExpired = false)
+    }
+
+    /**
+     * Returns true iff at least one unexpired `episodic_memories` row exists outside the 12-hour
+     * mention cooldown (used by `CompanionVibeSelector` to exclude `PROJECT_NUDGE` on empty memory).
+     */
+    @Synchronized
+    fun hasEligibleUnexpiredEpisodicMemory(nowMs: Long = nowMs()): Boolean {
+        val unexpired = autonomousDb.getAllEpisodicMemories(nowMs = nowMs, includeExpired = false)
+        if (unexpired.isEmpty()) return false
+        val topicCooldowns = autonomousDb.getTopicHashLastMentionedMap()
+        return unexpired.any { ep ->
+            val baseHash = MemoryTopicHasher.forEpisodicMemory(ep.id, ep.factSummary)
+            val persistedTs = topicCooldowns[baseHash] ?: 0L
+            val latestMention = maxOf(ep.lastMentionedAtMillis, persistedTs)
+            latestMention <= 0L || (nowMs - latestMention) >= MEMORY_MENTION_COOLDOWN_MS
+        }
+    }
+
+    /**
      * Persists the proactive mention timestamp in encrypted `v15` SQLite for BOTH Core and Episodic
      * memories so 12-hour cooldowns survive app restarts, process kills, and device reboots.
+     * Stores optional `[VIBE_PREFIX]|<topicHash>` inside the existing `topic_hash` field (zero migration).
      */
     @Synchronized
     fun recordProactiveMention(
@@ -226,15 +254,17 @@ class UnifiedMemoryRepository(
         contextTrigger: String,
         openerText: String,
         outcome: ProactiveCheckInOutcome = ProactiveCheckInOutcome.PENDING,
-        nowMs: Long = nowMs()
+        nowMs: Long = nowMs(),
+        vibe: CompanionVibe? = null
     ): ProactiveCheckInRecord {
         if (entry.tier == UnifiedMemoryTier.EPISODIC) {
             autonomousDb.markEpisodicMemoryMentioned(entry.id, nowMs)
         }
+        val storedTopicHash = MemoryTopicHasher.encodeWithVibePrefix(entry.topicHash, vibe)
         val recorded = autonomousDb.recordProactiveCheckIn(
             ProactiveCheckInRecord(
                 id = "chk_${UUID.randomUUID().toString().take(10)}",
-                topicHash = entry.topicHash,
+                topicHash = storedTopicHash,
                 contextTrigger = contextTrigger,
                 openerText = openerText,
                 userOutcome = outcome,

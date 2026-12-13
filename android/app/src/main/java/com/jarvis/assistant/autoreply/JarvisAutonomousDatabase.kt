@@ -2665,15 +2665,15 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun getLastMentionedAtForTopicHash(topicHash: String): Long? {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val clean = topicHash.trim()
-        if (clean.isEmpty()) return null
+        val cleanBase = MemoryTopicHasher.stripVibePrefix(topicHash)
+        if (cleanBase.isEmpty()) return null
         readableDatabase.rawQuery(
             """
             SELECT MAX(timestamp_ms)
             FROM $TABLE_PROACTIVE_CHECKIN_HISTORY
-            WHERE topic_hash = ?
+            WHERE topic_hash = ? OR topic_hash LIKE ?
             """.trimIndent(),
-            arrayOf(clean)
+            arrayOf(cleanBase, "%|$cleanBase")
         ).use { c ->
             if (!c.moveToFirst() || c.isNull(0)) return null
             return c.getLong(0)
@@ -2693,9 +2693,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             null
         ).use { c ->
             while (c.moveToNext()) {
-                val hash = c.getString(0).orEmpty().trim()
-                if (hash.isNotEmpty() && !c.isNull(1)) {
-                    out[hash] = c.getLong(1)
+                val rawHash = c.getString(0).orEmpty().trim()
+                val baseHash = MemoryTopicHasher.stripVibePrefix(rawHash)
+                if (baseHash.isNotEmpty() && !c.isNull(1)) {
+                    val ts = c.getLong(1)
+                    val prev = out[baseHash]
+                    if (prev == null || ts > prev) {
+                        out[baseHash] = ts
+                    }
                 }
             }
         }

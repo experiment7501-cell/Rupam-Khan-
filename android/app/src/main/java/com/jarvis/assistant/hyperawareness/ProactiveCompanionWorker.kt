@@ -18,12 +18,17 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.jarvis.assistant.autoreply.AutonomousCompanionMode
+import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.autoreply.CommitmentSpeechArbiter
 import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.autoreply.SensorDeviceAudioState
 import com.jarvis.assistant.autoreply.UserConfigRepository
+import com.jarvis.assistant.autoreply.UserPersonalizationConfig
+import com.jarvis.assistant.data.JarvisSettingsStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZonedDateTime
@@ -54,9 +59,24 @@ class ProactiveCompanionWorker(
             if (cfg.companionMode == AutonomousCompanionMode.OFF) {
                 return Result.success()
             }
+            val langCode = runCatching {
+                JarvisSettingsStore.getInstance(applicationContext).current.language.bcp47
+            }.getOrDefault("hi-IN")
             evaluateAndTriggerCompanionCheckIn(
                 context = applicationContext,
-                isLive5sTest = false
+                isLive5sTest = false,
+                speakOpener = { openerText ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            CallerIntelligencePipeline.getInstance(applicationContext)
+                                .speakAndAwaitCompletion(
+                                    text = openerText,
+                                    languageCode = langCode,
+                                    forInAppAssistant = true
+                                )
+                        }
+                    }
+                }
             )
             Result.success()
         } catch (ex: Exception) {
@@ -124,81 +144,94 @@ class ProactiveCompanionWorker(
 
         /**
          * Full bounded Companion Brain check-in cycle (used by both WorkManager & Live 5s Test).
+         * Strictly guarantees 0 Gemini network calls if ANY of the 8 safety gates or P6 Arbitrator fails.
          */
         suspend fun evaluateAndTriggerCompanionCheckIn(
             context: Context,
             isLive5sTest: Boolean = false,
             llmOpenerGenerator: (suspend (String) -> String?)? = null,
             speakOpener: (suspend (String) -> Unit)? = null,
-            open10sGentleListenWindow: (() -> Unit)? = null
+            open10sGentleListenWindow: (() -> Unit)? = null,
+            evalCtxOverride: ProactiveEvaluationContext? = null,
+            configOverride: UserPersonalizationConfig? = null,
+            memoryRepoOverride: UnifiedMemoryRepository? = null,
+            arbitratorOverride: JarvisArbitratorInstance = JarvisGlobalArbitrator,
+            randomRoll: () -> Double = { kotlin.random.Random.nextDouble() }
         ): LiveCompanionCheckInRunResult {
             val appCtx = context.applicationContext
-            val nowMs = System.currentTimeMillis()
-            val config = UserConfigRepository.getInstance(appCtx).currentConfig
-            val memoryRepo = UnifiedMemoryRepository.getInstance(appCtx)
+            val nowMs = evalCtxOverride?.nowMs ?: System.currentTimeMillis()
+            val config = configOverride ?: UserConfigRepository.getInstance(appCtx).currentConfig
+            val memoryRepo = memoryRepoOverride ?: UnifiedMemoryRepository.getInstance(appCtx)
 
-            // On-demand ~360ms transient sensor burst (auto-unregisters in finally)
-            val sensorSnapshot = DeviceSensorContextSampler.sampleOnDemand(
-                context = appCtx,
-                enabled = config.sensorFusedAwarenessEnabled,
-                nowMs = nowMs
-            )
+            val evalCtx = evalCtxOverride ?: run {
+                // On-demand ~360ms transient sensor burst (auto-unregisters in finally)
+                val sensorSnapshot = DeviceSensorContextSampler.sampleOnDemand(
+                    context = appCtx,
+                    enabled = config.sensorFusedAwarenessEnabled,
+                    nowMs = nowMs
+                )
 
-            val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            val notifManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val keyguardManager = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val notifManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val keyguardManager = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
 
-            val ringerMode = runCatching { audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL }
-                .getOrDefault(AudioManager.RINGER_MODE_NORMAL)
-            val isSilentOrVibrate = ringerMode == AudioManager.RINGER_MODE_SILENT ||
-                ringerMode == AudioManager.RINGER_MODE_VIBRATE
-            val isDndActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && notifManager != null) {
-                val f = runCatching { notifManager.currentInterruptionFilter }
-                    .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
-                f != NotificationManager.INTERRUPTION_FILTER_ALL &&
-                    f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-            } else {
-                false
+                val ringerMode = runCatching { audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL }
+                    .getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+                val isSilentOrVibrate = ringerMode == AudioManager.RINGER_MODE_SILENT ||
+                    ringerMode == AudioManager.RINGER_MODE_VIBRATE
+                val isDndActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && notifManager != null) {
+                    val f = runCatching { notifManager.currentInterruptionFilter }
+                        .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+                    f != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                        f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+                } else {
+                    false
+                }
+                val isHeadsetOrBt = CommitmentSpeechArbiter.detectPrivateHeadsetConnected(audioManager)
+                val isScreenOn = runCatching { powerManager?.isInteractive ?: true }.getOrDefault(true)
+                val isLocked = runCatching { keyguardManager?.isKeyguardLocked ?: false }.getOrDefault(false)
+                val isBatterySaver = runCatching { powerManager?.isPowerSaveMode ?: false }.getOrDefault(false)
+                val batteryPct = readBatteryPercent(appCtx, sensorSnapshot.batteryPercent)
+                val isOnline = isNetworkOnline(appCtx)
+                val isAmbientGuard = ConversationalHyperAwarenessEngine.currentState ==
+                    LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD
+                val isGamingOrVideo = sensorSnapshot.deviceAudioState == SensorDeviceAudioState.FULLSCREEN_GAMING_OR_MEDIA
+
+                val trigger = when {
+                    isLive5sTest -> CompanionContextTrigger.LIVE_5S_DEVICE_TEST
+                    batteryPct in 1..9 -> CompanionContextTrigger.LOW_BATTERY_CARE
+                    else -> inferTimeOrIdleTrigger(nowMs)
+                }
+
+                ProactiveEvaluationContext(
+                    nowMs = nowMs,
+                    minutesSinceLastUserTalk = ProactivePresenceEngine.minutesSinceLastUserTalk(nowMs),
+                    contextTrigger = trigger,
+                    isScreenOn = isScreenOn,
+                    isDeviceLocked = isLocked,
+                    isSystemDndActive = isDndActive,
+                    isDeviceSilentOrVibrate = isSilentOrVibrate,
+                    isPrivateHeadsetConnected = isHeadsetOrBt,
+                    isAmbientHumanChatterDetected = isAmbientGuard,
+                    isActiveTypingOrFullScreenMedia = isGamingOrVideo && !isLive5sTest,
+                    isOnline = isOnline,
+                    batteryPercent = batteryPct,
+                    isBatterySaverOn = isBatterySaver,
+                    sensorSnapshot = sensorSnapshot,
+                    isLiveTestBypassIdle = isLive5sTest
+                )
             }
-            val isHeadsetOrBt = CommitmentSpeechArbiter.detectPrivateHeadsetConnected(audioManager)
-            val isScreenOn = runCatching { powerManager?.isInteractive ?: true }.getOrDefault(true)
-            val isLocked = runCatching { keyguardManager?.isKeyguardLocked ?: false }.getOrDefault(false)
-            val isBatterySaver = runCatching { powerManager?.isPowerSaveMode ?: false }.getOrDefault(false)
-            val batteryPct = readBatteryPercent(appCtx, sensorSnapshot.batteryPercent)
-            val isOnline = isNetworkOnline(appCtx)
-            val isAmbientGuard = ConversationalHyperAwarenessEngine.currentState ==
-                LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD
-            val isGamingOrVideo = sensorSnapshot.deviceAudioState == SensorDeviceAudioState.FULLSCREEN_GAMING_OR_MEDIA
 
-            val trigger = when {
-                isLive5sTest -> CompanionContextTrigger.LIVE_5S_DEVICE_TEST
-                batteryPct in 1..9 -> CompanionContextTrigger.LOW_BATTERY_CARE
-                else -> inferTimeOrIdleTrigger(nowMs)
-            }
+            val isHeadsetOrBt = evalCtx.isPrivateHeadsetConnected
+            val trigger = evalCtx.contextTrigger
 
-            val evalCtx = ProactiveEvaluationContext(
-                nowMs = nowMs,
-                minutesSinceLastUserTalk = ProactivePresenceEngine.minutesSinceLastUserTalk(nowMs),
-                contextTrigger = trigger,
-                isScreenOn = isScreenOn,
-                isDeviceLocked = isLocked,
-                isSystemDndActive = isDndActive,
-                isDeviceSilentOrVibrate = isSilentOrVibrate,
-                isPrivateHeadsetConnected = isHeadsetOrBt,
-                isAmbientHumanChatterDetected = isAmbientGuard,
-                isActiveTypingOrFullScreenMedia = isGamingOrVideo && !isLive5sTest,
-                isOnline = isOnline,
-                batteryPercent = batteryPct,
-                isBatterySaverOn = isBatterySaver,
-                sensorSnapshot = sensorSnapshot,
-                isLiveTestBypassIdle = isLive5sTest
-            )
-
+            // STRICT ZERO-TOKEN BOUNDARY: Evaluate all 8 safety gates BEFORE any vibe selection or Gemini call
             val gate = ProactivePresenceEngine.evaluate8Gates(
                 config = config,
                 evalCtx = evalCtx,
-                memoryRepo = memoryRepo
+                memoryRepo = memoryRepo,
+                arbitratorOverride = arbitratorOverride
             )
             if (!gate.passedAll8Gates) {
                 return LiveCompanionCheckInRunResult(
@@ -212,7 +245,7 @@ class ProactiveCompanionWorker(
             }
 
             // Acquire P6 lowest-priority Arbitrator lease
-            val arb = JarvisGlobalArbitrator.requestExecution(
+            val arb = arbitratorOverride.requestExecution(
                 tier = ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION,
                 ownerTag = if (isLive5sTest) "companion_live_5s_test" else "companion_worker",
                 detail = trigger.badgeLabel
@@ -229,25 +262,41 @@ class ProactiveCompanionWorker(
             }
 
             try {
+                val recentCheckIns = memoryRepo.getRecentCheckIns(JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS)
+                val unexpiredEpisodic = memoryRepo.getAllUnexpiredEpisodicMemories(nowMs)
+                val hasEligibleUnexpiredEpisodic = memoryRepo.hasEligibleUnexpiredEpisodicMemory(nowMs)
+
+                // Local Zero-Token Vibe Selection (MoodGuard + Empty-Memory PROJECT_NUDGE fallback + Anti-Repeat)
+                val vibeSelection = CompanionVibeSelector.selectVibe(
+                    socialReceptivityScore = config.socialReceptivityScore,
+                    episodicMemories = unexpiredEpisodic,
+                    recentCheckIns = recentCheckIns,
+                    hasEligibleUnexpiredMemory = hasEligibleUnexpiredEpisodic,
+                    nowMs = nowMs,
+                    randomRoll = randomRoll
+                )
+
                 val untimedHint = JarvisAutonomousDatabase.getInstance(appCtx)
                     .getUntimedCommitments(limit = 1)
                     .firstOrNull()
                     ?.let { "${it.senderName}: ${it.summary}" }
                     .orEmpty()
 
-                val llmOutput = if (llmOpenerGenerator != null) {
-                    val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
-                        config = config,
-                        evalCtx = evalCtx,
-                        candidateMemories = gate.candidateMemories,
-                        recentCheckIns = memoryRepo.getRecentCheckIns(10),
-                        untimedFollowUpSummary = untimedHint
-                    )
-                    withTimeoutOrNull(VoiceHardwareResilienceManager.PROACTIVE_LLM_TIMEOUT_MS) {
-                        runCatching { llmOpenerGenerator.invoke(prompt) }.getOrNull()
-                    }
-                } else {
-                    null
+                val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
+                    config = config,
+                    evalCtx = evalCtx,
+                    candidateMemories = gate.candidateMemories,
+                    recentCheckIns = recentCheckIns,
+                    untimedFollowUpSummary = untimedHint,
+                    selectedVibe = vibeSelection.vibe
+                )
+
+                val effectiveGenerator: suspend (String) -> String? = llmOpenerGenerator ?: { promptText ->
+                    ProactiveCompanionGeminiClient.generateBanterOpener(appCtx, promptText)
+                }
+
+                val llmOutput = withTimeoutOrNull(VoiceHardwareResilienceManager.PROACTIVE_LLM_TIMEOUT_MS) {
+                    runCatching { effectiveGenerator.invoke(prompt) }.getOrNull()
                 }
 
                 val card = ProactivePresenceEngine.commitProactiveOpener(
@@ -256,7 +305,8 @@ class ProactiveCompanionWorker(
                     gateResult = gate,
                     evalCtx = evalCtx,
                     memoryRepo = memoryRepo,
-                    llmRawOutput = llmOutput
+                    llmRawOutput = llmOutput,
+                    selectedVibe = vibeSelection.vibe
                 ) ?: return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = CompanionDeliveryMode.SKIP,
@@ -301,7 +351,7 @@ class ProactiveCompanionWorker(
                     gentleListenWindowOpened = openedListenWindow
                 )
             } finally {
-                JarvisGlobalArbitrator.release(
+                arbitratorOverride.release(
                     ArbitratorPriorityTier.P6_AUTONOMOUS_COMPANION,
                     if (isLive5sTest) "companion_live_5s_test" else "companion_worker"
                 )

@@ -126,6 +126,10 @@ data class UnifiedMemoryEntry(
 object MemoryTopicHasher {
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val VIBE_PREFIX_STRIP_REGEX = Regex(
+        "^\\[(ROAST|BAKWAAS|DRAMA|VIBE|NUDGE)\\]\\s*\\|?\\s*",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Deterministic normalized topic hash shared across Core and Episodic memories so
@@ -155,6 +159,24 @@ object MemoryTopicHasher {
     fun forContextAngle(angleKey: String): String {
         val norm = normalizeFactKey(angleKey)
         return sha256Short("angle:$norm")
+    }
+
+    /**
+     * Stores the selected `CompanionVibe` prefix (`[ROAST]`, `[BAKWAAS]`, `[DRAMA]`, `[VIBE]`, `[NUDGE]`)
+     * directly inside the existing v15 `proactive_checkin_history.topic_hash` field (zero schema migration).
+     */
+    fun encodeWithVibePrefix(baseTopicHash: String, vibe: CompanionVibe?): String {
+        val cleanBase = stripVibePrefix(baseTopicHash)
+        if (vibe == null) return cleanBase
+        return if (cleanBase.isNotEmpty()) "${vibe.prefixTag}|$cleanBase" else vibe.prefixTag
+    }
+
+    /**
+     * Extracts the underlying memory/context topic hash from a vibe-prefixed `topic_hash`
+     * so 12-hour Core/Episodic cooldowns and Pin-to-Core carryover remain 100% intact.
+     */
+    fun stripVibePrefix(rawTopicField: String): String {
+        return rawTopicField.trim().replace(VIBE_PREFIX_STRIP_REGEX, "").trim()
     }
 
     private fun sha256Short(input: String): String {
