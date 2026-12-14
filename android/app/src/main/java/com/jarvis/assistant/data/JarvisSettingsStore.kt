@@ -125,7 +125,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     language = AssistantLanguage.fromWire(prefs[Keys.LANGUAGE]),
                     themeMode = JarvisThemeMode.fromWire(prefs[Keys.THEME_MODE] ?: "light"),
                     geminiApiKey = resolvedKey,
-                    voiceEngine = VoiceEnginePreference.fromWire(prefs[Keys.VOICE_ENGINE]),
+                    voiceEngine = VoiceEnginePreference.GEMINI_AI,
                     keepAwake = prefs[Keys.KEEP_AWAKE] ?: true,
                     allTimeBgVoice = prefs[Keys.ALL_TIME_BG_VOICE] ?: false,
                     webSearchEnabled = prefs[Keys.WEB_SEARCH] ?: true,
@@ -164,6 +164,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     private fun normalize(s: JarvisSettings): JarvisSettings = s.copy(
         geminiApiKey = JarvisSettings.sanitizeGeminiApiKey(s.geminiApiKey),
+        voiceEngine = VoiceEnginePreference.GEMINI_AI,
         hapticsIntensity = s.hapticsIntensity.coerceIn(0.1f, 1.0f),
         pcBridgeUrl = s.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
         pcBridgeToken = s.pcBridgeToken.trim(),

@@ -498,7 +498,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             CREATE TABLE IF NOT EXISTS $TABLE_COMPANION_BOND_STATE (
                 id TEXT PRIMARY KEY,
                 bond_score INTEGER NOT NULL DEFAULT 0,
-                roast_tolerance INTEGER NOT NULL DEFAULT 0,
+                roast_tolerance INTEGER NOT NULL DEFAULT 15,
                 current_jarvis_mood TEXT NOT NULL DEFAULT 'CHILL',
                 banter_streak INTEGER NOT NULL DEFAULT 0,
                 last_escalation_at_ms INTEGER NOT NULL DEFAULT 0,

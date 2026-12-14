@@ -3195,7 +3195,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 "Haan, awaaz theek aa rahi hai na?"
             }
         }
-        if (engine != VoiceEnginePreference.GEMINI_AI || !settings.value.hasGeminiApiKey) {
+        if (engine != VoiceEnginePreference.GEMINI_AI) {
+            showToast("Pure Single-Voice Lock: ${engine.label} is disabled so JARVIS keeps its Gemini Native Voice.")
+            return
+        }
+        if (!settings.value.hasGeminiApiKey) {
             showToast("Add your Gemini API key in Settings to preview Gemini Native Voice.")
             return
         }
@@ -3266,7 +3270,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setVoiceEngine(engine: VoiceEnginePreference) {
-        settingsStore.update { it.copy(voiceEngine = engine) }
+        settingsStore.update { it.copy(voiceEngine = VoiceEnginePreference.GEMINI_AI) }
+        if (engine != VoiceEnginePreference.GEMINI_AI) {
+            showToast("Pure Single-Voice Lock: JARVIS uses Gemini Native Voice only.")
+        }
     }
 
     fun saveGeminiApiKey(key: String) {
@@ -3890,13 +3897,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun resetAllAppData() {
+    private fun cancelInFlightWorkAndClearTransientUi() {
         pendingEnableAllTimeBgVoice = false
+        live5sTestJob?.cancel()
+        live5sTestJob = null
+        _live5sTestCountdownSec.value = 0
         stopLiveSession()
         stopChatGeneration()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
         stopScreenVision()
         offlineTts.stop()
+        stopAnySpokenReply()
+        com.jarvis.assistant.data.JarvisAutoBackupWorker.cancelPendingBackup()
 
         synchronized(internalLiveLock) {
             internalLiveTurns.clear()
@@ -3913,6 +3925,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         historySearchJob?.cancel()
         activeChatGeneration.incrementAndGet()
         activeLiveHistorySessionId = null
+        lastUserChatTopicForParking = ""
+        lastUserLiveTopicForParking = ""
         _pendingUndoDelete.value = null
         _historySearchQuery.value = ""
         _activeSessionId.value = null
@@ -3920,23 +3934,29 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _activeSessionSegments.value = emptyList()
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
-        stopAnySpokenReply()
-        _apiKeyValidationStatus.value = ""
-        _isValidatingApiKey.value = false
         _streamingAssistantDraft.value = ""
         _liveState.value = LiveSessionUiState()
+        _phase4SimResults.value = emptyList()
+        _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO
+    }
+
+    fun resetAllAppData() {
+        cancelInFlightWorkAndClearTransientUi()
+        _apiKeyValidationStatus.value = ""
+        _isValidatingApiKey.value = false
 
         viewModelScope.launch(Dispatchers.IO) {
-            vault.clearAllVaultData()
-            autonomousDb.clearAllData()
-            JarvisNotificationListenerService.clearAllCaches()
-            AutoReplyBriefingCoordinator.onHistoryCleared(appContext)
-            BackupVaultManager.clearAllBackups(appContext)
+            com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
+                .executeCompleteFreshStartWipe(appContext)
             settingsStore.resetToDefaults()
             autoReplyConfigRepo.resetToDefaults()
+            vault.reloadAll()
+            unifiedMemoryRepo.refresh()
             _recentIncomingChats.value = emptyList()
             _autoReplyHistoryState.value = AutoReplyHistoryUiState()
             refreshPermissionsHealth()
+            refreshV3AffectiveDiagnostics()
+            refreshV5Diagnostics()
             showToast("All local app data reset.")
         }
     }
@@ -4492,24 +4512,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Atomically wipes all persisted companion state, memories, chats, imprints, and caches,
-     * resetting the entire app to a spotless Day-0 Stage-1 fresh start.
+     * Atomically cancels in-flight jobs, wipes all persisted companion state, memories, chats,
+     * imprints, alarms, and caches, resetting the entire app to a spotless Day-0 Stage-1 fresh start
+     * (preserving the user's Gemini API key).
      */
     fun executeCompleteFreshStartWipe() {
-        stopLiveSession()
+        cancelInFlightWorkAndClearTransientUi()
         viewModelScope.launch(Dispatchers.IO) {
             val result = com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
                 .executeCompleteFreshStartWipe(appContext)
             vault.reloadAll()
             unifiedMemoryRepo.refresh()
-            lastUserChatTopicForParking = ""
-            lastUserLiveTopicForParking = ""
+            _recentIncomingChats.value = emptyList()
+            _autoReplyHistoryState.value = AutoReplyHistoryUiState()
             withContext(Dispatchers.Main) {
-                _activeSessionId.value = null
-                _activeSessionMessages.value = emptyList()
-                _streamingAssistantDraft.value = ""
-                _phase4SimResults.value = emptyList()
-                _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO
                 showToast(
                     if (result.success) {
                         "Complete Day-0 Fresh Start ready (Bond 0 · Stage 1 · 0 memories)."
@@ -4518,6 +4534,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 )
             }
+            refreshPermissionsHealth()
             refreshV3AffectiveDiagnostics()
             refreshV5Diagnostics()
         }

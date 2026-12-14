@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Share
@@ -155,6 +156,9 @@ fun SettingsSheet(
     onSaveApiKey: (String) -> Unit,
     onTestVoice: () -> Unit,
     onPreviewVoiceEngine: (VoiceEnginePreference) -> Unit = { onTestVoice() },
+    onSelectVoiceEngine: (VoiceEnginePreference) -> Unit = { engine ->
+        onUpdateSettings { it.copy(voiceEngine = engine) }
+    },
     onAddMemory: (String, MemoryCategory, Int) -> Unit = { _, _, _ -> },
     onUpdateMemory: (String, String, MemoryCategory, Int) -> Unit = { _, _, _, _ -> },
     onDeleteMemory: (String) -> Unit = {},
@@ -703,13 +707,14 @@ fun SettingsSheet(
                 }
 
                 VoiceEnginePreference.entries.forEach { engine ->
-                    val selected = settings.voiceEngine == engine
+                    val isPureGemini = engine == VoiceEnginePreference.GEMINI_AI
+                    val selected = settings.voiceEngine == engine && isPureGemini
                     val engineIcon = when (engine) {
                         VoiceEnginePreference.GEMINI_AI -> Icons.Filled.AutoAwesome
                         VoiceEnginePreference.OFFLINE_NEURAL -> Icons.Filled.GraphicEq
                         VoiceEnginePreference.DEVICE_TTS -> Icons.Filled.RecordVoiceOver
                     }
-                    // Exact v87 VoiceEngineCard: selected item uses recessed clayInset + teal icon tile + teal check
+                    // Pure Single-Voice Lock: GEMINI_AI stays active; legacy robotic cards give honest feedback
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -726,7 +731,7 @@ fun SettingsSheet(
                                 hapticStyle = HapticStyle.LIGHT,
                                 cornerRadius = 16.dp
                             ) {
-                                onUpdateSettings { it.copy(voiceEngine = engine) }
+                                onSelectVoiceEngine(engine)
                             }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -754,12 +759,16 @@ fun SettingsSheet(
                             Text(
                                 text = engine.label,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
-                                color = palette.ink,
+                                color = if (isPureGemini) palette.ink else palette.inkMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = engine.subtitle,
+                                text = if (isPureGemini) {
+                                    engine.subtitle
+                                } else {
+                                    "${engine.subtitle} · Locked OFF (Pure Single-Voice)"
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                 color = palette.inkMuted,
                                 maxLines = 2,
@@ -772,6 +781,13 @@ fun SettingsSheet(
                                 contentDescription = "Selected",
                                 tint = palette.tealAccentText,
                                 modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Locked off by Pure Single-Voice Lock",
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }

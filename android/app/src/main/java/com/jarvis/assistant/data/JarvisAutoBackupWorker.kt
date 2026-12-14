@@ -97,5 +97,10 @@ class JarvisAutoBackupWorker(
                 onCompleted?.invoke(ok)
             }
         }
+
+        fun cancelPendingBackup() {
+            debounceJob?.cancel()
+            debounceJob = null
+        }
     }
 }

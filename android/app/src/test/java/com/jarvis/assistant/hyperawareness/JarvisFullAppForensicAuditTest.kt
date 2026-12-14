@@ -12,7 +12,9 @@ import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.autoreply.UserConfigRepository
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.data.VoiceEnginePreference
 import com.jarvis.assistant.reminders.ReminderPlaybackService
+import com.jarvis.assistant.reminders.ReminderVoiceCacheManager
 import com.jarvis.assistant.speech.OfflineSpeechCallbacks
 import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
 import com.jarvis.assistant.ui.ActiveModalSheet
@@ -22,6 +24,7 @@ import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,6 +105,17 @@ class JarvisFullAppForensicAuditTest {
             }
         )
         try {
+            assertFalse(
+                "OfflineTtsManager must never bind Android TextToSpeech",
+                offlineTts.isSystemTtsEngineBound()
+            )
+            var ttsCallbackFired = false
+            offlineTts.speak("Suppressed test phrase", AssistantLanguage.ENGLISH) {
+                ttsCallbackFired = true
+            }
+            offlineTts.stop()
+            assertTrue("OfflineTtsManager must still drain callbacks cleanly", ttsCallbackFired)
+
             fallbackManager.speakAndContinueListening("Offline caption only", AssistantLanguage.HINGLISH)
             assertTrue(statuses.contains("Offline caption only"))
             assertTrue(
@@ -110,6 +124,14 @@ class JarvisFullAppForensicAuditTest {
                     it.component == "OfflineSpeechFallbackManager" &&
                         it.message.contains("Pure Single-Voice Lock")
                 }
+            )
+
+            val vm = JarvisMainViewModel(context.applicationContext as Application)
+            vm.setVoiceEngine(VoiceEnginePreference.DEVICE_TTS)
+            assertEquals(VoiceEnginePreference.GEMINI_AI, vm.settings.value.voiceEngine)
+            assertTrue(
+                "ViewModel must show Pure Single-Voice Lock feedback when legacy engine is selected",
+                vm.statusToast.value.orEmpty().contains("Pure Single-Voice Lock")
             )
         } finally {
             fallbackManager.release()
@@ -165,9 +187,18 @@ class JarvisFullAppForensicAuditTest {
                 .putString("sentinel_key", "dirty_value")
                 .commit()
         }
+        val voiceCacheDir = ReminderVoiceCacheManager.cacheDir(context)
+        val dummyVoiceFile = File(voiceCacheDir, "rem_dirty_wipe_test.wav").apply {
+            writeBytes(ByteArray(64) { 1 })
+        }
+        assertTrue(dummyVoiceFile.exists())
 
         val wipeResult = JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         assertTrue("Complete fresh-start wipe must succeed", wipeResult.success)
+        assertTrue(
+            "Reminder voice WAV cache must be empty after complete fresh-start wipe",
+            voiceCacheDir.listFiles().orEmpty().isEmpty()
+        )
 
         verifiedStores.forEach { storeName ->
             val persisted = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
@@ -179,7 +210,7 @@ class JarvisFullAppForensicAuditTest {
         val bond = db.getCompanionBondState()
         val aff = db.getAffectiveState()
         assertEquals(0, bond.bondScore)
-        assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, bond.roastTolerance)
+        assertEquals(15, bond.roastTolerance)
         assertEquals(1, bond.highestUnlockedStage)
         assertEquals(60f, aff.valence, 0.01f)
         assertEquals(50f, aff.arousal, 0.01f)

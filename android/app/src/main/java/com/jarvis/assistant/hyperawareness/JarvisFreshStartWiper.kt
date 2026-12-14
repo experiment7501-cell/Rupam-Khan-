@@ -44,10 +44,13 @@ object JarvisFreshStartWiper {
             val vaultDb = JarvisVaultDatabase.getInstance(appCtx)
             val configRepo = UserConfigRepository.getInstance(appCtx)
 
-            // 1. Cancel any scheduled reminder alarms BEFORE wiping DB tables
+            // 1. Cancel any pending debounced backups, periodic check-in worker & scheduled alarms BEFORE wiping DBs
+            runCatching { com.jarvis.assistant.data.JarvisAutoBackupWorker.cancelPendingBackup() }
+            runCatching { ProactiveCompanionWorker.cancelPeriodicHeartbeat(appCtx) }
             runCatching {
                 vaultDb.queryReminders().forEach { rem ->
                     com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appCtx, rem.id)
+                    com.jarvis.assistant.reminders.ReminderNotificationHelper.cancelReminderNotification(appCtx, rem.id)
                 }
             }
             runCatching {
@@ -56,9 +59,13 @@ object JarvisFreshStartWiper {
                 }
             }
 
-            // 2. Atomically wipe all encrypted SQLite v19 tables & Vault chat/memory/greeting tables
+            // 2. Atomically wipe all encrypted SQLite v19 tables, Vault tables, caches & local backup files
             autoDb.clearAllData()
             vaultDb.clearAllVaultData()
+            runCatching { com.jarvis.assistant.autoreply.JarvisNotificationListenerService.clearAllCaches() }
+            runCatching { com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator.onHistoryCleared(appCtx) }
+            runCatching { com.jarvis.assistant.data.BackupVaultManager.clearAllBackups(appCtx) }
+            runCatching { com.jarvis.assistant.reminders.ReminderVoiceCacheManager.clearAllCache(appCtx) }
 
             // 3. Clear ALL companion & persistence SharedPreferences stores (exact verified PREFS_NAMEs)
             listOf(

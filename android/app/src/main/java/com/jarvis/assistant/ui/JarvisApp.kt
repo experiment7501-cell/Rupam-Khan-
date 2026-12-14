@@ -769,6 +769,7 @@ fun JarvisApp(
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = { viewModel.previewVoiceEngine() },
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
+                            onSelectVoiceEngine = viewModel::setVoiceEngine,
                             onAddMemory = viewModel::addMemory,
                             onUpdateMemory = viewModel::updateMemory,
                             onDeleteMemory = viewModel::deleteMemory,

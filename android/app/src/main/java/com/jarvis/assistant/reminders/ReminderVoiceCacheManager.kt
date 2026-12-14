@@ -307,6 +307,15 @@ object ReminderVoiceCacheManager {
         }
     }
 
+    fun clearAllCache(context: Context) {
+        runCatching {
+            val dir = File(context.applicationContext.filesDir, CACHE_DIR_NAME)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
+            }
+        }
+    }
+
     fun pruneOrphanedCacheFiles(context: Context, activeReminderIds: Set<String>): Int {
         val allowedPrefixes = activeReminderIds.map { "rem_${sanitizeId(it)}_" }.toSet()
         var deleted = 0
