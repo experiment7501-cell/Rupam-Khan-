@@ -152,6 +152,7 @@ class NativeAudioEngine(private val appContext: Context) {
         captureThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val chunkBytes = ByteArray(CAPTURE_CHUNK_BYTES)
+            var lastAcousticSampleMs = 0L
             try {
                 record.startRecording()
                 while (running.get()) {
@@ -162,6 +163,14 @@ class NativeAudioEngine(private val appContext: Context) {
                             if (!aiSpeaking.get()) {
                                 val rms = computeNormalizedRms(slice)
                                 _audioLevelFlow.value = (_audioLevelFlow.value * 0.55f + rms * 0.45f).coerceIn(0f, 1f)
+                                val now = System.currentTimeMillis()
+                                if (now - lastAcousticSampleMs >= 100L) {
+                                    lastAcousticSampleMs = now
+                                    com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.onRmsFrame(
+                                        rawRms = rms,
+                                        nowMillis = now
+                                    )
+                                }
                             }
                             pcmCaptureCallback?.invoke(slice)
                         }

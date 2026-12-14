@@ -276,7 +276,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             }
         }
 
-        return speakWithOfflineFallbackTts(cleanText, languageCode)
+        // V3 Ultra 100% Pure Single-Voice Lock:
+        // Never swap JARVIS's voice to robotic Android TextToSpeech when offline;
+        // callers silently downgrade to CompanionWhisperClayCard / notification UI.
+        lastVoiceDiagnosticMessage = "Device offline — Pure Single-Voice Lock active (silent card delivery)"
+        currentlySpeaking.set(false)
+        return false
     }
 
     private fun playWavBytesInApp(

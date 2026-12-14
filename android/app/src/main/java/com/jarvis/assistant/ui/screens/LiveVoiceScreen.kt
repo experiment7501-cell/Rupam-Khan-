@@ -99,7 +99,9 @@ fun LiveVoiceScreen(
     screenVisionGateState: ScreenVisionGateState = ScreenVisionGateState(),
     onToggleIncognito: () -> Unit = {},
     voiceAwareness: LiveVoiceAwarenessSnapshot = LiveVoiceAwarenessSnapshot(),
-    onResumeFromHold: () -> Unit = {}
+    onResumeFromHold: () -> Unit = {},
+    affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord? = null,
+    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -353,7 +355,10 @@ fun LiveVoiceScreen(
                     },
                     size = orbSize,
                     equalizerOnlyMode = true,
-                    isMuted = liveState.isMuted
+                    isMuted = liveState.isMuted,
+                    affectiveState = affectiveState,
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
+                    bondStage = bondStage
                 )
 
                 Spacer(Modifier.height(18.dp))

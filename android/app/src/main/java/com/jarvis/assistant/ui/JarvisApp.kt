@@ -158,6 +158,9 @@ fun JarvisApp(
     val acousticHardwareStatus by viewModel.acousticHardwareStatus.collectAsStateWithLifecycle()
     val activeWhisperCard by viewModel.activeWhisperCard.collectAsStateWithLifecycle()
     val bondState by viewModel.bondState.collectAsStateWithLifecycle()
+    val affectiveState by viewModel.affectiveState.collectAsStateWithLifecycle()
+    val acousticMoodSnapshot by viewModel.acousticMoodSnapshot.collectAsStateWithLifecycle()
+    val unresolvedImprintCount by viewModel.unresolvedImprintCount.collectAsStateWithLifecycle()
     val activeBriefingDigest by viewModel.activeBriefingDigest.collectAsStateWithLifecycle()
     val live5sTestCountdownSec by viewModel.live5sTestCountdownSec.collectAsStateWithLifecycle()
     val phase4SimResults by viewModel.phase4SimResults.collectAsStateWithLifecycle()
@@ -202,7 +205,13 @@ fun JarvisApp(
         if (activeSheet == ActiveModalSheet.HISTORY) {
             drawerScope.launch { drawerState.open() }
             viewModel.dismissSheet()
+        } else if (activeSheet == ActiveModalSheet.AUTONOMOUS_COMM) {
+            viewModel.refreshV3AffectiveDiagnostics()
         }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshV3AffectiveDiagnostics()
     }
 
     // Sync selectedTab -> pagerState when dock tabs are clicked
@@ -402,7 +411,12 @@ fun JarvisApp(
                                     onMuteCompanionToday = viewModel::muteCompanionToday,
                                     activeBriefingDigest = activeBriefingDigest,
                                     onSpeakBriefingAgain = viewModel::speakBriefingDigestAgain,
-                                    onMarkBriefingBriefed = viewModel::markBriefingDigestBriefed
+                                    onMarkBriefingBriefed = viewModel::markBriefingDigestBriefed,
+                                    affectiveState = affectiveState,
+                                    bondStage = bondState.effectiveStageAt(
+                                        nowMs = nowMs,
+                                        socialReceptivityScore = autoReplyConfig.socialReceptivityScore
+                                    )
                                 )
                             } else {
                                 val resolvedChatHeaderTitle = remember(activeSession) {
@@ -478,7 +492,12 @@ fun JarvisApp(
                         screenVisionGateState = screenVisionGateState,
                         onToggleIncognito = viewModel::toggleIncognitoLive,
                         voiceAwareness = liveVoiceAwareness,
-                        onResumeFromHold = viewModel::resumeLiveFromHoldOrAmbient
+                        onResumeFromHold = viewModel::resumeLiveFromHoldOrAmbient,
+                        affectiveState = affectiveState,
+                        bondStage = bondState.effectiveStageAt(
+                            nowMs = System.currentTimeMillis(),
+                            socialReceptivityScore = autoReplyConfig.socialReceptivityScore
+                        )
                     )
                 } else {
                     CameraVisionScreen(
@@ -882,7 +901,11 @@ fun JarvisApp(
                             onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
                             onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest,
                             bondState = bondState,
-                            onResetCompanionBond = viewModel::resetCompanionBondToStage1
+                            onResetCompanionBond = viewModel::resetCompanionBondToStage1,
+                            affectiveState = affectiveState,
+                            acousticMood = acousticMoodSnapshot,
+                            unresolvedImprintCount = unresolvedImprintCount,
+                            onResetEmotionState = viewModel::resetEmotionState
                         )
 
                         ActiveModalSheet.HISTORY,

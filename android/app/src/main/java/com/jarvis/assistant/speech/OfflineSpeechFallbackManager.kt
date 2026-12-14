@@ -519,6 +519,7 @@ class OfflineSpeechFallbackManager(
                     if (normalized < 0.25f) {
                         com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.recordQuietFrameRms(normalized)
                     }
+                    com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.onRmsFrame(rawRms = normalized)
                     callbacks.onAudioRms(normalized)
                 }
 

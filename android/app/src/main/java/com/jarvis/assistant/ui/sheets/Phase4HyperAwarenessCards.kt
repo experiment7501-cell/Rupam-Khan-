@@ -30,6 +30,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +61,7 @@ import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySurface
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -219,26 +225,53 @@ fun Phase4RulesCompanionBrainCard(
             onCheckedChange = onTogglePublicSpeakerGuard
         )
 
-        // Idle Window Selector (30m | 90m | 3h)
+        // V3 Live Hotfix #2: ALIVE mode uses natural 10-15m breathing gap (0-wait on immediate events),
+        // while BALANCED / WHISPER keep the 30m | 90m | 3h selector.
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Quiet Stretch Before Check-In",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = palette.inkSecondary
             )
-            ClaySegmentedBar(
-                items = idleChoices,
-                selected = idleChoices.minByOrNull { kotlin.math.abs(it - config.companionIdleWindowMinutes) } ?: 90,
-                onSelect = onSelectIdleWindowMinutes,
-                activeLabelColor = palette.tealAccentText,
-                labelProvider = { mins ->
-                    when (mins) {
-                        30 -> "30m"
-                        90 -> "90m"
-                        else -> "3h"
-                    }
+            if (config.companionMode == AutonomousCompanionMode.ALIVE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("rules_alive_auto_breathing_gap_badge"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Auto (10–15m breathing gap)",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.tealAccentText
+                    )
+                    Text(
+                        text = "0-wait events",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp
+                        ),
+                        color = palette.inkMuted
+                    )
                 }
-            )
+            } else {
+                ClaySegmentedBar(
+                    items = idleChoices,
+                    selected = idleChoices.minByOrNull { kotlin.math.abs(it - config.companionIdleWindowMinutes) } ?: 90,
+                    onSelect = onSelectIdleWindowMinutes,
+                    activeLabelColor = palette.tealAccentText,
+                    labelProvider = { mins ->
+                        when (mins) {
+                            30 -> "30m"
+                            90 -> "90m"
+                            else -> "3h"
+                        }
+                    }
+                )
+            }
         }
 
         // Social Receptivity Meter
@@ -492,6 +525,160 @@ fun Phase4DeviceBondStatusCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * Device Tab · V3 Ultra Compact Neurochemistry, Bio-Clock & Acoustic Mood Diagnostics Card.
+ * Confirmed Decision 3: Lives exclusively in Diagnostics / Device tab.
+ * Safeguard #4: Throttles live neurochemistry / acoustic telemetry repaints to ~4-5 Hz (220ms).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Phase4DeviceV3NeurochemistryCard(
+    affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord,
+    acousticMood: com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot,
+    bioClockPhase: com.jarvis.assistant.hyperawareness.BioClockPhase,
+    unresolvedImprintCount: Int,
+    onResetEmotionState: () -> Unit
+) {
+    val palette = JarvisTheme.clay
+    var throttledAffective by remember { mutableStateOf(affectiveState) }
+    var throttledAcoustic by remember { mutableStateOf(acousticMood) }
+
+    LaunchedEffect(affectiveState, acousticMood) {
+        delay(220L)
+        throttledAffective = affectiveState
+        throttledAcoustic = acousticMood
+    }
+
+    val nowMs = System.currentTimeMillis()
+    val activeAfterglow = throttledAffective.activeAfterglowAt(nowMs)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+            .padding(14.dp)
+            .testTag("device_v3_neurochemistry_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Psychology,
+                    contentDescription = null,
+                    tint = palette.tealAccentText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "V3 Neurochemistry & Bio-Clock",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                Text(
+                    text = "${bioClockPhase.displayLabel} · Drive: ${throttledAffective.dominantDrive.displayLabel}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = palette.inkMuted
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clayInset(palette, cornerRadius = 15.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            NeuroAxisBarRow("Valence", throttledAffective.valence.toInt(), 100, palette.terracottaAccentText)
+            NeuroAxisBarRow("Arousal", throttledAffective.arousal.toInt(), 100, palette.tealAccentText)
+            NeuroAxisBarRow("Attachment", throttledAffective.attachment.toInt(), 100, palette.terracottaAccentText)
+            NeuroAxisBarRow("Hurt (6h max)", throttledAffective.hurtScore.toInt(), 75, palette.inkSecondary)
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TelemetryStatusChip("Afterglow: ${activeAfterglow.displayLabel}", activeAfterglow != com.jarvis.assistant.hyperawareness.AfterglowTag.NONE)
+            TelemetryStatusChip("Momentum: ${throttledAffective.momentumState.displayLabel}", throttledAffective.momentumState != com.jarvis.assistant.hyperawareness.EmotionalMomentumState.STEADY)
+            TelemetryStatusChip("Voice: ${throttledAcoustic.mood.displayLabel}", throttledAcoustic.mood != com.jarvis.assistant.hyperawareness.AcousticMoodFlag.NEUTRAL)
+            TelemetryStatusChip("Imprints: $unresolvedImprintCount active", unresolvedImprintCount > 0)
+        }
+
+        ClayButtonContainer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("device_v3_reset_emotion_state_button"),
+            tone = ClayTone.SOFT,
+            cornerRadius = 15.dp,
+            onClick = onResetEmotionState
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Reset V3 emotion state and social receptivity",
+                    tint = palette.tealAccentText,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Reset Emotion State",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NeuroAxisBarRow(
+    label: String,
+    value: Int,
+    max: Int,
+    barColor: androidx.compose.ui.graphics.Color
+) {
+    val palette = JarvisTheme.clay
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
+            Text(
+                text = "$value/$max",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = palette.ink
+            )
+        }
+        LinearProgressIndicator(
+            progress = { (value.toFloat() / max.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = barColor,
+            trackColor = palette.insetBottom
+        )
     }
 }
 

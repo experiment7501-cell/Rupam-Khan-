@@ -8,14 +8,20 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
 import android.util.Log
+import com.jarvis.assistant.hyperawareness.AfterglowTag
 import com.jarvis.assistant.hyperawareness.BrokenPromiseOrGagRecord
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.CuriosityQueueItem
 import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
+import com.jarvis.assistant.hyperawareness.DominantInternalDrive
+import com.jarvis.assistant.hyperawareness.EmotionalImprintTag
+import com.jarvis.assistant.hyperawareness.EmotionalMemoryImprintRecord
+import com.jarvis.assistant.hyperawareness.EmotionalMomentumState
 import com.jarvis.assistant.hyperawareness.EpisodicEmotionalTone
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
 import com.jarvis.assistant.hyperawareness.EpisodicMemoryRecord
 import com.jarvis.assistant.hyperawareness.EpisodicSourceType
+import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisCompanionMood
 import com.jarvis.assistant.hyperawareness.MemoryTopicHasher
 import com.jarvis.assistant.hyperawareness.ProactiveCheckInOutcome
@@ -273,6 +279,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         backfillLegacyHistoryColumns(db)
         backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
+        if (oldVersion < 17) {
+            runCatching {
+                UserConfigRepository.runOneTimeV17ReceptivityRecalibrationOnUpgrade(appContext)
+            }
+        }
         supplementalSchemaEnsured = true
     }
 
@@ -463,6 +474,43 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V3 Ultra Additive Encrypted SQLite v17 Tables (Zero destructive migration; v13-v16 untouched)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_JARVIS_AFFECTIVE_STATE (
+                id TEXT PRIMARY KEY,
+                valence REAL NOT NULL DEFAULT 65.0,
+                arousal REAL NOT NULL DEFAULT 50.0,
+                attachment REAL NOT NULL DEFAULT 55.0,
+                hurt_score REAL NOT NULL DEFAULT 0.0,
+                afterglow_tag TEXT NOT NULL DEFAULT 'NONE',
+                afterglow_expires_at_ms INTEGER NOT NULL DEFAULT 0,
+                last_interaction_at_ms INTEGER NOT NULL DEFAULT 0,
+                last_decay_at_ms INTEGER NOT NULL DEFAULT 0,
+                dominant_drive TEXT NOT NULL DEFAULT 'NONE',
+                hurt_cleared_at_ms INTEGER NOT NULL DEFAULT 0,
+                last_hurt_increment_at_ms INTEGER NOT NULL DEFAULT 0,
+                momentum_state TEXT NOT NULL DEFAULT 'STEADY',
+                banter_combo_count INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_EMOTIONAL_MEMORY_IMPRINTS (
+                id TEXT PRIMARY KEY,
+                linked_memory_id TEXT,
+                jarvis_emotion_tag TEXT NOT NULL DEFAULT 'WARMTH',
+                summary_enc TEXT NOT NULL,
+                emotional_impact INTEGER NOT NULL DEFAULT 6,
+                unresolved_tension INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                followed_up_at_ms INTEGER
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -568,6 +616,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PROMISES_GAGS_ELIGIBLE ON $TABLE_BROKEN_PROMISES_AND_GAGS(times_used, cooldown_until_ms, expires_at_ms)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CURIOSITY_QUEUE_ACTIVE ON $TABLE_CURIOSITY_QUEUE(consumed, expires_at_ms)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_LINKED_MEM ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(linked_memory_id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_TENSION_TS ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(unresolved_tension, followed_up_at_ms, created_at_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -840,6 +890,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_COMPANION_BOND_STATE, null, null)
             writableDatabase.delete(TABLE_BROKEN_PROMISES_AND_GAGS, null, null)
             writableDatabase.delete(TABLE_CURIOSITY_QUEUE, null, null)
+            writableDatabase.delete(TABLE_JARVIS_AFFECTIVE_STATE, null, null)
+            writableDatabase.delete(TABLE_EMOTIONAL_MEMORY_IMPRINTS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -3208,6 +3260,289 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return writableDatabase.delete(TABLE_CURIOSITY_QUEUE, null, null)
     }
 
+    // -------------------------------------------------------------------------
+    // V3 Ultra Encrypted SQLite v17: jarvis_affective_state & emotional_memory_imprints
+    // -------------------------------------------------------------------------
+
+    @Synchronized
+    fun getAffectiveState(): JarvisAffectiveStateRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            """
+            SELECT valence, arousal, attachment, hurt_score, afterglow_tag,
+                   afterglow_expires_at_ms, last_interaction_at_ms, last_decay_at_ms,
+                   dominant_drive, hurt_cleared_at_ms, last_hurt_increment_at_ms,
+                   momentum_state, banter_combo_count
+            FROM $TABLE_JARVIS_AFFECTIVE_STATE
+            WHERE id = ?
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(AFFECTIVE_STATE_PRIMARY_ID)
+        ).use { c ->
+            if (!c.moveToFirst()) return JarvisAffectiveStateRecord()
+            return JarvisAffectiveStateRecord(
+                valence = c.getFloat(0).coerceIn(0f, 100f),
+                arousal = c.getFloat(1).coerceIn(0f, 100f),
+                attachment = c.getFloat(2).coerceIn(0f, 100f),
+                hurtScore = c.getFloat(3).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                afterglowTag = AfterglowTag.fromWire(c.getString(4)),
+                afterglowExpiresAtMillis = c.getLong(5).coerceAtLeast(0L),
+                lastInteractionAtMillis = c.getLong(6).coerceAtLeast(0L),
+                lastDecayAtMillis = c.getLong(7).coerceAtLeast(0L),
+                dominantDrive = DominantInternalDrive.fromWire(c.getString(8)),
+                hurtClearedAtMillis = c.getLong(9).coerceAtLeast(0L),
+                lastHurtIncrementAtMillis = c.getLong(10).coerceAtLeast(0L),
+                momentumState = EmotionalMomentumState.fromWire(c.getString(11)),
+                banterComboCount = c.getInt(12).coerceAtLeast(0)
+            )
+        }
+    }
+
+    @Synchronized
+    fun upsertAffectiveState(state: JarvisAffectiveStateRecord): JarvisAffectiveStateRecord {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val clamped = state.copy(
+            valence = state.valence.coerceIn(0f, 100f),
+            arousal = state.arousal.coerceIn(0f, 100f),
+            attachment = state.attachment.coerceIn(0f, 100f),
+            hurtScore = state.hurtScore.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+            afterglowExpiresAtMillis = state.afterglowExpiresAtMillis.coerceAtLeast(0L),
+            lastInteractionAtMillis = state.lastInteractionAtMillis.coerceAtLeast(0L),
+            lastDecayAtMillis = state.lastDecayAtMillis.coerceAtLeast(0L),
+            hurtClearedAtMillis = state.hurtClearedAtMillis.coerceAtLeast(0L),
+            lastHurtIncrementAtMillis = state.lastHurtIncrementAtMillis.coerceAtLeast(0L),
+            banterComboCount = state.banterComboCount.coerceAtLeast(0)
+        )
+        val cv = ContentValues().apply {
+            put("id", AFFECTIVE_STATE_PRIMARY_ID)
+            put("valence", clamped.valence)
+            put("arousal", clamped.arousal)
+            put("attachment", clamped.attachment)
+            put("hurt_score", clamped.hurtScore)
+            put("afterglow_tag", clamped.afterglowTag.wireValue)
+            put("afterglow_expires_at_ms", clamped.afterglowExpiresAtMillis)
+            put("last_interaction_at_ms", clamped.lastInteractionAtMillis)
+            put("last_decay_at_ms", clamped.lastDecayAtMillis)
+            put("dominant_drive", clamped.dominantDrive.wireValue)
+            put("hurt_cleared_at_ms", clamped.hurtClearedAtMillis)
+            put("last_hurt_increment_at_ms", clamped.lastHurtIncrementAtMillis)
+            put("momentum_state", clamped.momentumState.wireValue)
+            put("banter_combo_count", clamped.banterComboCount)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_JARVIS_AFFECTIVE_STATE,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return clamped
+    }
+
+    @Synchronized
+    fun resetAffectiveState(
+        attachmentFloor: Float = JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT,
+        nowMs: Long = System.currentTimeMillis()
+    ): JarvisAffectiveStateRecord {
+        val fresh = JarvisAffectiveStateRecord(
+            valence = JarvisAffectiveStateRecord.DEFAULT_VALENCE,
+            arousal = JarvisAffectiveStateRecord.DEFAULT_AROUSAL,
+            attachment = maxOf(JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT, attachmentFloor).coerceIn(0f, 100f),
+            hurtScore = JarvisAffectiveStateRecord.DEFAULT_HURT_SCORE,
+            afterglowTag = AfterglowTag.NONE,
+            afterglowExpiresAtMillis = 0L,
+            lastInteractionAtMillis = nowMs,
+            lastDecayAtMillis = nowMs,
+            dominantDrive = DominantInternalDrive.NONE,
+            hurtClearedAtMillis = nowMs,
+            lastHurtIncrementAtMillis = 0L,
+            momentumState = EmotionalMomentumState.STEADY,
+            banterComboCount = 0
+        )
+        return upsertAffectiveState(fresh)
+    }
+
+    @Synchronized
+    fun insertEmotionalImprint(record: EmotionalMemoryImprintRecord): EmotionalMemoryImprintRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        if (PromiseAndGagSanitizer.containsBlockedSecret(record.summary)) return null
+        val sanitized = PromiseAndGagSanitizer.sanitizeZeroLeak(record.summary)
+        if (sanitized.isBlank()) return null
+
+        val normNew = MemoryTopicHasher.normalizeFactKey(sanitized)
+        val existing = getAllEmotionalImprintsLocked(limit = 40).firstOrNull {
+            MemoryTopicHasher.normalizeFactKey(it.summary) == normNew &&
+                it.jarvisEmotionTag == record.jarvisEmotionTag
+        }
+        if (existing != null) {
+            return existing
+        }
+
+        val finalRecord = record.copy(
+            id = record.id.ifBlank { "imp_${UUID.randomUUID().toString().take(10)}" },
+            linkedMemoryId = record.linkedMemoryId?.trim()?.takeIf { it.isNotEmpty() },
+            summary = sanitized,
+            emotionalImpact = record.emotionalImpact.coerceIn(1, 10),
+            createdAtMillis = if (record.createdAtMillis > 0L) record.createdAtMillis else System.currentTimeMillis()
+        )
+        val cv = ContentValues().apply {
+            put("id", finalRecord.id)
+            if (finalRecord.linkedMemoryId != null) {
+                put("linked_memory_id", finalRecord.linkedMemoryId)
+            } else {
+                putNull("linked_memory_id")
+            }
+            put("jarvis_emotion_tag", finalRecord.jarvisEmotionTag.wireValue)
+            put("summary_enc", encryptField(finalRecord.summary))
+            put("emotional_impact", finalRecord.emotionalImpact)
+            put("unresolved_tension", if (finalRecord.unresolvedTension) 1 else 0)
+            put("created_at_ms", finalRecord.createdAtMillis)
+            if (finalRecord.followedUpAtMillis != null) {
+                put("followed_up_at_ms", finalRecord.followedUpAtMillis)
+            } else {
+                putNull("followed_up_at_ms")
+            }
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_EMOTIONAL_MEMORY_IMPRINTS,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return finalRecord
+    }
+
+    @Synchronized
+    fun getAllEmotionalImprints(limit: Int = 50): List<EmotionalMemoryImprintRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return getAllEmotionalImprintsLocked(limit)
+    }
+
+    private fun getAllEmotionalImprintsLocked(limit: Int): List<EmotionalMemoryImprintRecord> {
+        val out = mutableListOf<EmotionalMemoryImprintRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, linked_memory_id, jarvis_emotion_tag, summary_enc, emotional_impact,
+                   unresolved_tension, created_at_ms, followed_up_at_ms
+            FROM $TABLE_EMOTIONAL_MEMORY_IMPRINTS
+            ORDER BY created_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.coerceIn(1, 200).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val summary = decryptField(c.getString(3).orEmpty())
+                if (summary.isNotBlank()) {
+                    out.add(
+                        EmotionalMemoryImprintRecord(
+                            id = c.getString(0),
+                            linkedMemoryId = if (c.isNull(1)) null else c.getString(1),
+                            jarvisEmotionTag = EmotionalImprintTag.fromWire(c.getString(2)),
+                            summary = summary,
+                            emotionalImpact = c.getInt(4).coerceIn(1, 10),
+                            unresolvedTension = c.getInt(5) != 0,
+                            createdAtMillis = c.getLong(6),
+                            followedUpAtMillis = if (c.isNull(7)) null else c.getLong(7)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Returns at most top [limit] (default 2) emotional imprints for `UnifiedJarvisSoulProvider`:
+     * strictly prioritizes `unresolvedTension == true` within 48h that have NEVER been followed up
+     * (`followedUpAtMillis == null`, Safeguard #3 single follow-up guard), then recent high-impact imprints.
+     */
+    @Synchronized
+    fun getTopEmotionalImprintsForPrompt(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 2
+    ): List<EmotionalMemoryImprintRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val all = getAllEmotionalImprintsLocked(limit = 40)
+        val maxItems = limit.coerceIn(1, 2)
+        val unresolved = all
+            .filter { it.isUnresolvedWithin48hAt(nowMs) }
+            .sortedWith(
+                compareByDescending<EmotionalMemoryImprintRecord> { it.emotionalImpact }
+                    .thenByDescending { it.createdAtMillis }
+            )
+        val remaining = all
+            .filter { it !in unresolved && it.followedUpAtMillis == null && (nowMs - it.createdAtMillis) in 0L..(7L * 24L * 3600_000L) }
+            .sortedWith(
+                compareByDescending<EmotionalMemoryImprintRecord> { it.emotionalImpact }
+                    .thenByDescending { it.createdAtMillis }
+            )
+        return (unresolved + remaining).take(maxItems)
+    }
+
+    @Synchronized
+    fun markEmotionalImprintFollowedUp(id: String, followedUpAtMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return 0
+        val cv = ContentValues().apply {
+            put("followed_up_at_ms", followedUpAtMs)
+            put("unresolved_tension", 0)
+        }
+        return writableDatabase.update(
+            TABLE_EMOTIONAL_MEMORY_IMPRINTS,
+            cv,
+            "id = ? AND followed_up_at_ms IS NULL",
+            arrayOf(cleanId)
+        )
+    }
+
+    @Synchronized
+    fun deleteEmotionalImprintsByLinkedMemoryId(memoryId: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = memoryId.trim()
+        if (cleanId.isEmpty()) return 0
+        return writableDatabase.delete(
+            TABLE_EMOTIONAL_MEMORY_IMPRINTS,
+            "linked_memory_id = ?",
+            arrayOf(cleanId)
+        )
+    }
+
+    @Synchronized
+    fun deleteEmotionalImprintsMatchingFact(fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        if (normFact.length < 6) return 0
+        val snippet = normFact.take(28)
+        val idsToDelete = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT id, summary_enc FROM $TABLE_EMOTIONAL_MEMORY_IMPRINTS",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                val normRow = MemoryTopicHasher.normalizeFactKey(summary)
+                if (normRow == normFact ||
+                    normRow.contains(snippet) ||
+                    (normRow.length >= 10 && normFact.contains(normRow.take(28)))
+                ) {
+                    if (id.isNotBlank()) idsToDelete.add(id)
+                }
+            }
+        }
+        var deleted = 0
+        for (id in idsToDelete) {
+            deleted += writableDatabase.delete(TABLE_EMOTIONAL_MEMORY_IMPRINTS, "id = ?", arrayOf(id))
+        }
+        return deleted
+    }
+
+    @Synchronized
+    fun clearAllEmotionalImprints(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_EMOTIONAL_MEMORY_IMPRINTS, null, null)
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -3258,7 +3593,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 16
+        const val DB_VERSION = 17
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -3274,7 +3609,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_COMPANION_BOND_STATE = "companion_bond_state"
         const val TABLE_BROKEN_PROMISES_AND_GAGS = "broken_promises_and_gags"
         const val TABLE_CURIOSITY_QUEUE = "curiosity_queue"
+        const val TABLE_JARVIS_AFFECTIVE_STATE = "jarvis_affective_state"
+        const val TABLE_EMOTIONAL_MEMORY_IMPRINTS = "emotional_memory_imprints"
         private const val BOND_STATE_PRIMARY_ID = "primary"
+        private const val AFFECTIVE_STATE_PRIMARY_ID = "primary"
 
         const val IDX_HISTORY_TS = "idx_reply_history_ts"
         const val IDX_HISTORY_SENDER_KEY = "idx_reply_history_sender_key"
@@ -3290,6 +3628,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_CHECKIN_TS = "idx_proactive_checkin_ts"
         const val IDX_PROMISES_GAGS_ELIGIBLE = "idx_promises_gags_eligible"
         const val IDX_CURIOSITY_QUEUE_ACTIVE = "idx_curiosity_queue_active"
+        const val IDX_IMPRINTS_LINKED_MEM = "idx_emotional_imprints_linked_mem"
+        const val IDX_IMPRINTS_TENSION_TS = "idx_emotional_imprints_tension_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

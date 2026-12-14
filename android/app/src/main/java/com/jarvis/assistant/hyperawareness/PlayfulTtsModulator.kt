@@ -24,7 +24,14 @@ enum class ProsodyTagType(
     SLOW_SARCASM("[SLOW_SARCASM]", 0.94f, 0.88f, 0L),
     WHISPER_TEASE("[WHISPER_TEASE]", 0.96f, 0.92f, 0L),
     PAUSE_SHORT("[PAUSE_SHORT]", 1.00f, 1.00f, 250L),
-    PAUSE_DRAMATIC("[PAUSE_DRAMATIC]", 1.00f, 1.00f, 500L)
+    PAUSE_DRAMATIC("[PAUSE_DRAMATIC]", 1.00f, 1.00f, 500L),
+    EXCITED_FAST("[EXCITED_FAST]", 1.09f, 1.16f, 0L),
+    GRUMPY_LOW("[GRUMPY_LOW]", 0.91f, 0.93f, 0L),
+    SOFT_CARE("[SOFT_CARE]", 0.95f, 0.89f, 0L),
+    SLEEPY_SOFT("[SLEEPY_SOFT]", 0.92f, 0.87f, 0L),
+    SIGH("[SIGH]", 0.94f, 0.91f, 320L),
+    YAWN("[YAWN]", 0.91f, 0.86f, 420L),
+    HESITATE("[HESITATE]", 0.98f, 0.94f, 280L)
 }
 
 data class ProsodyChunk(
@@ -37,6 +44,7 @@ data class ProsodyChunk(
 
 enum class ProsodyPlaybackSource {
     NEURAL_GEMINI_TTS,
+    OFFLINE_WHISPER_CARD_DOWNGRADE,
     OFFLINE_ANDROID_TTS_FALLBACK,
     SKIPPED_EMPTY,
     FAILED_ONLINE_NO_ROBOTIC_FALLBACK,
@@ -75,12 +83,16 @@ object PlayfulTtsModulator {
     const val PAUSE_POLL_SLICE_MS = 25L
 
     private val PROSODY_TOKEN_REGEX = Regex(
-        "\\[(YELL|DRAMA|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC)\\]",
+        "\\[(YELL|DRAMA|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE)\\]",
         RegexOption.IGNORE_CASE
     )
 
+    private val STAGE_DIRECTION_ASTERISK_REGEX = Regex(
+        "(?<!\\*)\\*(?!\\*)([a-zA-Z][a-zA-Z\\s'\\-]{1,34})\\*(?!\\*)"
+    )
+
     private val NON_PROSODY_CONTROL_REGEX = Regex(
-        "\\[(?:SILENT_HOLD|SILENT_HUMAN_TALK|SKIP_PROACTIVE|PROACTIVE_SPEAK|WAIT_MORE|STATE_SHIFT\\s*:[^\\]]+)\\]",
+        "\\[(?:SILENT_HOLD|SILENT_HUMAN_TALK|SKIP_PROACTIVE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SPEAK|WAIT_MORE|STATE_SHIFT\\s*:[^\\]]+)\\]",
         RegexOption.IGNORE_CASE
     )
 
@@ -118,7 +130,8 @@ object PlayfulTtsModulator {
     ): List<ProsodyChunk> {
         val preCleaned = rawText
             .replace(NON_PROSODY_CONTROL_REGEX, " ")
-            .replace(Regex("</?(?:immediate_prior_turn|recent_unified_dialogue|untrusted_live_context)[^>]*>", RegexOption.IGNORE_CASE), " ")
+            .replace(STAGE_DIRECTION_ASTERISK_REGEX, " ")
+            .replace(Regex("</?(?:immediate_prior_turn|recent_unified_dialogue|untrusted_live_context|emotional_memory_imprints)[^>]*>", RegexOption.IGNORE_CASE), " ")
             .trim()
         if (preCleaned.isEmpty()) return emptyList()
 
@@ -168,6 +181,25 @@ object PlayfulTtsModulator {
                 "DRAMA" -> activeTag = ProsodyTagType.DRAMA
                 "SLOW_SARCASM" -> activeTag = ProsodyTagType.SLOW_SARCASM
                 "WHISPER_TEASE" -> activeTag = ProsodyTagType.WHISPER_TEASE
+                "EXCITED_FAST" -> activeTag = ProsodyTagType.EXCITED_FAST
+                "GRUMPY_LOW" -> activeTag = ProsodyTagType.GRUMPY_LOW
+                "SOFT_CARE" -> activeTag = ProsodyTagType.SOFT_CARE
+                "SLEEPY_SOFT" -> activeTag = ProsodyTagType.SLEEPY_SOFT
+                "SIGH" -> {
+                    activeTag = ProsodyTagType.SIGH
+                    pendingPauseMs = (pendingPauseMs + ProsodyTagType.SIGH.pauseMs)
+                        .coerceAtMost(MAX_COMBINED_PAUSE_MS)
+                }
+                "YAWN" -> {
+                    activeTag = ProsodyTagType.YAWN
+                    pendingPauseMs = (pendingPauseMs + ProsodyTagType.YAWN.pauseMs)
+                        .coerceAtMost(MAX_COMBINED_PAUSE_MS)
+                }
+                "HESITATE" -> {
+                    activeTag = ProsodyTagType.HESITATE
+                    pendingPauseMs = (pendingPauseMs + ProsodyTagType.HESITATE.pauseMs)
+                        .coerceAtMost(MAX_COMBINED_PAUSE_MS)
+                }
                 "PAUSE_SHORT" -> pendingPauseMs = (pendingPauseMs + ProsodyTagType.PAUSE_SHORT.pauseMs)
                     .coerceAtMost(MAX_COMBINED_PAUSE_MS)
                 "PAUSE_DRAMATIC" -> pendingPauseMs = (pendingPauseMs + ProsodyTagType.PAUSE_DRAMATIC.pauseMs)
@@ -201,10 +233,17 @@ object PlayfulTtsModulator {
         baseRate: Float
     ): Pair<Float, Float> {
         return when (tag) {
-            ProsodyTagType.YELL -> clampPlaybackParam(tag.pitch) to clampPlaybackParam(tag.rate)
-            ProsodyTagType.DRAMA -> clampPlaybackParam(tag.pitch) to clampPlaybackParam(tag.rate)
-            ProsodyTagType.SLOW_SARCASM -> clampPlaybackParam(tag.pitch) to clampPlaybackParam(tag.rate)
-            ProsodyTagType.WHISPER_TEASE -> clampPlaybackParam(tag.pitch) to clampPlaybackParam(tag.rate)
+            ProsodyTagType.YELL,
+            ProsodyTagType.DRAMA,
+            ProsodyTagType.SLOW_SARCASM,
+            ProsodyTagType.WHISPER_TEASE,
+            ProsodyTagType.EXCITED_FAST,
+            ProsodyTagType.GRUMPY_LOW,
+            ProsodyTagType.SOFT_CARE,
+            ProsodyTagType.SLEEPY_SOFT,
+            ProsodyTagType.SIGH,
+            ProsodyTagType.YAWN,
+            ProsodyTagType.HESITATE -> clampPlaybackParam(tag.pitch) to clampPlaybackParam(tag.rate)
             ProsodyTagType.NONE,
             ProsodyTagType.PAUSE_SHORT,
             ProsodyTagType.PAUSE_DRAMATIC -> basePitch to baseRate
@@ -364,21 +403,20 @@ object PlayfulTtsModulator {
             )
         }
 
-        // Device is genuinely offline — invoke logged offline Android TTS last resort
-        lastPlaybackSource = ProsodyPlaybackSource.OFFLINE_ANDROID_TTS_FALLBACK
-        lastFallbackReason = "device_offline_last_resort"
-        Log.i(TAG, "Device offline — routing modulated speech to offline Android TTS last resort.")
-        val offlineOk = if (offlineFallbackChunkPlayer != null) {
-            runCatching { offlineFallbackChunkPlayer(chunks) }.getOrDefault(false)
-        } else {
-            false
-        }
+        // V3 Ultra 100% Pure Single-Voice Lock:
+        // When offline, NEVER break immersion with robotic Android TextToSpeech.
+        // Silently downgrade to CompanionWhisperClayCard (+ guarded haptic handled by caller).
+        @Suppress("UNUSED_EXPRESSION")
+        offlineFallbackChunkPlayer
+        lastPlaybackSource = ProsodyPlaybackSource.OFFLINE_WHISPER_CARD_DOWNGRADE
+        lastFallbackReason = "device_offline_silent_whisper_card_lock"
+        Log.i(TAG, "Device offline — Pure Single-Voice Lock active: silent Whisper Card downgrade (zero robotic TTS).")
         return ProsodyPlaybackResult(
-            played = offlineOk,
-            source = ProsodyPlaybackSource.OFFLINE_ANDROID_TTS_FALLBACK,
-            chunksPlayed = if (offlineOk) chunks.size else 0,
+            played = false,
+            source = ProsodyPlaybackSource.OFFLINE_WHISPER_CARD_DOWNGRADE,
+            chunksPlayed = 0,
             totalChunks = chunks.size,
-            fallbackReason = "device_offline_last_resort"
+            fallbackReason = "device_offline_silent_whisper_card_lock"
         )
     }
 
@@ -408,9 +446,7 @@ object PlayfulTtsModulator {
                 playWavChunk = { wavBytes, pitch, rate ->
                     pipeline.playWavBytesWithModulation(wavBytes, pitch, rate)
                 },
-                offlineFallbackChunkPlayer = { chunks ->
-                    pipeline.speakModulatedOfflineFallback(chunks, languageCode)
-                }
+                offlineFallbackChunkPlayer = null
             )
         } finally {
             pipeline.finishModulatedPlayback()

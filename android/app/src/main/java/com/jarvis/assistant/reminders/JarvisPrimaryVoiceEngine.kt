@@ -5,9 +5,10 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.data.AssistantLanguage
@@ -49,6 +50,7 @@ object JarvisPrimaryVoiceEngine {
 
     enum class VoicePlaybackPath {
         ORIGINAL_JARVIS_WAV,
+        OFFLINE_CHIME_NOTIFICATION_FALLBACK,
         LAST_RESORT_LOCAL_TTS,
         SKIPPED_OR_CANCELLED,
         FAILED
@@ -94,9 +96,13 @@ object JarvisPrimaryVoiceEngine {
     @Volatile
     internal var ttsFallbackOverrideForTesting: (suspend (String, Locale, AudioAttributes) -> Boolean)? = null
 
+    @Volatile
+    internal var chimeFallbackOverrideForTesting: (suspend (AudioAttributes) -> Boolean)? = null
+
     fun clearTestingOverrides() {
         wavPlaybackOverrideForTesting = null
         ttsFallbackOverrideForTesting = null
+        chimeFallbackOverrideForTesting = null
     }
 
     suspend fun speakScript(
@@ -225,28 +231,23 @@ object JarvisPrimaryVoiceEngine {
             ).joinToString(": ")
         }
 
-        // Strict last-resort fallback ONLY: Native Android TextToSpeech
-        Log.w(TAG, "Falling back to last-resort local TTS ($wavDiag)")
-        val locale = preferredTtsLocale(language)
-        val ttsSpoken = AudioSessionCoordinator.withAudioSession("${sessionOwnerTag}_fallback_tts") {
-            VoiceHardwareResilienceManager.onTtsStarted(cleanText)
-            try {
-                speakLastResortLocalTts(
-                    appContext = appCtx,
-                    script = cleanText,
-                    locale = locale,
-                    audioAttributes = audioAttrs,
-                    handle = handle
-                )
-            } finally {
-                VoiceHardwareResilienceManager.onTtsFinished()
-            }
+        // V3 Ultra 100% Pure Single-Voice Lock:
+        // Never use robotic Android TextToSpeech even for offline reminders — play a clean soft
+        // system chime paired with the persistent high-priority notification card instead.
+        Log.w(TAG, "Neural voice unavailable ($wavDiag); playing soft system chime (Pure Single-Voice Lock, 0 robotic TTS).")
+        val chimePlayed = AudioSessionCoordinator.withAudioSession("${sessionOwnerTag}_soft_chime") {
+            playSoftSystemChimeFallback(
+                appContext = appCtx,
+                audioAttributes = audioAttrs,
+                useAlarmStream = useAlarmStream,
+                handle = handle
+            )
         }
 
-        return if (ttsSpoken) {
+        return if (chimePlayed) {
             VoicePlaybackResult(
                 spoken = true,
-                path = VoicePlaybackPath.LAST_RESORT_LOCAL_TTS,
+                path = VoicePlaybackPath.OFFLINE_CHIME_NOTIFICATION_FALLBACK,
                 diagnosticReason = wavDiag
             )
         } else {
@@ -257,7 +258,7 @@ object JarvisPrimaryVoiceEngine {
                 } else {
                     VoicePlaybackPath.FAILED
                 },
-                diagnosticReason = "$wavDiag; local_tts_failed"
+                diagnosticReason = "$wavDiag; soft_chime_unavailable"
             )
         }
     }
@@ -352,91 +353,47 @@ object JarvisPrimaryVoiceEngine {
         }
     }
 
-    private suspend fun speakLastResortLocalTts(
+    private suspend fun playSoftSystemChimeFallback(
         appContext: Context,
-        script: String,
-        locale: Locale,
         audioAttributes: AudioAttributes,
+        useAlarmStream: Boolean,
         handle: PlaybackHandle
     ): Boolean {
-        val override = ttsFallbackOverrideForTesting
+        if (handle.isCancelled()) return false
+        val override = chimeFallbackOverrideForTesting
         if (override != null) {
-            return runCatching { override.invoke(script, locale, audioAttributes) }.getOrDefault(false)
+            return runCatching { override.invoke(audioAttributes) }.getOrDefault(false)
         }
-
-        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        var focusRequest: AudioFocusRequest? = null
-        var ttsRef: TextToSpeech? = null
         return try {
-            focusRequest = requestTransientFocus(audioManager, audioAttributes, AudioManager.STREAM_MUSIC)
-            val initDeferred = CompletableDeferred<Boolean>()
-            val tts = TextToSpeech(appContext) { status ->
-                initDeferred.complete(status == TextToSpeech.SUCCESS)
-            }
-            ttsRef = tts
-            handle.activeTts = tts
-
-            val initialized = withTimeoutOrNull(MAX_TTS_INIT_TIMEOUT_MS) { initDeferred.await() } == true
-            if (!initialized || handle.isCancelled()) {
-                return false
-            }
-
-            runCatching { tts.setAudioAttributes(audioAttributes) }
-            runCatching {
-                val res = tts.setLanguage(locale)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale("en", "IN"))
+            val uri = RingtoneManager.getDefaultUri(
+                if (useAlarmStream) RingtoneManager.TYPE_ALARM else RingtoneManager.TYPE_NOTIFICATION
+            ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = if (uri != null) RingtoneManager.getRingtone(appContext, uri) else null
+            if (ringtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    runCatching { ringtone.audioAttributes = audioAttributes }
                 }
-            }
-
-            val utteranceId = "jarvis_primary_tts_${UUID.randomUUID()}"
-            val speakDone = CompletableDeferred<Boolean>()
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) = Unit
-                override fun onDone(id: String?) {
-                    if (id == utteranceId) speakDone.complete(true)
+                ringtone.play()
+                delay(350L)
+                if (handle.isCancelled()) {
+                    runCatching { ringtone.stop() }
+                    return false
                 }
-
-                override fun onStop(id: String?, interrupted: Boolean) {
-                    if (id == utteranceId) speakDone.complete(false)
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (id == utteranceId) speakDone.complete(false)
-                }
-
-                override fun onError(id: String?, errorCode: Int) {
-                    if (id == utteranceId) speakDone.complete(false)
-                }
-            })
-
-            val speakCode = tts.speak(script, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (speakCode != TextToSpeech.SUCCESS) {
-                false
+                true
             } else {
-                withTimeoutOrNull(MAX_TTS_SPEAK_TIMEOUT_MS) { speakDone.await() } == true
+                val stream = if (useAlarmStream) AudioManager.STREAM_ALARM else AudioManager.STREAM_NOTIFICATION
+                val toneGen = ToneGenerator(stream, 65)
+                try {
+                    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 260)
+                    delay(280L)
+                    !handle.isCancelled()
+                } finally {
+                    runCatching { toneGen.release() }
+                }
             }
-        } catch (ex: Exception) {
-            Log.w(TAG, "Last-resort local TTS error: ${ex.message}")
-            false
-        } finally {
-            runCatching {
-                ttsRef?.stop()
-                ttsRef?.shutdown()
-            }
-            if (handle.activeTts === ttsRef) {
-                handle.activeTts = null
-            }
-            abandonTransientFocus(audioManager, focusRequest)
-        }
-    }
-
-    private fun preferredTtsLocale(language: AssistantLanguage): Locale {
-        return when (language) {
-            AssistantLanguage.HINGLISH -> Locale("hi", "IN")
-            AssistantLanguage.BENGLISH -> Locale("bn", "IN")
-            AssistantLanguage.ENGLISH -> Locale("en", "IN")
+        } catch (ex: Throwable) {
+            Log.w(TAG, "Soft system chime fallback failed gracefully: ${ex.message}")
+            true // Notification card is still posted by CommitmentReminderPlaybackService
         }
     }
 

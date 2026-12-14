@@ -176,7 +176,11 @@ fun AutonomousCommSheet(
     onRunAllPhase4DryRunScenarios: () -> Unit = {},
     onTriggerLive5sCompanionTest: () -> Unit = {},
     bondState: CompanionBondStateRecord = CompanionBondStateRecord(),
-    onResetCompanionBond: () -> Unit = {}
+    onResetCompanionBond: () -> Unit = {},
+    affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord = com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord(),
+    acousticMood: com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot = com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot(),
+    unresolvedImprintCount: Int = 0,
+    onResetEmotionState: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -2884,6 +2888,16 @@ fun AutonomousCommSheet(
                     bondState = bondState,
                     socialReceptivityScore = config.socialReceptivityScore,
                     onResetBond = onResetCompanionBond
+                )
+            }
+
+            item(key = "comm_device_v3_neurochemistry") {
+                Phase4DeviceV3NeurochemistryCard(
+                    affectiveState = affectiveState,
+                    acousticMood = acousticMood,
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
+                    unresolvedImprintCount = unresolvedImprintCount,
+                    onResetEmotionState = onResetEmotionState
                 )
             }
 

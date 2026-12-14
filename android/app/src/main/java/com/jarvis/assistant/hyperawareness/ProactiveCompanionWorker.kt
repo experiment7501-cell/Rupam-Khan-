@@ -165,7 +165,11 @@ class ProactiveCompanionWorker(
         ): LiveCompanionCheckInRunResult {
             val appCtx = context.applicationContext
             val nowMs = evalCtxOverride?.nowMs ?: System.currentTimeMillis()
-            val config = configOverride ?: UserConfigRepository.getInstance(appCtx).currentConfig
+            val config = configOverride ?: run {
+                val repo = UserConfigRepository.getInstance(appCtx)
+                runCatching { repo.applyPassiveReceptivityRecovery(nowMs) }
+                repo.currentConfig
+            }
             val memoryRepo = memoryRepoOverride ?: UnifiedMemoryRepository.getInstance(appCtx)
             val db = JarvisAutonomousDatabase.getInstance(appCtx)
             val bondState = BondEscalationEngine.getCurrentState(appCtx)
@@ -306,6 +310,12 @@ class ProactiveCompanionWorker(
                 val curiosityItems = runCatching {
                     db.peekUnconsumedCuriosityItems(nowMs = nowMs, limit = 3)
                 }.getOrDefault(emptyList())
+                val affectiveState = runCatching {
+                    AffectiveNeuroEngine.getDecayedState(appCtx, nowMs)
+                }.getOrDefault(AffectiveNeuroEngine.currentState)
+                val topEmotionalImprints = runCatching {
+                    db.getTopEmotionalImprintsForPrompt(nowMs = nowMs, limit = 2)
+                }.getOrDefault(emptyList())
 
                 val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
                     config = config,
@@ -316,7 +326,10 @@ class ProactiveCompanionWorker(
                     selectedVibe = vibeSelection.vibe,
                     bondState = bondState,
                     eligiblePromisesAndGags = eligiblePromises,
-                    curiosityQueueItems = curiosityItems
+                    curiosityQueueItems = curiosityItems,
+                    affectiveState = affectiveState,
+                    emotionalMemoryImprints = topEmotionalImprints,
+                    acousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot
                 )
 
                 val effectiveGenerator: suspend (String) -> String? = llmOpenerGenerator ?: { promptText ->
@@ -363,6 +376,25 @@ class ProactiveCompanionWorker(
                             db.consumeCuriosityItem(topCuriosity.id)
                         }
                     }
+                    // V3 Safeguard #3: Single follow-up guard so unresolvedTension imprints are followed up at most once
+                    val matchedImprint = topEmotionalImprints.firstOrNull { imprint ->
+                        imprint.summary.lowercase().split(" ")
+                            .filter { it.length >= 4 }
+                            .any { word -> openerLower.contains(word) }
+                    } ?: topEmotionalImprints.firstOrNull { it.unresolvedTension }
+                    if (matchedImprint != null) {
+                        db.markEmotionalImprintFollowedUp(matchedImprint.id, nowMs)
+                    }
+                }
+
+                // V3 Safe Emotional Haptic on Whisper Card delivery (respects DND/Silent/Haptic Settings & arms 300ms mic guard)
+                runCatching {
+                    AffectiveHapticsEngine.triggerForWhisperCard(
+                        context = appCtx,
+                        state = affectiveState,
+                        drive = affectiveState.dominantDrive,
+                        nowMillis = nowMs
+                    )
                 }
 
                 // V2.5 MANDATORY WRITE-BEFORE-HANDOFF:

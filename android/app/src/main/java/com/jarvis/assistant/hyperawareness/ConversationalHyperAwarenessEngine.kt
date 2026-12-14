@@ -7,6 +7,7 @@ import java.time.Clock
 import java.util.concurrent.atomic.AtomicReference
 
 enum class LiveVoiceAwarenessState(val displayLabel: String, val badgeLabel: String) {
+    STANDBY_IDLE("Idle · Standby", "Standby"),
     ACTIVE_DIALOGUE("Active Dialogue", "Active"),
     SILENT_HOLD("Silent Hold", "Silent Hold"),
     AMBIENT_HUMAN_CONVERSATION_GUARD("Ambient Human Guard", "Human Chat Guard"),
@@ -14,8 +15,8 @@ enum class LiveVoiceAwarenessState(val displayLabel: String, val badgeLabel: Str
 }
 
 data class LiveVoiceAwarenessSnapshot(
-    val state: LiveVoiceAwarenessState = LiveVoiceAwarenessState.ACTIVE_DIALOGUE,
-    val reason: String = "ready",
+    val state: LiveVoiceAwarenessState = LiveVoiceAwarenessState.STANDBY_IDLE,
+    val reason: String = "standby_ready",
     val updatedAtMs: Long = 0L,
     val userNearFieldRmsBaseline: Float = 0.45f,
     val thinkingPauseExtendedMs: Long = 0L,
@@ -80,6 +81,7 @@ open class ConversationalAwarenessFsm(
             LiveVoiceAwarenessState.SILENT_HOLD,
             LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD,
             LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL -> true
+            LiveVoiceAwarenessState.STANDBY_IDLE,
             LiveVoiceAwarenessState.ACTIVE_DIALOGUE -> false
         }
     }
@@ -382,11 +384,26 @@ open class ConversationalAwarenessFsm(
         }
     }
 
+    /**
+     * V3 Live Hotfix #3: Transitions Live Voice FSM to `STANDBY_IDLE` (`Idle · Standby`)
+     * when no live mic/audio session is active. Never blocks Arbitrator or 8-Gate Shield.
+     */
+    fun enterStandbyIdle(reason: String = "session_stopped") {
+        val ts = nowMs()
+        synchronized(stateLock) {
+            _snapshot.value = LiveVoiceAwarenessSnapshot(
+                state = LiveVoiceAwarenessState.STANDBY_IDLE,
+                reason = reason,
+                updatedAtMs = ts
+            )
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         onImmediateSilentHoldCallback = null
         onSilentHoldBackoffCallback = null
-        preSuspensionState.set(LiveVoiceAwarenessState.ACTIVE_DIALOGUE)
+        preSuspensionState.set(LiveVoiceAwarenessState.STANDBY_IDLE)
         _snapshot.value = LiveVoiceAwarenessSnapshot()
     }
 

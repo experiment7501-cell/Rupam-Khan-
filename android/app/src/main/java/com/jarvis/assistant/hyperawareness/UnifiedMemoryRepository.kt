@@ -356,6 +356,8 @@ class UnifiedMemoryRepository(
         }
         autonomousDb.deletePromisesOrGagsMatchingFact(entry.fact)
         autonomousDb.deleteCuriosityItemsMatchingFact(entry.fact)
+        autonomousDb.deleteEmotionalImprintsByLinkedMemoryId(entry.id)
+        autonomousDb.deleteEmotionalImprintsMatchingFact(entry.fact)
         UnifiedConversationMemory.purgeTurnsMatchingFact(entry.fact)
         runCatching { onMemoryDeletedListener?.invoke(entry.id, entry.topicHash, entry.fact) }
         ProactivePresenceEngine.purgeActiveReferenceForMemory(entry.id, entry.topicHash, entry.fact)
@@ -371,6 +373,8 @@ class UnifiedMemoryRepository(
         autonomousDb.clearAllPromisesAndGags()
         autonomousDb.clearAllCuriosityQueue()
         for (item in currentEpisodic) {
+            autonomousDb.deleteEmotionalImprintsByLinkedMemoryId(item.id)
+            autonomousDb.deleteEmotionalImprintsMatchingFact(item.fact)
             UnifiedConversationMemory.purgeTurnsMatchingFact(item.fact)
             runCatching { onMemoryDeletedListener?.invoke(item.id, item.topicHash, item.fact) }
             ProactivePresenceEngine.purgeActiveReferenceForMemory(item.id, item.topicHash, item.fact)

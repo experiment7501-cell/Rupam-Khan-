@@ -168,6 +168,7 @@ class DeepAuditProductionFixesTest {
         val synthAttempts = AtomicInteger(0)
         val wavPlays = AtomicInteger(0)
         val ttsFallbacks = AtomicInteger(0)
+        val chimeFallbacks = AtomicInteger(0)
         val fakeWav = ByteArray(2048) { idx -> if (idx < 4) "RIFF"[idx].code.toByte() else 0x33 }
 
         // First attempt fails transiently, retry succeeds -> MUST speak Original Voice WAV with 0 local TTS
@@ -182,6 +183,10 @@ class DeepAuditProductionFixesTest {
         }
         JarvisPrimaryVoiceEngine.ttsFallbackOverrideForTesting = { _, _, _ ->
             ttsFallbacks.incrementAndGet()
+            true
+        }
+        JarvisPrimaryVoiceEngine.chimeFallbackOverrideForTesting = {
+            chimeFallbacks.incrementAndGet()
             true
         }
 
@@ -213,10 +218,11 @@ class DeepAuditProductionFixesTest {
             languageOverride = AssistantLanguage.HINGLISH
         )
         assertTrue(resFallback.spoken)
-        assertEquals(JarvisPrimaryVoiceEngine.VoicePlaybackPath.LAST_RESORT_LOCAL_TTS, resFallback.path)
+        assertEquals(JarvisPrimaryVoiceEngine.VoicePlaybackPath.OFFLINE_CHIME_NOTIFICATION_FALLBACK, resFallback.path)
         assertEquals(2, synthAttempts.get())
         assertEquals(0, wavPlays.get())
-        assertEquals(1, ttsFallbacks.get())
+        assertEquals(0, ttsFallbacks.get())
+        assertEquals(1, chimeFallbacks.get())
         assertTrue(resFallback.diagnosticReason.contains("original_voice_synthesis_unavailable"))
 
         // Cancelled handle skips synthesis & playback cleanly
@@ -228,13 +234,14 @@ class DeepAuditProductionFixesTest {
         )
         assertFalse(resCancelled.spoken)
         assertEquals(JarvisPrimaryVoiceEngine.VoicePlaybackPath.SKIPPED_OR_CANCELLED, resCancelled.path)
+        JarvisPrimaryVoiceEngine.chimeFallbackOverrideForTesting = null
     }
 
-    // ── Fix 4: SocialReceptivityScore Stuck 0 -> 70 Recovery & SQLite v15 ──
+    // ── Fix 4: SocialReceptivityScore Stuck 0 -> 70 Recovery & SQLite v17 ──
 
     @Test
     fun socialReceptivityScore_defaultsTo70_recoversStuckZeroWithoutDismissals_andPreservesRealZero() = runBlocking {
-        assertEquals(16, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(17, JarvisAutonomousDatabase.DB_VERSION)
         assertEquals(70, UserPersonalizationConfig().socialReceptivityScore)
 
         val db = JarvisAutonomousDatabase.getInstance(context)

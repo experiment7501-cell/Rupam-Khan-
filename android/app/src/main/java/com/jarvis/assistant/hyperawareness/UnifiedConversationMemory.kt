@@ -92,6 +92,20 @@ object UnifiedConversationMemory {
                     nowMs = inserted.timestampMs
                 )
             }
+            runCatching {
+                AffectiveNeuroEngine.onUserTurnObservedSync(
+                    context = contextForBondEvolution,
+                    userText = inserted.text,
+                    nowMillis = inserted.timestampMs
+                )
+            }
+            runCatching {
+                EmotionalImprintExtractor.extractAndPersistIfHighImpact(
+                    context = contextForBondEvolution,
+                    rawUserText = inserted.text,
+                    nowMillis = inserted.timestampMs
+                )
+            }
         }
         return inserted
     }
@@ -122,6 +136,20 @@ object UnifiedConversationMemory {
                     context = contextForBondEvolution,
                     userText = inserted.text,
                     nowMs = inserted.timestampMs
+                )
+            }
+            runCatching {
+                AffectiveNeuroEngine.onUserTurnObservedSync(
+                    context = contextForBondEvolution,
+                    userText = inserted.text,
+                    nowMillis = inserted.timestampMs
+                )
+            }
+            runCatching {
+                EmotionalImprintExtractor.extractAndPersistIfHighImpact(
+                    context = contextForBondEvolution,
+                    rawUserText = inserted.text,
+                    nowMillis = inserted.timestampMs
                 )
             }
         }

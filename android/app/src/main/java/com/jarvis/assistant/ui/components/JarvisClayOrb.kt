@@ -1,7 +1,10 @@
 package com.jarvis.assistant.ui.components
 
+import android.content.Context
 import android.graphics.Paint as AndroidPaint
+import android.os.PowerManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -37,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -61,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +74,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.jarvis.assistant.data.LiveConnectionState
+import com.jarvis.assistant.hyperawareness.AfterglowTag
+import com.jarvis.assistant.hyperawareness.BioClockPhase
+import com.jarvis.assistant.hyperawareness.BondStage
+import com.jarvis.assistant.hyperawareness.DominantInternalDrive
+import com.jarvis.assistant.hyperawareness.EmotionalMomentumState
+import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisMarkIcon
@@ -77,6 +90,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val orbShadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
@@ -97,6 +111,53 @@ private val orbShadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
  *   - Connecting / Thinking / Speaking: Deep Teal 3D sphere + 3 pulsing dots / waveform
  *   - Live Voice Call (`equalizerOnlyMode`): Large 228dp sphere with 8 centered white equalizer bars
  */
+enum class LivingOrbMoodPreset(val auraColor: Color, val rimGlowColor: Color) {
+    BASELINE_TERRACOTTA(Color(0xFFD96A43), Color(0xFFFFE5D4)),
+    JOY_PRIDE_AMBER(Color(0xFFF2A93B), Color(0xFFFFF2C2)),
+    MILD_HURT_SLATE(Color(0xFF6B7BA4), Color(0xFFD7E0F5)),
+    DEEP_EMPATHY_CYAN(Color(0xFF4CA9B0), Color(0xFFD2F5F7)),
+    SASSY_CHAOS_CORAL(Color(0xFFE9564E), Color(0xFFFFD6D1))
+}
+
+fun resolveLivingOrbMoodPreset(
+    affectiveState: JarvisAffectiveStateRecord?,
+    bioClockPhase: BioClockPhase = BioClockPhase.SHARP_DAY,
+    nowMs: Long = System.currentTimeMillis()
+): LivingOrbMoodPreset {
+    val state = affectiveState ?: return when (bioClockPhase) {
+        BioClockPhase.LATE_NIGHT_SOFT -> LivingOrbMoodPreset.DEEP_EMPATHY_CYAN
+        else -> LivingOrbMoodPreset.BASELINE_TERRACOTTA
+    }
+    val afterglow = state.activeAfterglowAt(nowMs)
+    return when {
+        state.dominantDrive == DominantInternalDrive.DEEP_EMPATHY ||
+            afterglow == AfterglowTag.DEEP_BOND ||
+            afterglow == AfterglowTag.QUIET_CARE ||
+            bioClockPhase == BioClockPhase.LATE_NIGHT_SOFT -> LivingOrbMoodPreset.DEEP_EMPATHY_CYAN
+
+        state.dominantDrive == DominantInternalDrive.PRIDE_HYPE ||
+            afterglow == AfterglowTag.PRIDE_WARMTH ||
+            state.valence >= 80f -> LivingOrbMoodPreset.JOY_PRIDE_AMBER
+
+        state.hurtScore >= 25f -> LivingOrbMoodPreset.MILD_HURT_SLATE
+
+        state.momentumState == EmotionalMomentumState.BANTER_COMBO ||
+            afterglow == AfterglowTag.PLAYFUL_BUZZ ||
+            state.arousal >= 74f -> LivingOrbMoodPreset.SASSY_CHAOS_CORAL
+
+        else -> LivingOrbMoodPreset.BASELINE_TERRACOTTA
+    }
+}
+
+/**
+ * Thermal & Battery Guard: pauses ambient Living Orb animations whenever the screen is
+ * backgrounded (`Lifecycle.State < STARTED`) or Android Battery Saver is active.
+ */
+fun shouldAnimateLivingOrb(
+    lifecycleAtLeastStarted: Boolean,
+    isBatterySaverOn: Boolean
+): Boolean = lifecycleAtLeastStarted && !isBatterySaverOn
+
 @Composable
 fun JarvisClayOrb(
     connectionState: LiveConnectionState,
@@ -107,10 +168,47 @@ fun JarvisClayOrb(
     isCalibratingIntro: Boolean = false,
     bootIntroPhase: BootIntroPhase = if (isCalibratingIntro) BootIntroPhase.BOOT else BootIntroPhase.DONE,
     equalizerOnlyMode: Boolean = false,
-    isMuted: Boolean = false
+    isMuted: Boolean = false,
+    affectiveState: JarvisAffectiveStateRecord? = null,
+    bioClockPhase: BioClockPhase = BioClockPhase.SHARP_DAY,
+    bondStage: BondStage = BondStage.STAGE_1_CHILL_DOST
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val isBatterySaverOn = remember(context, isLifecycleStarted) {
+        runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isPowerSaveMode == true
+        }.getOrDefault(false)
+    }
+    val animateAmbient = shouldAnimateLivingOrb(isLifecycleStarted, isBatterySaverOn)
+    val livingMoodPreset = remember(affectiveState, bioClockPhase) {
+        resolveLivingOrbMoodPreset(affectiveState, bioClockPhase)
+    }
+    val animatedEmotionalAura by animateColorAsState(
+        targetValue = livingMoodPreset.auraColor,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "livingOrbMoodAura"
+    )
+    val animatedAfterglowRim by animateColorAsState(
+        targetValue = livingMoodPreset.rimGlowColor,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "livingOrbAfterglowRim"
+    )
+    val hasActiveAfterglow = remember(affectiveState) {
+        affectiveState?.activeAfterglowAt(System.currentTimeMillis()) != AfterglowTag.NONE && affectiveState != null
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var wasPressed by remember { mutableStateOf(false) }
@@ -224,25 +322,65 @@ fun JarvisClayOrb(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "jarvisClayOrbMotion")
-    val breathPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orbBreathPhase"
-    )
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbWavePhase"
-    )
+    val circadianBreathMs = when (bioClockPhase) {
+        BioClockPhase.LATE_NIGHT_SOFT -> 3600
+        BioClockPhase.COZY_MORNING -> 3000
+        BioClockPhase.SHARP_DAY -> 2600
+        BioClockPhase.HIGH_ENERGY_EVENING -> 2100
+    }
+    val rawBreathPhase: Float
+    val wavePhase: Float
+    if (animateAmbient) {
+        val infiniteTransition = rememberInfiniteTransition(label = "jarvisClayOrbMotion")
+        val animatedBreath by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = circadianBreathMs, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orbBreathPhase"
+        )
+        val animatedWave by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orbWavePhase"
+        )
+        // Quantize idle breathing smoothly (~28fps equivalent steps) to keep thermal/GPU budget minimal
+        rawBreathPhase = if (!isListening && !isSpeaking && !isThinking) {
+            (animatedBreath * 28f).roundToInt() / 28f
+        } else {
+            animatedBreath
+        }
+        wavePhase = animatedWave
+    } else {
+        rawBreathPhase = 0.5f
+        wavePhase = 0f
+    }
+    val breathPhase = rawBreathPhase
+
+    // Natural blink rhythm (3.8s-6.2s) for ultra-minimalist geometric idle eyes
+    var isBlinking by remember { mutableStateOf(false) }
+    LaunchedEffect(animateAmbient, isListening, isSpeaking, isThinking, isMutedIdle, isBootCalibrating) {
+        val idleEyesActive = animateAmbient && !isListening && !isSpeaking && !isThinking && !isMutedIdle && !isBootCalibrating
+        if (!idleEyesActive) {
+            isBlinking = false
+            return@LaunchedEffect
+        }
+        var cycle = 0
+        while (true) {
+            val waitMs = if (bioClockPhase == BioClockPhase.LATE_NIGHT_SOFT) 3600L else (4200L + (cycle % 3) * 850L)
+            delay(waitMs)
+            isBlinking = true
+            delay(130L)
+            isBlinking = false
+            cycle++
+        }
+    }
 
     val targetScale = when {
         isPressed && !isBootCalibrating -> 0.945f
@@ -456,19 +594,34 @@ fun JarvisClayOrb(
                 val pressDepthPx = 3.2.dp.toPx() * pressFraction
                 val sphereCenter = Offset(center.x, center.y + sphereIntroOffsetY.value.dp.toPx() + pressDepthPx)
 
-                // 1. Delicate outer ambient embossed ring (steady neutral ring when muted)
+                // 1. V3 Living Emotion outer ambient embossed halo + afterglow sheen
+                val effectiveHaloColor = if (!isListening && !isSpeaking && !isThinking && !isMutedIdle && affectiveState != null) {
+                    animatedEmotionalAura
+                } else {
+                    cradleRingColor
+                }
                 val haloAlpha = if (isMutedIdle) {
                     0.22f
+                } else if (hasActiveAfterglow && !isListening && !isSpeaking) {
+                    (0.36f + breathPhase * 0.20f).coerceIn(0.18f, 0.64f)
                 } else {
                     (0.28f + breathPhase * 0.16f).coerceIn(0.12f, 0.55f)
                 }
                 val haloScale = if (isMutedIdle) 0.985f else (0.97f + breathPhase * 0.025f + rms * 0.03f)
                 drawCircle(
-                    color = cradleRingColor.copy(alpha = haloAlpha),
+                    color = effectiveHaloColor.copy(alpha = haloAlpha),
                     radius = outerHaloRadius * haloScale,
                     center = center,
-                    style = Stroke(width = 1.4.dp.toPx())
+                    style = Stroke(width = if (hasActiveAfterglow) 2.0.dp.toPx() else 1.4.dp.toPx())
                 )
+                if (hasActiveAfterglow && !isMutedIdle) {
+                    drawCircle(
+                        color = animatedAfterglowRim.copy(alpha = 0.24f + breathPhase * 0.14f),
+                        radius = wellRadius * (0.99f + breathPhase * 0.01f),
+                        center = center,
+                        style = Stroke(width = 1.1.dp.toPx())
+                    )
+                }
 
                 // 2. Recessed circular clay well (clay-inset cradle)
                 drawCircle(
@@ -770,12 +923,70 @@ fun JarvisClayOrb(
                                 )
                             }
                             else -> {
-                                Icon(
-                                    imageVector = Icons.Outlined.Mic,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                                // Safeguard #4: Ultra-minimalist geometric living eyes (soft dots/crescents,
+                                // never cartoonish eyeballs) nestled subtly above the mic glyph when idle.
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (affectiveState != null || bondStage.stageNumber >= 1) {
+                                        Canvas(
+                                            modifier = Modifier
+                                                .size(width = 34.dp, height = 10.dp)
+                                                .testTag("living_orb_minimalist_eyes")
+                                        ) {
+                                            val eyeY = this.size.height * 0.55f
+                                            val leftX = this.size.width * 0.28f
+                                            val rightX = this.size.width * 0.72f
+                                            val strokePx = 1.9.dp.toPx()
+                                            val eyeColor = Color.White.copy(alpha = 0.88f)
+                                            if (isBlinking) {
+                                                val w = 3.2.dp.toPx()
+                                                drawLine(eyeColor, Offset(leftX - w, eyeY), Offset(leftX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
+                                                drawLine(eyeColor, Offset(rightX - w, eyeY), Offset(rightX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
+                                            } else {
+                                                when (livingMoodPreset) {
+                                                    LivingOrbMoodPreset.JOY_PRIDE_AMBER -> {
+                                                        // Soft minimalist happy crescent arcs
+                                                        val arcSize = Size(7.dp.toPx(), 5.5.dp.toPx())
+                                                        drawArc(eyeColor, 200f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                                        drawArc(eyeColor, 200f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                                    }
+                                                    LivingOrbMoodPreset.DEEP_EMPATHY_CYAN -> {
+                                                        // Softly relaxed sleepy / empathetic low crescents
+                                                        val arcSize = Size(7.dp.toPx(), 4.5.dp.toPx())
+                                                        drawArc(eyeColor, 20f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                                        drawArc(eyeColor, 20f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                                    }
+                                                    LivingOrbMoodPreset.MILD_HURT_SLATE -> {
+                                                        // Subtle flat minimalist dashes
+                                                        val w = 3.4.dp.toPx()
+                                                        drawLine(eyeColor, Offset(leftX - w, eyeY), Offset(leftX + w, eyeY + 0.6.dp.toPx()), strokeWidth = strokePx, cap = StrokeCap.Round)
+                                                        drawLine(eyeColor, Offset(rightX - w, eyeY + 0.6.dp.toPx()), Offset(rightX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
+                                                    }
+                                                    LivingOrbMoodPreset.SASSY_CHAOS_CORAL -> {
+                                                        // Playful crisp dot + wink crescent
+                                                        drawCircle(eyeColor, radius = 2.4.dp.toPx(), center = Offset(leftX, eyeY))
+                                                        val arcSize = Size(6.8.dp.toPx(), 5.dp.toPx())
+                                                        drawArc(eyeColor, 200f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                                    }
+                                                    LivingOrbMoodPreset.BASELINE_TERRACOTTA -> {
+                                                        // Minimalist calm soft geometric dots
+                                                        val r = 2.2.dp.toPx()
+                                                        drawCircle(eyeColor, radius = r, center = Offset(leftX, eyeY))
+                                                        drawCircle(eyeColor, radius = r, center = Offset(rightX, eyeY))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Outlined.Mic,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
                             }
                         }
                     }

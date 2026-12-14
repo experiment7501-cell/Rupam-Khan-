@@ -88,8 +88,12 @@ object DirectedSpeechGate {
     )
 
     private val ALL_CONTROL_TAGS_REGEX = Regex(
-        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE|YELL|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|STATE_SHIFT\\s*:\\s*[A-Z0-9_\\s-]+)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history|recent_unified_dialogue|immediate_prior_turn|eligible_promises_and_gags)\\s*>)\\s*",
+        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE|YELL|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE|STATE_SHIFT\\s*:\\s*[A-Z0-9_\\s-]+)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history|recent_unified_dialogue|immediate_prior_turn|eligible_promises_and_gags|emotional_memory_imprints)\\s*>)\\s*",
         RegexOption.IGNORE_CASE
+    )
+
+    private val STAGE_DIRECTION_ASTERISK_REGEX = Regex(
+        "(?<!\\*)\\*(?!\\*)([a-zA-Z][a-zA-Z\\s'\\-]{1,34})\\*(?!\\*)"
     )
 
     private val STATE_SHIFT_CALM_REGEX = Regex(
@@ -320,9 +324,13 @@ object DirectedSpeechGate {
         }
     }
 
-    /** Hard regex scrubber removing any stray bracket control, prosody, or state-shift tags anywhere in the string. */
+    /** Hard regex scrubber removing any stray bracket control, V2.5/V3 prosody, state-shift, or *stage* tags anywhere in the string. */
     fun stripControlTags(raw: String): String {
-        return raw.replace(ALL_CONTROL_TAGS_REGEX, "").replace(Regex("\\s{2,}"), " ").trim()
+        return raw
+            .replace(ALL_CONTROL_TAGS_REGEX, "")
+            .replace(STAGE_DIRECTION_ASTERISK_REGEX, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
     }
 
     /** Detects silent mid-session empathy shift tag `[STATE_SHIFT: CALM_SUPPORTIVE]`. */

@@ -97,6 +97,7 @@ object ProactivePresenceEngine {
     const val CHUP_OR_DISMISS_BACKOFF_MS = 3L * 3600_000L // 3 hours
     const val BASE_IGNORE_BACKOFF_MS = 45L * 60_000L // 45 mins, scales 1.5x -> 2x
     const val EXTENDED_SILENCE_BREATHING_GAP_MS = 12L * 60_000L // 10-15 min minimum breathing gap
+    const val ALIVE_IDLE_BREATHING_MINUTES = 12L // V3 Live Hotfix #2: ALIVE uses 10-15m natural gap (never 90m legacy throttle)
     const val BASE_HTTP_429_COOLDOWN_MS = 15L * 60_000L // 15m -> 30m -> 60m -> 120m
     const val MAX_HTTP_429_COOLDOWN_MS = 120L * 60_000L
 
@@ -267,7 +268,14 @@ object ProactivePresenceEngine {
                     reason = "gate4_extended_silence_breathing_gap_active"
                 )
             }
-            if (evalCtx.minutesSinceLastUserTalk < config.companionIdleWindowMinutes) {
+            // V3 Live Hotfix #2: ALIVE mode uses natural 10-15m (12m) breathing gap,
+            // never throttled by the legacy 30m/90m/3h BALANCED/WHISPER selector.
+            val effectiveIdleThresholdMinutes = if (config.companionMode == AutonomousCompanionMode.ALIVE) {
+                ALIVE_IDLE_BREATHING_MINUTES
+            } else {
+                config.companionIdleWindowMinutes.toLong()
+            }
+            if (evalCtx.minutesSinceLastUserTalk < effectiveIdleThresholdMinutes) {
                 return CompanionGateEvaluation(
                     deliveryMode = CompanionDeliveryMode.SKIP,
                     passedAll8Gates = false,
@@ -425,7 +433,10 @@ object ProactivePresenceEngine {
         eligiblePromisesAndGags: List<BrokenPromiseOrGagRecord> = emptyList(),
         humanContextPhraseOverride: String = "",
         curiosityAngleHint: String = "",
-        curiosityQueueItems: List<CuriosityQueueItem> = emptyList()
+        curiosityQueueItems: List<CuriosityQueueItem> = emptyList(),
+        affectiveState: JarvisAffectiveStateRecord = AffectiveNeuroEngine.currentState,
+        emotionalMemoryImprints: List<EmotionalMemoryImprintRecord> = emptyList(),
+        acousticMoodSnapshot: AcousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot
     ): String {
         val humanPhrase = humanContextPhraseOverride.trim()
             .ifEmpty { evalCtx.humanContextPhraseOverride.trim() }
@@ -454,7 +465,11 @@ object ProactivePresenceEngine {
                 groundedMemoryLines = groundedLines,
                 recentCheckInLines = readableHistory,
                 curiosityAngleHint = resolvedCuriosityHint,
-                untimedFollowUpHint = untimedFollowUpSummary
+                untimedFollowUpHint = untimedFollowUpSummary,
+                affectiveState = affectiveState,
+                bioClockPhase = JarvisBioClock.currentPhase(evalCtx.nowMs, activeClock().zone),
+                acousticMoodSnapshot = acousticMoodSnapshot,
+                emotionalMemoryImprints = emotionalMemoryImprints
             )
         )
     }
@@ -528,6 +543,11 @@ object ProactivePresenceEngine {
         if (!llmRawOutput.isNullOrBlank()) {
             val parsed = DirectedSpeechGate.parseAndStripLlmResponse(llmRawOutput)
             if (parsed.tag == LlmSilentControlTag.SKIP_PROACTIVE || parsed.cleanedText.isBlank()) {
+                return null
+            }
+            // Safeguard #2: Narrow Non-Toxicity Filter (protects Stage 3-5 cute drama, blocks real blackmail/guilt)
+            // Degrades cleanly to [SKIP_PROACTIVE] (returns null) — never swaps in a robotic fallback.
+            if (AffectiveNonToxicityGuard.containsToxicGuiltOrBlackmail(parsed.cleanedText)) {
                 return null
             }
             // Post-LLM Zero-Tech-Jargon & Banned Corporate Greeting Guard
@@ -640,6 +660,11 @@ object ProactivePresenceEngine {
             companionBackoffUntilMs = 0L
         )
         BondEscalationEngine.recordPlayfulReply(appCtx, nowMs())
+        runCatching {
+            if (AffectiveNeuroEngine.currentState.hurtScore > 0f) {
+                AffectiveNeuroEngine.recordKindReplyOrApologySync(appCtx, nowMs())
+            }
+        }
         if (!checkInId.isNullOrBlank()) {
             JarvisAutonomousDatabase.getInstance(appCtx)
                 .updateProactiveCheckInOutcome(checkInId, ProactiveCheckInOutcome.ENGAGED)
@@ -666,6 +691,7 @@ object ProactivePresenceEngine {
             companionBackoffUntilMs = now + backoffMs
         )
         BondEscalationEngine.recordIgnoredCheckIn(appCtx, now)
+        runCatching { AffectiveNeuroEngine.recordIgnoredCheckInSync(appCtx, now) }
         if (!checkInId.isNullOrBlank()) {
             JarvisAutonomousDatabase.getInstance(appCtx)
                 .updateProactiveCheckInOutcome(checkInId, ProactiveCheckInOutcome.IGNORED)
@@ -690,6 +716,7 @@ object ProactivePresenceEngine {
         )
         if (toldChup) {
             BondEscalationEngine.recordExplicitSilenceCue(appCtx, now)
+            runCatching { AffectiveNeuroEngine.recordHarshDismissalSync(appCtx, now) }
         }
         if (!checkInId.isNullOrBlank()) {
             JarvisAutonomousDatabase.getInstance(appCtx).updateProactiveCheckInOutcome(
@@ -797,5 +824,8 @@ object ProactivePresenceEngine {
             recentHumanReadableHistoryCache.clear()
         }
         BondEscalationEngine.clearForTesting()
+        AffectiveNeuroEngine.clearForTesting()
+        LocalAcousticMoodSensor.clearForTesting()
+        AffectiveHapticsEngine.clearForTesting()
     }
 }

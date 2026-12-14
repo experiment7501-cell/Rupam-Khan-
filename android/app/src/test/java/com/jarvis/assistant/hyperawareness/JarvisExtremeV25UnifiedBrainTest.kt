@@ -177,7 +177,7 @@ class JarvisExtremeV25UnifiedBrainTest {
 
     @Test
     fun encryptedSqliteV16_supportsUnlimitedEpisodicStorage_topKRetrieval_and3hVs12hCooldowns() {
-        assertEquals(16, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(17, JarvisAutonomousDatabase.DB_VERSION)
         assertEquals(40, JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS)
 
         val (clockT0, t0Ms) = fixedClockAt(hour24 = 12, minute = 0)
@@ -474,16 +474,21 @@ class JarvisExtremeV25UnifiedBrainTest {
         assertFalse("Online neural failure must NEVER silently fall back to robotic TTS", offlineCalledWhileOnline.get())
         assertEquals(ProsodyPlaybackSource.FAILED_ONLINE_NO_ROBOTIC_FALLBACK, onlineFailRes.source)
 
-        // 4. Genuine offline state uses logged offline last resort
+        // 4. V3 100% Pure Single-Voice Lock: offline state downgrades to silent Whisper Card (ZERO robotic TTS)
+        val offlineRoboticCalled = AtomicBoolean(false)
         val offlineRes = PlayfulTtsModulator.speakModulatedWithParallelPrefetch(
             rawText = "[DRAMA] Offline last resort",
             isOnline = false,
             prefetchWav = { null },
             playWavChunk = { _, _, _ -> false },
-            offlineFallbackChunkPlayer = { it.isNotEmpty() }
+            offlineFallbackChunkPlayer = {
+                offlineRoboticCalled.set(true)
+                true
+            }
         )
-        assertTrue(offlineRes.played)
-        assertEquals(ProsodyPlaybackSource.OFFLINE_ANDROID_TTS_FALLBACK, offlineRes.source)
+        assertFalse("Offline proactive check-in must downgrade to Whisper Card with no robotic audio", offlineRes.played)
+        assertFalse("Pure Single-Voice Lock must NEVER invoke robotic offline Android TTS", offlineRoboticCalled.get())
+        assertEquals(ProsodyPlaybackSource.OFFLINE_WHISPER_CARD_DOWNGRADE, offlineRes.source)
 
         // 5. Barge-in cancellation stops mid-utterance immediately
         val cancelled = AtomicBoolean(false)

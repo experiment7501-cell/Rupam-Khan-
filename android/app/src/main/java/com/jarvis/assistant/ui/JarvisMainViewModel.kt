@@ -337,6 +337,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val acousticHardwareStatus: StateFlow<AcousticHardwareStatus> = VoiceHardwareResilienceManager.hardwareStatus
     val activeWhisperCard: StateFlow<ProactiveWhisperCard?> = ProactivePresenceEngine.activeWhisperCard
     val bondState: StateFlow<CompanionBondStateRecord> = BondEscalationEngine.bondState
+    val affectiveState: StateFlow<com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord> =
+        com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.stateFlow
+    val acousticMoodSnapshot: StateFlow<com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot> =
+        com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.snapshotFlow
+    private val _unresolvedImprintCount = MutableStateFlow(0)
+    val unresolvedImprintCount: StateFlow<Int> = _unresolvedImprintCount.asStateFlow()
     val activeBriefingDigest: StateFlow<ProactiveBriefingDigest?> = ProactiveBriefingManager.activeBriefingDigest
     private val _live5sTestCountdownSec = MutableStateFlow(0)
     val live5sTestCountdownSec: StateFlow<Int> = _live5sTestCountdownSec.asStateFlow()
@@ -1845,7 +1851,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         audioEngine.stop()
         JarvisLiveForegroundService.stop(appContext)
         JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT, "live_voice_session")
-        ConversationalHyperAwarenessEngine.resetToActiveDialogue("session_stopped")
+        ConversationalHyperAwarenessEngine.enterStandbyIdle("session_stopped")
         assistantTurnBuffer.clear()
         _combinedAudioLevel.value = 0f
         _liveState.update {
@@ -3816,6 +3822,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             BondEscalationEngine.resetBondToStage1(appContext)
             withContext(Dispatchers.Main) {
                 showToast("Companion Bond reset to Stage 1 (Warm Polite Friend).")
+            }
+        }
+    }
+
+    fun refreshV3AffectiveDiagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.getDecayedStateSync(appContext)
+                val now = System.currentTimeMillis()
+                val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(appContext)
+                _unresolvedImprintCount.value = db.getTopEmotionalImprintsForPrompt(nowMs = now, limit = 10)
+                    .count { it.isUnresolvedWithin48hAt(now) }
+            }
+        }
+    }
+
+    fun resetEmotionState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.resetEmotionState(appContext)
+            withContext(Dispatchers.Main) {
+                showToast("V3 Emotion state & Social Receptivity (70) reset. Bond & memories preserved.")
             }
         }
     }

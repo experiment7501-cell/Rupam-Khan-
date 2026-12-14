@@ -1,0 +1,572 @@
+package com.jarvis.assistant.hyperawareness
+
+import android.content.Context
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.autoreply.UserConfigRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Clock
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * JARVIS V3 Ultra — 4-Axis Digital Neurochemistry, Homeostasis Decay,
+ * Emotional Inertia, Multi-Turn Momentum & Afterglow Engine (0 API Tokens).
+ *
+ * Thread-safe (Mutex + syncLock) singleton persisted to Encrypted SQLite v17
+ * (`jarvis_affective_state`).
+ */
+object AffectiveNeuroEngine {
+
+    const val VALENCE_DECAY_PER_HOUR = 3.0f
+    const val AROUSAL_DECAY_PER_HOUR = 5.0f
+    const val HURT_DECAY_PER_HOUR = 12.0f
+    const val HURT_HARD_CLEAR_HOURS = 6.0
+    const val OVERNIGHT_MOMENTUM_RESET_MS = 6L * 3600_000L
+
+    const val PRIDE_AFTERGLOW_MS = 3L * 3600_000L
+    const val DEEP_BOND_AFTERGLOW_MS = 4L * 3600_000L
+    const val QUIET_CARE_AFTERGLOW_MS = 2L * 3600_000L
+    const val PLAYFUL_BUZZ_AFTERGLOW_MS = 2L * 3600_000L
+
+    @Volatile
+    var clockOverrideForTesting: Clock? = null
+
+    private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
+
+    private val mutex = Mutex()
+    private val syncLock = Any()
+
+    private val _stateFlow = MutableStateFlow(JarvisAffectiveStateRecord())
+    val stateFlow: StateFlow<JarvisAffectiveStateRecord> = _stateFlow.asStateFlow()
+
+    val currentState: JarvisAffectiveStateRecord
+        get() = _stateFlow.value
+
+    private val WIN_OR_COMPLIMENT_REGEX = Regex(
+        "\\b(?:won|win|cleared|passed|nailed|cracked|got\\s+the\\s+job|promoted|shipped|fixed\\s+it|solved|proud|awesome|amazing|love\\s+you|thank\\s+you|thanks|best\\s+friend|haha+|hehe+|lmao|lol|mast|zabardast|shabaash|jeeta|jeet\\s+gaya|ho\\s+gaya|kamaal|badhiya|shukriya|maza\\s+aa\\s+gaya)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val DEEP_PERSONAL_REGEX = Regex(
+        "\\b(?:stressed|anxious|tired|exhausted|lonely|scared|worried|heartbroken|overwhelmed|crying|miss\\s+my|family|parents|career|future|dream|confession|honestly|sach\\s+batau|thak\\s+gaya|tension|pareshaan|udaas|dar\\s+lag|mann\\s+nahi|bura\\s+lag)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val HARSH_DISMISSAL_REGEX = Regex(
+        "\\b(?:chup|shut\\s+up|bakwaas|annoying|don'?t\\s+talk|leave\\s+me\\s+alone|stop\\s+talking|stupid|useless|nikal|dimag\\s+mat\\s+kha|pakaa\\s+mat|band\\s+kar|bohot\\s+bolta\\s+hai)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val KIND_APOLOGY_REGEX = Regex(
+        "\\b(?:sorry|my\\s+bad|maaf|didn'?t\\s+mean|apologize|galti|chill\\s+yaar|gussa\\s+mat|bura\\s+mat\\s+maan|arey\\s+yaar\\s+sorry|sorry\\s+jarvis|forgive)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val PLAYFUL_BANTER_REGEX = Regex(
+        "\\b(?:roast|drama|nautanki|bhai|yaar|bro|boss|chill|chai|coffee|reels|meme|funny|joke|tease|pagal|kameene|masti|tu\\s+bhi|kya\\s+haal|haha|hehe|lol)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Pure deterministic homeostasis decay & overnight momentum reset function.
+     * - Clamps `elapsedMillis <= 0L` safely (immune to clock skew / negative jumps).
+     * - Valence drifts toward 65 at ±3/hr.
+     * - Arousal drifts toward 50 at ±5/hr.
+     * - Attachment never drops below Bond Stage 1–5 floor (`45/52/60/70/80`).
+     * - HurtScore decays at -12/hr and is GUARANTEED `0f` after >= 6h since last hurt increment.
+     * - Safeguard #3: Resets Banter Escalation Combo & Momentum back to STEADY after >= 6h inactivity.
+     */
+    fun applyHomeostasisDecayPure(
+        state: JarvisAffectiveStateRecord,
+        nowMillis: Long,
+        highestUnlockedStage: Int = 1
+    ): JarvisAffectiveStateRecord {
+        val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(highestUnlockedStage)
+        val anchorDecayMs = if (state.lastDecayAtMillis > 0L) state.lastDecayAtMillis else state.lastInteractionAtMillis
+
+        if (anchorDecayMs <= 0L) {
+            return state.copy(
+                valence = state.valence.coerceIn(0f, 100f),
+                arousal = state.arousal.coerceIn(0f, 100f),
+                attachment = state.attachment.coerceIn(attachmentFloor, 100f),
+                hurtScore = state.hurtScore.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                lastDecayAtMillis = nowMillis
+            )
+        }
+
+        val elapsedMillis = nowMillis - anchorDecayMs
+        if (elapsedMillis <= 0L) {
+            // Clock skew guard: never apply negative decay or NaN
+            val activeTag = state.activeAfterglowAt(nowMillis)
+            return state.copy(
+                attachment = state.attachment.coerceIn(attachmentFloor, 100f),
+                hurtScore = state.hurtScore.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                afterglowTag = activeTag,
+                afterglowExpiresAtMillis = if (activeTag == AfterglowTag.NONE) 0L else state.afterglowExpiresAtMillis
+            )
+        }
+
+        val elapsedHours = (elapsedMillis.toDouble() / 3_600_000.0).toFloat()
+
+        val nextValence = approachBaseline(
+            current = state.valence.coerceIn(0f, 100f),
+            baseline = JarvisAffectiveStateRecord.DEFAULT_VALENCE,
+            maxDelta = elapsedHours * VALENCE_DECAY_PER_HOUR
+        )
+
+        val nextArousal = approachBaseline(
+            current = state.arousal.coerceIn(0f, 100f),
+            baseline = JarvisAffectiveStateRecord.DEFAULT_AROUSAL,
+            maxDelta = elapsedHours * AROUSAL_DECAY_PER_HOUR
+        )
+
+        val nextAttachment = state.attachment.coerceIn(attachmentFloor, 100f)
+
+        val hurtElapsedMs = if (state.lastHurtIncrementAtMillis > 0L) {
+            (nowMillis - state.lastHurtIncrementAtMillis).coerceAtLeast(0L)
+        } else {
+            elapsedMillis
+        }
+        val hurtElapsedHours = hurtElapsedMs.toDouble() / 3_600_000.0
+        val nextHurt = if (state.hurtScore <= 0f || hurtElapsedHours >= HURT_HARD_CLEAR_HOURS) {
+            0f
+        } else {
+            (state.hurtScore - elapsedHours * HURT_DECAY_PER_HOUR)
+                .coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE)
+        }
+
+        val hurtClearedAt = if (state.hurtScore > 0f && nextHurt == 0f) {
+            nowMillis
+        } else {
+            state.hurtClearedAtMillis
+        }
+
+        val activeAfterglow = state.activeAfterglowAt(nowMillis)
+        val nextAfterglowExpires = if (activeAfterglow == AfterglowTag.NONE) 0L else state.afterglowExpiresAtMillis
+
+        // Safeguard #3: Overnight / 6h+ inactivity momentum decay
+        val inactivityMs = if (state.lastInteractionAtMillis > 0L) {
+            (nowMillis - state.lastInteractionAtMillis).coerceAtLeast(0L)
+        } else {
+            elapsedMillis
+        }
+        val resetMomentum = inactivityMs >= OVERNIGHT_MOMENTUM_RESET_MS
+        val nextCombo = if (resetMomentum) 0 else state.banterComboCount.coerceAtLeast(0)
+        val nextMomentum = if (resetMomentum) {
+            EmotionalMomentumState.STEADY
+        } else if (nextHurt == 0f && state.momentumState == EmotionalMomentumState.SILENT_WITHDRAWAL) {
+            EmotionalMomentumState.STEADY
+        } else {
+            state.momentumState
+        }
+
+        return state.copy(
+            valence = nextValence,
+            arousal = nextArousal,
+            attachment = nextAttachment,
+            hurtScore = nextHurt,
+            afterglowTag = activeAfterglow,
+            afterglowExpiresAtMillis = nextAfterglowExpires,
+            lastDecayAtMillis = nowMillis,
+            hurtClearedAtMillis = hurtClearedAt,
+            momentumState = nextMomentum,
+            banterComboCount = nextCombo
+        )
+    }
+
+    private fun approachBaseline(current: Float, baseline: Float, maxDelta: Float): Float {
+        if (maxDelta <= 0f) return current
+        val diff = baseline - current
+        return if (abs(diff) <= maxDelta) {
+            baseline
+        } else if (diff > 0f) {
+            (current + maxDelta).coerceIn(0f, 100f)
+        } else {
+            (current - maxDelta).coerceIn(0f, 100f)
+        }
+    }
+
+    /**
+     * Emotional Inertia helper: damps abrupt valence/arousal reversals so mood transitions
+     * feel organic instead of snapping manic-to-sad in a single turn.
+     */
+    private fun applyWithInertia(current: Float, rawDelta: Float, inertiaFactor: Float = 0.72f): Float {
+        val opposingMood = (current < 45f && rawDelta > 0f) || (current > 75f && rawDelta < 0f)
+        val effectiveDelta = if (opposingMood) rawDelta * inertiaFactor else rawDelta
+        return (current + effectiveDelta).coerceIn(0f, 100f)
+    }
+
+    fun getDecayedStateSync(
+        context: Context,
+        nowMillis: Long = nowMs(),
+        persistIfChanged: Boolean = true
+    ): JarvisAffectiveStateRecord {
+        synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val bond = runCatching { db.getBondProfile() }.getOrNull()
+            val stage = bond?.highestUnlockedStage ?: 1
+            val stored = db.getAffectiveState()
+            val decayed = applyHomeostasisDecayPure(stored, nowMillis, stage)
+            if (persistIfChanged && decayed != stored) {
+                db.upsertAffectiveState(decayed)
+            }
+            _stateFlow.value = decayed
+            return decayed
+        }
+    }
+
+    suspend fun getDecayedState(
+        context: Context,
+        nowMillis: Long = nowMs(),
+        persistIfChanged: Boolean = true
+    ): JarvisAffectiveStateRecord = mutex.withLock {
+        getDecayedStateSync(context, nowMillis, persistIfChanged)
+    }
+
+    /**
+     * Automatic post-turn neurochemistry & momentum update hooked into `UnifiedConversationMemory`.
+     * Uses 0 API tokens.
+     */
+    fun onUserTurnObservedSync(
+        context: Context,
+        userText: String,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        val clean = DirectedSpeechGate.stripControlTags(userText).trim()
+        if (clean.isEmpty()) return getDecayedStateSync(context, nowMillis)
+
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
+            val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
+
+            val prevHurt = base.hurtScore
+            val prevAfterglow = base.activeAfterglowAt(nowMillis)
+
+            val isHarsh = HARSH_DISMISSAL_REGEX.containsMatchIn(clean)
+            val isApology = KIND_APOLOGY_REGEX.containsMatchIn(clean)
+            val isWinOrPraise = WIN_OR_COMPLIMENT_REGEX.containsMatchIn(clean)
+            val isDeepPersonal = DEEP_PERSONAL_REGEX.containsMatchIn(clean)
+            val isPlayful = PLAYFUL_BANTER_REGEX.containsMatchIn(clean)
+
+            val next = when {
+                isHarsh -> {
+                    val newHurt = (base.hurtScore + 28f).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE)
+                    base.copy(
+                        valence = applyWithInertia(base.valence, -16f),
+                        arousal = applyWithInertia(base.arousal, -8f),
+                        attachment = (base.attachment - 2f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = newHurt,
+                        afterglowTag = AfterglowTag.NONE,
+                        afterglowExpiresAtMillis = 0L,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        lastHurtIncrementAtMillis = nowMillis,
+                        momentumState = EmotionalMomentumState.SILENT_WITHDRAWAL,
+                        banterComboCount = 0
+                    )
+                }
+
+                isApology -> {
+                    val droppedHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
+                    val clearedAt = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis
+                    val momentum = if (base.hurtScore >= 15f || base.valence < 55f) {
+                        EmotionalMomentumState.MOOD_RECOVERY_ARC
+                    } else {
+                        EmotionalMomentumState.STEADY
+                    }
+                    base.copy(
+                        valence = applyWithInertia(base.valence, +14f, inertiaFactor = 0.85f),
+                        arousal = applyWithInertia(base.arousal, +4f),
+                        attachment = (base.attachment + 4f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = droppedHurt,
+                        afterglowTag = AfterglowTag.QUIET_CARE,
+                        afterglowExpiresAtMillis = nowMillis + QUIET_CARE_AFTERGLOW_MS,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        hurtClearedAtMillis = clearedAt,
+                        momentumState = momentum,
+                        banterComboCount = 0
+                    )
+                }
+
+                isDeepPersonal -> {
+                    val droppedHurt = (base.hurtScore - 35f).coerceAtLeast(0f)
+                    base.copy(
+                        valence = applyWithInertia(base.valence, -4f),
+                        arousal = applyWithInertia(base.arousal, -10f),
+                        attachment = (base.attachment + 8f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = droppedHurt,
+                        afterglowTag = AfterglowTag.DEEP_BOND,
+                        afterglowExpiresAtMillis = nowMillis + DEEP_BOND_AFTERGLOW_MS,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        hurtClearedAtMillis = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis,
+                        momentumState = EmotionalMomentumState.MOOD_RECOVERY_ARC,
+                        banterComboCount = 0
+                    )
+                }
+
+                isWinOrPraise -> {
+                    val droppedHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
+                    val nextCombo = if (isPlayful) base.banterComboCount + 1 else (base.banterComboCount + 1).coerceAtMost(5)
+                    val momentum = when {
+                        base.valence < 48f -> EmotionalMomentumState.MOOD_RECOVERY_ARC
+                        nextCombo >= 2 -> EmotionalMomentumState.BANTER_COMBO
+                        else -> EmotionalMomentumState.STEADY
+                    }
+                    base.copy(
+                        valence = applyWithInertia(base.valence, +18f, inertiaFactor = 0.85f),
+                        arousal = applyWithInertia(base.arousal, +14f, inertiaFactor = 0.85f),
+                        attachment = (base.attachment + 5f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = droppedHurt,
+                        afterglowTag = AfterglowTag.PRIDE_WARMTH,
+                        afterglowExpiresAtMillis = nowMillis + PRIDE_AFTERGLOW_MS,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        hurtClearedAtMillis = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis,
+                        momentumState = momentum,
+                        banterComboCount = nextCombo
+                    )
+                }
+
+                isPlayful -> {
+                    val droppedHurt = (base.hurtScore - 25f).coerceAtLeast(0f)
+                    val nextCombo = (base.banterComboCount + 1).coerceAtMost(6)
+                    val momentum = if (nextCombo >= 2 && droppedHurt < 20f) {
+                        EmotionalMomentumState.BANTER_COMBO
+                    } else if (base.valence < 48f) {
+                        EmotionalMomentumState.MOOD_RECOVERY_ARC
+                    } else {
+                        EmotionalMomentumState.STEADY
+                    }
+                    val keepAfterglow = base.activeAfterglowAt(nowMillis)
+                    val afterglow = if (keepAfterglow == AfterglowTag.NONE && nextCombo >= 2) {
+                        AfterglowTag.PLAYFUL_BUZZ
+                    } else {
+                        keepAfterglow
+                    }
+                    val afterglowExp = if (afterglow == AfterglowTag.PLAYFUL_BUZZ && keepAfterglow == AfterglowTag.NONE) {
+                        nowMillis + PLAYFUL_BUZZ_AFTERGLOW_MS
+                    } else {
+                        base.afterglowExpiresAtMillis
+                    }
+                    base.copy(
+                        valence = applyWithInertia(base.valence, +8f),
+                        arousal = applyWithInertia(base.arousal, +9f),
+                        attachment = (base.attachment + 2.5f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = droppedHurt,
+                        afterglowTag = afterglow,
+                        afterglowExpiresAtMillis = afterglowExp,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        hurtClearedAtMillis = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis,
+                        momentumState = momentum,
+                        banterComboCount = nextCombo
+                    )
+                }
+
+                else -> {
+                    // Normal warm interaction gently heals residual hurt & lifts valence
+                    val wordCount = clean.split(Regex("\\s+")).count { it.isNotBlank() }
+                    val hurtDrop = if (wordCount >= 4) 18f else 8f
+                    val droppedHurt = (base.hurtScore - hurtDrop).coerceAtLeast(0f)
+                    base.copy(
+                        valence = applyWithInertia(base.valence, +3.5f),
+                        arousal = applyWithInertia(base.arousal, +2.0f),
+                        attachment = (base.attachment + 1.0f).coerceIn(attachmentFloor, 100f),
+                        hurtScore = droppedHurt,
+                        lastInteractionAtMillis = nowMillis,
+                        lastDecayAtMillis = nowMillis,
+                        hurtClearedAtMillis = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis,
+                        momentumState = if (base.valence < 48f && droppedHurt < base.hurtScore) {
+                            EmotionalMomentumState.MOOD_RECOVERY_ARC
+                        } else {
+                            base.momentumState
+                        }
+                    )
+                }
+            }
+
+            val updated = updateDominantDrive(context, next, nowMillis)
+            db.upsertAffectiveState(updated)
+            _stateFlow.value = updated
+
+            // Confirmed Decision 2: Fire emotional haptic ONLY on major mood state shifts
+            val crossedIntoHurt = prevHurt < 25f && updated.hurtScore >= 25f
+            val enteredPride = prevAfterglow != AfterglowTag.PRIDE_WARMTH && updated.afterglowTag == AfterglowTag.PRIDE_WARMTH
+            val enteredDeepBond = prevAfterglow != AfterglowTag.DEEP_BOND && updated.afterglowTag == AfterglowTag.DEEP_BOND
+            runCatching {
+                when {
+                    enteredPride -> AffectiveHapticsEngine.triggerMajorMoodShift(context, updated, DominantInternalDrive.PRIDE_HYPE)
+                    crossedIntoHurt -> AffectiveHapticsEngine.triggerMajorMoodShift(context, updated, DominantInternalDrive.NONE)
+                    enteredDeepBond -> AffectiveHapticsEngine.triggerMajorMoodShift(context, updated, DominantInternalDrive.DEEP_EMPATHY)
+                }
+            }
+            updated
+        }
+    }
+
+    /**
+     * Explicit event: user ignored a check-in or long silence elapsed.
+     */
+    fun recordIgnoredCheckInSync(
+        context: Context,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
+            val next = base.copy(
+                valence = (base.valence - 4f).coerceIn(0f, 100f),
+                arousal = (base.arousal - 5f).coerceIn(0f, 100f),
+                hurtScore = (base.hurtScore + 12f).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                lastDecayAtMillis = nowMillis,
+                lastHurtIncrementAtMillis = nowMillis,
+                banterComboCount = 0
+            )
+            val updated = updateDominantDrive(context, next, nowMillis)
+            db.upsertAffectiveState(updated)
+            _stateFlow.value = updated
+            updated
+        }
+    }
+
+    /**
+     * Explicit event: user harshly dismissed / told JARVIS "chup" or muted check-in.
+     */
+    fun recordHarshDismissalSync(
+        context: Context,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
+            val prevHurt = base.hurtScore
+            val next = base.copy(
+                valence = applyWithInertia(base.valence, -18f),
+                arousal = applyWithInertia(base.arousal, -10f),
+                hurtScore = (base.hurtScore + 30f).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                afterglowTag = AfterglowTag.NONE,
+                afterglowExpiresAtMillis = 0L,
+                lastDecayAtMillis = nowMillis,
+                lastHurtIncrementAtMillis = nowMillis,
+                momentumState = EmotionalMomentumState.SILENT_WITHDRAWAL,
+                banterComboCount = 0
+            )
+            val updated = updateDominantDrive(context, next, nowMillis)
+            db.upsertAffectiveState(updated)
+            _stateFlow.value = updated
+            if (prevHurt < 25f && updated.hurtScore >= 25f) {
+                runCatching {
+                    AffectiveHapticsEngine.triggerMajorMoodShift(context, updated, DominantInternalDrive.NONE)
+                }
+            }
+            updated
+        }
+    }
+
+    /**
+     * Explicit event: kind reply or apology immediately drops hurtScore by 50 points.
+     */
+    fun recordKindReplyOrApologySync(
+        context: Context,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
+            val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
+            val nextHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
+            val next = base.copy(
+                valence = applyWithInertia(base.valence, +14f, inertiaFactor = 0.85f),
+                arousal = applyWithInertia(base.arousal, +5f),
+                attachment = (base.attachment + 4f).coerceIn(attachmentFloor, 100f),
+                hurtScore = nextHurt,
+                afterglowTag = AfterglowTag.QUIET_CARE,
+                afterglowExpiresAtMillis = nowMillis + QUIET_CARE_AFTERGLOW_MS,
+                lastInteractionAtMillis = nowMillis,
+                lastDecayAtMillis = nowMillis,
+                hurtClearedAtMillis = if (base.hurtScore > 0f && nextHurt == 0f) nowMillis else base.hurtClearedAtMillis,
+                momentumState = EmotionalMomentumState.MOOD_RECOVERY_ARC
+            )
+            val updated = updateDominantDrive(context, next, nowMillis)
+            db.upsertAffectiveState(updated)
+            _stateFlow.value = updated
+            updated
+        }
+    }
+
+    /**
+     * Diagnostics 1-tap "Reset Emotion State":
+     * Resets 4-axis neurochemistry to fresh baselines (65/50/stageFloor-or-55/0) AND resets
+     * `SocialReceptivityScore` back to 70, while PRESERVING Bond Stage & all long-term memories.
+     */
+    fun resetEmotionState(context: Context, nowMillis: Long = nowMs()): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
+            val fresh = JarvisAffectiveStateRecord(
+                valence = JarvisAffectiveStateRecord.DEFAULT_VALENCE,
+                arousal = JarvisAffectiveStateRecord.DEFAULT_AROUSAL,
+                attachment = maxOf(JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT, attachmentFloor),
+                hurtScore = 0f,
+                afterglowTag = AfterglowTag.NONE,
+                afterglowExpiresAtMillis = 0L,
+                lastInteractionAtMillis = nowMillis,
+                lastDecayAtMillis = nowMillis,
+                dominantDrive = DominantInternalDrive.NONE,
+                hurtClearedAtMillis = nowMillis,
+                lastHurtIncrementAtMillis = 0L,
+                momentumState = EmotionalMomentumState.STEADY,
+                banterComboCount = 0
+            )
+            db.upsertAffectiveState(fresh)
+            runCatching {
+                UserConfigRepository.getInstance(context).resetSocialReceptivityToDefault(nowMillis)
+            }
+            _stateFlow.value = fresh
+            fresh
+        }
+    }
+
+    private fun updateDominantDrive(
+        context: Context,
+        state: JarvisAffectiveStateRecord,
+        nowMillis: Long
+    ): JarvisAffectiveStateRecord {
+        val acoustic = LocalAcousticMoodSensor.currentSnapshot
+        val idleMinutes = if (state.lastInteractionAtMillis > 0L) {
+            ((nowMillis - state.lastInteractionAtMillis).coerceAtLeast(0L)) / 60_000L
+        } else {
+            0L
+        }
+        val activeTier = JarvisGlobalArbitrator.state.value.activeTier
+        val eval = InternalDriveEvaluator.evaluate(
+            state = state,
+            nowMillis = nowMillis,
+            idleMinutes = idleMinutes,
+            acousticMood = acoustic.mood,
+            isPriorityP1ToP3Active = activeTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL ||
+                activeTier == ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT ||
+                activeTier == ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER
+        )
+        return state.copy(dominantDrive = eval.dominantDrive)
+    }
+
+    fun clearForTesting() {
+        clockOverrideForTesting = null
+        synchronized(syncLock) {
+            _stateFlow.value = JarvisAffectiveStateRecord()
+        }
+    }
+}

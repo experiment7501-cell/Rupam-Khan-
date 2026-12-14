@@ -386,6 +386,14 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 } else {
                     initialSnapshot
                 }
+            } else if (initialSnapshot.socialReceptivityScore in 1..39) {
+                val resolved = resolveV17LowReceptivityMigration(initialSnapshot.socialReceptivityScore)
+                migratedZeroInitial = resolved != initialSnapshot.socialReceptivityScore
+                if (migratedZeroInitial) {
+                    initialSnapshot.copy(socialReceptivityScore = resolved)
+                } else {
+                    initialSnapshot
+                }
             } else {
                 initialSnapshot
             }
@@ -407,6 +415,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 val rawStoredScore = prefs[Keys.SOCIAL_RECEPTIVITY_SCORE]
                 val resolvedDsScore = if (rawStoredScore == 0 && !hasExplicitMutation.get()) {
                     resolveReceptivityZeroMigration(rawStoredScore)
+                } else if (rawStoredScore != null && rawStoredScore in 1..39 && !hasExplicitMutation.get()) {
+                    resolveV17LowReceptivityMigration(rawStoredScore)
                 } else {
                     null
                 }
@@ -533,6 +543,21 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         return resolved
     }
 
+    private fun resolveV17LowReceptivityMigration(loadedScore: Int): Int {
+        if (loadedScore !in 1..39 || hasExplicitMutation.get()) return loadedScore
+        val alreadyRecalibrated = runCatching {
+            syncPrefs.getBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, false)
+        }.getOrDefault(false)
+        if (alreadyRecalibrated) return loadedScore
+        runCatching {
+            syncPrefs.edit()
+                .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                .putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, System.currentTimeMillis())
+                .apply()
+        }
+        return UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+    }
+
     private suspend fun persistMigratedReceptivity(score: Int) {
         val safeScore = score.coerceIn(0, 100)
         pendingWrites.incrementAndGet()
@@ -542,6 +567,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                     syncPrefs.edit()
                         .putInt("phase4_social_receptivity_score", safeScore)
                         .putBoolean(KEY_ZERO_RECEPTIVITY_MIGRATED, true)
+                        .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                        .putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, System.currentTimeMillis())
                         .apply()
                 }
                 runCatching {
@@ -936,10 +963,20 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 antiSelfEchoShieldEnabled = antiSelfEchoShieldEnabled ?: cur.antiSelfEchoShieldEnabled
             ).also { _configFlow.value = it }
         }
+        val scoreChanged = socialReceptivityScore != null
+        val nowMs = System.currentTimeMillis()
         scope.launch {
             try {
                 persistMutex.withLock {
                     persistSyncSnapshot(nextCfg)
+                    if (scoreChanged) {
+                        runCatching {
+                            syncPrefs.edit()
+                                .putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs)
+                                .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                                .apply()
+                        }
+                    }
                     appContext.jarvisAutoReplyDataStore.edit { prefs ->
                         prefs[Keys.COMPANION_MODE] = nextCfg.companionMode.wireValue
                         prefs[Keys.PUBLIC_SPEAKER_GUARD_ENABLED] = nextCfg.publicSpeakerGuardEnabled
@@ -960,6 +997,74 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
     }
 
+    /**
+     * V3 Live Hotfix #1 — Passive Receptivity Homeostasis Recovery.
+     * Gently recovers `socialReceptivityScore` at +5/hour toward baseline 70 when no
+     * explicit "chup/stop" backoff is active, preventing permanent starvation after
+     * casual passive ignores. Enforces soft floor 25 outside explicit backoff.
+     */
+    fun applyPassiveReceptivityRecovery(nowMs: Long = System.currentTimeMillis()): Int {
+        val cfg = currentConfig
+        if (cfg.companionBackoffUntilMs > nowMs) {
+            return cfg.socialReceptivityScore
+        }
+        val lastUpdatedAt = runCatching {
+            syncPrefs.getLong(KEY_RECEPTIVITY_UPDATED_AT_MS, 0L)
+        }.getOrDefault(0L)
+        if (lastUpdatedAt <= 0L) {
+            runCatching {
+                syncPrefs.edit().putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs).apply()
+            }
+            return cfg.socialReceptivityScore
+        }
+        if (nowMs <= lastUpdatedAt) {
+            return cfg.socialReceptivityScore
+        }
+        val baseline = UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+        if (cfg.socialReceptivityScore >= baseline) {
+            return cfg.socialReceptivityScore
+        }
+        val elapsedHours = (nowMs - lastUpdatedAt).toDouble() / 3_600_000.0
+        val gained = (elapsedHours * RECEPTIVITY_RECOVERY_PER_HOUR).toInt()
+        val withRecovery = (cfg.socialReceptivityScore + gained).coerceAtMost(baseline)
+        val target = if (elapsedHours >= 1.0 && withRecovery < SOFT_RECEPTIVITY_FLOOR) {
+            SOFT_RECEPTIVITY_FLOOR
+        } else {
+            withRecovery
+        }
+        if (target > cfg.socialReceptivityScore) {
+            updatePhase4CompanionSettings(socialReceptivityScore = target)
+            runCatching {
+                syncPrefs.edit().putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs).apply()
+            }
+            return target
+        }
+        return cfg.socialReceptivityScore
+    }
+
+    /**
+     * V3 Live Hotfix #1 — Resets SocialReceptivityScore back to baseline 70 and clears
+     * active companion backoff (invoked by "Reset Emotion State" in Diagnostics).
+     */
+    fun resetSocialReceptivityToDefault(nowMs: Long = System.currentTimeMillis()) {
+        updatePhase4CompanionSettings(
+            socialReceptivityScore = UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE,
+            companionBackoffUntilMs = 0L
+        )
+        runCatching {
+            syncPrefs.edit()
+                .putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs)
+                .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                .apply()
+        }
+    }
+
+    fun setReceptivityLastUpdatedAtForTesting(timestampMs: Long) {
+        runCatching {
+            syncPrefs.edit().putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, timestampMs).apply()
+        }
+    }
+
     suspend fun resetToDefaults() {
         val defaults = UserPersonalizationConfig()
         hasEvaluatedZeroReceptivityMigration.set(false)
@@ -972,7 +1077,12 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         withContext(Dispatchers.IO) {
             try {
                 persistMutex.withLock {
-                    runCatching { syncPrefs.edit().clear().commit() }
+                    runCatching {
+                        syncPrefs.edit()
+                            .clear()
+                            .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                            .commit()
+                    }
                     runCatching { appContext.jarvisAutoReplyDataStore.edit { it.clear() } }
                 }
             } finally {
@@ -984,8 +1094,56 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     companion object {
         private const val SYNC_PREFS_NAME = "jarvis_autoreply_sync_prefs_v1"
         private const val KEY_ZERO_RECEPTIVITY_MIGRATED = "phase4_zero_receptivity_migrated_v1"
+        internal const val KEY_V17_RECEPTIVITY_RECALIBRATED = "v17_receptivity_recalibrated"
+        internal const val KEY_RECEPTIVITY_UPDATED_AT_MS = "phase4_social_receptivity_updated_at_ms"
+        const val SOFT_RECEPTIVITY_FLOOR = 25
+        const val RECEPTIVITY_RECOVERY_PER_HOUR = 5.0
+
         @Volatile
         private var INSTANCE: UserConfigRepository? = null
+
+        /**
+         * One-time SQLite v16 -> v17 upgrade recalibration (Hotfix #1):
+         * If an upgraded install was stuck with `socialReceptivityScore < 40`, gently
+         * recalibrate it once to 70 and stamp `v17_receptivity_recalibrated = true`.
+         */
+        @JvmStatic
+        fun runOneTimeV17ReceptivityRecalibrationOnUpgrade(context: Context): Boolean {
+            val appCtx = context.applicationContext
+            return runCatching {
+                val prefs = appCtx.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.getBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, false)) {
+                    return@runCatching false
+                }
+                val currentScore = prefs.getInt(
+                    "phase4_social_receptivity_score",
+                    UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+                )
+                val nowMs = System.currentTimeMillis()
+                val editor = prefs.edit()
+                    .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                    .putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs)
+                val recalibrated = if (currentScore < 40) {
+                    editor
+                        .putInt(
+                            "phase4_social_receptivity_score",
+                            UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE
+                        )
+                        .putLong("phase4_companion_backoff_until_ms", 0L)
+                    true
+                } else {
+                    false
+                }
+                editor.apply()
+                if (recalibrated) {
+                    INSTANCE?.updatePhase4CompanionSettings(
+                        socialReceptivityScore = UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE,
+                        companionBackoffUntilMs = 0L
+                    )
+                }
+                recalibrated
+            }.getOrDefault(false)
+        }
 
         @JvmStatic
         fun getInstance(context: Context): UserConfigRepository {

@@ -149,7 +149,9 @@ fun HomeHubScreen(
     onMuteCompanionToday: () -> Unit = {},
     activeBriefingDigest: ProactiveBriefingDigest? = null,
     onSpeakBriefingAgain: () -> Unit = {},
-    onMarkBriefingBriefed: () -> Unit = {}
+    onMarkBriefingBriefed: () -> Unit = {},
+    affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord? = null,
+    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -572,7 +574,10 @@ fun HomeHubScreen(
                     },
                     size = 196.dp,
                     bootIntroPhase = bootIntroPhase,
-                    isMuted = liveState.isMuted
+                    isMuted = liveState.isMuted,
+                    affectiveState = affectiveState,
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
+                    bondStage = bondStage
                 )
 
                 Text(
