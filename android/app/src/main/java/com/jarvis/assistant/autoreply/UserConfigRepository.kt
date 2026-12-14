@@ -1142,7 +1142,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     fun resetForFreshDay0Sync() {
         synchronized(stateLock) {
             hasExplicitMutation.set(true)
-            _config.value = UserPersonalizationConfig()
+            _configFlow.value = UserPersonalizationConfig()
             pendingWrites.incrementAndGet()
         }
         runCatching {

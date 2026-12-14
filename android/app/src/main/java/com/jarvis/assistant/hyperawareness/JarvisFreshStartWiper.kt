@@ -95,7 +95,7 @@ object JarvisFreshStartWiper {
                 attachmentAfterWipe = cleanAffective.attachment,
                 hurtScoreAfterWipe = cleanAffective.hurtScore,
                 socialReceptivityAfterWipe = configRepo.currentConfig.socialReceptivityScore,
-                remainingMemoriesCount = vaultDb.memories.value.size + autoDb.getAllEpisodicMemories(limit = 10).size,
+                remainingMemoriesCount = vaultDb.memories.value.size + autoDb.getAllEpisodicMemories(nowMs = nowMs, includeExpired = true).size,
                 remainingSessionsCount = vaultDb.chatSessions.value.size
             )
         } catch (e: Exception) {
