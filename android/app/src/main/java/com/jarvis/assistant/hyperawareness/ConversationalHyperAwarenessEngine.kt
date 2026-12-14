@@ -7,7 +7,7 @@ import java.time.Clock
 import java.util.concurrent.atomic.AtomicReference
 
 enum class LiveVoiceAwarenessState(val displayLabel: String, val badgeLabel: String) {
-    STANDBY_IDLE("Idle · Standby", "Standby"),
+    STANDBY_IDLE("Idle · Standby", "Idle · Standby"),
     ACTIVE_DIALOGUE("Active Dialogue", "Active"),
     SILENT_HOLD("Silent Hold", "Silent Hold"),
     AMBIENT_HUMAN_CONVERSATION_GUARD("Ambient Human Guard", "Human Chat Guard"),

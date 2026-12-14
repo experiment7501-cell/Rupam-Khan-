@@ -42,6 +42,7 @@ object LocalAcousticMoodSensor {
     private var candidateStreak: Int = 0
     private var lastWordsPerSecond: Float = 0f
     private var lastPauseRatio: Float = 0f
+    private var lastUpdatedWallClockMs: Long = 0L
 
     private val _snapshotFlow = MutableStateFlow(AcousticMoodSnapshot())
     val snapshotFlow: StateFlow<AcousticMoodSnapshot> = _snapshotFlow.asStateFlow()
@@ -49,12 +50,16 @@ object LocalAcousticMoodSensor {
     val currentSnapshot: AcousticMoodSnapshot
         get() {
             val snap = _snapshotFlow.value
-            val now = nowMs()
-            if (snap.mood != AcousticMoodFlag.NEUTRAL &&
-                snap.updatedAtMs > 0L &&
-                now - snap.updatedAtMs > MOOD_STALE_TIMEOUT_MS
-            ) {
-                return snap.copy(mood = AcousticMoodFlag.NEUTRAL, confidence = 0f)
+            if (snap.mood != AcousticMoodFlag.NEUTRAL && snap.updatedAtMs > 0L) {
+                val isStale = if (clockOverrideForTesting != null) {
+                    (nowMs() - snap.updatedAtMs) > MOOD_STALE_TIMEOUT_MS
+                } else {
+                    lastUpdatedWallClockMs > 0L &&
+                        (System.currentTimeMillis() - lastUpdatedWallClockMs) > MOOD_STALE_TIMEOUT_MS
+                }
+                if (isStale) {
+                    return snap.copy(mood = AcousticMoodFlag.NEUTRAL, confidence = 0f)
+                }
             }
             return snap
         }
@@ -240,6 +245,7 @@ object LocalAcousticMoodSensor {
             updatedAtMs = nowMillis,
             hapticSuppressed = false
         )
+        lastUpdatedWallClockMs = System.currentTimeMillis()
         _snapshotFlow.value = updated
         return updated
     }
@@ -273,6 +279,7 @@ object LocalAcousticMoodSensor {
             candidateStreak = 0
             lastWordsPerSecond = 0f
             lastPauseRatio = 0f
+            lastUpdatedWallClockMs = 0L
             _snapshotFlow.value = AcousticMoodSnapshot()
         }
     }

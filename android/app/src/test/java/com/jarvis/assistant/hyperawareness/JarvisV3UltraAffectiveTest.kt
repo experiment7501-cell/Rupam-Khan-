@@ -540,6 +540,11 @@ class JarvisV3UltraAffectiveTest {
         // ProactivePresenceEngine degrades toxic LLM output cleanly to null ([SKIP_PROACTIVE])
         val (clock, t0Ms) = fixedClockAt(hour24 = 15, minute = 0)
         val repo = UnifiedMemoryRepository(context, clock)
+        repo.captureEpisodicMemory(
+            factSummary = "Wrapping up coding architecture refactor",
+            category = EpisodicMemoryCategory.UNFINISHED_THREAD,
+            salienceScore = 0.85f
+        )
         val config = UserPersonalizationConfig(
             companionMode = AutonomousCompanionMode.ALIVE,
             quietHoursEnabled = false,
