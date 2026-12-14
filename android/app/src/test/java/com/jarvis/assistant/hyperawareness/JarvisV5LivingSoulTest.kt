@@ -144,16 +144,16 @@ class JarvisV5LivingSoulTest {
         )
         db.upsertPersonalityCalibrationWeight(
             PersonalityCalibrationWeightRecord(
-                dimensionKey = "playfulness_weight",
-                weightValue = 0.62f,
+                styleKey = "playfulness_weight",
+                engagementWeight = 0.62f,
                 updatedAtMillis = now
             )
         )
         db.upsertFriendshipChapter(
             FriendshipChapterRecord(
-                chapterKey = "2026-12",
-                summary = "Big month covering $uniqueToken",
-                highlightTone = "WARM",
+                chapterNum = 1,
+                periodLabel = "Dec 2026",
+                evolutionSummary = "Big month covering $uniqueToken",
                 createdAtMillis = now
             )
         )
@@ -172,12 +172,12 @@ class JarvisV5LivingSoulTest {
         assertEquals(1, db.getAllFriendshipChapters().size)
 
         // Verify AtomicMemoryDelete cascade cleans matching V5 entries cleanly
-        val deletedV5 = db.deleteV5EntriesForMemory(uniqueToken)
+        val deletedV5 = db.deleteV5EntriesForMemory("mem_v5_1", uniqueToken)
         assertTrue("Atomic V5 cascade delete should remove matching rows across V5 tables", deletedV5 >= 4)
         assertTrue(db.getRecentSelfEvolutionMilestones().none { it.summary.contains(uniqueToken) })
         assertTrue(db.getAllCompanionOpinions().none { it.stanceSummary.contains(uniqueToken) })
         assertTrue(db.getActiveParkedThreads(now).none { it.topicSummary.contains(uniqueToken) })
-        assertTrue(db.getAllFriendshipChapters().none { it.summary.contains(uniqueToken) })
+        assertTrue(db.getAllFriendshipChapters().none { it.evolutionSummary.contains(uniqueToken) })
 
         // Verify Zero-Leak blocks OTP/PIN/UPI in V5 engines
         val blockedOpinion = IndependentMindEngine.saveOpinionIfSafe(
@@ -191,9 +191,9 @@ class JarvisV5LivingSoulTest {
         // Verify SocialReceptivityScore 0..100 & Reset Emotion recovery to 70 (zero regression)
         val cfgRepo = UserConfigRepository.getInstance(context)
         cfgRepo.updatePhase4CompanionSettings(socialReceptivityScore = 18)
-        assertEquals(18, cfgRepo.currentConfig().socialReceptivityScore)
+        assertEquals(18, cfgRepo.currentConfig.socialReceptivityScore)
         cfgRepo.resetSocialReceptivityToDefault()
-        assertEquals(70, cfgRepo.currentConfig().socialReceptivityScore)
+        assertEquals(70, cfgRepo.currentConfig.socialReceptivityScore)
     }
 
     // =========================================================================
@@ -534,7 +534,7 @@ class JarvisV5LivingSoulTest {
         repeat(20) { idx ->
             ZeroGreetingEngine.recordOpening(context, "Unique opening number $idx hello friend")
         }
-        assertEquals(ZeroGreetingEngine.MAX_RECENT_OPENINGS, ZeroGreetingEngine.getRecentOpenings(context).size)
+        assertEquals(ZeroGreetingEngine.RING_CAPACITY, ZeroGreetingEngine.getRecentOpenings(context).size)
 
         // (2) Independent Mind + Hard OpinionGate
         IndependentMindEngine.seedDefaultOpinionsIfEmpty(context)
@@ -640,7 +640,7 @@ class JarvisV5LivingSoulTest {
         AntiFatigueCalibrator.ensureDefaultWeights(context, now)
         AntiFatigueCalibrator.recordEngagementSignal(context, "playfulness_weight", positiveEngagement = true, nowMs = now)
         val weights = db.getAllPersonalityCalibrationWeights()
-        assertTrue(weights.any { it.dimensionKey == "playfulness_weight" && it.weightValue > 0.50f })
+        assertTrue(weights.any { it.styleKey == "playfulness_weight" && it.engagementWeight > 1.00f })
 
         val chapter = FriendshipChaptersEngine.synthesizeMonthlyChapterIfDue(context, nowMs = now)
         assertNotNull(chapter)

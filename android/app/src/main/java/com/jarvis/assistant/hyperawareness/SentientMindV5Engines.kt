@@ -338,9 +338,9 @@ object LoyalPushbackEngine {
         val prideWin = db.getAllEmotionalImprints(limit = 16)
             .firstOrNull { it.jarvisEmotionTag == EmotionalImprintTag.PRIDE && it.summary.isNotBlank() }
             ?.summary
-            ?: db.getAllLoreItems(limit = 10).firstOrNull()?.summary
+            ?: db.getAllLoreItems().firstOrNull()?.summary
             ?: db.getAllEpisodicMemories(includeExpired = false)
-                .firstOrNull { it.emotionalTone == EpisodicEmotionalTone.EXCITED || it.emotionalTone == EpisodicEmotionalTone.WARM }
+                .firstOrNull { it.emotionalTone == EpisodicEmotionalTone.EXCITED || it.emotionalTone == EpisodicEmotionalTone.POSITIVE }
                 ?.factSummary
             ?: ""
 
@@ -627,7 +627,7 @@ object AmbientWorldAnchorEngine {
         }
 
         val configuredCity = runCatching {
-            UserConfigRepository.getInstance(appCtx).currentConfig().ambientWeatherCity.trim()
+            UserConfigRepository.getInstance(appCtx).currentConfig.ambientWeatherCity.trim()
         }.getOrDefault("")
 
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -818,7 +818,7 @@ object FriendshipChaptersEngine {
 
         val bond = db.getCompanionBondState()
         val imprints = db.getAllEmotionalImprints(limit = 10)
-        val lore = db.getAllLoreItems(limit = 5)
+        val lore = db.getAllLoreItems().take(5)
         if (imprints.isEmpty() && lore.isEmpty() && bond.bondScore <= CompanionBondStateRecord.DEFAULT_BOND_SCORE) {
             return null
         }
@@ -830,7 +830,7 @@ object FriendshipChaptersEngine {
             ?: lore.firstOrNull()?.summary?.take(90)
             ?: "steady daily conversations"
 
-        val summary = "Chapter $nextNum ($periodLabel): Bond reached ${bond.rawStage.displayName} (${bond.bondScore}/100) with shared memories around $highlight."
+        val summary = "Chapter $nextNum ($periodLabel): Bond reached ${bond.rawStage.title} (${bond.bondScore}/100) with shared memories around $highlight."
         if (UnifiedMemoryRepository.containsBlockedPrivateSecret(summary)) return null
 
         val record = FriendshipChapterRecord(

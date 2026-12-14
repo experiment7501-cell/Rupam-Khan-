@@ -59,7 +59,7 @@ object SelfIdentityManifestRepository {
     ): SelfIdentityManifestRecord = synchronized(lock) {
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
         val profileName = runCatching {
-            UserConfigRepository.getInstance(context.applicationContext).currentConfig().userName.trim()
+            UserConfigRepository.getInstance(context.applicationContext).currentConfig.userName.trim()
         }.getOrDefault("")
 
         val existing = db.getSelfIdentityManifest()
