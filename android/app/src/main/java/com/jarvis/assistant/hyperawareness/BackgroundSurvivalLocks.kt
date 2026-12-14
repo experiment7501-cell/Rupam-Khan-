@@ -331,8 +331,18 @@ object BackgroundSurvivalLocks {
         return prefs.getInt(KEY_HTTP_429_COUNT, 0) to prefs.getLong(KEY_HTTP_429_UNTIL, 0L)
     }
 
+    fun clearHttp429State(context: Context) {
+        runCatching {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_HTTP_429_COUNT)
+                .remove(KEY_HTTP_429_UNTIL)
+                .commit()
+        }
+    }
+
     /**
-     * Rehydrates all process-death-sensitive V4.5 singletons cleanly on cold start or Worker boot.
+     * Rehydrates all process-death-sensitive V4.5/V5 singletons cleanly on cold start or Worker boot.
      */
     fun rehydrateAllAfterProcessRestart(context: Context, nowMillis: Long = nowMs()) {
         val appCtx = context.applicationContext
@@ -342,6 +352,7 @@ object BackgroundSurvivalLocks {
         SocialContextShield.hydrateFromDisk(appCtx, nowMillis)
         QuietCoWorkingMode.hydrateFromDisk(appCtx)
         ProactivePresenceEngine.hydrateHttp429FromDisk(appCtx, nowMillis)
+        CallerIntelligencePipeline.rehydrateHttp429FromDisk(appCtx, nowMillis)
         runCatching {
             IdentityRenameBridge.hydrateFromManifest(appCtx, nowMillis)
             IndependentMindEngine.seedDefaultOpinionsIfEmpty(appCtx)

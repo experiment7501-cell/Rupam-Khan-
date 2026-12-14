@@ -497,8 +497,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_COMPANION_BOND_STATE (
                 id TEXT PRIMARY KEY,
-                bond_score INTEGER NOT NULL DEFAULT 15,
-                roast_tolerance INTEGER NOT NULL DEFAULT 20,
+                bond_score INTEGER NOT NULL DEFAULT 0,
+                roast_tolerance INTEGER NOT NULL DEFAULT 0,
                 current_jarvis_mood TEXT NOT NULL DEFAULT 'CHILL',
                 banter_streak INTEGER NOT NULL DEFAULT 0,
                 last_escalation_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -542,9 +542,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_JARVIS_AFFECTIVE_STATE (
                 id TEXT PRIMARY KEY,
-                valence REAL NOT NULL DEFAULT 65.0,
+                valence REAL NOT NULL DEFAULT 60.0,
                 arousal REAL NOT NULL DEFAULT 50.0,
-                attachment REAL NOT NULL DEFAULT 55.0,
+                attachment REAL NOT NULL DEFAULT 15.0,
                 hurt_score REAL NOT NULL DEFAULT 0.0,
                 afterglow_tag TEXT NOT NULL DEFAULT 'NONE',
                 afterglow_expires_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -4851,8 +4851,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val prefs = appContext.getSharedPreferences("jarvis_sqlcipher_keystore", Context.MODE_PRIVATE)
         val existingB64 = prefs.getString("aes256_master_key", null)
         if (!existingB64.isNullOrBlank()) {
-            val raw = Base64.decode(existingB64, Base64.NO_WRAP)
-            if (raw.size == 32) {
+            val raw = runCatching { Base64.decode(existingB64, Base64.NO_WRAP) }.getOrNull()
+            if (raw != null && raw.size == 32) {
                 return SecretKeySpec(raw, "AES")
             }
         }

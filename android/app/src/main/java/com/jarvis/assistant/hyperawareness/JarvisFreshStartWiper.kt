@@ -44,45 +44,64 @@ object JarvisFreshStartWiper {
             val vaultDb = JarvisVaultDatabase.getInstance(appCtx)
             val configRepo = UserConfigRepository.getInstance(appCtx)
 
-            // 1. Atomically wipe all encrypted SQLite v19 tables & Vault chat/memory/greeting tables
+            // 1. Cancel any scheduled reminder alarms BEFORE wiping DB tables
+            runCatching {
+                vaultDb.queryReminders().forEach { rem ->
+                    com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appCtx, rem.id)
+                }
+            }
+            runCatching {
+                autoDb.getPendingFollowUps().forEach { fu ->
+                    com.jarvis.assistant.autoreply.CommitmentReminderScheduler.cancelFollowUp(appCtx, fu.id)
+                }
+            }
+
+            // 2. Atomically wipe all encrypted SQLite v19 tables & Vault chat/memory/greeting tables
             autoDb.clearAllData()
             vaultDb.clearAllVaultData()
 
-            // 2. Clear companion SharedPreferences caches (ZeroGreeting, Wingman, Ambient Anchor, Survival locks)
+            // 3. Clear ALL companion & persistence SharedPreferences stores (exact verified PREFS_NAMEs)
             listOf(
+                "jarvis_v45_persistence_prefs",
                 "jarvis_v5_zero_greeting_prefs",
-                "jarvis_zero_greeting_ring_v5",
-                "jarvis_ambient_world_anchor_v5",
-                "jarvis_social_context_shield_v45",
-                "jarvis_bg_survival_locks_v45",
-                "jarvis_quiet_coworking_v45"
+                "jarvis_v5_deep_reflection_prefs",
+                "jarvis_v5_ambient_world_anchor"
             ).forEach { prefName ->
                 runCatching {
                     appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
                 }
             }
 
-            // 3. Reset personalization config cleanly to Day-0 defaults (empty userName, JARVIS, receptivity=70)
+            // 4. Reset personalization config cleanly to Day-0 defaults (empty userName, JARVIS, receptivity=70)
             configRepo.resetForFreshDay0Sync()
 
-            // 4. Reset all in-memory singletons cleanly (zero stale split-brain state)
+            // 5. Reset ALL in-memory V1-V5 singletons cleanly (zero stale split-brain state)
             UnifiedConversationMemory.clearForTesting()
+            UnifiedMemoryRepository.resetInstanceForTesting()
+            ProactivePresenceEngine.clearForTesting()
+            RealLifeHabitObserver.clearForTesting()
             NativeVocalMicroExpressionDirector.clearForTesting()
             ZeroGreetingEngine.clearForTesting(appCtx)
+            DeepPatternReflectionEngine.clearForTesting(appCtx)
+            AmbientWorldAnchorEngine.clearForTesting(appCtx)
+            MoodContagionEngine.clearForTesting()
             TypingRhythmSensor.clearForTesting()
             SubtextContradictionEngine.clearForTesting()
             EmpathyListeningLock.clearForTesting()
             HumanCadenceEngine.clearForTesting()
+            SlangAndLoreEngine.clearForTesting()
             SocialContextShield.deactivate(appCtx)
             VisualCoPresenceEngine.clearForTesting()
             QuietCoWorkingMode.clearForTesting()
+            BackgroundSurvivalLocks.clearForTesting(appCtx)
+            com.jarvis.assistant.autoreply.CallerIntelligencePipeline.clearHttp429CooldownForTesting(appCtx)
             JarvisBioClock.clearSimulationForTesting()
             LocalAcousticMoodSensor.clearForTesting()
             SelfIdentityManifestRepository.clearForTesting()
             IdentityRenameBridge.clearForTesting()
             JarvisPipelineDiagnostics.clearAll()
 
-            // 5. Re-seed exact Day-0 clean baseline in SQLite + StateFlows
+            // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows
             val cleanBond = BondEscalationEngine.resetBondToStage1(appCtx, nowMs)
             val cleanAffective = AffectiveNeuroEngine.resetToDay0FreshStartSync(appCtx, nowMs)
             SelfIdentityManifestRepository.loadOrInitialize(appCtx, nowMs = nowMs)

@@ -9,8 +9,6 @@ import android.media.PlaybackParams
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.Log
 import com.jarvis.assistant.hyperawareness.BondEscalationEngine
@@ -61,42 +59,18 @@ data class MessageAnalysisResult(
  */
 class CallerIntelligencePipeline private constructor(private val appContext: Context) {
 
-    @Volatile
-    private var fallbackTts: TextToSpeech? = null
-    @Volatile
-    private var fallbackTtsReady: Boolean = false
     private val currentlySpeaking = AtomicBoolean(false)
     private val playbackCancelled = AtomicBoolean(false)
     private val activeLatchRef = AtomicReference<CountDownLatch?>(null)
     private val activeAudioTrackRef = AtomicReference<AudioTrack?>(null)
 
     init {
-        initOfflineFallbackTts()
+        // V5 Pure Single-Voice Lock: do NOT instantiate robotic Android TextToSpeech on startup.
+        rehydrateHttp429FromDisk(appContext)
     }
 
-    private fun initOfflineFallbackTts() {
-        try {
-            fallbackTts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    fallbackTtsReady = true
-                    fallbackTts?.setPitch(0.95f)
-                    fallbackTts?.setSpeechRate(1.02f)
-                    fallbackTts?.language = Locale("hi", "IN")
-                }
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    fun preWarmLanguageProfile(languageCode: String) {
-        val engine = fallbackTts ?: return
-        if (!fallbackTtsReady) return
-        try {
-            engine.language = resolveLocaleForCode(languageCode)
-            engine.setPitch(0.95f)
-            engine.setSpeechRate(1.02f)
-        } catch (_: Exception) {
-        }
+    fun preWarmLanguageProfile(@Suppress("UNUSED_PARAMETER") languageCode: String) {
+        // No-op under V5 Pure Single-Voice Lock (Gemini Native Voice handles all spoken languages).
     }
 
     fun prepareForModulatedPlayback() {
@@ -139,57 +113,25 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     }
 
     /**
-     * Speaks ordered [ProsodyChunk]s through offline Android [TextToSpeech] strictly as a logged
-     * offline last resort. ALWAYS resets pitch and speech rate back to `1.0f` in `finally`.
+     * V5 Pure Single-Voice Lock: Offline robotic Android TextToSpeech fallback is strictly disabled.
+     * Callers degrade gracefully to silent Whisper Card / visual notification when offline.
      */
     fun speakModulatedOfflineFallback(
-        chunks: List<ProsodyChunk>,
-        languageCode: String
+        @Suppress("UNUSED_PARAMETER") chunks: List<ProsodyChunk>,
+        @Suppress("UNUSED_PARAMETER") languageCode: String
     ): Boolean {
-        val engine = fallbackTts
-        if (engine == null || !fallbackTtsReady || chunks.isEmpty()) {
-            currentlySpeaking.set(false)
-            return false
-        }
-        return try {
-            var anySpoken = false
-            for (chunk in chunks) {
-                if (playbackCancelled.get()) break
-                if (chunk.pauseBeforeMs > 0L) {
-                    try {
-                        Thread.sleep(chunk.pauseBeforeMs.coerceAtMost(PlayfulTtsModulator.MAX_COMBINED_PAUSE_MS))
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                }
-                if (playbackCancelled.get()) break
-                val safePitch = PlayfulTtsModulator.clampPlaybackParam(chunk.pitch)
-                val safeRate = PlayfulTtsModulator.clampPlaybackParam(chunk.rate)
-                runCatching {
-                    engine.setPitch(safePitch)
-                    engine.setSpeechRate(safeRate)
-                }
-                val ok = speakWithOfflineFallbackTts(
-                    text = chunk.text,
-                    languageCode = languageCode,
-                    resetCancellationFlag = false
-                )
-                if (ok) anySpoken = true
-            }
-            anySpoken && !playbackCancelled.get()
-        } finally {
-            runCatching {
-                engine.setPitch(1.0f)
-                engine.setSpeechRate(1.0f)
-            }
-            currentlySpeaking.set(false)
-        }
+        currentlySpeaking.set(false)
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+            component = "CallerIntelligencePipeline",
+            message = "Blocked robotic Android TTS fallback under Pure Single-Voice Lock"
+        )
+        return false
     }
 
     /**
      * Speaks text in JARVIS's Gemini AI voice (direct Gemini TTS REST or backend `/api/tts` -> AudioTrack).
      * Automatically engages [PlayfulTtsModulator] with parallel chunk prefetch when prosody markup
-     * tags are present. Android `TextToSpeech` is used strictly when the device is offline.
+     * tags are present. Pure Single-Voice Lock: never falls back to robotic Android `TextToSpeech`.
      */
     fun speakAndAwaitCompletion(
         text: String,
@@ -199,7 +141,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         if (PlayfulTtsModulator.containsProsodyTags(text)) {
             val bondStage = runCatching {
                 BondEscalationEngine.getCurrentState(appContext).effectiveStageAt(System.currentTimeMillis())
-            }.getOrDefault(com.jarvis.assistant.hyperawareness.BondStage.STAGE_2_PLAYFUL_BUDDY)
+            }.getOrDefault(com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST)
             val result = runBlocking {
                 PlayfulTtsModulator.speakViaPipeline(
                     context = appContext,
@@ -465,75 +407,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     }
 
     private fun speakWithOfflineFallbackTts(
-        text: String,
-        languageCode: String,
-        resetCancellationFlag: Boolean = true
+        @Suppress("UNUSED_PARAMETER") text: String,
+        @Suppress("UNUSED_PARAMETER") languageCode: String,
+        @Suppress("UNUSED_PARAMETER") resetCancellationFlag: Boolean = true
     ): Boolean {
-        val engine = fallbackTts
-        if (engine == null || !fallbackTtsReady || text.isBlank()) {
-            currentlySpeaking.set(false)
-            return false
-        }
-        if (!resetCancellationFlag && playbackCancelled.get()) {
-            currentlySpeaking.set(false)
-            return false
-        }
-        return try {
-            if (resetCancellationFlag) {
-                playbackCancelled.set(false)
-            }
-            currentlySpeaking.set(true)
-            engine.language = resolveLocaleForCode(languageCode)
-            val utteranceId = "jarvis_inapp_${UUID.randomUUID()}"
-            val latch = CountDownLatch(1)
-            activeLatchRef.set(latch)
-
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId) {
-                        currentlySpeaking.set(false)
-                        latch.countDown()
-                    }
-                }
-
-                override fun onStop(id: String?, interrupted: Boolean) {
-                    if (id == utteranceId) {
-                        currentlySpeaking.set(false)
-                        latch.countDown()
-                    }
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (id == utteranceId) {
-                        currentlySpeaking.set(false)
-                        latch.countDown()
-                    }
-                }
-
-                override fun onError(id: String?, errorCode: Int) {
-                    if (id == utteranceId) {
-                        currentlySpeaking.set(false)
-                        latch.countDown()
-                    }
-                }
-            })
-
-            val params = android.os.Bundle().apply {
-                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-            }
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-            val dynamicTimeoutSec = (9L + (text.length / 22L)).coerceIn(10L, 22L)
-            latch.await(dynamicTimeoutSec, TimeUnit.SECONDS)
-            currentlySpeaking.set(false)
-            activeLatchRef.set(null)
-            !playbackCancelled.get()
-        } catch (_: Exception) {
-            currentlySpeaking.set(false)
-            activeLatchRef.set(null)
-            true
-        }
+        currentlySpeaking.set(false)
+        return false
     }
 
     fun stopSpeaking() {
@@ -545,10 +424,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 track.flush()
                 track.stop()
             }
-        } catch (_: Exception) {
-        }
-        try {
-            fallbackTts?.stop()
         } catch (_: Exception) {
         }
         activeLatchRef.getAndSet(null)?.countDown()
@@ -619,19 +494,77 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         private const val HTTP_429_COOLDOWN_MS = 60_000L
         @Volatile
         private var lastHttp429AtMs: Long = 0L
+        @Volatile
+        private var persistedHttp429UntilMs: Long = 0L
 
         @JvmStatic
-        fun isInHttp429Cooldown(): Boolean {
-            val last429 = lastHttp429AtMs
-            if (last429 <= 0L) return false
-            return (System.currentTimeMillis() - last429) < HTTP_429_COOLDOWN_MS
+        fun recordHttp429RateLimit(context: Context?, nowMs: Long = System.currentTimeMillis()) {
+            lastHttp429AtMs = nowMs
+            val appCtx = context?.applicationContext
+            if (appCtx != null) {
+                val (prevCount, prevUntil) = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                    .readPersistedHttp429State(appCtx)
+                val nextCount = if (prevUntil > nowMs) (prevCount + 1).coerceAtMost(4) else 1
+                val backoffMs = maxOf(HTTP_429_COOLDOWN_MS, prevUntil - nowMs)
+                val nextUntil = maxOf(nowMs + backoffMs, prevUntil)
+                persistedHttp429UntilMs = nextUntil
+                com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                    .persistHttp429State(appCtx, nextCount, nextUntil)
+            } else {
+                persistedHttp429UntilMs = maxOf(persistedHttp429UntilMs, nowMs + HTTP_429_COOLDOWN_MS)
+            }
         }
 
         @JvmStatic
-        fun getHttp429CooldownRemainingSeconds(): Int {
+        fun rehydrateHttp429FromDisk(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val (_, savedUntil) = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                .readPersistedHttp429State(context.applicationContext)
+            if (savedUntil > nowMs) {
+                persistedHttp429UntilMs = savedUntil
+            } else {
+                persistedHttp429UntilMs = 0L
+                lastHttp429AtMs = 0L
+            }
+        }
+
+        @JvmStatic
+        fun clearHttp429CooldownForTesting(context: Context? = null) {
+            lastHttp429AtMs = 0L
+            persistedHttp429UntilMs = 0L
+            if (context != null) {
+                com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.clearHttp429State(context.applicationContext)
+            }
+        }
+
+        @JvmStatic
+        fun isInHttp429Cooldown(context: Context? = null, nowMs: Long = System.currentTimeMillis()): Boolean {
+            if (context != null) {
+                val (_, savedUntil) = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                    .readPersistedHttp429State(context.applicationContext)
+                if (savedUntil > nowMs) {
+                    persistedHttp429UntilMs = maxOf(persistedHttp429UntilMs, savedUntil)
+                    return true
+                }
+            }
+            if (persistedHttp429UntilMs > nowMs) return true
             val last429 = lastHttp429AtMs
-            if (last429 <= 0L) return 0
-            val remMs = HTTP_429_COOLDOWN_MS - (System.currentTimeMillis() - last429)
+            if (last429 <= 0L) return false
+            return (nowMs - last429) < HTTP_429_COOLDOWN_MS
+        }
+
+        @JvmStatic
+        fun getHttp429CooldownRemainingSeconds(context: Context? = null, nowMs: Long = System.currentTimeMillis()): Int {
+            if (context != null) {
+                val (_, savedUntil) = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                    .readPersistedHttp429State(context.applicationContext)
+                if (savedUntil > nowMs) {
+                    persistedHttp429UntilMs = maxOf(persistedHttp429UntilMs, savedUntil)
+                }
+            }
+            val remPersisted = (persistedHttp429UntilMs - nowMs).coerceAtLeast(0L)
+            val last429 = lastHttp429AtMs
+            val remLocal = if (last429 > 0L) (HTTP_429_COOLDOWN_MS - (nowMs - last429)).coerceAtLeast(0L) else 0L
+            val remMs = maxOf(remPersisted, remLocal)
             return if (remMs > 0L) ((remMs + 999L) / 1000L).toInt() else 0
         }
 
@@ -779,7 +712,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val hasCustomKey = apiKey.isNotEmpty()
 
             if (hasCustomKey) {
-                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey, readTimeoutMs)
+                val directWav = fetchGeminiTtsDirectRest(text, voiceName, apiKey, readTimeoutMs, context)
                 if (directWav != null && directWav.size > 44) {
                     lastVoiceDiagnosticMessage = ""
                     return directWav
@@ -866,7 +799,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             text: String,
             voiceName: String,
             apiKey: String,
-            readTimeoutMs: Int = 15_000
+            readTimeoutMs: Int = 15_000,
+            context: Context? = null
         ): ByteArray? {
             val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
             val cleanSpokenText = normalizeTextForSpeech(text, maxChars = 650)
@@ -897,7 +831,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     model = model,
                     body = body,
                     apiKey = apiKey,
-                    readTimeoutMs = readTimeoutMs
+                    readTimeoutMs = readTimeoutMs,
+                    context = context
                 )
                 val candidates = res?.optJSONArray("candidates") ?: continue
                 if (candidates.length() == 0) continue
@@ -997,7 +932,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             body: JSONObject,
             apiKey: String,
             connectTimeoutMs: Int = 5_000,
-            readTimeoutMs: Int = 18_000
+            readTimeoutMs: Int = 18_000,
+            context: Context? = null
         ): DirectGeminiCallOutcome {
             if (apiKey.isBlank()) {
                 return DirectGeminiCallOutcome(null, 0, "No Gemini API key configured")
@@ -1021,7 +957,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val statusCode = conn.responseCode
                 lastDirectHttpStatus = statusCode
                 if (statusCode == 429) {
-                    lastHttp429AtMs = System.currentTimeMillis()
+                    recordHttp429RateLimit(context)
                 }
                 if (statusCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
@@ -1070,14 +1006,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             body: JSONObject,
             apiKey: String,
             connectTimeoutMs: Int = 4_000,
-            readTimeoutMs: Int = 10_000
+            readTimeoutMs: Int = 10_000,
+            context: Context? = null
         ): JSONObject? {
             return executeDirectGeminiPostDetailed(
                 model = model,
                 body = body,
                 apiKey = apiKey,
                 connectTimeoutMs = connectTimeoutMs,
-                readTimeoutMs = readTimeoutMs
+                readTimeoutMs = readTimeoutMs,
+                context = context
             ).json
         }
 
@@ -1724,7 +1662,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val diagnosticNotes = mutableListOf<String>()
                 val apiKey = resolveConfiguredGeminiApiKey(context)
                 if (apiKey.isNotBlank()) {
-                    val (direct, directErr) = callDirectGemini(request, apiKey)
+                    val (direct, directErr) = callDirectGemini(request, apiKey, context)
                     if (direct != null) {
                         return AutoReplyLlmResponse(result = direct, providerId = "gemini")
                     }
@@ -1806,7 +1744,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
             private fun callDirectGemini(
                 request: AutoReplyLlmRequest,
-                apiKey: String
+                apiKey: String,
+                context: Context? = null
             ): Pair<MessageAnalysisResult?, String> {
                 val responseSchema = buildAutoReplyResponseSchema()
                 val errorTraces = mutableListOf<String>()
@@ -1824,7 +1763,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                         body = body,
                         apiKey = apiKey,
                         connectTimeoutMs = 5_000,
-                        readTimeoutMs = 18_000
+                        readTimeoutMs = 18_000,
+                        context = context
                     )
 
                     if (outcome.json == null && outcome.httpStatus == 400) {
@@ -1841,7 +1781,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                             body = body,
                             apiKey = apiKey,
                             connectTimeoutMs = 5_000,
-                            readTimeoutMs = 18_000
+                            readTimeoutMs = 18_000,
+                            context = context
                         )
                     }
 
@@ -2321,7 +2262,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val statusCode = conn.responseCode
                 lastBackendHttpStatus = statusCode
                 if (statusCode == 429) {
-                    lastHttp429AtMs = System.currentTimeMillis()
+                    recordHttp429RateLimit(context)
                 }
                 if (statusCode in 200..299) {
                     val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {

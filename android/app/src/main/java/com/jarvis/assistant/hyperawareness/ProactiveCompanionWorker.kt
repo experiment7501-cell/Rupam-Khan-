@@ -116,6 +116,7 @@ class ProactiveCompanionWorker(
                     .cancelUniqueWork(UNIQUE_PERIODIC_WORK)
                 NightlyRoastSynthesizerWorker.cancelNightlySynthesis(context.applicationContext)
                 AutonomousDaydreamWorker.cancel(context.applicationContext)
+                DeepPatternReflectionWorker.cancel(context.applicationContext)
             }
         }
 

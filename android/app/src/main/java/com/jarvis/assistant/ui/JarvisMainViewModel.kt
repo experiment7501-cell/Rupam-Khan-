@@ -370,6 +370,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val pipelineDiagnosticErrors: StateFlow<List<com.jarvis.assistant.hyperawareness.PipelineDiagnosticError>> =
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recentErrors
     private val homeLogoTapTimestamps = ArrayDeque<Long>(6)
+    @Volatile
+    private var developerVaultUnlockedAtMs: Long = 0L
     private var lastUserChatTopicForParking: String = ""
     private var lastUserLiveTopicForParking: String = ""
 
@@ -830,10 +832,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 )
                                 val liveManifest = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository
                                     .loadOrInitialize(appContext, nowMs = liveNowMs)
-                                com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
+                                val liveProjectDetect = com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
                                     text.trim(),
                                     liveManifest.companionName
                                 )
+                                val liveOpinionEval = runCatching {
+                                    com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
+                                        context = appContext,
+                                        userText = text.trim(),
+                                        dominantDrive = liveUpdatedAff.dominantDrive,
+                                        antiFixItMode = liveEmpathy.antiFixItMode,
+                                        acousticMood = liveAcousticSnapshot.mood
+                                    )
+                                }.getOrNull()
                                 val livePushback = com.jarvis.assistant.hyperawareness.LoyalPushbackEngine.evaluate(
                                     context = appContext,
                                     userText = text.trim(),
@@ -849,12 +860,28 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     )
                                 }
                                 lastUserLiveTopicForParking = text.trim().take(180)
+                                val liveParkedThread = runCatching {
+                                    com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.getTopActiveParkedThread(
+                                        appContext,
+                                        liveNowMs
+                                    )
+                                }.getOrNull()
                                 com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
                                     context = appContext,
                                     userText = text.trim(),
                                     acousticMood = liveAcousticSnapshot.mood,
                                     nowMs = liveNowMs
                                 )
+                                runCatching {
+                                    val styleKey = if (liveEmpathy.antiFixItMode || liveSubtext.contradictionDetected) "warmth" else "humor"
+                                    val positiveSignal = !liveBond.isActualStressOverrideActiveAt(liveNowMs) && text.trim().length >= 8
+                                    com.jarvis.assistant.hyperawareness.AntiFatigueCalibrator.recordEngagementSignal(
+                                        context = appContext,
+                                        styleKey = styleKey,
+                                        positiveEngagement = positiveSignal,
+                                        nowMs = liveNowMs
+                                    )
+                                }
                                 val liveStage = liveBond.effectiveStageAt(liveNowMs, cfg.socialReceptivityScore)
                                 val liveBioPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(liveNowMs)
                                 val vocalDecision = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
@@ -877,7 +904,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     subtextDetected = liveSubtext.contradictionDetected,
                                     antiFixItActive = liveEmpathy.antiFixItMode,
                                     socialShieldActive = shieldActiveNow,
-                                    loyalPushbackActive = livePushback.triggered
+                                    loyalPushbackActive = livePushback.triggered,
+                                    metaProjectCue = if (liveProjectDetect.triggered) liveProjectDetect.emotionalToneCue else "",
+                                    opinionHint = if (liveOpinionEval?.gateOpen == true) liveOpinionEval.promptLine else "",
+                                    parkedThreadHint = liveParkedThread?.topicSummary.orEmpty()
                                 )
                                 if (whisper.isNotBlank() && _liveState.value.isActive && !_liveState.value.isOfflineFallback) {
                                     liveClient.sendSystemStatusUpdate(whisper)
@@ -1558,6 +1588,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openSheet(sheet: ActiveModalSheet) {
+        if (sheet == ActiveModalSheet.DEVELOPER_VAULT && !isDeveloperVaultSessionValid()) {
+            showToast("Developer Vault locked · Tap JARVIS logo 5x to unlock.")
+            return
+        }
         if (sheet == ActiveModalSheet.AUTONOMOUS_COMM) {
             _autonomousCommInitialTab.value = 0
         }
@@ -2543,6 +2577,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 activeStoryArcs = chatArcs,
                 nowMs = v5NowMs
             )
+            runCatching {
+                com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
+                    context = appContext,
+                    userText = effectivePrompt,
+                    nowMillis = v5NowMs
+                )
+            }
             val chatUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
                 context = appContext,
                 nowMillis = v5NowMs,
@@ -2557,6 +2598,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 acousticMood = v5Acoustic,
                 nowMs = v5NowMs
             )
+            runCatching {
+                val styleKey = if (v5EmpathyState.antiFixItMode || chatSubtext.contradictionDetected) "warmth" else "conciseness"
+                com.jarvis.assistant.hyperawareness.AntiFatigueCalibrator.recordEngagementSignal(
+                    context = appContext,
+                    styleKey = styleKey,
+                    positiveEngagement = effectivePrompt.length >= 12 && !chatBondState.isActualStressOverrideActiveAt(v5NowMs),
+                    nowMs = v5NowMs
+                )
+            }
             val v5OpinionEval = runCatching {
                 com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
                     context = appContext,
@@ -3086,14 +3136,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (spokenText.isEmpty()) return
 
         if (currentSettings.voiceEngine != VoiceEnginePreference.GEMINI_AI || !currentSettings.hasGeminiApiKey) {
-            offlineTts.speak(spokenText, currentSettings.language)
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "SpeakReply",
+                message = "Pure Single-Voice Lock: skipped local Android TTS (Gemini API key required)"
+            )
             return
         }
         val rawForProsody = if (PlayfulTtsModulator.containsProsodyTags(text)) text else spokenText.take(650)
         speakJob = viewModelScope.launch(Dispatchers.IO) {
             val stage = runCatching {
                 BondEscalationEngine.getCurrentState(appContext).effectiveStageAt(System.currentTimeMillis())
-            }.getOrDefault(BondStage.STAGE_2_PLAYFUL_BUDDY)
+            }.getOrDefault(BondStage.STAGE_1_CHILL_DOST)
             val result = try {
                 PlayfulTtsModulator.speakViaPipeline(
                     context = appContext,
@@ -3101,18 +3154,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     languageCode = currentSettings.language.bcp47,
                     bondStage = stage
                 )
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "SpeakReply",
+                    message = "Gemini Native Voice playback failed cleanly without robotic fallback",
+                    throwable = err
+                )
                 com.jarvis.assistant.hyperawareness.ProsodyPlaybackResult(
                     played = false,
                     source = com.jarvis.assistant.hyperawareness.ProsodyPlaybackSource.FAILED_ONLINE_NO_ROBOTIC_FALLBACK
                 )
             }
-            // Strictly use offline Android TTS only when truly disconnected from the internet
-            if (!result.played && isActive && !CallerIntelligencePipeline.isNetworkAvailable(appContext)) {
-                val fallbackLang = settings.value.language
-                withContext(Dispatchers.Main) {
-                    offlineTts.speak(spokenText, fallbackLang)
-                }
+            if (!result.played && isActive) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "SpeakReply",
+                    message = "Pure Single-Voice Lock: stayed silent instead of robotic Android TTS (${result.source.name})"
+                )
             }
         }
     }
@@ -3139,8 +3196,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         if (engine != VoiceEnginePreference.GEMINI_AI || !settings.value.hasGeminiApiKey) {
-            offlineTts.speak(sample, lang)
-            showToast("Playing ${engine.label} preview.")
+            showToast("Add your Gemini API key in Settings to preview Gemini Native Voice.")
             return
         }
         speakJob = viewModelScope.launch(Dispatchers.IO) {
@@ -3151,16 +3207,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         languageCode = lang.bcp47,
                         forInAppAssistant = true
                     )
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "VoicePreview",
+                    message = "Gemini Native Voice preview failed",
+                    throwable = err
+                )
                 false
             }
-            if (!spoke && isActive && !CallerIntelligencePipeline.isNetworkAvailable(appContext)) {
-                withContext(Dispatchers.Main) {
-                    offlineTts.speak(sample, lang)
-                }
-            }
             withContext(Dispatchers.Main) {
-                showToast("Playing ${engine.label} preview.")
+                if (spoke) {
+                    showToast("Playing ${engine.label} preview.")
+                } else {
+                    showToast("Gemini Native Voice needs an active internet connection.")
+                }
             }
         }
     }
@@ -4326,7 +4386,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     /**
      * V5 5-Tap Hidden Developer Vault trigger on the Home JARVIS logo header.
-     * In-memory unlock only — automatically re-locks on every app restart.
+     * In-memory unlock only — automatically re-locks after 15 minutes of inactivity or on app restart.
      */
     fun onHomeLogoTapForDevVault(nowMs: Long = System.currentTimeMillis()): Boolean {
         while (homeLogoTapTimestamps.isNotEmpty() && (nowMs - homeLogoTapTimestamps.first()) > 3_500L) {
@@ -4335,6 +4395,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         homeLogoTapTimestamps.addLast(nowMs)
         if (homeLogoTapTimestamps.size >= 5) {
             homeLogoTapTimestamps.clear()
+            developerVaultUnlockedAtMs = nowMs
             _isDeveloperVaultUnlocked.value = true
             _activeSheet.value = ActiveModalSheet.DEVELOPER_VAULT
             refreshV3AffectiveDiagnostics()
@@ -4343,6 +4404,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return true
         }
         return false
+    }
+
+    /**
+     * Enforces the strict 15-minute inactivity auto-lock for the hidden Developer Vault.
+     * Returns true iff the vault is currently unlocked and within its 15-minute window.
+     */
+    fun isDeveloperVaultSessionValid(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!_isDeveloperVaultUnlocked.value) return false
+        val unlockedAt = developerVaultUnlockedAtMs
+        if (unlockedAt <= 0L || (nowMs - unlockedAt) >= DEV_VAULT_AUTO_LOCK_MS) {
+            _isDeveloperVaultUnlocked.value = false
+            developerVaultUnlockedAtMs = 0L
+            if (_activeSheet.value == ActiveModalSheet.DEVELOPER_VAULT) {
+                _activeSheet.value = ActiveModalSheet.NONE
+            }
+            return false
+        }
+        return true
     }
 
     fun renameCompanionSafely(requestedName: String) {
@@ -4624,5 +4703,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     companion object {
         private const val UNDO_DELETE_WINDOW_MS = 4_000L
         private const val VOICE_CONTINUITY_WINDOW_MS = 15L * 60L * 1000L
+        const val DEV_VAULT_AUTO_LOCK_MS = 15L * 60L * 1000L
     }
 }

@@ -436,10 +436,12 @@ class OfflineSpeechFallbackManager(
                 AssistantLanguage.ENGLISH -> "Internet dropped. Switched to offline voice mode."
             }
             callbacks.onOfflineStatus(intro)
-            offlineTts.speak(intro, language) {
-                if (listeningLoopEnabled.get()) {
-                    scheduleRecognitionStart(delayMs = 250L)
-                }
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "OfflineSpeechFallbackManager",
+                message = "Offline switch caption shown (Pure Single-Voice Lock: robotic Android TTS suppressed)."
+            )
+            if (listeningLoopEnabled.get()) {
+                scheduleRecognitionStart(delayMs = 250L)
             }
         } else {
             scheduleRecognitionStart(delayMs = 200L)
@@ -450,14 +452,15 @@ class OfflineSpeechFallbackManager(
         activeLanguage = language
         callbacks.onOfflineStatus(replyText)
         stopRecognizerOnly()
-        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsStarted(replyText)
-        offlineTts.speak(replyText, language) {
-            com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
-            if (listeningLoopEnabled.get()) {
-                scheduleRecognitionStart(
-                    delayMs = com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.POST_TTS_ECHO_TAIL_MS
-                )
-            }
+        // V5 Pure Single-Voice Lock: never speak via robotic local Android TextToSpeech;
+        // render visual offline status caption cleanly and resume recognition loop.
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+            component = "OfflineSpeechFallbackManager",
+            message = "Offline reply rendered visually (Pure Single-Voice Lock: robotic Android TTS suppressed)."
+        )
+        com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager.onTtsFinished()
+        if (listeningLoopEnabled.get()) {
+            scheduleRecognitionStart(delayMs = 250L)
         }
     }
 

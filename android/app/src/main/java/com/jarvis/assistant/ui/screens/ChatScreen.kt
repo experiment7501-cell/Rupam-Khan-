@@ -927,7 +927,7 @@ fun ChatScreen(
                         )
                     }
 
-                    // 3. Text input with "At Your Service Sir" placeholder & emerald caret
+                    // 3. Text input with natural companion placeholder & emerald caret
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -937,8 +937,8 @@ fun ChatScreen(
                             Text(
                                 text = when {
                                     isDictating -> "Listening..."
-                                    !isOnline -> "JARVIS is offline"
-                                    else -> "At Your Service Sir"
+                                    !isOnline -> "Offline right now"
+                                    else -> "Message me anything..."
                                 },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                                 color = if (isDictating) palette.terracottaAccentText else palette.inkMuted.copy(alpha = 0.78f),

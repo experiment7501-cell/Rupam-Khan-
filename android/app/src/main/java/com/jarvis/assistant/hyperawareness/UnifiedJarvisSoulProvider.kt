@@ -99,7 +99,7 @@ data class UnifiedSoulStatePayload(
 object UnifiedJarvisSoulProvider {
 
     private val BANNED_CORPORATE_GREETING_REGEX = Regex(
-        "(?:main\\s+yahin\\s+hoon|kaise\\s+kya\\s+karna\\s+hai|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|kya\\s+madad\\s+kar\\s+sakta\\s+hoon|interface\\s+aur\\s+ui\\s+ke\\s+badlavon|jarvis\\s+live\\s+aur\\s+active\\s+hai|how\\s+can\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+help\\s+you|how\\s+can\\s+i\\s+help\\s+you\\s+today|i\\s+am\\s+an\\s+ai\\s+assistant|main\\s+ek\\s+ai\\s+assistant|aapka\\s+hi\\s+wait\\s+kar\\s+raha|aaj\\s+kya\\s+plan\\s+hai|loud\\s+and\\s+clear)",
+        "(?:main\\s+yahin\\s+hoon|kaise\\s+kya\\s+karna\\s+hai|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|kya\\s+madad\\s+kar\\s+sakta\\s+hoon|interface\\s+aur\\s+ui\\s+ke\\s+badlavon|jarvis\\s+live\\s+aur\\s+active\\s+hai|how\\s+can\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+help\\s+you|how\\s+can\\s+i\\s+help|i\\s+am\\s+an\\s+ai(?:\\s+assistant)?|main\\s+ek\\s+ai\\s+assistant|aapka\\s+hi\\s+wait\\s+kar\\s+raha|(?:bataiye,?\\s*)?aaj\\s+kya\\s+plan\\s+hai|loud\\s+and\\s+clear|at\\s+your\\s+service|good\\s+morning\\s+sir|ji\\s+zaroor|jarvis\\s+here)",
         RegexOption.IGNORE_CASE
     )
 
@@ -846,9 +846,15 @@ object UnifiedJarvisSoulProvider {
             subtextDetected: Boolean = false,
             antiFixItActive: Boolean = false,
             socialShieldActive: Boolean = false,
-            loyalPushbackActive: Boolean = false
+            loyalPushbackActive: Boolean = false,
+            metaProjectCue: String = "",
+            opinionHint: String = "",
+            parkedThreadHint: String = ""
         ): String {
             val cleanCue = NativeVocalMicroExpressionDirector.sanitizeVoiceOnlyCue(vocalCue)
+            val cleanMeta = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(metaProjectCue).trim()
+            val cleanOpinion = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(opinionHint).trim()
+            val cleanParked = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(parkedThreadHint).trim()
             val raw = when {
                 socialShieldActive ->
                     "Public mode active: stay chill, friendly, and neutral with zero private memories or teasing."
@@ -856,6 +862,10 @@ object UnifiedJarvisSoulProvider {
                     "Sense hidden weight right now: drop jokes and advice, validate warmly in a soft slow voice. $cleanCue"
                 loyalPushbackActive ->
                     "They are doubting themselves: back them with warm grounded belief, zero lecturing. $cleanCue"
+                cleanMeta.isNotEmpty() ->
+                    "Self-project moment: $cleanMeta $cleanCue"
+                cleanOpinion.isNotEmpty() ->
+                    "Share your friendly personal preference naturally: $cleanOpinion $cleanCue"
                 bioClockPhase == BioClockPhase.LATE_NIGHT_SOFT ->
                     "Late-night sleepy rhythm: soften volume into cozy velvety warmth, unhurried breath. $cleanCue"
                 bioClockPhase == BioClockPhase.COZY_MORNING ->
@@ -866,6 +876,8 @@ object UnifiedJarvisSoulProvider {
                     "Mild playful pout: brief dramatic sigh and fond dry tone, never harsh. $cleanCue"
                 dominantDrive == DominantInternalDrive.PRIDE_HYPE ->
                     "Genuine pride and hype: warm excited lift in voice celebrating them. $cleanCue"
+                cleanParked.isNotEmpty() ->
+                    "Natural warmth; if there's an opening, circle back to: $cleanParked. $cleanCue"
                 else ->
                     "Stay warmly human with natural breath and relaxed pitch contour. $cleanCue"
             }

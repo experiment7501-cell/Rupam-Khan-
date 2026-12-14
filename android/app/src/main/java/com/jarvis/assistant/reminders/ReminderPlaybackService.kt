@@ -11,8 +11,6 @@ import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.JarvisVaultDatabase
@@ -29,8 +27,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -284,63 +280,14 @@ class ReminderPlaybackService : Service() {
             languageBcp47: String,
             useAlarmStream: Boolean
         ): Boolean {
-            if (script.isBlank()) return false
-            val attrs = buildAudioAttributes(useAlarmStream)
-            val focusRequest = requestTransientFocus(attrs)
-
-            return try {
-                withTimeoutOrNull(18_000L) {
-                    suspendCancellableCoroutine { cont ->
-                        var ttsRef: TextToSpeech? = null
-                        val utteranceId = "jarvis_rem_${UUID.randomUUID().toString().take(8)}"
-
-                        cont.invokeOnCancellation {
-                            runCatching { ttsRef?.stop() }
-                            runCatching { ttsRef?.shutdown() }
-                        }
-
-                        ttsRef = TextToSpeech(appContext) { status ->
-                            val engine = ttsRef
-                            if (status != TextToSpeech.SUCCESS || engine == null) {
-                                runCatching { engine?.shutdown() }
-                                if (cont.isActive) cont.resume(false)
-                                return@TextToSpeech
-                            }
-                            runCatching {
-                                engine.setAudioAttributes(attrs)
-                                engine.language = Locale.forLanguageTag(languageBcp47)
-                                engine.setSpeechRate(0.98f)
-                                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                    override fun onStart(id: String?) = Unit
-                                    override fun onDone(id: String?) {
-                                        runCatching { engine.shutdown() }
-                                        if (cont.isActive) cont.resume(true)
-                                    }
-                                    @Deprecated("Deprecated in Java")
-                                    override fun onError(id: String?) {
-                                        runCatching { engine.shutdown() }
-                                        if (cont.isActive) cont.resume(false)
-                                    }
-                                    override fun onError(id: String?, errorCode: Int) {
-                                        runCatching { engine.shutdown() }
-                                        if (cont.isActive) cont.resume(false)
-                                    }
-                                })
-                                val res = engine.speak(script, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                                if (res != TextToSpeech.SUCCESS) {
-                                    runCatching { engine.shutdown() }
-                                    if (cont.isActive) cont.resume(false)
-                                }
-                            }.onFailure {
-                                runCatching { engine.shutdown() }
-                                if (cont.isActive) cont.resume(false)
-                            }
-                        }
-                    }
-                } ?: false
-            } finally {
-                abandonTransientFocus(focusRequest)
-            }
+            // V5 Pure Single-Voice Lock: NEVER instantiate or speak via robotic local Android TextToSpeech.
+            // ReminderPlaybackService already posts a clean visual/chime notification when Tier 1/2
+            // Gemini Native Voice WAV is unavailable.
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "ReminderPlaybackService",
+                message = "Skipped robotic local Android TTS under Pure Single-Voice Lock (visual notification active)"
+            )
+            return false
         }
 
         private fun buildAudioAttributes(useAlarmStream: Boolean): AudioAttributes {
