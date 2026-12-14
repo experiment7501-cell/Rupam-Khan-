@@ -28,7 +28,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
@@ -121,7 +120,7 @@ class JarvisV3UltraAffectiveTest {
         // Persist an episodic memory + linked emotional imprint and verify atomic delete cascade
         val capturedMem = repo.captureEpisodicMemory(
             factSummary = "Preparing for important architecture interview tomorrow",
-            category = EpisodicMemoryCategory.FUTURE_EVENT,
+            category = EpisodicMemoryCategory.UNFINISHED_THREAD,
             salienceScore = 0.9f
         )
         assertNotNull(capturedMem)
@@ -432,8 +431,7 @@ class JarvisV3UltraAffectiveTest {
 
         // Restore normal ringer, verify DND suppression
         audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
-        val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        Shadows.shadowOf(notifManager).setCurrentInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        AffectiveHapticsEngine.interruptionFilterOverrideForTesting = NotificationManager.INTERRUPTION_FILTER_PRIORITY
         val dndFired = AffectiveHapticsEngine.triggerForWhisperCard(
             context = context,
             state = JarvisAffectiveStateRecord(valence = 85f),
@@ -443,7 +441,7 @@ class JarvisV3UltraAffectiveTest {
         assertEquals("dnd_active", observed.last().third)
 
         // Disable DND -> haptics arms Safeguard #1 300ms mic suppression window
-        Shadows.shadowOf(notifManager).setCurrentInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        AffectiveHapticsEngine.interruptionFilterOverrideForTesting = NotificationManager.INTERRUPTION_FILTER_ALL
         val pulseTs = baseTs + 5_000L
         AffectiveHapticsEngine.triggerForWhisperCard(
             context = context,

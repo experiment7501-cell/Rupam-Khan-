@@ -34,6 +34,9 @@ object AffectiveHapticsEngine {
     @Volatile
     var dispatchObserverForTesting: ((signature: EmotionalHapticSignature, fired: Boolean, reason: String) -> Unit)? = null
 
+    @Volatile
+    internal var interruptionFilterOverrideForTesting: Int? = null
+
     fun triggerForWhisperCard(
         context: Context,
         state: JarvisAffectiveStateRecord,
@@ -145,7 +148,7 @@ object AffectiveHapticsEngine {
         }
 
         // 3. Respect Do Not Disturb (DND)
-        val interruptionFilter = runCatching {
+        val interruptionFilter = interruptionFilterOverrideForTesting ?: runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
         }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -213,5 +216,6 @@ object AffectiveHapticsEngine {
 
     fun clearForTesting() {
         dispatchObserverForTesting = null
+        interruptionFilterOverrideForTesting = null
     }
 }
