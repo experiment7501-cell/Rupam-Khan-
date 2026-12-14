@@ -11,9 +11,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithText
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
+import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
+import com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot
+import com.jarvis.assistant.hyperawareness.ArbitratorState
+import com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset
+import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
+import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
+import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
+import com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary
 import com.jarvis.assistant.ui.sheets.AutonomousCommSheet
+import com.jarvis.assistant.ui.sheets.DeveloperVaultSheet
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -554,16 +565,36 @@ class Phase3UltraAutonomousEngineTest {
             )
         )
 
+        val showDeveloperVault = mutableStateOf(false)
+
         composeRule.setContent {
             JarvisClayTheme {
-                AutonomousCommSheet(
-                    config = cfg,
-                    incomingChats = chats,
-                    onDismiss = {},
-                    onUpdateIdentity = { _, _, _ -> },
-                    onToggleAutoReply = {},
-                    onSetMessagingMode = {}
-                )
+                if (!showDeveloperVault.value) {
+                    AutonomousCommSheet(
+                        config = cfg,
+                        incomingChats = chats,
+                        onDismiss = {},
+                        onUpdateIdentity = { _, _, _ -> },
+                        onToggleAutoReply = {},
+                        onSetMessagingMode = {}
+                    )
+                } else {
+                    DeveloperVaultSheet(
+                        config = cfg,
+                        bondState = CompanionBondStateRecord(),
+                        affectiveState = JarvisAffectiveStateRecord(),
+                        acousticMood = AcousticMoodSnapshot(),
+                        unresolvedImprintCount = 0,
+                        arbitratorState = ArbitratorState(),
+                        voiceAwareness = LiveVoiceAwarenessSnapshot(),
+                        acousticHardwareStatus = AcousticHardwareStatus(),
+                        v5Summary = V5DiagnosticsSummary(),
+                        simulatedBioClockPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO,
+                        phase4SimResults = emptyList(),
+                        live5sTestCountdownSec = 0,
+                        onDismiss = { showDeveloperVault.value = false }
+                    )
+                }
             }
         }
 
@@ -591,13 +622,18 @@ class Phase3UltraAutonomousEngineTest {
             .performScrollToNode(hasText("Sensor: On a call", substring = true))
         composeRule.onNodeWithText("Sensor: On a call", substring = true).assertIsDisplayed()
 
-        // 3. Switch to Device tab -> verify Sensor-Fused Context Hardware & Proactive Voice Engine cards
-        composeRule.onNodeWithText("Device").performClick()
+        // 3. V5 Clean UI: exposed "Device" tab removed from AutonomousCommSheet;
+        //    Sensor-Fused Context Hardware & Proactive Voice Engine cards live in Hidden Developer Vault.
+        assertTrue(
+            "Exposed Device tab must be removed from consumer AutonomousCommSheet in V5",
+            composeRule.onAllNodesWithText("Device").fetchSemanticsNodes().isEmpty()
+        )
+        composeRule.runOnIdle { showDeveloperVault.value = true }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list")
+        composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("comm_sensor_fusion_device_card"))
         composeRule.onNodeWithTag("comm_sensor_fusion_device_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list")
+        composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("comm_proactive_alarm_device_card"))
         composeRule.onNodeWithTag("comm_proactive_alarm_device_card").assertIsDisplayed()
     }

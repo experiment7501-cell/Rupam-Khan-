@@ -37,6 +37,13 @@ import com.jarvis.assistant.hyperawareness.PromiseOrGagType
 import com.jarvis.assistant.hyperawareness.RhythmPatternRecord
 import com.jarvis.assistant.hyperawareness.SharedSlangRecord
 import com.jarvis.assistant.hyperawareness.StoryArcStatus
+import com.jarvis.assistant.hyperawareness.CompanionOpinionRecord
+import com.jarvis.assistant.hyperawareness.FriendshipChapterRecord
+import com.jarvis.assistant.hyperawareness.ParkedConversationThreadRecord
+import com.jarvis.assistant.hyperawareness.PersonalityCalibrationWeightRecord
+import com.jarvis.assistant.hyperawareness.SelfEvolutionLogRecord
+import com.jarvis.assistant.hyperawareness.SelfEvolutionMilestoneType
+import com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -655,6 +662,79 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V5 Additive Encrypted SQLite v19 Tables (Zero destructive migration; v13-v18 untouched)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SELF_IDENTITY_MANIFEST (
+                id INTEGER PRIMARY KEY,
+                companion_name_enc TEXT NOT NULL,
+                previous_name_enc TEXT NOT NULL DEFAULT '',
+                renamed_at_ms INTEGER NOT NULL DEFAULT 0,
+                creator_name_enc TEXT NOT NULL DEFAULT '',
+                origin_story_enc TEXT NOT NULL,
+                core_purpose_enc TEXT NOT NULL,
+                app_version_name TEXT NOT NULL DEFAULT '5.0',
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SELF_EVOLUTION_LOG (
+                id TEXT PRIMARY KEY,
+                milestone_type TEXT NOT NULL DEFAULT 'UPGRADE',
+                summary_enc TEXT NOT NULL,
+                acknowledged INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_COMPANION_OPINIONS_VAULT (
+                topic_key TEXT PRIMARY KEY,
+                stance_summary_enc TEXT NOT NULL,
+                conviction_score INTEGER NOT NULL DEFAULT 6,
+                last_debated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PARKED_CONVERSATION_THREADS (
+                id TEXT PRIMARY KEY,
+                topic_summary_enc TEXT NOT NULL,
+                parked_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER NOT NULL,
+                resumed INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PERSONALITY_CALIBRATION_WEIGHTS (
+                style_key TEXT PRIMARY KEY,
+                engagement_weight REAL NOT NULL DEFAULT 1.0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FRIENDSHIP_CHAPTERS (
+                chapter_num INTEGER PRIMARY KEY,
+                period_label_enc TEXT NOT NULL,
+                evolution_summary_enc TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -778,6 +858,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EVOLUTION_LOG_TS ON $TABLE_SELF_EVOLUTION_LOG(acknowledged, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -875,6 +959,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EVOLUTION_LOG_TS ON $TABLE_SELF_EVOLUTION_LOG(acknowledged, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
     }
 
     @Synchronized
@@ -1067,6 +1155,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_FRIENDLY_BETS, null, null)
             writableDatabase.delete(TABLE_RHYTHM_PATTERNS, null, null)
             writableDatabase.delete(TABLE_MUTUAL_GROWTH_LOG, null, null)
+            writableDatabase.delete(TABLE_SELF_IDENTITY_MANIFEST, null, null)
+            writableDatabase.delete(TABLE_SELF_EVOLUTION_LOG, null, null)
+            writableDatabase.delete(TABLE_COMPANION_OPINIONS_VAULT, null, null)
+            writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
+            writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
+            writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -4318,6 +4412,409 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return total
     }
 
+    // =========================================================================
+    // V5 Additive Encrypted SQLite v19 Accessors (6 New Tables + Atomic Cascade)
+    // =========================================================================
+
+    // --- 1. self_identity_manifest (single-row id = 1) ---
+
+    @Synchronized
+    fun upsertSelfIdentityManifest(record: SelfIdentityManifestRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("id", SelfIdentityManifestRecord.SINGLETON_ID)
+            put("companion_name_enc", encryptField(record.companionName.trim().ifBlank { SelfIdentityManifestRecord.DEFAULT_COMPANION_NAME }.take(40)))
+            put("previous_name_enc", encryptField(record.previousName?.trim().orEmpty().take(40)))
+            put("renamed_at_ms", record.renamedAtMillis.coerceAtLeast(0L))
+            put("creator_name_enc", encryptField(record.creatorName?.trim().orEmpty().take(60)))
+            put("origin_story_enc", encryptField(record.originStory.trim().ifBlank { SelfIdentityManifestRecord.DEFAULT_ORIGIN_STORY }.take(280)))
+            put("core_purpose_enc", encryptField(record.corePurpose.trim().ifBlank { SelfIdentityManifestRecord.DEFAULT_CORE_PURPOSE }.take(220)))
+            put("app_version_name", record.appVersionName.trim().ifBlank { SelfIdentityManifestRecord.DEFAULT_APP_VERSION }.take(32))
+            put("updated_at_ms", record.updatedAtMillis.coerceAtLeast(0L))
+        }
+        writableDatabase.insertWithOnConflict(TABLE_SELF_IDENTITY_MANIFEST, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getSelfIdentityManifest(): SelfIdentityManifestRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT id, companion_name_enc, previous_name_enc, renamed_at_ms, creator_name_enc, origin_story_enc, core_purpose_enc, app_version_name, updated_at_ms FROM $TABLE_SELF_IDENTITY_MANIFEST WHERE id = ? LIMIT 1",
+            arrayOf(SelfIdentityManifestRecord.SINGLETON_ID.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            val prev = decryptField(c.getString(2).orEmpty()).trim().takeIf { it.isNotEmpty() }
+            val creator = decryptField(c.getString(4).orEmpty()).trim().takeIf { it.isNotEmpty() }
+            return SelfIdentityManifestRecord(
+                id = c.getInt(0),
+                companionName = decryptField(c.getString(1).orEmpty()).ifBlank { SelfIdentityManifestRecord.DEFAULT_COMPANION_NAME },
+                previousName = prev,
+                renamedAtMillis = c.getLong(3),
+                creatorName = creator,
+                originStory = decryptField(c.getString(5).orEmpty()).ifBlank { SelfIdentityManifestRecord.DEFAULT_ORIGIN_STORY },
+                corePurpose = decryptField(c.getString(6).orEmpty()).ifBlank { SelfIdentityManifestRecord.DEFAULT_CORE_PURPOSE },
+                appVersionName = c.getString(7)?.trim().orEmpty().ifBlank { SelfIdentityManifestRecord.DEFAULT_APP_VERSION },
+                updatedAtMillis = c.getLong(8)
+            )
+        }
+    }
+
+    // --- 2. self_evolution_log ---
+
+    @Synchronized
+    fun insertSelfEvolutionMilestone(record: SelfEvolutionLogRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "evo_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("milestone_type", record.milestoneType.wireValue)
+            put("summary_enc", encryptField(record.summary.trim().take(240)))
+            put("acknowledged", if (record.acknowledged) 1 else 0)
+            put("created_at_ms", record.createdAtMillis)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_SELF_EVOLUTION_LOG, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getRecentSelfEvolutionMilestones(
+        limit: Int = 6,
+        onlyUnacknowledged: Boolean = false
+    ): List<SelfEvolutionLogRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<SelfEvolutionLogRecord>()
+        val sql = if (onlyUnacknowledged) {
+            "SELECT id, milestone_type, summary_enc, acknowledged, created_at_ms FROM $TABLE_SELF_EVOLUTION_LOG WHERE acknowledged = 0 ORDER BY created_at_ms DESC LIMIT ?"
+        } else {
+            "SELECT id, milestone_type, summary_enc, acknowledged, created_at_ms FROM $TABLE_SELF_EVOLUTION_LOG ORDER BY created_at_ms DESC LIMIT ?"
+        }
+        readableDatabase.rawQuery(sql, arrayOf(limit.coerceIn(1, 30).toString())).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    SelfEvolutionLogRecord(
+                        id = c.getString(0).orEmpty(),
+                        milestoneType = SelfEvolutionMilestoneType.fromWire(c.getString(1)),
+                        summary = decryptField(c.getString(2).orEmpty()),
+                        acknowledged = c.getInt(3) != 0,
+                        createdAtMillis = c.getLong(4)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markSelfEvolutionMilestoneAcknowledged(id: String) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("acknowledged", 1) }
+        writableDatabase.update(TABLE_SELF_EVOLUTION_LOG, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- 3. companion_opinions_vault ---
+
+    @Synchronized
+    fun upsertCompanionOpinion(record: CompanionOpinionRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = record.topicKey.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "_").take(64)
+        if (key.isBlank()) return
+        val cv = ContentValues().apply {
+            put("topic_key", key)
+            put("stance_summary_enc", encryptField(record.stanceSummary.trim().take(220)))
+            put("conviction_score", record.convictionScore.coerceIn(1, 10))
+            put("last_debated_at_ms", record.lastDebatedAtMillis.coerceAtLeast(0L))
+        }
+        writableDatabase.insertWithOnConflict(TABLE_COMPANION_OPINIONS_VAULT, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getCompanionOpinion(topicKey: String): CompanionOpinionRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = topicKey.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "_").take(64)
+        if (key.isBlank()) return null
+        readableDatabase.rawQuery(
+            "SELECT topic_key, stance_summary_enc, conviction_score, last_debated_at_ms FROM $TABLE_COMPANION_OPINIONS_VAULT WHERE topic_key = ? LIMIT 1",
+            arrayOf(key)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return CompanionOpinionRecord(
+                topicKey = c.getString(0).orEmpty(),
+                stanceSummary = decryptField(c.getString(1).orEmpty()),
+                convictionScore = c.getInt(2).coerceIn(1, 10),
+                lastDebatedAtMillis = c.getLong(3)
+            )
+        }
+    }
+
+    @Synchronized
+    fun getAllCompanionOpinions(limit: Int = 24): List<CompanionOpinionRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<CompanionOpinionRecord>()
+        readableDatabase.rawQuery(
+            "SELECT topic_key, stance_summary_enc, conviction_score, last_debated_at_ms FROM $TABLE_COMPANION_OPINIONS_VAULT ORDER BY conviction_score DESC, last_debated_at_ms ASC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 40).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    CompanionOpinionRecord(
+                        topicKey = c.getString(0).orEmpty(),
+                        stanceSummary = decryptField(c.getString(1).orEmpty()),
+                        convictionScore = c.getInt(2).coerceIn(1, 10),
+                        lastDebatedAtMillis = c.getLong(3)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    // --- 4. parked_conversation_threads (strict 2h TTL) ---
+
+    @Synchronized
+    fun insertParkedConversationThread(record: ParkedConversationThreadRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "park_${UUID.randomUUID().toString().take(10)}" }
+        val expires = if (record.expiresAtMillis > record.parkedAtMillis) {
+            record.expiresAtMillis
+        } else {
+            record.parkedAtMillis + ParkedConversationThreadRecord.DEFAULT_TTL_MS
+        }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("topic_summary_enc", encryptField(record.topicSummary.trim().take(200)))
+            put("parked_at_ms", record.parkedAtMillis)
+            put("expires_at_ms", expires)
+            put("resumed", if (record.resumed) 1 else 0)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_PARKED_CONVERSATION_THREADS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getActiveParkedThreads(nowMs: Long = System.currentTimeMillis(), limit: Int = 5): List<ParkedConversationThreadRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, "expires_at_ms <= ?", arrayOf(nowMs.toString()))
+        val out = mutableListOf<ParkedConversationThreadRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, topic_summary_enc, parked_at_ms, expires_at_ms, resumed FROM $TABLE_PARKED_CONVERSATION_THREADS WHERE resumed = 0 AND expires_at_ms > ? ORDER BY parked_at_ms DESC LIMIT ?",
+            arrayOf(nowMs.toString(), limit.coerceIn(1, 20).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    ParkedConversationThreadRecord(
+                        id = c.getString(0).orEmpty(),
+                        topicSummary = decryptField(c.getString(1).orEmpty()),
+                        parkedAtMillis = c.getLong(2),
+                        expiresAtMillis = c.getLong(3),
+                        resumed = c.getInt(4) != 0
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markParkedThreadResumed(id: String) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("resumed", 1) }
+        writableDatabase.update(TABLE_PARKED_CONVERSATION_THREADS, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- 5. personality_calibration_weights ---
+
+    @Synchronized
+    fun upsertPersonalityCalibrationWeight(record: PersonalityCalibrationWeightRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = record.styleKey.trim().lowercase(Locale.ROOT).take(48)
+        if (key.isBlank()) return
+        val cv = ContentValues().apply {
+            put("style_key", key)
+            put("engagement_weight", record.engagementWeight.coerceIn(0.3f, 1.8f))
+            put("updated_at_ms", record.updatedAtMillis)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getAllPersonalityCalibrationWeights(): List<PersonalityCalibrationWeightRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<PersonalityCalibrationWeightRecord>()
+        readableDatabase.rawQuery(
+            "SELECT style_key, engagement_weight, updated_at_ms FROM $TABLE_PERSONALITY_CALIBRATION_WEIGHTS ORDER BY engagement_weight DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    PersonalityCalibrationWeightRecord(
+                        styleKey = c.getString(0).orEmpty(),
+                        engagementWeight = c.getFloat(1),
+                        updatedAtMillis = c.getLong(2)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    // --- 6. friendship_chapters ---
+
+    @Synchronized
+    fun upsertFriendshipChapter(record: FriendshipChapterRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("chapter_num", record.chapterNum.coerceAtLeast(1))
+            put("period_label_enc", encryptField(record.periodLabel.trim().take(64)))
+            put("evolution_summary_enc", encryptField(record.evolutionSummary.trim().take(260)))
+            put("created_at_ms", record.createdAtMillis)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_FRIENDSHIP_CHAPTERS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getAllFriendshipChapters(limit: Int = 24): List<FriendshipChapterRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<FriendshipChapterRecord>()
+        readableDatabase.rawQuery(
+            "SELECT chapter_num, period_label_enc, evolution_summary_enc, created_at_ms FROM $TABLE_FRIENDSHIP_CHAPTERS ORDER BY chapter_num DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 60).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    FriendshipChapterRecord(
+                        chapterNum = c.getInt(0),
+                        periodLabel = decryptField(c.getString(1).orEmpty()),
+                        evolutionSummary = decryptField(c.getString(2).orEmpty()),
+                        createdAtMillis = c.getLong(3)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    // --- V5 Atomic Delete Cascade across ALL 6 v19 tables ---
+
+    @Synchronized
+    fun deleteV5EntriesForMemory(memoryId: String, fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        val snippet = if (normFact.length >= 6) normFact.take(28) else ""
+        if (snippet.isEmpty() && memoryId.isBlank()) return 0
+
+        val factKeywords = normFact.split(" ")
+            .filter { it.length >= 5 && it !in setOf("about", "building", "there", "their", "would", "could", "should", "thing", "really", "today") }
+            .toSet()
+
+        fun matches(candidateText: String): Boolean {
+            if (snippet.isEmpty()) return false
+            val normRow = MemoryTopicHasher.normalizeFactKey(candidateText)
+            if (normRow == normFact ||
+                normRow.contains(snippet) ||
+                (normRow.length >= 8 && normFact.contains(normRow.take(28)))
+            ) {
+                return true
+            }
+            if (factKeywords.size >= 2) {
+                val rowWords = normRow.split(" ").filter { it.length >= 5 }.toSet()
+                if (factKeywords.intersect(rowWords).size >= 2) return true
+            }
+            return false
+        }
+
+        var totalDeleted = 0
+
+        // 1. self_evolution_log
+        val evoIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, summary_enc FROM $TABLE_SELF_EVOLUTION_LOG", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                if (matches(summary) || (memoryId.isNotBlank() && id == memoryId)) evoIds.add(id)
+            }
+        }
+        evoIds.forEach { totalDeleted += writableDatabase.delete(TABLE_SELF_EVOLUTION_LOG, "id = ?", arrayOf(it)) }
+
+        // 2. companion_opinions_vault
+        val opinionKeys = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT topic_key, stance_summary_enc FROM $TABLE_COMPANION_OPINIONS_VAULT", null).use { c ->
+            while (c.moveToNext()) {
+                val key = c.getString(0).orEmpty()
+                val stance = decryptField(c.getString(1).orEmpty())
+                if (matches(key.replace("_", " ")) || matches(stance)) opinionKeys.add(key)
+            }
+        }
+        opinionKeys.forEach { totalDeleted += writableDatabase.delete(TABLE_COMPANION_OPINIONS_VAULT, "topic_key = ?", arrayOf(it)) }
+
+        // 3. parked_conversation_threads
+        val parkedIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, topic_summary_enc FROM $TABLE_PARKED_CONVERSATION_THREADS", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                if (matches(summary) || (memoryId.isNotBlank() && id == memoryId)) parkedIds.add(id)
+            }
+        }
+        parkedIds.forEach { totalDeleted += writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, "id = ?", arrayOf(it)) }
+
+        // 4. personality_calibration_weights (remove any style key explicitly matching deleted memory)
+        val styleKeys = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT style_key FROM $TABLE_PERSONALITY_CALIBRATION_WEIGHTS", null).use { c ->
+            while (c.moveToNext()) {
+                val key = c.getString(0).orEmpty()
+                if (key.length >= 4 && (matches(key.replace("_", " ")) || normFact.contains(key.replace("_", " ")))) {
+                    styleKeys.add(key)
+                }
+            }
+        }
+        styleKeys.forEach { totalDeleted += writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, "style_key = ?", arrayOf(it)) }
+
+        // 5. friendship_chapters
+        val chapterNums = mutableListOf<Int>()
+        readableDatabase.rawQuery("SELECT chapter_num, period_label_enc, evolution_summary_enc FROM $TABLE_FRIENDSHIP_CHAPTERS", null).use { c ->
+            while (c.moveToNext()) {
+                val num = c.getInt(0)
+                val period = decryptField(c.getString(1).orEmpty())
+                val summary = decryptField(c.getString(2).orEmpty())
+                if (matches(period) || matches(summary)) chapterNums.add(num)
+            }
+        }
+        chapterNums.forEach { totalDeleted += writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, "chapter_num = ?", arrayOf(it.toString())) }
+
+        // 6. self_identity_manifest (scrub custom origin story if it referenced the deleted memory without erasing identity row)
+        val manifest = getSelfIdentityManifest()
+        if (manifest != null && matches(manifest.originStory) && manifest.originStory != SelfIdentityManifestRecord.DEFAULT_ORIGIN_STORY) {
+            upsertSelfIdentityManifest(
+                manifest.copy(
+                    originStory = SelfIdentityManifestRecord.DEFAULT_ORIGIN_STORY,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            totalDeleted++
+        }
+
+        return totalDeleted
+    }
+
+    @Synchronized
+    fun clearAllV5Tables(preserveIdentityManifest: Boolean = true): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        var total = 0
+        writableDatabase.beginTransaction()
+        try {
+            if (!preserveIdentityManifest) {
+                total += writableDatabase.delete(TABLE_SELF_IDENTITY_MANIFEST, null, null)
+            }
+            total += writableDatabase.delete(TABLE_SELF_EVOLUTION_LOG, null, null)
+            total += writableDatabase.delete(TABLE_COMPANION_OPINIONS_VAULT, null, null)
+            total += writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
+            total += writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
+            total += writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+        return total
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -4368,7 +4865,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 18
+        const val DB_VERSION = 19
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -4393,6 +4890,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_FRIENDLY_BETS = "friendly_bets"
         const val TABLE_RHYTHM_PATTERNS = "rhythm_patterns"
         const val TABLE_MUTUAL_GROWTH_LOG = "mutual_growth_log"
+        const val TABLE_SELF_IDENTITY_MANIFEST = "self_identity_manifest"
+        const val TABLE_SELF_EVOLUTION_LOG = "self_evolution_log"
+        const val TABLE_COMPANION_OPINIONS_VAULT = "companion_opinions_vault"
+        const val TABLE_PARKED_CONVERSATION_THREADS = "parked_conversation_threads"
+        const val TABLE_PERSONALITY_CALIBRATION_WEIGHTS = "personality_calibration_weights"
+        const val TABLE_FRIENDSHIP_CHAPTERS = "friendship_chapters"
         private const val BOND_STATE_PRIMARY_ID = "primary"
         private const val AFFECTIVE_STATE_PRIMARY_ID = "primary"
 
@@ -4418,6 +4921,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_STORY_ARCS_STATUS = "idx_story_arcs_status"
         const val IDX_BETS_STATUS = "idx_friendly_bets_status"
         const val IDX_MUTUAL_GROWTH_TS = "idx_mutual_growth_ts"
+        const val IDX_EVOLUTION_LOG_TS = "idx_self_evolution_log_ts"
+        const val IDX_OPINIONS_CONVICTION = "idx_companion_opinions_conviction"
+        const val IDX_PARKED_THREADS_ACTIVE = "idx_parked_threads_active"
+        const val IDX_FRIENDSHIP_CHAPTERS_TS = "idx_friendship_chapters_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

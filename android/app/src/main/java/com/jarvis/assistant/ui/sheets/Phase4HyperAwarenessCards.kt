@@ -137,7 +137,7 @@ fun Phase4RulesHyperAwarenessCard(
         HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
         Phase4ToggleRow(
             title = "Anti-Self-Echo & Fan Noise Shield",
-            subtitle = "350ms post-TTS tail lockout + adaptive noise floor VAD",
+            subtitle = "Prevents speaker feedback and filters steady background fan noise",
             checked = config.antiSelfEchoShieldEnabled,
             testTag = "rules_toggle_anti_self_echo",
             onCheckedChange = onToggleAntiSelfEcho

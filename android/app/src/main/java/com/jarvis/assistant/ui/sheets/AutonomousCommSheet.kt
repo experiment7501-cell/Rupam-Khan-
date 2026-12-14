@@ -108,8 +108,7 @@ import java.util.Locale
 private enum class AutonomousCommSubTab(val label: String) {
     RULES("Rules"),
     MSGS("Msgs"),
-    PROFILE("Profile"),
-    DEVICE("Device")
+    PROFILE("Profile")
 }
 
 private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
@@ -180,7 +179,9 @@ fun AutonomousCommSheet(
     affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord = com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord(),
     acousticMood: com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot = com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot(),
     unresolvedImprintCount: Int = 0,
-    onResetEmotionState: () -> Unit = {}
+    onResetEmotionState: () -> Unit = {},
+    onRenameCompanion: ((String) -> Unit)? = null,
+    onUpdateAmbientWeatherCity: ((String) -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -216,6 +217,7 @@ fun AutonomousCommSheet(
         mutableStateOf(config.userHonorific.ifBlank { "Sir" })
     }
     var assistantDraft by remember(config.assistantName) { mutableStateOf(config.assistantName) }
+    var ambientCityDraft by remember(config.ambientWeatherCity) { mutableStateOf(config.ambientWeatherCity) }
     var greetingPreviewLang by remember { mutableStateOf("hi-IN") }
     var customBusyDraft by remember(config.customBusyMessage) { mutableStateOf(config.customBusyMessage) }
     var returnTimeDraft by remember(config.returnTimeNote) { mutableStateOf(config.returnTimeNote) }
@@ -343,7 +345,7 @@ fun AutonomousCommSheet(
                 }
             )
 
-            // 4-Tab Recessed Segmented Bar (Rules, Msgs, Profile, Device)
+            // 3-Tab Recessed Segmented Bar (Rules, Msgs, Profile)
             ClaySegmentedBar(
                 items = AutonomousCommSubTab.entries,
                 selected = activeSubTab,
@@ -985,7 +987,7 @@ fun AutonomousCommSheet(
                                 color = palette.ink
                             )
                             Text(
-                                text = "On-demand ~360ms motion, pocket & call telemetry only when messages arrive (zero polling)",
+                                text = "Automatically senses when you're busy, driving, or on a call",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted
                             )
@@ -2474,15 +2476,20 @@ fun AutonomousCommSheet(
                     ClayButtonContainer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
+                            .height(48.dp)
+                            .testTag("profile_save_identity_button"),
                         tone = ClayTone.PRIMARY,
                         cornerRadius = 14.dp,
                         onClick = {
+                            val finalAssistantName = assistantDraft.trim().ifBlank { "JARVIS" }
                             onUpdateIdentity(
                                 userNameDraft.trim(),
                                 if (honorificDraft.equals("None", ignoreCase = true)) "" else honorificDraft.trim(),
-                                assistantDraft.trim().ifBlank { "JARVIS" }
+                                finalAssistantName
                             )
+                            if (!finalAssistantName.equals(config.assistantName.trim(), ignoreCase = false)) {
+                                onRenameCompanion?.invoke(finalAssistantName)
+                            }
                         }
                     ) {
                         Text(
@@ -2493,465 +2500,49 @@ fun AutonomousCommSheet(
                     }
                 }
             }
-        }
 
-        // =====================================================================
-        // DEVICE TAB: OEM Compatibility Checklist
-        // =====================================================================
-        if (activeSubTab == AutonomousCommSubTab.DEVICE) {
-            oemReport?.let { report ->
-                item(key = "comm_oem_diagnostics_card") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
-                            .padding(14.dp)
-                            .testTag("comm_oem_diagnostics_card"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Device & Required Permissions",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = palette.ink
-                                )
-                                Text(
-                                    text = "${report.manufacturer} ${report.model} · API ${report.sdkInt} (${report.oemFamily})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.inkMuted
-                                )
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier.height(34.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 10.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = onRefreshOemReport
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh Diagnostics",
-                                    tint = palette.tealAccentText,
-                                    modifier = Modifier
-                                        .padding(horizontal = 8.dp)
-                                        .size(16.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = report.guidanceSummary,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                            color = palette.inkSecondary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clayInset(palette, cornerRadius = 12.dp)
-                                .padding(10.dp)
-                        )
-
-                        val nlsBound = report.isNotificationListenerBound
-                        val nlsDetached = report.notificationListenerPermissionGranted && !nlsBound
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clayInset(palette, cornerRadius = 12.dp)
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                                .testTag("comm_nls_bound_status"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = when {
-                                        nlsBound -> "Notification Binder: Bound & Live"
-                                        nlsDetached -> "Notification Binder: Detached (APK update)"
-                                        else -> "Notification Binder: Disabled"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = when {
-                                        nlsBound -> palette.tealAccentText
-                                        nlsDetached -> Color(0xFFD97706)
-                                        else -> palette.terracottaAccentText
-                                    }
-                                )
-                                Text(
-                                    text = when {
-                                        nlsBound -> "isNotificationListenerBound = true"
-                                        nlsDetached -> "isNotificationListenerBound = false · Tap Rebind or toggle Notification Access"
-                                        else -> "isNotificationListenerBound = false · Enable Notification Access below"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = palette.inkMuted
-                                )
-                            }
-                            if (nlsDetached) {
-                                ClayButtonContainer(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .testTag("comm_nls_rebind_button"),
-                                    tone = ClayTone.PRIMARY,
-                                    cornerRadius = 10.dp,
-                                    enforceMinTouchTarget = false,
-                                    onClick = {
-                                        val ok = JarvisNotificationListenerService.requestRebindIfPermitted(context)
-                                        onRefreshOemReport()
-                                        if (!ok) {
-                                            onOpenOemPermissionScreen("notification_listener")
-                                        }
-                                    }
-                                ) {
-                                    Text(
-                                        text = "Rebind",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        report.checks.forEachIndexed { idx, check ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (check.granted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                                        contentDescription = null,
-                                        tint = if (check.granted) palette.tealAccentText else palette.terracottaAccentText,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = check.title,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = palette.ink
-                                        )
-                                        Text(
-                                            text = check.description,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                            color = palette.inkMuted,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (check.granted) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(palette.tealMid.copy(alpha = 0.14f))
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Ready",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = palette.tealAccentText
-                                        )
-                                    }
-                                } else {
-                                    ClayButtonContainer(
-                                        modifier = Modifier.height(34.dp),
-                                        tone = ClayTone.PRIMARY,
-                                        cornerRadius = 11.dp,
-                                        enforceMinTouchTarget = false,
-                                        onClick = { onOpenOemPermissionScreen(check.key) }
-                                    ) {
-                                        Text(
-                                            text = "Fix",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (idx < report.checks.lastIndex) {
-                                HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "comm_sensor_fusion_device_card") {
-                val sensorCaps = remember {
-                    DeviceSensorContextSampler.inspectHardwareCapabilities(context.applicationContext)
-                }
-                val sensorRows = listOf(
-                    "Accelerometer (pickup & flat-desk motion)" to sensorCaps.hasAccelerometer,
-                    "Proximity Sensor (pocket / face-down)" to sensorCaps.hasProximity,
-                    "Ambient Light (dark resting state)" to sensorCaps.hasLight,
-                    "Linear Acceleration (movement variance)" to sensorCaps.hasLinearAcceleration,
-                    "Step Detector (walking burst hint)" to sensorCaps.hasStepDetector,
-                    "OS Telemetry (call, Bluetooth audio, lock)" to true
-                )
+            item(key = "comm_profile_ambient_city_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                        .claySurface(palette, cornerRadius = 22.dp)
                         .padding(14.dp)
-                        .testTag("comm_sensor_fusion_device_card"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .testTag("profile_ambient_city_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    ClaySectionLabel(text = "Ambient City (Optional)")
                     Text(
-                        text = "Sensor-Fused Context Hardware",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.ink
-                    )
-                    Text(
-                        text = "${sensorCaps.activeSensorCount}/5 hardware sensors detected · Sampled strictly in ~360ms bursts on incoming messages",
+                        text = "Enter your city for local weather atmosphere, or leave blank to use offline time & season cues with zero location permissions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted
                     )
-                    sensorRows.forEachIndexed { idx, (label, ready) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.ink,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (ready) palette.tealMid.copy(alpha = 0.14f) else palette.insetTop
-                                    )
-                                    .padding(horizontal = 9.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = if (ready) "Ready" else "Unavailable",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (ready) palette.tealAccentText else palette.inkMuted
-                                )
-                            }
-                        }
-                        if (idx < sensorRows.lastIndex) {
-                            HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
-                        }
-                    }
-                }
-            }
-
-            item(key = "comm_proactive_alarm_device_card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
-                        .padding(14.dp)
-                        .testTag("comm_proactive_alarm_device_card"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Proactive Commitment Voice Engine",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.ink
+                    ClayTextField(
+                        value = ambientCityDraft,
+                        onValueChange = { ambientCityDraft = it },
+                        placeholder = "City name (e.g., Kolkata, Mumbai — optional)",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_ambient_city_input")
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "Exact Alarm Schedule (Android 14–16)",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = palette.ink
-                            )
-                            Text(
-                                text = if (exactAlarmGranted) {
-                                    "On-time RTC_WAKEUP delivery active even in Doze"
-                                } else {
-                                    "Using WorkManager fallback — allow Exact Alarms for instant timing"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                color = palette.inkMuted
-                            )
-                        }
-                        if (exactAlarmGranted) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.tealMid.copy(alpha = 0.14f))
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "Ready",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = palette.tealAccentText
-                                )
-                            }
-                        } else {
-                            ClayButtonContainer(
-                                modifier = Modifier.height(34.dp),
-                                tone = ClayTone.PRIMARY,
-                                cornerRadius = 11.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(
-                                            CommitmentReminderScheduler.buildExactAlarmSettingsIntent(context)
-                                        )
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    text = "Allow",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
-                            }
-                        }
-                    }
-
                     ClayButtonContainer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("comm_device_test_voice_reminder_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
+                            .height(44.dp)
+                            .testTag("profile_save_ambient_city_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 13.dp,
                         onClick = {
-                            coroutineScope.launch {
-                                val outcome = withContext(Dispatchers.IO) {
-                                    CommitmentReminderScheduler.schedule5SecondTestReminder(
-                                        context.applicationContext
-                                    ).second
-                                }
-                                exactAlarmGranted = CommitmentReminderScheduler.canScheduleExactAlarms(
-                                    context.applicationContext
-                                )
-                                testVoiceStatusBanner = if (outcome == CommitmentScheduleOutcome.EXACT_SCHEDULED) {
-                                    "5-second voice test armed (Exact Alarm)."
-                                } else {
-                                    "5-second voice test armed (Fallback mode)."
-                                }
-                            }
+                            onUpdateAmbientWeatherCity?.invoke(ambientCityDraft.trim())
                         }
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VolumeUp,
-                                contentDescription = "Run 5-second test voice reminder",
-                                tint = palette.tealAccentText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Run 5-Second Test Voice Reminder",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.tealAccentText
-                            )
-                        }
-                    }
-
-                    if (!testVoiceStatusBanner.isNullOrBlank()) {
                         Text(
-                            text = testVoiceStatusBanner.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = palette.tealAccentText
+                            text = "Save Ambient City",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
                         )
                     }
                 }
             }
-
-            item(key = "comm_device_v25_bond_status") {
-                Phase4DeviceBondStatusCard(
-                    bondState = bondState,
-                    socialReceptivityScore = config.socialReceptivityScore,
-                    onResetBond = onResetCompanionBond
-                )
-            }
-
-            item(key = "comm_device_v3_neurochemistry") {
-                Phase4DeviceV3NeurochemistryCard(
-                    affectiveState = affectiveState,
-                    acousticMood = acousticMood,
-                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
-                    unresolvedImprintCount = unresolvedImprintCount,
-                    onResetEmotionState = onResetEmotionState
-                )
-            }
-
-            item(key = "comm_device_v45_sentient_summary") {
-                var v45Summary by remember {
-                    mutableStateOf(com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary())
-                }
-                LaunchedEffect(
-                    affectiveState,
-                    unresolvedImprintCount,
-                    bondState
-                ) {
-                    v45Summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val db = JarvisAutonomousDatabase.getInstance(context)
-                        val nowMs = System.currentTimeMillis()
-                        com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary(
-                            approvedSlangCount = runCatching { db.getApprovedSharedSlang(limit = 20).size }.getOrDefault(0),
-                            loreCount = runCatching { db.getAllLoreItems().size }.getOrDefault(0),
-                            activeStoryArcCount = runCatching { db.getActiveStoryArcs(nowMs).size }.getOrDefault(0),
-                            unconsumedDaydreamCount = runCatching { db.getUnconsumedDaydreamSparks(nowMs, limit = 20).size }.getOrDefault(0),
-                            activeBetCount = runCatching { if (db.getActiveFriendlyBet() != null) 1 else 0 }.getOrDefault(0),
-                            rhythmBucketCount = runCatching { db.getAllRhythmPatterns().size }.getOrDefault(0),
-                            mutualGrowthCount = runCatching { db.getAllMutualGrowthEntries().size }.getOrDefault(0),
-                            lastPromptEstimatedTokens = com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider.lastComposedContextTokens,
-                            wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
-                            quietCoWorkingActive = com.jarvis.assistant.hyperawareness.QuietCoWorkingMode.isActive,
-                            visualCoPresenceMode = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.mode,
-                            antiFixItActive = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState.antiFixItMode,
-                            lateNightCallActive = com.jarvis.assistant.hyperawareness.LateNightCallPacer.isLateNightWindow(nowMs),
-                            subtextContradictionActive = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.lastAssessment.contradictionDetected
-                        )
-                    }
-                }
-                Phase4DeviceV45SentientSummaryCard(summary = v45Summary)
-            }
-
-            item(key = "comm_device_phase4_arbitrator") {
-                Phase4DeviceArbitratorTelemetryCard(
-                    arbitratorState = arbitratorState,
-                    voiceAwareness = voiceAwareness,
-                    hardwareStatus = acousticHardwareStatus
-                )
-            }
-
-            item(key = "comm_device_phase4_simulator") {
-                Phase4DeviceDryRunSimulatorCard(
-                    simResults = phase4SimResults,
-                    live5sCountdownSec = live5sTestCountdownSec,
-                    onRunAllScenarios = onRunAllPhase4DryRunScenarios,
-                    onRunScenario = onRunPhase4DryRunScenario,
-                    onTriggerLive5sCompanionTest = onTriggerLive5sCompanionTest
-                )
-            }
-
         }
 
         item { Spacer(Modifier.height(24.dp)) }

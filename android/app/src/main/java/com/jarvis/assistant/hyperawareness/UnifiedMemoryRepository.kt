@@ -359,6 +359,7 @@ class UnifiedMemoryRepository(
         autonomousDb.deleteEmotionalImprintsByLinkedMemoryId(entry.id)
         autonomousDb.deleteEmotionalImprintsMatchingFact(entry.fact)
         autonomousDb.deleteV45EntriesForMemory(entry.id, entry.fact)
+        autonomousDb.deleteV5EntriesForMemory(entry.id, entry.fact)
         UnifiedConversationMemory.purgeTurnsMatchingFact(entry.fact)
         runCatching { onMemoryDeletedListener?.invoke(entry.id, entry.topicHash, entry.fact) }
         ProactivePresenceEngine.purgeActiveReferenceForMemory(entry.id, entry.topicHash, entry.fact)
@@ -374,6 +375,7 @@ class UnifiedMemoryRepository(
         autonomousDb.clearAllPromisesAndGags()
         autonomousDb.clearAllCuriosityQueue()
         autonomousDb.clearAllV45Tables()
+        autonomousDb.clearAllV5Tables(preserveIdentityManifest = true)
         for (item in currentEpisodic) {
             autonomousDb.deleteEmotionalImprintsByLinkedMemoryId(item.id)
             autonomousDb.deleteEmotionalImprintsMatchingFact(item.fact)

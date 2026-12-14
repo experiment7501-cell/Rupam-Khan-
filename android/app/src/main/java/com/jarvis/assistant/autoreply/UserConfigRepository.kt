@@ -152,7 +152,8 @@ data class UserPersonalizationConfig(
     val dailyProactiveCountDate: String = "",
     val liveVoiceHyperAwarenessEnabled: Boolean = true,
     val thinkingPauseExtensionEnabled: Boolean = true,
-    val antiSelfEchoShieldEnabled: Boolean = true
+    val antiSelfEchoShieldEnabled: Boolean = true,
+    val ambientWeatherCity: String = ""
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -263,6 +264,7 @@ data class UserPersonalizationConfig(
             put("liveVoiceHyperAwarenessEnabled", liveVoiceHyperAwarenessEnabled)
             put("thinkingPauseExtensionEnabled", thinkingPauseExtensionEnabled)
             put("antiSelfEchoShieldEnabled", antiSelfEchoShieldEnabled)
+            put("ambientWeatherCity", ambientWeatherCity)
             put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -355,6 +357,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val LIVE_VOICE_HYPER_AWARENESS_ENABLED = booleanPreferencesKey("phase4_live_voice_hyper_awareness")
         val THINKING_PAUSE_EXTENSION_ENABLED = booleanPreferencesKey("phase4_thinking_pause_extension")
         val ANTI_SELF_ECHO_SHIELD_ENABLED = booleanPreferencesKey("phase4_anti_self_echo_shield")
+        val AMBIENT_WEATHER_CITY = stringPreferencesKey("v5_ambient_weather_city")
     }
 
     private val stateLock = Any()
@@ -501,7 +504,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                             thinkingPauseExtensionEnabled = prefs[Keys.THINKING_PAUSE_EXTENSION_ENABLED]
                                 ?: cur.thinkingPauseExtensionEnabled,
                             antiSelfEchoShieldEnabled = prefs[Keys.ANTI_SELF_ECHO_SHIELD_ENABLED]
-                                ?: cur.antiSelfEchoShieldEnabled
+                                ?: cur.antiSelfEchoShieldEnabled,
+                            ambientWeatherCity = prefs[Keys.AMBIENT_WEATHER_CITY]?.trim()
+                                ?: cur.ambientWeatherCity
                         )
                         _configFlow.value = loaded
                         appliedSnapshot = loaded
@@ -641,7 +646,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 dailyProactiveCountDate = syncPrefs.getString("phase4_daily_proactive_count_date", "") ?: "",
                 liveVoiceHyperAwarenessEnabled = syncPrefs.getBoolean("phase4_live_voice_hyper_awareness", true),
                 thinkingPauseExtensionEnabled = syncPrefs.getBoolean("phase4_thinking_pause_extension", true),
-                antiSelfEchoShieldEnabled = syncPrefs.getBoolean("phase4_anti_self_echo_shield", true)
+                antiSelfEchoShieldEnabled = syncPrefs.getBoolean("phase4_anti_self_echo_shield", true),
+                ambientWeatherCity = syncPrefs.getString("v5_ambient_weather_city", "")?.trim() ?: ""
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -690,6 +696,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("phase4_live_voice_hyper_awareness", cfg.liveVoiceHyperAwarenessEnabled)
                 .putBoolean("phase4_thinking_pause_extension", cfg.thinkingPauseExtensionEnabled)
                 .putBoolean("phase4_anti_self_echo_shield", cfg.antiSelfEchoShieldEnabled)
+                .putString("v5_ambient_weather_city", cfg.ambientWeatherCity)
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -720,6 +727,33 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         prefs[Keys.USER_NAME] = nextCfg.userName
                         prefs[Keys.USER_HONORIFIC] = nextCfg.userHonorific
                         prefs[Keys.ASSISTANT_NAME] = nextCfg.assistantName
+                    }
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.syncCreatorFromProfile(
+                            appContext,
+                            nextCfg.userName
+                        )
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
+        }
+    }
+
+    fun updateAmbientWeatherCity(city: String) {
+        val cleanCity = city.trim().take(64)
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            _configFlow.value.copy(ambientWeatherCity = cleanCity).also { _configFlow.value = it }
+        }
+        scope.launch {
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.AMBIENT_WEATHER_CITY] = cleanCity
                     }
                 }
             } finally {

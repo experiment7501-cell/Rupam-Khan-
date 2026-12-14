@@ -155,7 +155,8 @@ enum class ActiveModalSheet {
     HISTORY,
     MEMORY_AND_GUIDES,
     REMINDERS,
-    AUTONOMOUS_COMM
+    AUTONOMOUS_COMM,
+    DEVELOPER_VAULT
 }
 
 /**
@@ -348,6 +349,25 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val live5sTestCountdownSec: StateFlow<Int> = _live5sTestCountdownSec.asStateFlow()
     private val _phase4SimResults = MutableStateFlow<List<Phase4ScenarioResult>>(emptyList())
     val phase4SimResults: StateFlow<List<Phase4ScenarioResult>> = _phase4SimResults.asStateFlow()
+
+    // V5 Living Soul, 5-Tap Hidden Developer Vault (in-memory only — auto-relocks on restart) & Bio-Clock Simulator
+    val companionDisplayName: StateFlow<String> =
+        com.jarvis.assistant.hyperawareness.IdentityRenameBridge.displayNameFlow
+    private val _isDeveloperVaultUnlocked = MutableStateFlow(false)
+    val isDeveloperVaultUnlocked: StateFlow<Boolean> = _isDeveloperVaultUnlocked.asStateFlow()
+    private val _simulatedBioClockPreset = MutableStateFlow(
+        com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO
+    )
+    val simulatedBioClockPreset: StateFlow<com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset> =
+        _simulatedBioClockPreset.asStateFlow()
+    private val _v5DiagnosticsSummary = MutableStateFlow(
+        com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary()
+    )
+    val v5DiagnosticsSummary: StateFlow<com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary> =
+        _v5DiagnosticsSummary.asStateFlow()
+    private val homeLogoTapTimestamps = ArrayDeque<Long>(6)
+    private var lastUserChatTopicForParking: String = ""
+
     private var live5sTestJob: Job? = null
     private val activeSessionEntryModeRef = AtomicReference(SessionEntryMode.USER_EXPLICIT_WAKE)
     private val proactiveContinuationPromoted = AtomicBoolean(false)
@@ -941,6 +961,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.rehydrateAllAfterProcessRestart(appContext)
             VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
             unifiedMemoryRepo.refresh()
+            refreshV5Diagnostics()
         }
 
         viewModelScope.launch {
@@ -2248,6 +2269,92 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val chatBondState = runCatching {
                 BondEscalationEngine.getCurrentState(appContext)
             }.getOrDefault(CompanionBondStateRecord())
+            val v5NowMs = System.currentTimeMillis()
+            val v5Manifest = runCatching {
+                com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = v5NowMs)
+            }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
+            val v5ProjectDetect = com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
+                effectivePrompt,
+                v5Manifest.companionName
+            )
+            val v5MetaSlot = if (v5ProjectDetect.triggered || v5Manifest.hasRecentRenameBridgeAt(v5NowMs)) {
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.SelfProjectDetector.buildMetaEvolutionSlotLine(
+                        autonomousDb,
+                        v5Manifest,
+                        v5ProjectDetect,
+                        v5NowMs
+                    )
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+            val v5EmpathyState = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState
+            val v5Acoustic = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot.mood
+            val v5OpinionEval = runCatching {
+                com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
+                    context = appContext,
+                    userText = effectivePrompt,
+                    dominantDrive = affectiveState.value.dominantDrive,
+                    antiFixItMode = v5EmpathyState.antiFixItMode,
+                    acousticMood = v5Acoustic
+                )
+            }.getOrNull()
+            val v5Pushback = runCatching {
+                com.jarvis.assistant.hyperawareness.LoyalPushbackEngine.evaluate(
+                    context = appContext,
+                    userText = effectivePrompt,
+                    antiFixItMode = v5EmpathyState.antiFixItMode
+                )
+            }.getOrNull()
+            val prevTopic = lastUserChatTopicForParking
+            if (prevTopic.isNotBlank()) {
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.maybeParkPreviousThread(
+                        context = appContext,
+                        previousTopicText = prevTopic,
+                        currentUserText = effectivePrompt,
+                        nowMs = v5NowMs
+                    )
+                }
+            }
+            lastUserChatTopicForParking = effectivePrompt.take(180)
+            val v5ActiveParked = runCatching {
+                com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.getTopActiveParkedThread(appContext, v5NowMs)
+            }.getOrNull()
+            runCatching {
+                com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
+                    context = appContext,
+                    userText = effectivePrompt,
+                    acousticMood = v5Acoustic,
+                    nowMs = v5NowMs
+                )
+            }
+            val v5AmbientAnchor = runCatching {
+                com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
+                    context = appContext,
+                    nowMs = v5NowMs,
+                    allowNetworkRefresh = false
+                ).promptLine
+            }.getOrDefault("")
+            val v5PatternLine = runCatching {
+                com.jarvis.assistant.hyperawareness.DeepPatternReflectionEngine.consumeInsightIfEligible(appContext, v5NowMs)
+                    ?: com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.buildChapterReflectionIfEligible(appContext, v5NowMs)
+                    ?: ""
+            }.getOrDefault("")
+            val v5VocalCue = runCatching {
+                com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.selectMicroExpression(
+                    userText = effectivePrompt,
+                    affectiveState = affectiveState.value,
+                    acousticMood = v5Acoustic,
+                    dominantDrive = affectiveState.value.dominantDrive,
+                    bondStageNumber = chatBondState.effectiveStageAt(v5NowMs, autoCfg.socialReceptivityScore).stageNumber,
+                    antiFixItMode = v5EmpathyState.antiFixItMode,
+                    isBackgroundEphemeralAudio = false,
+                    nowMillis = v5NowMs
+                ).voiceOnlyCue
+            }.getOrDefault("")
+
             UnifiedConversationMemory.recordTurn(
                 surface = UnifiedDialogueSurface.TEXT_CHAT,
                 role = UnifiedDialogueRole.USER,
@@ -2258,7 +2365,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 language = currentSettings.language,
                 userName = autoCfg.userName,
                 userHonorific = autoCfg.userHonorific,
-                assistantName = autoCfg.assistantName,
+                assistantName = v5Manifest.companionName.ifBlank { autoCfg.assistantName },
                 memories = if (currentSettings.memoryEnabled) memories.value else emptyList(),
                 guides = navigationGuides.value,
                 isLiveVoice = false,
@@ -2271,7 +2378,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 unifiedContextBlock = unifiedLiveContext,
                 bondState = chatBondState,
                 sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
-                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock()
+                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
+                identityManifest = v5Manifest,
+                metaEvolutionLine = v5MetaSlot,
+                topOpinionLine = v5OpinionEval?.promptLine.orEmpty(),
+                opinionGateOpen = v5OpinionEval?.gateOpen == true,
+                parkedThreadLine = v5ActiveParked?.topicSummary.orEmpty(),
+                ambientWorldAnchorLine = v5AmbientAnchor,
+                patternOrChapterLine = v5PatternLine,
+                loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
+                vocalDeliveryCue = v5VocalCue
             )
             val declarations = AssistantPersonality.buildFunctionDeclarations(
                 hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -2298,7 +2414,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 onTokenDelta = { fullSoFar ->
                     if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
-                        _streamingAssistantDraft.value = PlayfulTtsModulator.stripAllTagsForDisplay(fullSoFar)
+                        _streamingAssistantDraft.value = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                            .scrubStageTagsFromUiText(PlayfulTtsModulator.stripAllTagsForDisplay(fullSoFar))
                     }
                 },
                 onToolExecuted = { entry ->
@@ -2325,19 +2442,42 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     reason = "text_chat_state_shift_calm_supportive"
                 )
             }
-            val replyText = PlayfulTtsModulator.stripAllTagsForDisplay(rawReplyText).ifBlank { rawReplyText }
+            val strippedBase = PlayfulTtsModulator.stripAllTagsForDisplay(rawReplyText).ifBlank { rawReplyText }
+            val creatorGuarded = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
+                userText = effectivePrompt,
+                candidateReply = strippedBase,
+                companionName = v5Manifest.companionName,
+                creatorName = autoCfg.userName.ifBlank { v5Manifest.creatorName }
+            )
+            val greetingGuarded = if (result.error == null) {
+                com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.guardAndRecordOutgoingReply(
+                    context = appContext,
+                    candidateReply = creatorGuarded.finalText
+                )
+            } else {
+                com.jarvis.assistant.hyperawareness.OpeningGuardResult(false, creatorGuarded.finalText, "error_reply")
+            }
+            val replyText = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                .scrubStageTagsFromUiText(greetingGuarded.finalText)
+                .ifBlank { greetingGuarded.finalText }
             if (result.error == null && replyText.isNotBlank()) {
                 UnifiedConversationMemory.recordTurn(
                     surface = UnifiedDialogueSurface.TEXT_CHAT,
                     role = UnifiedDialogueRole.JARVIS,
                     rawText = replyText
                 )
+                if (v5ActiveParked != null) {
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.markThreadResumed(appContext, v5ActiveParked.id)
+                    }
+                }
                 // V4.5 Safeguard #2: Trigger automatic chill YouTube handoff ONLY AFTER
                 // JARVIS finishes its reassuring text reply (blocked if user already started a new draft).
                 com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.onReassuringReplyCompleted(
                     context = appContext,
                     isP1ToP3OrCallActive = !JarvisGlobalArbitrator.isClearForCompanion().first
                 )
+                refreshV5Diagnostics()
             }
             val assistantMsg = ChatMessageItem(
                 id = "a_${UUID.randomUUID().toString().take(8)}",
@@ -3873,8 +4013,115 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun resetEmotionState() {
         viewModelScope.launch(Dispatchers.IO) {
             com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.resetEmotionState(appContext)
+            refreshV5Diagnostics()
             withContext(Dispatchers.Main) {
-                showToast("V3 Emotion state & Social Receptivity (70) reset. Bond & memories preserved.")
+                showToast("Emotion state & Social Receptivity (70) reset. Bond & memories preserved.")
+            }
+        }
+    }
+
+    /**
+     * V5 5-Tap Hidden Developer Vault trigger on the Home JARVIS logo header.
+     * In-memory unlock only — automatically re-locks on every app restart.
+     */
+    fun onHomeLogoTapForDevVault(nowMs: Long = System.currentTimeMillis()): Boolean {
+        while (homeLogoTapTimestamps.isNotEmpty() && (nowMs - homeLogoTapTimestamps.first()) > 3_500L) {
+            homeLogoTapTimestamps.removeFirst()
+        }
+        homeLogoTapTimestamps.addLast(nowMs)
+        if (homeLogoTapTimestamps.size >= 5) {
+            homeLogoTapTimestamps.clear()
+            _isDeveloperVaultUnlocked.value = true
+            _activeSheet.value = ActiveModalSheet.DEVELOPER_VAULT
+            refreshV3AffectiveDiagnostics()
+            refreshV5Diagnostics()
+            showToast("Developer Vault Unlocked")
+            return true
+        }
+        return false
+    }
+
+    fun renameCompanionSafely(requestedName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = com.jarvis.assistant.hyperawareness.IdentityRenameBridge.renameCompanionSafely(
+                context = appContext,
+                requestedNewName = requestedName
+            )
+            if (res.success) {
+                autoReplyConfigRepo.updateIdentity(null, null, res.newName)
+                refreshV5Diagnostics()
+                withContext(Dispatchers.Main) {
+                    showToast("Renamed companion to ${res.newName}")
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    showToast(res.errorReason.ifBlank { "Unable to update companion name." })
+                }
+            }
+        }
+    }
+
+    fun updateAmbientWeatherCity(city: String) {
+        autoReplyConfigRepo.updateAmbientWeatherCity(city)
+        viewModelScope.launch(Dispatchers.IO) {
+            com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
+                context = appContext,
+                allowNetworkRefresh = city.isNotBlank() && offlineSpeechFallback.checkCurrentlyOnline()
+            )
+            refreshV5Diagnostics()
+        }
+        showToast(if (city.isBlank()) "Ambient anchor set to offline local clock." else "Weather city saved: ${city.trim()}")
+    }
+
+    fun setSimulatedBioClockPreset(preset: com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset) {
+        com.jarvis.assistant.hyperawareness.JarvisBioClock.setSimulatedPreset(preset)
+        _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset()
+        refreshV5Diagnostics()
+        val label = if (preset == com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO) {
+            "Bio-Clock returned to Real Clock (Auto)."
+        } else {
+            "Simulating ${preset.chipLabel} (auto-reverts in 15m)."
+        }
+        showToast(label)
+    }
+
+    fun refreshV5Diagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val now = System.currentTimeMillis()
+                val manifest = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = now)
+                val cfg = autoReplyConfigRepo.currentConfig
+                val activePreset = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset(now)
+                val remSec = com.jarvis.assistant.hyperawareness.JarvisBioClock.remainingSimulationSeconds(now)
+                val anchor = com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
+                    context = appContext,
+                    nowMs = now,
+                    allowNetworkRefresh = false
+                )
+                _simulatedBioClockPreset.value = activePreset
+                _v5DiagnosticsSummary.value = com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary(
+                    companionName = manifest.companionName,
+                    previousName = manifest.previousName,
+                    creatorDisplayLabel = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.resolveCreatorDisplayName(
+                        explicitUserName = cfg.userName,
+                        manifest = manifest
+                    ),
+                    manifestVersion = manifest.appVersionName,
+                    evolutionLogCount = autonomousDb.getRecentSelfEvolutionMilestones(limit = 40).size,
+                    opinionsCount = autonomousDb.getAllCompanionOpinions(limit = 40).size,
+                    activeParkedThreadsCount = autonomousDb.getActiveParkedThreads(nowMs = now, limit = 10).size,
+                    friendshipChaptersCount = autonomousDb.getAllFriendshipChapters(limit = 24).size,
+                    recentOpeningsCount = com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.getRecentOpenings(appContext).size,
+                    lastVocalExpressionWire = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.lastSelectedExpressionWire,
+                    simulatedBioClockPreset = activePreset,
+                    simulatedBioClockRemainingSec = remSec,
+                    lastV5SlotTokens = com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider.lastComposedV5TotalTokens,
+                    ambientAnchorLabel = if (anchor.isOfflineClockFallback) {
+                        "${anchor.dayOfWeekLabel} · ${anchor.seasonLabel} (Local Clock)"
+                    } else {
+                        "${anchor.cityName} · ${anchor.weatherSummary}"
+                    }
+                )
             }
         }
     }

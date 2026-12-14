@@ -458,7 +458,12 @@ object ProactivePresenceEngine {
         daydreamSparkHint: String = "",
         activeFriendlyBetLine: String = "",
         mutualGrowthReflectionLine: String = "",
-        microRitualCueLine: String = ""
+        microRitualCueLine: String = "",
+        identityManifest: SelfIdentityManifestRecord = SelfIdentityManifestRepository.currentManifest,
+        ambientWorldAnchorLine: String = "",
+        parkedThreadLine: String = "",
+        patternOrChapterLine: String = "",
+        vocalDeliveryCue: String = ""
     ): String {
         val humanPhrase = humanContextPhraseOverride.trim()
             .ifEmpty { evalCtx.humanContextPhraseOverride.trim() }
@@ -474,7 +479,7 @@ object ProactivePresenceEngine {
             UnifiedSoulStatePayload(
                 userName = config.userName,
                 userHonorific = config.userHonorific,
-                assistantName = config.assistantName,
+                assistantName = identityManifest.companionName.ifBlank { config.assistantName },
                 surface = JarvisBrainSurface.PROACTIVE_CHECKIN,
                 sessionEntryMode = SessionEntryMode.PROACTIVE_CONTINUATION,
                 bondState = bondState,
@@ -497,7 +502,12 @@ object ProactivePresenceEngine {
                 daydreamSparkHint = daydreamSparkHint,
                 activeFriendlyBetLine = activeFriendlyBetLine,
                 mutualGrowthReflectionLine = mutualGrowthReflectionLine,
-                microRitualCueLine = microRitualCueLine
+                microRitualCueLine = microRitualCueLine,
+                identityManifest = identityManifest,
+                ambientWorldAnchorLine = ambientWorldAnchorLine,
+                parkedThreadLine = parkedThreadLine,
+                patternOrChapterLine = patternOrChapterLine,
+                vocalDeliveryCue = vocalDeliveryCue
             )
         )
     }
@@ -578,24 +588,39 @@ object ProactivePresenceEngine {
             if (AffectiveNonToxicityGuard.containsToxicGuiltOrBlackmail(parsed.cleanedText)) {
                 return null
             }
-            // Post-LLM Zero-Tech-Jargon & Banned Corporate Greeting Guard
+            // Post-LLM Zero-Tech-Jargon, Banned Corporate Greeting & Physical-Body Hallucination Guard
             val contaminated = RealLifeHabitObserver.containsTechJargon(parsed.cleanedText) ||
-                UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(parsed.cleanedText)
+                UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(parsed.cleanedText) ||
+                AmbientWorldAnchorEngine.containsPhysicalBodyHallucination(parsed.cleanedText)
             if (contaminated) {
                 val fallback = buildGroundedLocalOpener(userTitle, evalCtx, selectedMemory, selectedVibe)
                 rawProsodyOpener = fallback
-                openerText = DirectedSpeechGate.stripControlTags(fallback)
+                openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(fallback)
             } else {
                 // Preserve prosody tags in rawProsodyOpener for PlayfulTtsModulator, while stripping ALL tags for UI/Whisper Card!
-                rawProsodyOpener = llmRawOutput
-                    .replace(Regex("\\[\\s*(?:PROACTIVE_SPEAK|PROACTIVE_WHISPER|SPEAK)\\s*\\]", RegexOption.IGNORE_CASE), "")
-                    .trim()
-                openerText = parsed.cleanedText
+                val creatorChecked = CreatorAttributionGuard.guardOutgoingReply(
+                    userText = "",
+                    candidateReply = parsed.cleanedText,
+                    companionName = SelfIdentityManifestRepository.currentManifest.companionName,
+                    creatorName = config.userName.ifBlank { SelfIdentityManifestRepository.currentManifest.creatorName }
+                )
+                val greetingChecked = ZeroGreetingEngine.guardAndRecordOutgoingReply(
+                    context = context,
+                    candidateReply = creatorChecked.finalText
+                )
+                rawProsodyOpener = if (creatorChecked.rewritten || greetingChecked.rewritten) {
+                    greetingChecked.finalText
+                } else {
+                    llmRawOutput
+                        .replace(Regex("\\[\\s*(?:PROACTIVE_SPEAK|PROACTIVE_WHISPER|SPEAK)\\s*\\]", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                }
+                openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(greetingChecked.finalText)
             }
         } else {
             val fallback = buildGroundedLocalOpener(userTitle, evalCtx, selectedMemory, selectedVibe)
             rawProsodyOpener = fallback
-            openerText = DirectedSpeechGate.stripControlTags(fallback)
+            openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(fallback)
         }
 
         val baseTopicHash = selectedMemory?.topicHash

@@ -238,15 +238,25 @@ object BackgroundSurvivalLocks {
             )
         }
 
+        // V5 Precision Lock: Apply strict 1-Cue Cap on Background One-Shot Ephemeral Audio (8000ms timeout)
+        val ephemeralCueDecision = NativeVocalMicroExpressionDirector.selectMicroExpression(
+            userText = rawProsodyText,
+            bondStageNumber = bondStage.stageNumber,
+            isBackgroundEphemeralAudio = true,
+            nowMillis = nowMs()
+        )
+        val safeTextForEphemeral = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(rawProsodyText)
+            .ifBlank { rawProsodyText }
+
         val (playbackResult, focusHandled) = withTransientMayDuckAudioFocus(appCtx) {
             withTimeoutOrNull(timeoutMs.coerceIn(500L, EPHEMERAL_VOICE_TIMEOUT_MS)) {
                 if (ephemeralSpeaker != null) {
-                    runCatching { ephemeralSpeaker.invoke(rawProsodyText, voiceId, bondStage) }.getOrNull()
+                    runCatching { ephemeralSpeaker.invoke(safeTextForEphemeral, voiceId, bondStage) }.getOrNull()
                 } else {
                     runCatching {
                         PlayfulTtsModulator.speakViaPipeline(
                             context = appCtx,
-                            rawText = rawProsodyText,
+                            rawText = if (ephemeralCueDecision.ephemeralSingleCueCapped) safeTextForEphemeral else rawProsodyText,
                             languageCode = languageCode,
                             bondStage = bondStage
                         )
@@ -332,6 +342,10 @@ object BackgroundSurvivalLocks {
         SocialContextShield.hydrateFromDisk(appCtx, nowMillis)
         QuietCoWorkingMode.hydrateFromDisk(appCtx)
         ProactivePresenceEngine.hydrateHttp429FromDisk(appCtx, nowMillis)
+        runCatching {
+            IdentityRenameBridge.hydrateFromManifest(appCtx, nowMillis)
+            IndependentMindEngine.seedDefaultOpinionsIfEmpty(appCtx)
+        }
     }
 
     fun clearForTesting(context: Context? = null) {

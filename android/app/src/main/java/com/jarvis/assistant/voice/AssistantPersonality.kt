@@ -102,7 +102,17 @@ object AssistantPersonality {
         socialReceptivityScore: Int = 70,
         eligiblePromisesAndGags: List<BrokenPromiseOrGagRecord> = emptyList(),
         recentUnifiedDialogueBlock: String = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
-        immediatePriorTurnBlock: String = ""
+        immediatePriorTurnBlock: String = "",
+        identityManifest: com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord =
+            com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest,
+        metaEvolutionLine: String = "",
+        topOpinionLine: String = "",
+        opinionGateOpen: Boolean = false,
+        parkedThreadLine: String = "",
+        ambientWorldAnchorLine: String = "",
+        patternOrChapterLine: String = "",
+        loyalPushbackHint: String = "",
+        vocalDeliveryCue: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -275,7 +285,16 @@ object AssistantPersonality {
                 socialReceptivityScore = socialReceptivityScore,
                 recentUnifiedDialogueBlock = recentUnifiedDialogueBlock,
                 immediatePriorTurnBlock = immediatePriorTurnBlock,
-                eligiblePromisesAndGags = eligiblePromisesAndGags
+                eligiblePromisesAndGags = eligiblePromisesAndGags,
+                identityManifest = identityManifest,
+                metaEvolutionLine = metaEvolutionLine,
+                topOpinionLine = topOpinionLine,
+                opinionGateOpen = opinionGateOpen,
+                parkedThreadLine = parkedThreadLine,
+                ambientWorldAnchorLine = ambientWorldAnchorLine,
+                patternOrChapterLine = patternOrChapterLine,
+                loyalPushbackHint = loyalPushbackHint,
+                vocalDeliveryCue = vocalDeliveryCue
             )
         )
 

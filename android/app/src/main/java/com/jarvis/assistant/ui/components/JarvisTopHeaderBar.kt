@@ -79,7 +79,9 @@ fun JarvisTopHeaderBar(
     onOpenSheet: (ActiveModalSheet) -> Unit,
     modifier: Modifier = Modifier,
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
-    onOpenHistoryDrawer: (() -> Unit)? = null
+    onOpenHistoryDrawer: (() -> Unit)? = null,
+    companionName: String = "JARVIS",
+    onBrandHeaderTap: (() -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
     var showNotificationsPopover by remember { mutableStateOf(false) }
@@ -123,7 +125,7 @@ fun JarvisTopHeaderBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Terracotta 3D Brand Badge + wide-kerned Bricolage "JARVIS"
+                // Left: Terracotta 3D Brand Badge + wide-kerned Bricolage dynamic companion name (5 rapid taps on Home unlocks Developer Vault)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -131,7 +133,13 @@ fun JarvisTopHeaderBar(
                         .clayTactileClickable(
                             role = Role.Button,
                             cornerRadius = 14.dp,
-                            onClick = onNavigateHome
+                            onClick = {
+                                if (onBrandHeaderTap != null) {
+                                    onBrandHeaderTap()
+                                } else {
+                                    onNavigateHome()
+                                }
+                            }
                         )
                         .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +147,7 @@ fun JarvisTopHeaderBar(
                 ) {
                     JarvisBrandBadge(size = brandBadgeSize, cornerRadius = 11.dp)
                     Text(
-                        text = "JARVIS",
+                        text = companionName.trim().ifBlank { "JARVIS" }.uppercase(),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = BricolageFontFamily,
                             fontSize = if (narrow) 13.5.sp else 14.5.sp,

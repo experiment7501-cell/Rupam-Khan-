@@ -241,7 +241,7 @@ class DeepAuditProductionFixesTest {
 
     @Test
     fun socialReceptivityScore_defaultsTo70_recoversStuckZeroWithoutDismissals_andPreservesRealZero() = runBlocking {
-        assertEquals(18, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(19, JarvisAutonomousDatabase.DB_VERSION)
         assertEquals(70, UserPersonalizationConfig().socialReceptivityScore)
 
         val db = JarvisAutonomousDatabase.getInstance(context)

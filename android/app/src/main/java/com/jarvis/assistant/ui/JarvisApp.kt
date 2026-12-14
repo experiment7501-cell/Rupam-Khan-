@@ -78,8 +78,10 @@ import com.jarvis.assistant.ui.screens.CameraVisionScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
 import com.jarvis.assistant.ui.screens.HomeHubScreen
 import com.jarvis.assistant.ui.screens.LiveVoiceScreen
+import com.jarvis.assistant.autoreply.CommitmentReminderScheduler
 import com.jarvis.assistant.ui.sheets.AutonomousCommSheet
 import com.jarvis.assistant.ui.sheets.ContactsSheet
+import com.jarvis.assistant.ui.sheets.DeveloperVaultSheet
 import com.jarvis.assistant.ui.sheets.HistoryDrawerContent
 import com.jarvis.assistant.ui.sheets.MemoryAndGuidesSheet
 import com.jarvis.assistant.ui.sheets.RemindersSheet
@@ -164,6 +166,9 @@ fun JarvisApp(
     val activeBriefingDigest by viewModel.activeBriefingDigest.collectAsStateWithLifecycle()
     val live5sTestCountdownSec by viewModel.live5sTestCountdownSec.collectAsStateWithLifecycle()
     val phase4SimResults by viewModel.phase4SimResults.collectAsStateWithLifecycle()
+    val companionDisplayName by viewModel.companionDisplayName.collectAsStateWithLifecycle()
+    val simulatedBioClockPreset by viewModel.simulatedBioClockPreset.collectAsStateWithLifecycle()
+    val v5DiagnosticsSummary by viewModel.v5DiagnosticsSummary.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -207,6 +212,9 @@ fun JarvisApp(
             viewModel.dismissSheet()
         } else if (activeSheet == ActiveModalSheet.AUTONOMOUS_COMM) {
             viewModel.refreshV3AffectiveDiagnostics()
+        } else if (activeSheet == ActiveModalSheet.DEVELOPER_VAULT) {
+            viewModel.refreshV3AffectiveDiagnostics()
+            viewModel.refreshV5Diagnostics()
         }
     }
 
@@ -340,6 +348,14 @@ fun JarvisApp(
                                 onOpenHistoryDrawer = {
                                     viewModel.dismissSheet()
                                     drawerScope.launch { drawerState.open() }
+                                },
+                                companionName = companionDisplayName,
+                                onBrandHeaderTap = {
+                                    if (selectedTab == MainTab.HOME) {
+                                        viewModel.onHomeLogoTapForDevVault()
+                                    } else {
+                                        viewModel.selectTab(MainTab.HOME)
+                                    }
                                 }
                             )
 
@@ -905,7 +921,47 @@ fun JarvisApp(
                             affectiveState = affectiveState,
                             acousticMood = acousticMoodSnapshot,
                             unresolvedImprintCount = unresolvedImprintCount,
-                            onResetEmotionState = viewModel::resetEmotionState
+                            onResetEmotionState = viewModel::resetEmotionState,
+                            onRenameCompanion = viewModel::renameCompanionSafely,
+                            onUpdateAmbientWeatherCity = viewModel::updateAmbientWeatherCity
+                        )
+
+                        ActiveModalSheet.DEVELOPER_VAULT -> DeveloperVaultSheet(
+                            config = autoReplyConfig,
+                            bondState = bondState,
+                            affectiveState = affectiveState,
+                            acousticMood = acousticMoodSnapshot,
+                            unresolvedImprintCount = unresolvedImprintCount,
+                            arbitratorState = arbitratorState,
+                            voiceAwareness = liveVoiceAwareness,
+                            acousticHardwareStatus = acousticHardwareStatus,
+                            v5Summary = v5DiagnosticsSummary,
+                            simulatedBioClockPreset = simulatedBioClockPreset,
+                            phase4SimResults = phase4SimResults,
+                            live5sTestCountdownSec = live5sTestCountdownSec,
+                            onDismiss = viewModel::dismissSheet,
+                            onUpdatePhase4Settings = { mode, publicGuard, idleMins, hyper, pause, echo ->
+                                viewModel.updatePhase4CompanionSettings(
+                                    companionMode = mode,
+                                    publicSpeakerGuardEnabled = publicGuard,
+                                    companionIdleWindowMinutes = idleMins,
+                                    liveVoiceHyperAwarenessEnabled = hyper,
+                                    thinkingPauseExtensionEnabled = pause,
+                                    antiSelfEchoShieldEnabled = echo
+                                )
+                            },
+                            onSelectBioClockPreset = viewModel::setSimulatedBioClockPreset,
+                            onResetEmotionState = viewModel::resetEmotionState,
+                            onResetCompanionBond = viewModel::resetCompanionBondToStage1,
+                            onTriggerTest5sReminder = {
+                                drawerScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    CommitmentReminderScheduler.schedule5SecondTestReminder(appContext.applicationContext)
+                                }
+                                viewModel.showToast("5-second voice reminder scheduled.")
+                            },
+                            onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
+                            onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
+                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest
                         )
 
                         ActiveModalSheet.HISTORY,

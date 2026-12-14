@@ -8,16 +8,80 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * JARVIS V3 Ultra — Circadian Bio-Clock (0 API Tokens).
- * Maps local wall-clock time to 4 living circadian phases plus the 01:00-04:30
- * late-night stubborn care window.
+ * JARVIS V3 Ultra + V5 — Circadian Bio-Clock (0 API Tokens) with 24h Time-Phase Simulator.
+ * Maps local wall-clock time (or an active in-memory simulated phase) to 4 living circadian
+ * phases plus the 01:00-04:30 late-night stubborn care window.
+ *
+ * V5 Simulator Safety:
+ * - Strictly in-memory (always reverts to `REAL_CLOCK_AUTO` on app restart).
+ * - Auto-reverts cleanly to `REAL_CLOCK_AUTO` after 15 minutes (`SIMULATION_AUTO_REVERT_MS`).
  */
 object JarvisBioClock {
+
+    const val SIMULATION_AUTO_REVERT_MS = 15L * 60_000L // 15 minutes strict auto-revert
+
+    private val simLock = Any()
+
+    @Volatile
+    private var simulatedPreset: BioClockSimulatedPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO
+
+    @Volatile
+    private var simulatedExpiresAtMs: Long = 0L
+
+    fun setSimulatedPreset(
+        preset: BioClockSimulatedPreset,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        synchronized(simLock) {
+            if (preset == BioClockSimulatedPreset.REAL_CLOCK_AUTO) {
+                simulatedPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO
+                simulatedExpiresAtMs = 0L
+            } else {
+                simulatedPreset = preset
+                simulatedExpiresAtMs = nowMillis + SIMULATION_AUTO_REVERT_MS
+            }
+        }
+    }
+
+    fun activeSimulatedPreset(nowMillis: Long = System.currentTimeMillis()): BioClockSimulatedPreset {
+        synchronized(simLock) {
+            if (simulatedPreset != BioClockSimulatedPreset.REAL_CLOCK_AUTO &&
+                simulatedExpiresAtMs > 0L &&
+                nowMillis >= simulatedExpiresAtMs
+            ) {
+                simulatedPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO
+                simulatedExpiresAtMs = 0L
+            }
+            return simulatedPreset
+        }
+    }
+
+    fun remainingSimulationSeconds(nowMillis: Long = System.currentTimeMillis()): Long {
+        synchronized(simLock) {
+            val active = activeSimulatedPreset(nowMillis)
+            if (active == BioClockSimulatedPreset.REAL_CLOCK_AUTO) return 0L
+            return ((simulatedExpiresAtMs - nowMillis).coerceAtLeast(0L) + 999L) / 1000L
+        }
+    }
+
+    fun effectiveHour24(
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Int {
+        val active = activeSimulatedPreset(nowMillis)
+        val simHour = active.simulatedHour24
+        if (simHour != null) return simHour
+        return Instant.ofEpochMilli(nowMillis).atZone(zoneId).hour
+    }
 
     fun currentPhase(
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): BioClockPhase {
+        val active = activeSimulatedPreset(nowMillis)
+        val simPhase = active.targetPhase
+        if (simPhase != null) return simPhase
+
         val zdt = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
         val hour = zdt.hour
         return when (hour) {
@@ -32,10 +96,20 @@ object JarvisBioClock {
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Boolean {
+        val active = activeSimulatedPreset(nowMillis)
+        if (active == BioClockSimulatedPreset.LATE_NIGHT_2AM) return true
+        if (active != BioClockSimulatedPreset.REAL_CLOCK_AUTO) return false
         val zdt = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
         val minuteOfDay = zdt.hour * 60 + zdt.minute
         // 01:00 (60) to 04:30 (270) inclusive
         return minuteOfDay in 60..270
+    }
+
+    fun clearSimulationForTesting() {
+        synchronized(simLock) {
+            simulatedPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO
+            simulatedExpiresAtMs = 0L
+        }
     }
 }
 

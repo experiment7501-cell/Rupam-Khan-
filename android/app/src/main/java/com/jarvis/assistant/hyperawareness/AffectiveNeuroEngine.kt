@@ -563,6 +563,34 @@ object AffectiveNeuroEngine {
         return state.copy(dominantDrive = eval.dominantDrive)
     }
 
+    /**
+     * V5 Mood Contagion: smoothly aligns companion Valence and Arousal toward sustained
+     * multi-turn user energy (called only after 2-3 consecutive aligned turns).
+     */
+    fun applyMoodContagionNudgeSync(
+        context: Context,
+        valenceDelta: Float,
+        arousalDelta: Float,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
+            val clampedValenceDelta = valenceDelta.coerceIn(-8f, 8f)
+            val clampedArousalDelta = arousalDelta.coerceIn(-10f, 10f)
+            val next = base.copy(
+                valence = applyWithInertia(base.valence, clampedValenceDelta, inertiaFactor = 0.80f),
+                arousal = applyWithInertia(base.arousal, clampedArousalDelta, inertiaFactor = 0.80f),
+                lastDecayAtMillis = nowMillis
+            )
+            val updated = updateDominantDrive(context, next, nowMillis)
+            db.upsertAffectiveState(updated)
+            _stateFlow.value = updated
+            updated
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(syncLock) {

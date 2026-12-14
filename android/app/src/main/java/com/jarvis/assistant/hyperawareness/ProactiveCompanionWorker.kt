@@ -104,6 +104,7 @@ class ProactiveCompanionWorker(
                 )
                 NightlyRoastSynthesizerWorker.scheduleNightlySynthesis(context.applicationContext)
                 AutonomousDaydreamWorker.schedule(context.applicationContext)
+                DeepPatternReflectionWorker.schedule(context.applicationContext)
             }.onFailure { err ->
                 Log.w(TAG, "Unable to schedule periodic companion heartbeat: ${err.message}")
             }
@@ -362,6 +363,30 @@ class ProactiveCompanionWorker(
                 val microRitualCue = runCatching {
                     StoryArcAndRhythmEngine.getEligibleMicroRitualCue(db, nowMs, markAsFired = false)
                 }.getOrDefault("")
+                val v5Manifest = runCatching {
+                    SelfIdentityManifestRepository.loadOrInitialize(appCtx, nowMs = nowMs)
+                }.getOrDefault(SelfIdentityManifestRepository.currentManifest)
+                val v5AmbientAnchor = runCatching {
+                    AmbientWorldAnchorEngine.getCurrentAnchor(appCtx, nowMs = nowMs, allowNetworkRefresh = evalCtx.isOnline).promptLine
+                }.getOrDefault("")
+                val v5ParkedThread = runCatching {
+                    ParkedThreadsEngine.getTopActiveParkedThread(appCtx, nowMs)?.topicSummary.orEmpty()
+                }.getOrDefault("")
+                val v5PatternOrChapter = runCatching {
+                    DeepPatternReflectionEngine.consumeInsightIfEligible(appCtx, nowMs)
+                        ?: FriendshipChaptersEngine.buildChapterReflectionIfEligible(appCtx, nowMs)
+                        ?: ""
+                }.getOrDefault("")
+                val v5VocalCue = runCatching {
+                    NativeVocalMicroExpressionDirector.selectMicroExpression(
+                        affectiveState = affectiveState,
+                        acousticMood = LocalAcousticMoodSensor.currentSnapshot.mood,
+                        dominantDrive = affectiveState.dominantDrive,
+                        bondStageNumber = effectiveBondStage.stageNumber,
+                        isBackgroundEphemeralAudio = !isLive5sTest,
+                        nowMillis = nowMs
+                    ).voiceOnlyCue
+                }.getOrDefault("")
 
                 val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
                     config = config,
@@ -381,7 +406,12 @@ class ProactiveCompanionWorker(
                     daydreamSparkHint = topDaydreamSpark?.sparkAngle.orEmpty(),
                     activeFriendlyBetLine = activeBetLine,
                     mutualGrowthReflectionLine = eligibleGrowth?.traitShiftSummary.orEmpty(),
-                    microRitualCueLine = microRitualCue
+                    microRitualCueLine = microRitualCue,
+                    identityManifest = v5Manifest,
+                    ambientWorldAnchorLine = v5AmbientAnchor,
+                    parkedThreadLine = v5ParkedThread,
+                    patternOrChapterLine = v5PatternOrChapter,
+                    vocalDeliveryCue = v5VocalCue
                 )
 
                 val effectiveGenerator: suspend (String) -> String? = llmOpenerGenerator ?: { promptText ->
