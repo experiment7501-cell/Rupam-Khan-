@@ -46,7 +46,7 @@ object ZeroGreetingEngine {
     private val lock = Any()
 
     private val ROBOTIC_GREETING_PREFIX_REGEX = Regex(
-        "^\\s*(?:(?:good\\s+(?:morning|afternoon|evening|night)(?:\\s+sir)?|hello\\s+sir|hi\\s+sir|namaste\\s+sir|how\\s+can\\s+i\\s+(?:help|assist)\\s+you(?:\\s+today)?|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|main\\s+aapki\\s+kya\\s+madad\\s+kar\\s+sakta\\s+hoon|main\\s+yahin\\s+hoon(?:\\s+sir)?|haan\\s+bolo,?\\s+main\\s+sun\\s+raha\\s+hoon|i\\s+am\\s+here\\s+to\\s+help)[,!.:\\-\\s]*)+",
+        "^\\s*(?:(?:good\\s+(?:morning|afternoon|evening|night)(?:\\s+sir)?|hello\\s+sir|hi\\s+sir|namaste\\s+sir|how\\s+can\\s+i\\s+(?:help|assist)\\s+you(?:\\s+today)?|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|main\\s+aapki\\s+kya\\s+madad\\s+kar\\s+sakta\\s+hoon|main\\s+yahin\\s+hoon(?:\\s+sir)?|haan\\s+bolo,?\\s+main\\s+sun\\s+raha\\s+hoon|i\\s+am\\s+here\\s+to\\s+help)[,!.?:\\-\\s]*)+",
         RegexOption.IGNORE_CASE
     )
 
@@ -81,7 +81,8 @@ object ZeroGreetingEngine {
     }
 
     fun isRoboticGreeting(text: String): Boolean {
-        return ROBOTIC_GREETING_PREFIX_REGEX.containsMatchIn(text.trim())
+        return ROBOTIC_GREETING_PREFIX_REGEX.containsMatchIn(text.trim()) ||
+            UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(text)
     }
 
     fun getRecentOpenings(context: Context): List<String> = synchronized(lock) {
@@ -129,7 +130,7 @@ object ZeroGreetingEngine {
         if (isRoboticGreeting(working)) {
             val stripped = ROBOTIC_GREETING_PREFIX_REGEX.replaceFirst(working, "").trim()
             val freshLead = pickFreshNaturalOpening(recent)
-            working = if (stripped.length >= 6) {
+            working = if (stripped.length >= 6 && !UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(stripped)) {
                 "$freshLead ${stripped.replaceFirstChar { it.lowercase(Locale.ROOT) }}"
             } else {
                 "$freshLead kya scene hai?"
