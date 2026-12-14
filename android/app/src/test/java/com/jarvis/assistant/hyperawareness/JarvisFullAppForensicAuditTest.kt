@@ -655,7 +655,8 @@ class JarvisFullAppForensicAuditTest {
         assertEquals("Haan", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan [SOFT_"))
         assertEquals("Haan", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan *chuc"))
         assertEquals("Haan sab badhiya", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan *chuckles* sab badhiya"))
-        assertEquals("**Bold** text", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("**Bold** text"))
+        assertEquals("**Bold", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("**Bold"))
+        assertEquals("**Step 1** text", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("**Step 1** text"))
 
         // 3. Mock server: Dev Vault override returns 404 -> refreshes ListModels -> hits HTTP 400 on thinkingConfig -> strips & succeeds
         val server = MockWebServer()
