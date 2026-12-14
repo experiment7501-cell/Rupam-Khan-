@@ -122,7 +122,7 @@ class JarvisEndToEndSoulAuditTest {
 
         // Populate every layer with real data
         db.upsertCompanionBondState(CompanionBondStateRecord(bondScore = 88, highestUnlockedStage = 5, roastTolerance = 80))
-        db.upsertAffectiveState(JarvisAffectiveStateRecord(valence = 92f, arousal = 85f, attachment = 86f, hurtScore = 40f, updatedAtMs = now))
+        db.upsertAffectiveState(JarvisAffectiveStateRecord(valence = 92f, arousal = 85f, attachment = 86f, hurtScore = 40f, lastDecayAtMillis = now))
         UserConfigRepository.getInstance(context).updateIdentity("Aarav", "Bhai", "NOVA")
         vault.createSession("Populated Chat")
         JarvisPipelineDiagnostics.recordError("TestComp", "Sample error")
@@ -347,7 +347,7 @@ class JarvisEndToEndSoulAuditTest {
             UnifiedSoulStatePayload(
                 userName = "",
                 bondState = CompanionBondStateRecord(bondScore = 0, highestUnlockedStage = 1),
-                affectiveState = JarvisAffectiveStateRecord(valence = 60f, arousal = 50f, attachment = 15f, hurtScore = 0f, updatedAtMs = now),
+                affectiveState = JarvisAffectiveStateRecord(valence = 60f, arousal = 50f, attachment = 15f, hurtScore = 0f, lastDecayAtMillis = now),
                 surface = JarvisBrainSurface.LIVE_VOICE,
                 nowMs = now
             )
