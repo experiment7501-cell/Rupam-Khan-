@@ -384,6 +384,7 @@ fun LiveVoiceScreen(
                     exit = fadeOut()
                 ) {
                     val pillTone = when (voiceAwareness.state) {
+                        LiveVoiceAwarenessState.STANDBY_IDLE,
                         LiveVoiceAwarenessState.ACTIVE_DIALOGUE -> ClayTone.SOFT
                         LiveVoiceAwarenessState.SILENT_HOLD -> ClayTone.PRIMARY
                         LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD -> ClayTone.TEAL

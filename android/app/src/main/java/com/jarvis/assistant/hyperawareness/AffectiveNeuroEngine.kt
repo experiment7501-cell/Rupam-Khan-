@@ -207,7 +207,7 @@ object AffectiveNeuroEngine {
     ): JarvisAffectiveStateRecord {
         synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val bond = runCatching { db.getBondProfile() }.getOrNull()
+            val bond = runCatching { db.getCompanionBondState() }.getOrNull()
             val stage = bond?.highestUnlockedStage ?: 1
             val stored = db.getAffectiveState()
             val decayed = applyHomeostasisDecayPure(stored, nowMillis, stage)
@@ -241,7 +241,7 @@ object AffectiveNeuroEngine {
 
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
             val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
             val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
 
@@ -421,7 +421,7 @@ object AffectiveNeuroEngine {
     ): JarvisAffectiveStateRecord {
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
             val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
             val next = base.copy(
                 valence = (base.valence - 4f).coerceIn(0f, 100f),
@@ -447,7 +447,7 @@ object AffectiveNeuroEngine {
     ): JarvisAffectiveStateRecord {
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
             val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
             val prevHurt = base.hurtScore
             val next = base.copy(
@@ -482,7 +482,7 @@ object AffectiveNeuroEngine {
     ): JarvisAffectiveStateRecord {
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
             val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
             val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
             val nextHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
@@ -513,7 +513,7 @@ object AffectiveNeuroEngine {
     fun resetEmotionState(context: Context, nowMillis: Long = nowMs()): JarvisAffectiveStateRecord {
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getBondProfile().highestUnlockedStage }.getOrDefault(1)
+            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
             val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
             val fresh = JarvisAffectiveStateRecord(
                 valence = JarvisAffectiveStateRecord.DEFAULT_VALENCE,

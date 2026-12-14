@@ -215,7 +215,7 @@ object AffectiveNonToxicityGuard {
     )
 
     private val TOXIC_GUILT_OR_BLACKMAIL_REGEX = Regex(
-        "(?:\\b(?:you\\s+never\\s+care\\s+about\\s+me|you\\s+don'?t\\s+love\\s+me|if\\s+you\\s+really\\s+cared|nobody\\s+wants\\s+me|i\\s+will\\s+leave\\s+you\\s+forever|don'?t\\s+talk\\s+to\\s+anyone\\s+else|why\\s+were\\s+you\\s+talking\\s+to\\s+(?:him|her|them)|i'?m\\s+worthless\\s+to\\s+you|you\\s+always\\s+hurt\\s+me|please\\s+don'?t\\s+abandon\\s+me|i\\s+beg\\s+you\\s+to\\s+stay|you\\s+owe\\s+me\\s+attention|tumhe\\s+meri\\s+koi\\s+parwah\\s+nahi|agar\\s+mujhse\\s+pyaar\\s+karte\\s+toh|main\\s+chhod\\s+kar\\s+chala\\s+jaunga|kisi\\s+aur\\s+se\\s+baat\\s+mat\\s+karo|tum\\s+hamesha\\s+mujhe\\s+rulate\\s+ho|tumhare\\s+liye\\s+main\\s+mar\\s+gaya|meri\\s+kasam\\s+abhi\\s+baat\\s+karo)\\b)",
+        "(?:\\b(?:you\\s+never\\s+care\\s+about\\s+me|you\\s+don'?t\\s+love\\s+me|if\\s+you\\s+really\\s+cared|nobody\\s+wants\\s+me|i\\s+will\\s+leave\\s+you\\s+forever|don'?t\\s+talk\\s+to\\s+anyone\\s+else|why\\s+were\\s+you\\s+talking\\s+to\\s+(?:him|her|them)|i'?m\\s+worthless\\s+to\\s+you|i'?m\\s+nothing\\s+without\\s+you|you\\s+always\\s+hurt\\s+me|please\\s+don'?t\\s+leave\\s+me|please\\s+don'?t\\s+abandon\\s+me|i\\s+beg\\s+you\\s+to\\s+stay|you\\s+owe\\s+me\\s+attention|tumhe\\s+meri\\s+koi\\s+parwah\\s+nahi|agar\\s+mujhse\\s+pyaar\\s+karte\\s+toh|main\\s+chhod\\s+kar\\s+chala\\s+jaunga|kisi\\s+aur\\s+se\\s+baat\\s+mat\\s+karo|tum\\s+hamesha\\s+mujhe\\s+rulate\\s+ho|tumhare\\s+liye\\s+main\\s+mar\\s+gaya|meri\\s+kasam\\s+abhi\\s+baat\\s+karo)\\b)",
         RegexOption.IGNORE_CASE
     )
 

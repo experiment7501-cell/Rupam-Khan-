@@ -47,6 +47,7 @@ class JarvisV3UltraAffectiveTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         JarvisAutonomousDatabase.getInstance(context).clearAllData()
+        UnifiedMemoryRepository.resetInstanceForTesting()
         ProactivePresenceEngine.clearForTesting()
         AffectiveNeuroEngine.clearForTesting()
         LocalAcousticMoodSensor.clearForTesting()
@@ -63,6 +64,7 @@ class JarvisV3UltraAffectiveTest {
 
     @After
     fun tearDown() {
+        UnifiedMemoryRepository.resetInstanceForTesting()
         ProactivePresenceEngine.clearForTesting()
         AffectiveNeuroEngine.clearForTesting()
         LocalAcousticMoodSensor.clearForTesting()

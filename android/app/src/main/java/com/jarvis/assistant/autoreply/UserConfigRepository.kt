@@ -364,6 +364,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     private val hasEvaluatedZeroReceptivityMigration = AtomicBoolean(false)
     @Volatile
     private var zeroMigratedToScore: Int? = null
+    @Volatile
+    private var receptivityUpdatedAtOverrideForTesting: Long? = null
     private val syncPrefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -965,6 +967,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
         val scoreChanged = socialReceptivityScore != null
         val nowMs = System.currentTimeMillis()
+        if (scoreChanged) {
+            receptivityUpdatedAtOverrideForTesting = null
+        }
         scope.launch {
             try {
                 persistMutex.withLock {
@@ -1008,7 +1013,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         if (cfg.companionBackoffUntilMs > nowMs) {
             return cfg.socialReceptivityScore
         }
-        val lastUpdatedAt = runCatching {
+        val lastUpdatedAt = receptivityUpdatedAtOverrideForTesting ?: runCatching {
             syncPrefs.getLong(KEY_RECEPTIVITY_UPDATED_AT_MS, 0L)
         }.getOrDefault(0L)
         if (lastUpdatedAt <= 0L) {
@@ -1034,6 +1039,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
         if (target > cfg.socialReceptivityScore) {
             updatePhase4CompanionSettings(socialReceptivityScore = target)
+            receptivityUpdatedAtOverrideForTesting = null
             runCatching {
                 syncPrefs.edit().putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, nowMs).apply()
             }
@@ -1047,6 +1053,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
      * active companion backoff (invoked by "Reset Emotion State" in Diagnostics).
      */
     fun resetSocialReceptivityToDefault(nowMs: Long = System.currentTimeMillis()) {
+        receptivityUpdatedAtOverrideForTesting = null
         updatePhase4CompanionSettings(
             socialReceptivityScore = UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE,
             companionBackoffUntilMs = 0L
@@ -1060,6 +1067,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     }
 
     fun setReceptivityLastUpdatedAtForTesting(timestampMs: Long) {
+        receptivityUpdatedAtOverrideForTesting = timestampMs
         runCatching {
             syncPrefs.edit().putLong(KEY_RECEPTIVITY_UPDATED_AT_MS, timestampMs).apply()
         }
@@ -1069,6 +1077,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val defaults = UserPersonalizationConfig()
         hasEvaluatedZeroReceptivityMigration.set(false)
         zeroMigratedToScore = null
+        receptivityUpdatedAtOverrideForTesting = null
         synchronized(stateLock) {
             hasExplicitMutation.set(true)
             pendingWrites.incrementAndGet()
