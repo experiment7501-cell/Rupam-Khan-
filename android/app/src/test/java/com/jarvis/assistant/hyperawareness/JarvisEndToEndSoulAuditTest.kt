@@ -3,6 +3,7 @@ package com.jarvis.assistant.hyperawareness
 import android.content.Context
 import android.media.AudioAttributes
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -536,7 +537,7 @@ class JarvisEndToEndSoulAuditTest {
                         userName = "",
                         permissions = DevicePermissionsHealth(),
                         liveState = LiveSessionUiState(),
-                        audioLevelState = mutableStateOf(0f),
+                        audioLevelState = remember { mutableStateOf(0f) },
                         companionStatus = CompanionStatus(),
                         screenVisionState = ScreenVisionState(),
                         pendingRemindersCount = 0,
