@@ -98,7 +98,7 @@ data class UnifiedSoulStatePayload(
  */
 object UnifiedJarvisSoulProvider {
 
-    private val BANNED_CORPORATE_GREETING_REGEX = Regex(
+    internal val BANNED_CORPORATE_GREETING_REGEX = Regex(
         "(?:main\\s+yahin\\s+hoon|kaise\\s+kya\\s+karna\\s+hai|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|kya\\s+madad\\s+kar\\s+sakta\\s+hoon|interface\\s+aur\\s+ui\\s+ke\\s+badlavon|jarvis\\s+live\\s+aur\\s+active\\s+hai|how\\s+can\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+help\\s+you|how\\s+can\\s+i\\s+help|i\\s+am\\s+an\\s+ai(?:\\s+assistant)?|main\\s+ek\\s+ai\\s+assistant|aapka\\s+hi\\s+wait\\s+kar\\s+raha|(?:bataiye,?\\s*)?aaj\\s+kya\\s+plan\\s+hai|loud\\s+and\\s+clear|at\\s+your\\s+service|good\\s+morning\\s+sir|ji\\s+zaroor|jarvis\\s+here)",
         RegexOption.IGNORE_CASE
     )

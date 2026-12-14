@@ -226,7 +226,7 @@ class JarvisFullAppForensicAuditTest {
 
         // 3. Compose verification: ChatScreen never renders legacy "At Your Service Sir" placeholder
         composeRule.setContent {
-            JarvisClayTheme(darkTheme = false) {
+            JarvisClayTheme(themeMode = "light") {
                 ChatScreen(
                     messages = emptyList(),
                     isStreaming = false,
