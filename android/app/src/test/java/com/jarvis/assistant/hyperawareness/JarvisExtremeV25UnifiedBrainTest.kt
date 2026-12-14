@@ -236,16 +236,19 @@ class JarvisExtremeV25UnifiedBrainTest {
         BondEscalationEngine.clockOverrideForTesting = clockT0
 
         val initial = BondEscalationEngine.getCurrentState(context)
+        assertEquals(0, initial.bondScore)
         assertEquals(BondStage.STAGE_1_CHILL_DOST, initial.rawStage)
 
-        // Playful replies (+4/+3) and laugh/tease back (+6/+4) escalate through Stages 2 -> 3 -> 4 -> 5
-        var state = BondEscalationEngine.recordPlayfulReply(context, t0Ms) // 15 + 4 = 19 (Stage 1)
-        assertEquals(19, state.bondScore)
-        state = BondEscalationEngine.recordPlayfulReply(context, t0Ms + 1_000L) // 23 (Stage 2)
+        // Playful replies (+4/+3) and laugh/tease back (+6/+4) escalate organically from Day-0 (0) through Stages 2 -> 3 -> 4 -> 5
+        var state = BondEscalationEngine.recordPlayfulReply(context, t0Ms) // 0 + 4 = 4 (Stage 1)
+        assertEquals(4, state.bondScore)
+        repeat(4) { i ->
+            state = BondEscalationEngine.recordPlayfulReply(context, t0Ms + (i + 1) * 1_000L) // 4 + 16 = 20 (Stage 2)
+        }
         assertEquals(BondStage.STAGE_2_PLAYFUL_BUDDY, state.rawStage)
 
         repeat(4) { i ->
-            state = BondEscalationEngine.recordLaughOrTeaseBack(context, t0Ms + (i + 2) * 1_000L) // +24 -> 47 (Stage 3)
+            state = BondEscalationEngine.recordLaughOrTeaseBack(context, t0Ms + (i + 5) * 1_000L) // 20 + 24 = 44 (Stage 3)
         }
         assertEquals(BondStage.STAGE_3_SASSY_BESTIE, state.rawStage)
         assertEquals(3, state.highestUnlockedStage)
