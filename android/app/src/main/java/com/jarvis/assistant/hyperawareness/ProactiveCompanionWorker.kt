@@ -18,7 +18,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.jarvis.assistant.autoreply.AutonomousCompanionMode
-import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.autoreply.CommitmentSpeechArbiter
 import com.jarvis.assistant.autoreply.DeviceSensorContextSampler
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
@@ -111,12 +110,13 @@ class ProactiveCompanionWorker(
         }
 
         fun cancelPeriodicHeartbeat(context: Context) {
-            runCatching {
-                WorkManager.getInstance(context.applicationContext)
-                    .cancelUniqueWork(UNIQUE_PERIODIC_WORK)
+            kotlin.runCatching<Unit> {
+                val wm = WorkManager.getInstance(context.applicationContext)
+                wm.cancelUniqueWork(UNIQUE_PERIODIC_WORK)
                 NightlyRoastSynthesizerWorker.cancelNightlySynthesis(context.applicationContext)
                 AutonomousDaydreamWorker.cancel(context.applicationContext)
-                DeepPatternReflectionWorker.cancel(context.applicationContext)
+                wm.cancelUniqueWork(DeepPatternReflectionWorker.UNIQUE_REFLECTION_WORK)
+                Unit
             }
         }
 
