@@ -831,11 +831,12 @@ class AutoReplyAdvancedFixesTest {
     }
 
     @Test
-    fun replySourceAndFallbackReason_persistAcrossDatabaseRoundTripAndModelCascadeStartsWithGemini38Flash() {
-        // Model cascade must start with gemini-3.8-flash and fall back to gemini-3.5-flash-lite (zero gemini-2.5)
-        assertEquals("gemini-3.8-flash", AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.first())
-        assertTrue(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.contains("gemini-3.5-flash-lite"))
-        assertFalse(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.any { it.contains("gemini-2.5") })
+    fun replySourceAndFallbackReason_persistAcrossDatabaseRoundTripAndModelCascadeUsesActiveFlashDefaults() {
+        // Auto-reply model cascade starts with active primary Flash and falls back to Flash-Lite (zero retired 2.0-flash-live)
+        assertEquals(AssistantPersonality.ModelConfig.PRIMARY_MODEL, AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.first())
+        assertTrue(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.contains(AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL))
+        val retiredLive = "gemini-2.0-" + "flash-live-001"
+        assertFalse(AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES.any { it.contains(retiredLive) })
 
         val db = JarvisAutonomousDatabase.getInstance(context)
         val event = IncomingChatNotification(
@@ -851,16 +852,16 @@ class AutoReplyAdvancedFixesTest {
             status = "auto_sent",
             language = "hinglish",
             replySource = "local_fallback",
-            fallbackReason = "gemini-3.8-flash: HTTP 429 quota exceeded"
+            fallbackReason = "gemini-2.5-flash: HTTP 429 quota exceeded"
         )
         db.upsertAutoReplyHistory(event)
 
         val loaded = db.getRecentAutoReplyHistory(10).firstOrNull { it.id == event.id }
         assertNotNull(loaded)
         assertEquals("local_fallback", loaded!!.replySource)
-        assertEquals("gemini-3.8-flash: HTTP 429 quota exceeded", loaded.fallbackReason)
+        assertEquals("gemini-2.5-flash: HTTP 429 quota exceeded", loaded.fallbackReason)
         assertEquals("local_fallback", loaded.toJsonObject().optString("replySource"))
-        assertEquals("gemini-3.8-flash: HTTP 429 quota exceeded", loaded.toJsonObject().optString("fallbackReason"))
+        assertEquals("gemini-2.5-flash: HTTP 429 quota exceeded", loaded.toJsonObject().optString("fallbackReason"))
     }
 
     @Test

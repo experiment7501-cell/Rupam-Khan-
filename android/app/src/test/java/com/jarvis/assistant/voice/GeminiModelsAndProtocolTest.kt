@@ -37,20 +37,21 @@ class GeminiModelsAndProtocolTest {
             AssistantPersonality.TTS_MODEL_CANDIDATES +
             AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES
 
-        assertEquals("gemini-3.8-flash", AssistantPersonality.ModelConfig.PRIMARY_MODEL)
+        assertEquals("gemini-2.5-flash", AssistantPersonality.ModelConfig.PRIMARY_MODEL)
         assertEquals("gemini-4-hydrogen", AssistantPersonality.ModelConfig.HYDROGEN_PRIMARY_MODEL)
-        assertEquals("gemini-3.5-flash-lite", AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL)
-        assertEquals("models/gemini-4-live", AssistantPersonality.LIVE_MODEL_ID)
-        assertTrue(AssistantPersonality.LIVE_MODEL_CANDIDATES.contains("models/gemini-4-live"))
-        assertEquals("gemini-4-hydrogen", AssistantPersonality.PRIMARY_CHAT_MODEL)
-        assertEquals("gemini-3.5-flash-lite", AssistantPersonality.FALLBACK_CHAT_MODEL)
-        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-3.8-flash"))
-        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-3.5-flash-lite"))
-        assertTrue(AssistantPersonality.TTS_MODEL_CANDIDATES.contains("gemini-3.8-flash-lite-tts"))
-        assertTrue(AssistantPersonality.TTS_MODEL_CANDIDATES.contains("gemini-3.8-flash-tts"))
+        assertEquals("gemini-2.5-flash-lite", AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL)
+        assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", AssistantPersonality.LIVE_MODEL_ID)
+        assertTrue(AssistantPersonality.LIVE_MODEL_CANDIDATES.any { it.contains("native-audio") })
+        assertEquals("gemini-2.5-flash", AssistantPersonality.PRIMARY_CHAT_MODEL)
+        assertEquals("gemini-2.5-flash-lite", AssistantPersonality.FALLBACK_CHAT_MODEL)
+        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-2.5-flash"))
+        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-2.5-flash-lite"))
+        assertTrue(AssistantPersonality.TTS_MODEL_CANDIDATES.contains("gemini-2.5-flash-preview-tts"))
+        assertTrue(AssistantPersonality.TTS_MODEL_CANDIDATES.contains("gemini-2.5-pro-preview-tts"))
 
+        val retiredLiveSlug = "gemini-2.0-" + "flash-live-001"
         allModels.forEach { model ->
-            assertFalse("Deprecated gemini-2.5 model must not appear: $model", model.contains("gemini-2.5"))
+            assertFalse("Retired 2.0-flash-live model must never appear: $model", model.contains(retiredLiveSlug))
             assertFalse("Invalid legacy/fictional model found: $model", model.contains("3.5-transcribe"))
         }
     }

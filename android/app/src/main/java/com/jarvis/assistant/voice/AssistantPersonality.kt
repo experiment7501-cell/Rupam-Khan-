@@ -23,43 +23,42 @@ import org.json.JSONObject
 object AssistantPersonality {
 
     object ModelConfig {
-        const val PRIMARY_MODEL = "gemini-3.8-flash"
+        const val PRIMARY_MODEL = "gemini-2.5-flash"
         const val HYDROGEN_PRIMARY_MODEL = "gemini-4-hydrogen"
-        const val FAST_FALLBACK_MODEL = "gemini-3.5-flash-lite"
-        const val LITE_COMPAT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
-        const val LIVE_MODEL = "models/gemini-4-live"
-        const val LIVE_FALLBACK_MODEL = "models/gemini-2.0-flash-live-001"
-        const val TTS_LITE_MODEL = "gemini-3.8-flash-lite-tts"
-        const val TTS_STANDARD_MODEL = "gemini-3.8-flash-tts"
+        const val FAST_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+        const val LITE_COMPAT_FALLBACK_MODEL = "gemini-2.0-flash"
+        const val LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        const val LIVE_FALLBACK_MODEL = "models/gemini-2.5-flash-native-audio-latest"
+        const val LIVE_PREVIEW_FALLBACK_MODEL = "models/gemini-live-2.5-flash-preview"
+        const val TTS_LITE_MODEL = "gemini-2.5-flash-preview-tts"
+        const val TTS_STANDARD_MODEL = "gemini-2.5-pro-preview-tts"
     }
 
     const val LIVE_MODEL_ID = ModelConfig.LIVE_MODEL
     val LIVE_MODEL_CANDIDATES = listOf(
         ModelConfig.LIVE_MODEL,
-        ModelConfig.LIVE_FALLBACK_MODEL
+        ModelConfig.LIVE_FALLBACK_MODEL,
+        ModelConfig.LIVE_PREVIEW_FALLBACK_MODEL
     )
     const val LIVE_VOICE_NAME = "Puck"
     val VALID_PREBUILT_VOICES = setOf(
         "Puck", "Charon", "Kore", "Fenrir", "Aoede",
         "Zephyr", "Leda", "Orus", "Autonoe", "Callirrhoe"
     )
-    const val PRIMARY_CHAT_MODEL = ModelConfig.HYDROGEN_PRIMARY_MODEL
+    const val PRIMARY_CHAT_MODEL = ModelConfig.PRIMARY_MODEL
     const val FALLBACK_CHAT_MODEL = ModelConfig.FAST_FALLBACK_MODEL
     val CHAT_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
-        ModelConfig.HYDROGEN_PRIMARY_MODEL,
         ModelConfig.FAST_FALLBACK_MODEL,
         ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
     val AUTO_REPLY_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
         ModelConfig.FAST_FALLBACK_MODEL,
-        ModelConfig.LITE_COMPAT_FALLBACK_MODEL,
-        ModelConfig.HYDROGEN_PRIMARY_MODEL
+        ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
     val WEB_SEARCH_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
-        ModelConfig.HYDROGEN_PRIMARY_MODEL,
         ModelConfig.FAST_FALLBACK_MODEL,
         ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )
@@ -69,7 +68,6 @@ object AssistantPersonality {
     )
     val TRANSCRIBE_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
-        ModelConfig.HYDROGEN_PRIMARY_MODEL,
         ModelConfig.FAST_FALLBACK_MODEL,
         ModelConfig.LITE_COMPAT_FALLBACK_MODEL
     )

@@ -131,6 +131,8 @@ fun JarvisApp(
     val pendingUndoDelete by viewModel.pendingUndoDelete.collectAsStateWithLifecycle()
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
     val streamingDraft by viewModel.streamingAssistantDraft.collectAsStateWithLifecycle()
+    val chatErrorState by viewModel.chatErrorState.collectAsStateWithLifecycle()
+    val resolvedModelsState by viewModel.resolvedModelsState.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageBase64.collectAsStateWithLifecycle()
     val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
@@ -472,7 +474,10 @@ fun JarvisApp(
                                     onOpenInChatCamera = { showChatCameraOverlay = true },
                                     externalGalleryPickerTrigger = chatGalleryPickerNonce,
                                     onExternalGalleryPickerConsumed = { chatGalleryPickerNonce = 0 },
-                                    sessionSegments = activeSessionSegments
+                                    sessionSegments = activeSessionSegments,
+                                    chatErrorState = chatErrorState,
+                                    onRetryChatError = viewModel::retryLastChatError,
+                                    onDismissChatError = viewModel::dismissChatError
                                 )
                             }
                         }
@@ -971,7 +976,10 @@ fun JarvisApp(
                             onOpenUnifiedEpisodicMemoryBank = {
                                 viewModel.openUnifiedMemoryBank(UnifiedMemoryFilter.EPISODIC)
                             },
-                            onExecuteFreshStartWipe = viewModel::executeCompleteFreshStartWipe
+                            onExecuteFreshStartWipe = viewModel::executeCompleteFreshStartWipe,
+                            resolvedModelsState = resolvedModelsState,
+                            onSaveModelOverrides = viewModel::saveDeveloperModelOverrides,
+                            onRefreshResolvedModels = viewModel::refreshResolvedModelsNow
                         )
 
                         ActiveModalSheet.HISTORY,

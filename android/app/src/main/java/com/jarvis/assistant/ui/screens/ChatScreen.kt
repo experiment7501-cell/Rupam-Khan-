@@ -177,7 +177,10 @@ fun ChatScreen(
     onOpenInChatCamera: (() -> Unit)? = null,
     externalGalleryPickerTrigger: Int = 0,
     onExternalGalleryPickerConsumed: () -> Unit = {},
-    sessionSegments: List<LiveSessionSegmentRecord> = emptyList()
+    sessionSegments: List<LiveSessionSegmentRecord> = emptyList(),
+    chatErrorState: com.jarvis.assistant.ui.ChatErrorBannerState? = null,
+    onRetryChatError: () -> Unit = {},
+    onDismissChatError: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -709,6 +712,100 @@ fun ChatScreen(
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             HorizontalDivider(thickness = 1.dp, color = palette.divider)
+
+            if (chatErrorState != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .clayInset(palette, cornerRadius = 16.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("chat_error_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = "Chat error",
+                        tint = palette.terracottaAccentText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = chatErrorState.message,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = palette.ink,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("chat_error_banner_message")
+                        )
+                        if (chatErrorState.modelId.isNotBlank() || chatErrorState.httpStatus > 0) {
+                            val meta = buildString {
+                                if (chatErrorState.modelId.isNotBlank()) append(chatErrorState.modelId)
+                                if (chatErrorState.httpStatus > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("HTTP ${chatErrorState.httpStatus}")
+                                }
+                            }
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (chatErrorState.retryable) {
+                        ClayButtonContainer(
+                            onClick = onRetryChatError,
+                            tone = ClayTone.PRIMARY,
+                            cornerRadius = 12.dp,
+                            enforceMinTouchTarget = true,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("chat_error_retry_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Retry message",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Retry",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                    ClayButtonContainer(
+                        onClick = onDismissChatError,
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = true,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_error_dismiss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Dismiss error",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
 
             // Pending Photo / Video Attachment Preview Chip
             val hasAnyPendingMedia = pendingAttachment != null || hasPendingImage

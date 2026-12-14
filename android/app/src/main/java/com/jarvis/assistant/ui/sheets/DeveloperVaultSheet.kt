@@ -16,13 +16,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -125,7 +129,11 @@ fun DeveloperVaultSheet(
     onRunAllPhase4DryRunScenarios: () -> Unit = {},
     onTriggerLive5sCompanionTest: () -> Unit = {},
     onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
-    onExecuteFreshStartWipe: () -> Unit = {}
+    onExecuteFreshStartWipe: () -> Unit = {},
+    resolvedModelsState: com.jarvis.assistant.voice.ResolvedModelsSnapshot =
+        com.jarvis.assistant.voice.ResolvedModelsSnapshot(),
+    onSaveModelOverrides: (liveModel: String, chatModel: String) -> Unit = { _, _ -> },
+    onRefreshResolvedModels: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -504,6 +512,19 @@ fun DeveloperVaultSheet(
                         "${lastTurnDiagnostics.liveApiVersion} · Affective=${if (lastTurnDiagnostics.liveAffectiveDialogActive) "ON" else "OFF"}"
                     )
                     DevTelemetryLine(
+                        "Live Model",
+                        resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }.ifBlank { "auto" }
+                    )
+                    DevTelemetryLine(
+                        "Chat Model",
+                        buildString {
+                            append(lastTurnDiagnostics.chatModelId.ifBlank { resolvedModelsState.activeChatModel })
+                            if (lastTurnDiagnostics.chatHttpStatus > 0) {
+                                append(" · HTTP ${lastTurnDiagnostics.chatHttpStatus}")
+                            }
+                        }
+                    )
+                    DevTelemetryLine(
                         "Audio / AEC",
                         "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms"
                     )
@@ -538,6 +559,204 @@ fun DeveloperVaultSheet(
                                 color = palette.ink
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        item(key = "dev_vault_model_resolver_card") {
+            var liveOverrideInput by remember(resolvedModelsState.manualLiveOverride) {
+                mutableStateOf(resolvedModelsState.manualLiveOverride)
+            }
+            var chatOverrideInput by remember(resolvedModelsState.manualChatOverride) {
+                mutableStateOf(resolvedModelsState.manualChatOverride)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                    .padding(14.dp)
+                    .testTag("dev_vault_model_resolver_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = palette.tealAccentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Gemini Model Resolver & Overrides",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (resolvedModelsState.resolvedFromListModels) {
+                                    "ListModels active (${resolvedModelsState.liveCandidates.size} live · ${resolvedModelsState.chatCandidates.size} chat)"
+                                } else {
+                                    "Local fallback active · refreshes automatically on 404/1008"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("dev_vault_refresh_models_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 10.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onRefreshResolvedModels
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, null, tint = palette.tealAccentText, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "Refresh",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DevTelemetryLine(
+                        "Resolved Live",
+                        "${resolvedModelsState.activeLiveModel} (${resolvedModelsState.activeLiveApiVersion})"
+                    )
+                    DevTelemetryLine("Resolved Chat", resolvedModelsState.activeChatModel)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Manual Live Model Override (optional · auto-falls back on 1008)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (liveOverrideInput.isEmpty()) {
+                            Text(
+                                text = "e.g. gemini-2.5-flash-native-audio-preview-12-2025",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = palette.inkMuted.copy(alpha = 0.65f)
+                            )
+                        }
+                        BasicTextField(
+                            value = liveOverrideInput,
+                            onValueChange = { liveOverrideInput = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = palette.ink
+                            ),
+                            cursorBrush = SolidColor(palette.emeraldCaret),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dev_vault_live_model_override_input")
+                        )
+                    }
+
+                    Text(
+                        text = "Manual Chat Model Override (optional · auto-falls back on 404)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (chatOverrideInput.isEmpty()) {
+                            Text(
+                                text = "e.g. gemini-2.5-flash",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = palette.inkMuted.copy(alpha = 0.65f)
+                            )
+                        }
+                        BasicTextField(
+                            value = chatOverrideInput,
+                            onValueChange = { chatOverrideInput = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = palette.ink
+                            ),
+                            cursorBrush = SolidColor(palette.emeraldCaret),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dev_vault_chat_model_override_input")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("dev_vault_apply_model_overrides_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { onSaveModelOverrides(liveOverrideInput, chatOverrideInput) }
+                    ) {
+                        Text(
+                            text = "Apply Overrides",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("dev_vault_clear_model_overrides_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            liveOverrideInput = ""
+                            chatOverrideInput = ""
+                            onSaveModelOverrides("", "")
+                        }
+                    ) {
+                        Text(
+                            text = "Clear Overrides",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
                     }
                 }
             }

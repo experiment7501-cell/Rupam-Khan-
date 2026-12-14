@@ -43,6 +43,9 @@ data class LastTurnPipelineSnapshot(
     val liveAffectiveDialogActive: Boolean = false,
     val liveApiVersion: String = "v1alpha",
     val liveModelId: String = "",
+    val chatModelId: String = "",
+    val chatHttpStatus: Int = 0,
+    val resolvedFromListModels: Boolean = false,
     val voiceName: String = "Puck",
     val audioOutputRoute: String = "IDLE",
     val hardwareAecAttached: Boolean = false,
@@ -111,6 +114,7 @@ object JarvisPipelineDiagnostics {
         modelId: String,
         voiceName: String,
         affectiveDialogActive: Boolean,
+        fromListModels: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ) {
         updateLastTurn { cur ->
@@ -118,8 +122,25 @@ object JarvisPipelineDiagnostics {
                 timestampMs = nowMs,
                 liveApiVersion = apiVersion,
                 liveModelId = modelId,
+                resolvedFromListModels = fromListModels || cur.resolvedFromListModels,
                 voiceName = voiceName,
                 liveAffectiveDialogActive = affectiveDialogActive
+            )
+        }
+    }
+
+    fun recordChatModelStatus(
+        modelId: String,
+        httpStatus: Int,
+        fromListModels: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        updateLastTurn { cur ->
+            cur.copy(
+                timestampMs = nowMs,
+                chatModelId = modelId,
+                chatHttpStatus = httpStatus,
+                resolvedFromListModels = fromListModels || cur.resolvedFromListModels
             )
         }
     }

@@ -106,6 +106,7 @@ object JarvisFreshStartWiper {
             LocalAcousticMoodSensor.clearForTesting()
             SelfIdentityManifestRepository.clearForTesting()
             IdentityRenameBridge.clearForTesting()
+            com.jarvis.assistant.voice.GeminiModelResolver.clearAllOverridesAndCache(appCtx)
             JarvisPipelineDiagnostics.clearAll()
 
             // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows

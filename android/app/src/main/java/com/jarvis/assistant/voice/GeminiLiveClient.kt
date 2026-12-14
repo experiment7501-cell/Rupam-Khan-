@@ -44,14 +44,16 @@ interface GeminiLiveCallbacks {
  * Implements a finite connection state machine:
  * - Immediate `AUTH_ERROR` on empty/short/401/403 API keys (zero infinite reconnect loops).
  * - Immediate `QUOTA_ERROR` on 429 / RESOURCE_EXHAUSTED responses.
- * - Automatic Live model ID fallback across `AssistantPersonality.LIVE_MODEL_CANDIDATES` (`models/gemini-4-live` -> fallback) if a model is rejected on setup.
+ * - Dynamic `ListModels` (`bidiGenerateContent`) resolution & automatic per-model `v1alpha` -> `v1beta`
+ *   fallback + candidate cascade via [GeminiModelResolver].
  * - Bounded exponential backoff (`1s -> 2s -> 4s -> 8s`, max 4 attempts) for transient network drops, transitioning to `NETWORK_ERROR`.
  */
 class GeminiLiveClient(
     private val callbacks: GeminiLiveCallbacks,
     private val infiniteReconnectForCall: Boolean = false,
     private val wsUrlOverride: String? = null,
-    private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS
+    private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS,
+    private val appContext: android.content.Context? = null
 ) {
     private data class PendingVideoFrame(
         val payload: String,
@@ -104,9 +106,21 @@ class GeminiLiveClient(
     private var activeVoiceName: String = AssistantPersonality.LIVE_VOICE_NAME
 
     private val affectiveDialogEnabledForSession = AtomicBoolean(true)
+    private val triedCompatOnCurrentCandidate = AtomicBoolean(false)
+    private val didForceRefreshOnReject = AtomicBoolean(false)
+    private val resolvedLiveCandidates = AtomicReference<List<LiveModelCandidate>>(
+        AssistantPersonality.LIVE_MODEL_CANDIDATES.map { modelId ->
+            LiveModelCandidate(
+                modelId = modelId,
+                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
+                supportsNativeAudio = modelId.contains("native-audio", ignoreCase = true),
+                fromListModels = false
+            )
+        }
+    )
 
     val isAffectiveDialogEnabled: Boolean
-        get() = affectiveDialogEnabledForSession.get()
+        get() = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
 
     init {
         startPriorityWriterLoop()
@@ -214,13 +228,40 @@ class GeminiLiveClient(
         activeWebSearchEnabled = webSearchEnabled
         activeVoiceName = AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
         affectiveDialogEnabledForSession.set(enableAffectiveDialog)
+        triedCompatOnCurrentCandidate.set(false)
+        didForceRefreshOnReject.set(false)
         intentionallyClosed.set(false)
         setupComplete.set(false)
         reconnectAttempts.set(0)
         modelCandidateIndex.set(0)
         reconnectJob?.cancel()
 
-        openSocketInternal()
+        if (!wsUrlOverride.isNullOrBlank()) {
+            resolvedLiveCandidates.set(
+                AssistantPersonality.LIVE_MODEL_CANDIDATES.map { modelId ->
+                    LiveModelCandidate(
+                        modelId = modelId,
+                        discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
+                        supportsNativeAudio = modelId.contains("native-audio", ignoreCase = true),
+                        fromListModels = false
+                    )
+                }
+            )
+            openSocketInternal()
+        } else {
+            callbacks.onStateChanged(LiveConnectionState.CONNECTING, "Resolving Gemini Live model...")
+            val resolveGen = socketGeneration.incrementAndGet()
+            scope.launch {
+                val resolved = runCatching {
+                    GeminiModelResolver.resolveLiveCandidates(appContext, cleanKey)
+                }.getOrDefault(emptyList())
+                if (intentionallyClosed.get() || resolveGen != socketGeneration.get()) return@launch
+                if (resolved.isNotEmpty()) {
+                    resolvedLiveCandidates.set(resolved)
+                }
+                openSocketInternal()
+            }
+        }
     }
 
     fun disconnect() {
@@ -353,20 +394,33 @@ class GeminiLiveClient(
             if (attempt > 0) "Reconnecting ($attempt/$maxReconnectAttempts)..." else "Connecting to Gemini Live..."
         )
 
-        val selectedModel = AssistantPersonality.LIVE_MODEL_CANDIDATES
-            .getOrElse(modelCandidateIndex.get()) { AssistantPersonality.LIVE_MODEL_ID }
-        val useAffective = affectiveDialogEnabledForSession.get() &&
-            !selectedModel.contains("gemini-2.0-flash-live", ignoreCase = true)
-        val apiVersion = if (useAffective) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
+        val candidates = resolvedLiveCandidates.get()
+        val candidate = candidates.getOrElse(modelCandidateIndex.get()) {
+            LiveModelCandidate(
+                modelId = AssistantPersonality.LIVE_MODEL_ID,
+                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
+                supportsNativeAudio = true,
+                fromListModels = false
+            )
+        }
+        val selectedModel = candidate.modelId
+        val useAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
+        val apiVersion = if (useAffective) LIVE_API_VERSION_AFFECTIVE else candidate.preferredCompatApiVersion
         val url = wsUrlOverride?.takeIf { it.isNotBlank() }
-            ?: buildWebSocketUrl(apiKey = activeApiKey, enableAffectiveDialog = useAffective)
+            ?: buildWebSocketUrlForVersion(apiKey = activeApiKey, apiVersion = apiVersion)
         val req = Request.Builder().url(url).build()
 
+        GeminiModelResolver.recordActiveLiveResolution(
+            modelId = selectedModel,
+            apiVersion = apiVersion,
+            fromListModels = candidate.fromListModels
+        )
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveSetupStatus(
             apiVersion = apiVersion,
             modelId = selectedModel,
             voiceName = activeVoiceName,
-            affectiveDialogActive = useAffective
+            affectiveDialogActive = useAffective,
+            fromListModels = candidate.fromListModels
         )
         val gen = socketGeneration.incrementAndGet()
 
@@ -425,29 +479,19 @@ class GeminiLiveClient(
                         )
                         return
                     }
-                    if (!wasSetup && isAffectiveSchemaRejectionReason(code, lowerReason) &&
-                        affectiveDialogEnabledForSession.compareAndSet(true, false)
-                    ) {
+                    if (!wasSetup && shouldRetrySameCandidateWithoutAffective(code, lowerReason, candidate, useAffective)) {
                         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                             "GeminiLiveClient",
-                            "Setup rejected affective schema ($code: $reason) — reconnecting cleanly via v1beta fallback"
+                            "Setup rejected on $selectedModel ($apiVersion, code=$code: $reason) — retrying ${candidate.preferredCompatApiVersion} without affective dialog"
                         )
                         openSocketInternal()
                         return
                     }
                     if (!wasSetup && isModelRejectedReason(code, lowerReason)) {
-                        val nextIdx = modelCandidateIndex.incrementAndGet()
-                        if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
-                            openSocketInternal()
-                            return
-                        } else {
-                            intentionallyClosed.set(true)
-                            callbacks.onStateChanged(
-                                LiveConnectionState.ERROR,
-                                "Gemini Live model unavailable for this API key ($reason)."
-                            )
-                            return
-                        }
+                        advanceCandidateOrRefreshAndRetry(
+                            failureDetail = "Gemini Live model unavailable for this API key ($selectedModel: $reason)."
+                        )
+                        return
                     }
 
                     scheduleReconnect("Connection closed ($code): $reason")
@@ -481,29 +525,19 @@ class GeminiLiveClient(
                         )
                         return
                     }
-                    if (!wasSetup && isAffectiveSchemaRejectionReason(httpCode, errMsg) &&
-                        affectiveDialogEnabledForSession.compareAndSet(true, false)
-                    ) {
+                    if (!wasSetup && shouldRetrySameCandidateWithoutAffective(httpCode, errMsg, candidate, useAffective)) {
                         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                             "GeminiLiveClient",
-                            "Handshake rejected affective v1alpha ($httpCode) — falling back cleanly to v1beta"
+                            "Handshake rejected $apiVersion on $selectedModel ($httpCode) — falling back to ${candidate.preferredCompatApiVersion}"
                         )
                         openSocketInternal()
                         return
                     }
                     if (!wasSetup && isModelRejectedReason(httpCode, errMsg)) {
-                        val nextIdx = modelCandidateIndex.incrementAndGet()
-                        if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
-                            openSocketInternal()
-                            return
-                        } else {
-                            intentionallyClosed.set(true)
-                            callbacks.onStateChanged(
-                                LiveConnectionState.ERROR,
-                                "Gemini Live model unavailable (${if (httpCode > 0) "HTTP $httpCode" else t.message ?: "rejected"})."
-                            )
-                            return
-                        }
+                        advanceCandidateOrRefreshAndRetry(
+                            failureDetail = "Gemini Live model unavailable (${if (httpCode > 0) "HTTP $httpCode" else t.message ?: "rejected"})."
+                        )
+                        return
                     }
 
                     scheduleReconnect(t.message ?: "Network error")
@@ -529,6 +563,60 @@ class GeminiLiveClient(
             lowerText.contains("quota") ||
             lowerText.contains("rate limit") ||
             lowerText.contains("429")
+    }
+
+    private fun shouldRetrySameCandidateWithoutAffective(
+        code: Int,
+        lowerText: String,
+        candidate: LiveModelCandidate,
+        currentlyUsingAffective: Boolean
+    ): Boolean {
+        if (!currentlyUsingAffective) return false
+        val isAffectiveSchema = isAffectiveSchemaRejectionReason(code, lowerText)
+        val isV1AlphaDiscoveryFallback = candidate.fromListModels &&
+            candidate.discoveredApiVersions.contains(LIVE_API_VERSION_COMPAT) &&
+            (code == 1007 || code == 1008 || lowerText.contains(LIVE_API_VERSION_AFFECTIVE))
+        if (!isAffectiveSchema && !isV1AlphaDiscoveryFallback) return false
+        return triedCompatOnCurrentCandidate.compareAndSet(false, true)
+    }
+
+    private fun advanceCandidateOrRefreshAndRetry(failureDetail: String) {
+        val currentList = resolvedLiveCandidates.get()
+        val failedModel = currentList.getOrNull(modelCandidateIndex.get())?.modelId.orEmpty()
+        val nextIdx = modelCandidateIndex.incrementAndGet()
+        triedCompatOnCurrentCandidate.set(false)
+        if (nextIdx < currentList.size) {
+            openSocketInternal()
+            return
+        }
+        if (wsUrlOverride.isNullOrBlank() && didForceRefreshOnReject.compareAndSet(false, true)) {
+            val refreshGen = socketGeneration.incrementAndGet()
+            scope.launch {
+                val refreshed = runCatching {
+                    GeminiModelResolver.refreshLiveCandidatesAfterReject(
+                        context = appContext,
+                        apiKey = activeApiKey,
+                        failedModel = failedModel
+                    )
+                }.getOrDefault(emptyList())
+                if (intentionallyClosed.get() || refreshGen != socketGeneration.get()) return@launch
+                val unseen = refreshed.filter { cand ->
+                    currentList.none { it.modelId.equals(cand.modelId, ignoreCase = true) }
+                }
+                if (unseen.isNotEmpty()) {
+                    resolvedLiveCandidates.set(unseen)
+                    modelCandidateIndex.set(0)
+                    triedCompatOnCurrentCandidate.set(false)
+                    openSocketInternal()
+                } else {
+                    intentionallyClosed.set(true)
+                    callbacks.onStateChanged(LiveConnectionState.ERROR, failureDetail)
+                }
+            }
+            return
+        }
+        intentionallyClosed.set(true)
+        callbacks.onStateChanged(LiveConnectionState.ERROR, failureDetail)
     }
 
     private fun isAffectiveSchemaRejectionReason(code: Int, lowerText: String): Boolean {
@@ -617,24 +705,27 @@ class GeminiLiveClient(
                 callbacks.onStateChanged(LiveConnectionState.QUOTA_ERROR, errMessage)
                 return
             }
-            if (!setupComplete.get() && isAffectiveSchemaRejectionReason(code, lower) &&
-                affectiveDialogEnabledForSession.compareAndSet(true, false)
-            ) {
+            val activeList = resolvedLiveCandidates.get()
+            val curCandidate = activeList.getOrNull(modelCandidateIndex.get()) ?: LiveModelCandidate(
+                modelId = AssistantPersonality.LIVE_MODEL_ID,
+                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
+                supportsNativeAudio = true,
+                fromListModels = false
+            )
+            val currentlyAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
+            if (!setupComplete.get() && shouldRetrySameCandidateWithoutAffective(code, lower, curCandidate, currentlyAffective)) {
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "GeminiLiveClient",
-                    "Server rejected affective schema ($code: $errMessage) — reconnecting via v1beta"
+                    "Server rejected setup ($code: $errMessage) — retrying ${curCandidate.preferredCompatApiVersion} without affective dialog"
                 )
-                runCatching { ws.close(1000, "Affective schema fallback") }
+                runCatching { ws.close(1000, "Compat fallback") }
                 openSocketInternal()
                 return
             }
             if (!setupComplete.get() && isModelRejectedReason(code, lower)) {
-                val nextIdx = modelCandidateIndex.incrementAndGet()
-                if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
-                    runCatching { ws.close(1000, "Trying fallback model") }
-                    openSocketInternal()
-                    return
-                }
+                runCatching { ws.close(1000, "Trying fallback model") }
+                advanceCandidateOrRefreshAndRetry("Gemini Live model unavailable: $errMessage")
+                return
             }
             intentionallyClosed.set(true)
             ws.close(1000, "Server error")
@@ -766,7 +857,16 @@ class GeminiLiveClient(
 
         fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = true): String {
             val apiVersion = if (enableAffectiveDialog) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
-            return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$apiVersion.GenerativeService.BidiGenerateContent?key=$apiKey"
+            return buildWebSocketUrlForVersion(apiKey = apiKey, apiVersion = apiVersion)
+        }
+
+        fun buildWebSocketUrlForVersion(apiKey: String, apiVersion: String): String {
+            val cleanVer = if (apiVersion.equals(LIVE_API_VERSION_AFFECTIVE, ignoreCase = true)) {
+                LIVE_API_VERSION_AFFECTIVE
+            } else {
+                LIVE_API_VERSION_COMPAT
+            }
+            return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$cleanVer.GenerativeService.BidiGenerateContent?key=$apiKey"
         }
 
         fun isAffectiveSchemaRejection(closeCode: Int, reasonText: String): Boolean {
@@ -847,7 +947,6 @@ class GeminiLiveClient(
             val normalizedModelId = modelId.trim().let {
                 if (it.startsWith("models/")) it else "models/$it"
             }
-            val isLegacy20Live = normalizedModelId.contains("gemini-2.0-flash-live", ignoreCase = true)
             val safeTemp = temperature.coerceIn(0.1, 1.4)
 
             return JSONObject().apply {
@@ -860,7 +959,7 @@ class GeminiLiveClient(
                             JSONObject().apply {
                                 put("responseModalities", JSONArray().put("AUDIO"))
                                 put("temperature", safeTemp)
-                                if (enableAffectiveDialog && !isLegacy20Live) {
+                                if (enableAffectiveDialog) {
                                     put("enableAffectiveDialog", true)
                                 }
                                 put(
@@ -877,15 +976,13 @@ class GeminiLiveClient(
                         )
                         put("inputAudioTranscription", JSONObject())
                         put("outputAudioTranscription", JSONObject())
-                        if (!isLegacy20Live) {
-                            put(
-                                "realtimeInputConfig",
-                                JSONObject().put(
-                                    "automaticActivityDetection",
-                                    JSONObject().put("disabled", false)
-                                )
+                        put(
+                            "realtimeInputConfig",
+                            JSONObject().put(
+                                "automaticActivityDetection",
+                                JSONObject().put("disabled", false)
                             )
-                        }
+                        )
                         put(
                             "systemInstruction",
                             JSONObject().put(

@@ -60,6 +60,12 @@ object NativeVocalMicroExpressionDirector {
 
     private val BACKCHANNEL_PHRASES = listOf("hmm...", "accha?", "haan phir?")
     private val STAGE_TAG_SCRUB_REGEX = Regex("(\\[[A-Z0-9_:\\-\\s]{2,40}]|\\*[a-zA-Z\\s]{2,28}\\*)")
+    private val LOWERCASE_VOCAL_BRACKET_REGEX = Regex(
+        "\\[(?:laughs?|chuckles?|sighs?|gasps?|yawns?|whispers?|scoffs?|pause|clears?\\s+throat|smiles?)\\]",
+        RegexOption.IGNORE_CASE
+    )
+    private val UNCLOSED_TRAILING_BRACKET_TAG_REGEX = Regex("(?:^|(?<=\\s))\\[[A-Za-z0-9_:\\-\\s]{0,44}$")
+    private val UNCLOSED_TRAILING_ASTERISK_TAG_REGEX = Regex("(?<!\\*)\\*(?!\\*)[a-zA-Z\\s'\\-]{0,30}$")
 
     private val lock = Any()
     private val recentRingBuffer = ArrayDeque<NativeVocalMicroExpression>(ANTI_REPEAT_RING_CAPACITY + 1)
@@ -396,6 +402,25 @@ object NativeVocalMicroExpressionDirector {
         val noControl = DirectedSpeechGate.stripControlTags(rawText)
         return STAGE_TAG_SCRUB_REGEX.replace(noControl, "")
             .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
+    /**
+     * Streaming-safe UI scrubber: strips completed `[...]` / `*...*` / control tags AND holds
+     * unclosed trailing `[...` or single-`*...` stage fragments until closed, preserving
+     * Markdown `**bold**` and newlines.
+     */
+    fun scrubStreamingUiDraft(rawText: String): String {
+        if (rawText.isEmpty()) return ""
+        val noControl = DirectedSpeechGate.stripControlTags(rawText)
+        val noClosedTags = LOWERCASE_VOCAL_BRACKET_REGEX.replace(
+            STAGE_TAG_SCRUB_REGEX.replace(noControl, ""),
+            ""
+        )
+        val noPendingBracket = UNCLOSED_TRAILING_BRACKET_TAG_REGEX.replace(noClosedTags, "")
+        val noPendingAsterisk = UNCLOSED_TRAILING_ASTERISK_TAG_REGEX.replace(noPendingBracket, "")
+        return noPendingAsterisk
+            .replace(Regex("[ \\t]{2,}"), " ")
             .trim()
     }
 

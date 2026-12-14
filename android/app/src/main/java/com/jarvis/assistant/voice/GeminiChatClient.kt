@@ -3,6 +3,7 @@ package com.jarvis.assistant.voice
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.GroundingSource
 import com.jarvis.assistant.data.ToolLogEntry
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,26 +26,34 @@ data class ChatStreamResult(
     val groundingSources: List<GroundingSource> = emptyList(),
     val webSearchQueries: List<String> = emptyList(),
     val modelUsed: String,
+    val httpStatus: Int = 0,
     val error: String? = null
 )
 
 /**
- * Direct OkHttp SSE Streaming Chat Client (`gemini-3.8-flash` / `gemini-4-hydrogen` with automatic
- * fallback to `gemini-3.5-flash-lite`), supporting multi-turn conversation, multimodal
- * JPEG input, thought-part filtering + `thoughtSignature` preservation for iterative
- * native Android / PC Companion function-calling rounds, isolated Google Search Grounding
- * (`executeWebSearch`), and stream cancellation.
+ * Direct OkHttp SSE Streaming Chat Client backed by dynamic [GeminiModelResolver] (`ListModels`),
+ * adaptive `thinkingBudget` with HTTP 400 auto-strip, strict connect/read/write/call timeouts,
+ * non-streaming `:generateContent` fallback on broken SSE transports, multi-turn tool calling
+ * with `thoughtSignature` preservation, and isolated Google Search Grounding.
  */
 class GeminiChatClient(
     private val appContext: android.content.Context? = null,
-    private val sharedWebSearchEngine: LiveWebSearchEngine? = null
+    private val sharedWebSearchEngine: LiveWebSearchEngine? = null,
+    private val baseUrlOverride: String? = null,
+    private val httpClientOverride: OkHttpClient? = null
 ) {
 
-    private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val defaultOkHttp: OkHttpClient by lazy {
+        httpClientOverride ?: OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val okHttp: OkHttpClient
+        get() = httpClientOverride ?: GeminiModelResolver.httpClientOverrideForTesting ?: defaultOkHttp
 
     private val activeCallRef = AtomicReference<Call?>(null)
 
@@ -199,16 +208,25 @@ class GeminiChatClient(
         val accumulatedSources = linkedMapOf<String, GroundingSource>()
         val accumulatedQueries = linkedSetOf<String>()
         val accumulatedText = StringBuilder()
-        var modelUsed = AssistantPersonality.PRIMARY_CHAT_MODEL
+        val thinkingBudget = resolveThinkingBudgetForPrompt(effectivePrompt, hasAnyAttachment)
+        var modelsToTry = GeminiModelResolver.resolveChatModels(appContext, cleanKey)
+        var resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
+        var didRefresh404 = false
+        var modelUsed = modelsToTry.firstOrNull() ?: AssistantPersonality.PRIMARY_CHAT_MODEL
 
         for (round in 0 until 4) {
             coroutineContext.ensureActive()
-            val modelsToTry = AssistantPersonality.CHAT_MODEL_CANDIDATES.distinct()
+            val modelQueue = ArrayDeque(modelsToTry.distinct())
+            val triedThisRound = mutableSetOf<String>()
             var roundOutcome: SingleRoundOutcome? = null
             var lastError = ""
+            var lastHttpStatus = 0
 
-            for (candidateModel in modelsToTry) {
+            while (modelQueue.isNotEmpty()) {
                 coroutineContext.ensureActive()
+                val candidateModel = modelQueue.removeFirst().removePrefix("models/").trim()
+                if (candidateModel.isEmpty() || !triedThisRound.add(candidateModel)) continue
+
                 val textLengthBeforeAttempt = accumulatedText.length
                 val res = executeSingleSseRound(
                     apiKey = cleanKey,
@@ -217,6 +235,7 @@ class GeminiChatClient(
                     contents = contents,
                     functionDeclarations = functionDeclarations,
                     webSearchEnabled = webSearchEnabled,
+                    thinkingBudget = thinkingBudget,
                     onTokenDelta = { delta ->
                         accumulatedText.append(delta)
                         onTokenDelta(accumulatedText.toString())
@@ -225,6 +244,12 @@ class GeminiChatClient(
                 if (res.error == null) {
                     modelUsed = candidateModel
                     roundOutcome = res
+                    GeminiModelResolver.recordActiveChatResolution(candidateModel, resolvedFromListModels)
+                    JarvisPipelineDiagnostics.recordChatModelStatus(
+                        modelId = candidateModel,
+                        httpStatus = res.httpStatus,
+                        fromListModels = resolvedFromListModels
+                    )
                     res.groundingSources.forEach { src ->
                         if (src.url.isNotBlank()) accumulatedSources[src.url] = src
                     }
@@ -233,7 +258,18 @@ class GeminiChatClient(
                     }
                     break
                 } else {
+                    modelUsed = candidateModel
                     lastError = res.error
+                    lastHttpStatus = res.httpStatus
+                    JarvisPipelineDiagnostics.recordChatModelStatus(
+                        modelId = candidateModel,
+                        httpStatus = res.httpStatus,
+                        fromListModels = resolvedFromListModels
+                    )
+                    JarvisPipelineDiagnostics.recordError(
+                        component = "GeminiChatClient",
+                        message = "Chat failed on $candidateModel (HTTP ${res.httpStatus}): ${res.error}"
+                    )
                     if (res.isAuthError) {
                         return@withContext ChatStreamResult(
                             finalText = accumulatedText.toString(),
@@ -241,6 +277,7 @@ class GeminiChatClient(
                             groundingSources = accumulatedSources.values.toList(),
                             webSearchQueries = accumulatedQueries.toList(),
                             modelUsed = candidateModel,
+                            httpStatus = res.httpStatus,
                             error = lastError
                         )
                     }
@@ -253,8 +290,25 @@ class GeminiChatClient(
                             groundingSources = accumulatedSources.values.toList(),
                             webSearchQueries = accumulatedQueries.toList(),
                             modelUsed = candidateModel,
+                            httpStatus = res.httpStatus,
                             error = lastError
                         )
+                    }
+                    if (res.httpStatus == 404 && !didRefresh404) {
+                        didRefresh404 = true
+                        val refreshed = GeminiModelResolver.refreshChatModelsAfter404(
+                            context = appContext,
+                            apiKey = cleanKey,
+                            failedModel = candidateModel
+                        )
+                        resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
+                        modelsToTry = refreshed
+                        refreshed.asReversed().forEach { freshModel ->
+                            val cleanFresh = freshModel.removePrefix("models/").trim()
+                            if (cleanFresh.isNotEmpty() && !triedThisRound.contains(cleanFresh) && !modelQueue.contains(cleanFresh)) {
+                                modelQueue.addFirst(cleanFresh)
+                            }
+                        }
                     }
                 }
             }
@@ -266,6 +320,7 @@ class GeminiChatClient(
                     groundingSources = accumulatedSources.values.toList(),
                     webSearchQueries = accumulatedQueries.toList(),
                     modelUsed = modelUsed,
+                    httpStatus = lastHttpStatus,
                     error = lastError.ifBlank { "Unable to reach Gemini right now." }
                 )
             }
@@ -276,7 +331,8 @@ class GeminiChatClient(
                     toolLogs = accumulatedLogs,
                     groundingSources = accumulatedSources.values.toList(),
                     webSearchQueries = accumulatedQueries.toList(),
-                    modelUsed = modelUsed
+                    modelUsed = modelUsed,
+                    httpStatus = roundOutcome.httpStatus
                 )
             }
 
@@ -456,15 +512,15 @@ class GeminiChatClient(
         return if (cleanMsg.isNotEmpty()) "Gemini error (HTTP $httpCode): $cleanMsg" else "Gemini error (HTTP $httpCode)"
     }
 
-    private fun executeSingleSseRound(
-        apiKey: String,
+    private fun buildRequestPayload(
         model: String,
         systemInstruction: String,
         contents: JSONArray,
         functionDeclarations: JSONArray,
         webSearchEnabled: Boolean,
-        onTokenDelta: (String) -> Unit
-    ): SingleRoundOutcome {
+        thinkingBudget: Int?,
+        includeThinkingConfig: Boolean
+    ): JSONObject {
         val toolsArr = JSONArray()
         if (functionDeclarations.length() > 0) {
             toolsArr.put(JSONObject().put("functionDeclarations", functionDeclarations))
@@ -472,7 +528,7 @@ class GeminiChatClient(
             toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
         }
 
-        val bodyJson = JSONObject().apply {
+        return JSONObject().apply {
             put(
                 "systemInstruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
@@ -480,14 +536,117 @@ class GeminiChatClient(
             put("contents", contents)
             put(
                 "generationConfig",
-                JSONObject().put("temperature", DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE)
+                buildGenerationConfig(
+                    model = model,
+                    thinkingBudget = thinkingBudget,
+                    includeThinkingConfig = includeThinkingConfig
+                )
             )
             if (toolsArr.length() > 0) {
                 put("tools", toolsArr)
             }
         }
+    }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
+    private fun executeSingleSseRound(
+        apiKey: String,
+        model: String,
+        systemInstruction: String,
+        contents: JSONArray,
+        functionDeclarations: JSONArray,
+        webSearchEnabled: Boolean,
+        thinkingBudget: Int?,
+        onTokenDelta: (String) -> Unit
+    ): SingleRoundOutcome {
+        val hadThinkingConfig = buildGenerationConfig(
+            model = model,
+            thinkingBudget = thinkingBudget,
+            includeThinkingConfig = true
+        ).has("thinkingConfig")
+
+        var outcome = executeSsePost(
+            apiKey = apiKey,
+            model = model,
+            systemInstruction = systemInstruction,
+            contents = contents,
+            functionDeclarations = functionDeclarations,
+            webSearchEnabled = webSearchEnabled,
+            thinkingBudget = thinkingBudget,
+            includeThinkingConfig = true,
+            onTokenDelta = onTokenDelta
+        )
+
+        if (hadThinkingConfig && outcome.httpStatus == 400 && !outcome.isAuthError) {
+            android.util.Log.w(TAG, "Retrying $model SSE without thinkingConfig after HTTP 400: ${outcome.error}")
+            outcome = executeSsePost(
+                apiKey = apiKey,
+                model = model,
+                systemInstruction = systemInstruction,
+                contents = contents,
+                functionDeclarations = functionDeclarations,
+                webSearchEnabled = webSearchEnabled,
+                thinkingBudget = thinkingBudget,
+                includeThinkingConfig = false,
+                onTokenDelta = onTokenDelta
+            )
+        }
+
+        // Unary :generateContent fallback ONLY if SSE yielded zero visible text/tool-calls AND
+        // either returned an empty 200 stream or failed on an SSE-specific transport/406 quirk.
+        val shouldTryUnaryFallback = outcome.emittedText.isEmpty() &&
+            outcome.functionCalls.isEmpty() &&
+            !outcome.isAuthError &&
+            ((outcome.error == null) ||
+                outcome.httpStatus == 200 ||
+                outcome.httpStatus == 406)
+
+        if (shouldTryUnaryFallback) {
+            val unary = executeSingleUnaryRound(
+                apiKey = apiKey,
+                model = model,
+                systemInstruction = systemInstruction,
+                contents = contents,
+                functionDeclarations = functionDeclarations,
+                webSearchEnabled = webSearchEnabled,
+                thinkingBudget = thinkingBudget,
+                onTokenDelta = onTokenDelta
+            )
+            if (unary.error == null && (unary.emittedText.isNotEmpty() || unary.functionCalls.isNotEmpty())) {
+                return unary
+            }
+            if (outcome.error == null && unary.error != null) {
+                return unary
+            }
+            if (outcome.error == null && outcome.emittedText.isEmpty() && outcome.functionCalls.isEmpty()) {
+                return outcome.copy(error = "Gemini returned an empty response.")
+            }
+        }
+        return outcome
+    }
+
+    private fun executeSsePost(
+        apiKey: String,
+        model: String,
+        systemInstruction: String,
+        contents: JSONArray,
+        functionDeclarations: JSONArray,
+        webSearchEnabled: Boolean,
+        thinkingBudget: Int?,
+        includeThinkingConfig: Boolean,
+        onTokenDelta: (String) -> Unit
+    ): SingleRoundOutcome {
+        val bodyJson = buildRequestPayload(
+            model = model,
+            systemInstruction = systemInstruction,
+            contents = contents,
+            functionDeclarations = functionDeclarations,
+            webSearchEnabled = webSearchEnabled,
+            thinkingBudget = thinkingBudget,
+            includeThinkingConfig = includeThinkingConfig
+        )
+        val base = (baseUrlOverride ?: GeminiModelResolver.baseUrlOverrideForTesting ?: DEFAULT_BASE_URL).trimEnd('/')
+        val cleanModel = model.removePrefix("models/").trim()
+        val url = "$base/v1beta/models/$cleanModel:streamGenerateContent?alt=sse&key=$apiKey"
         val req = Request.Builder()
             .url(url)
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -503,7 +662,7 @@ class GeminiChatClient(
                     runCatching {
                         val safeBody = com.jarvis.assistant.automation.AccessibilityServiceHealth
                             .sanitizeDiagnosticText(errText, 600)
-                        android.util.Log.e(TAG, "Chat SSE failed on $model: HTTP $code, body=$safeBody")
+                        android.util.Log.e(TAG, "Chat SSE failed on $cleanModel: HTTP $code, body=$safeBody")
                     }
                     val lowerErr = errText.lowercase()
                     val isAuthErr = code in listOf(401, 403) ||
@@ -543,7 +702,7 @@ class GeminiChatClient(
                             val errCode = errObj.optInt("code", code)
                             val errMsg = errObj.optString("message", "Stream error")
                             runCatching {
-                                android.util.Log.e(TAG, "Chat SSE chunk error on $model: HTTP $errCode, message=${errMsg.take(400)}")
+                                android.util.Log.e(TAG, "Chat SSE chunk error on $cleanModel: HTTP $errCode, message=${errMsg.take(400)}")
                             }
                             val lowerErr = errMsg.lowercase()
                             val isAuthErr = errCode in listOf(401, 403) ||
@@ -556,42 +715,16 @@ class GeminiChatClient(
                                 isAuthError = isAuthErr
                             )
                         }
-                        val candidates = chunk.optJSONArray("candidates") ?: continue
-                        val first = candidates.optJSONObject(0) ?: continue
-                        extractGroundingSources(first).forEach { src ->
-                            if (src.url.isNotBlank()) sources[src.url] = src
-                        }
-                        extractWebSearchQueries(first).forEach { q ->
-                            if (q.isNotBlank()) queries.add(q)
-                        }
-                        val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: continue
-                        for (i in 0 until parts.length()) {
-                            val part = parts.optJSONObject(i) ?: continue
-                            val isThought = part.optBoolean("thought", false)
-                            if (!isThought) {
-                                val delta = part.optString("text", "")
-                                if (delta.isNotEmpty()) {
-                                    roundText.append(delta)
-                                    onTokenDelta(delta)
-                                }
+                        parseCandidateNode(
+                            chunk = chunk,
+                            calls = calls,
+                            sources = sources,
+                            queries = queries,
+                            onVisibleTextDelta = { delta ->
+                                roundText.append(delta)
+                                onTokenDelta(delta)
                             }
-                            val fc = part.optJSONObject("functionCall")
-                            if (fc != null) {
-                                val fnName = fc.optString("name", "").trim()
-                                if (fnName.isNotEmpty()) {
-                                    val fcId = fc.optString("id", "").trim().ifEmpty { null }
-                                    val thoughtSig = part.optString("thoughtSignature", "").trim().ifEmpty { null }
-                                    calls.add(
-                                        ParsedFnCall(
-                                            name = fnName,
-                                            args = fc.optJSONObject("args") ?: JSONObject(),
-                                            id = fcId,
-                                            thoughtSignature = thoughtSig
-                                        )
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
                 SingleRoundOutcome(
@@ -603,10 +736,148 @@ class GeminiChatClient(
                 )
             }
         } catch (e: Exception) {
-            runCatching { android.util.Log.e(TAG, "Chat SSE exception on $model: ${e.message}") }
+            runCatching { android.util.Log.e(TAG, "Chat SSE exception on $cleanModel: ${e.message}") }
             SingleRoundOutcome(httpStatus = 0, error = e.message ?: "Network error")
         } finally {
             activeCallRef.compareAndSet(call, null)
+        }
+    }
+
+    private fun executeSingleUnaryRound(
+        apiKey: String,
+        model: String,
+        systemInstruction: String,
+        contents: JSONArray,
+        functionDeclarations: JSONArray,
+        webSearchEnabled: Boolean,
+        thinkingBudget: Int?,
+        onTokenDelta: (String) -> Unit
+    ): SingleRoundOutcome {
+        var includeThinking = true
+        val hadThinkingConfig = buildGenerationConfig(
+            model = model,
+            thinkingBudget = thinkingBudget,
+            includeThinkingConfig = true
+        ).has("thinkingConfig")
+
+        repeat(if (hadThinkingConfig) 2 else 1) { attempt ->
+            val bodyJson = buildRequestPayload(
+                model = model,
+                systemInstruction = systemInstruction,
+                contents = contents,
+                functionDeclarations = functionDeclarations,
+                webSearchEnabled = webSearchEnabled,
+                thinkingBudget = thinkingBudget,
+                includeThinkingConfig = includeThinking
+            )
+            val base = (baseUrlOverride ?: GeminiModelResolver.baseUrlOverrideForTesting ?: DEFAULT_BASE_URL).trimEnd('/')
+            val cleanModel = model.removePrefix("models/").trim()
+            val url = "$base/v1beta/models/$cleanModel:generateContent?key=$apiKey"
+            val req = Request.Builder()
+                .url(url)
+                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            val call = okHttp.newCall(req)
+            activeCallRef.set(call)
+            val res = try {
+                call.execute().use { response ->
+                    val code = response.code
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val lowerErr = raw.lowercase()
+                        val isAuthErr = code in listOf(401, 403) ||
+                            (code == 400 && (
+                                lowerErr.contains("api_key_invalid") ||
+                                    lowerErr.contains("api key not valid") ||
+                                    lowerErr.contains("invalid api key")
+                                ))
+                        val friendly = when {
+                            isAuthErr -> "Gemini API key rejected (HTTP $code). Verify your key in Settings."
+                            code == 429 -> "Gemini API rate limit hit (HTTP 429). Please retry in a few seconds."
+                            else -> extractFriendlyGeminiError(raw, code)
+                        }
+                        return@use SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
+                    }
+                    val root = JSONObject(raw)
+                    val calls = mutableListOf<ParsedFnCall>()
+                    val sources = linkedMapOf<String, GroundingSource>()
+                    val queries = linkedSetOf<String>()
+                    val sb = StringBuilder()
+                    parseCandidateNode(
+                        chunk = root,
+                        calls = calls,
+                        sources = sources,
+                        queries = queries,
+                        onVisibleTextDelta = { delta ->
+                            sb.append(delta)
+                            onTokenDelta(delta)
+                        }
+                    )
+                    SingleRoundOutcome(
+                        emittedText = sb.toString(),
+                        functionCalls = calls,
+                        groundingSources = sources.values.toList(),
+                        webSearchQueries = queries.toList(),
+                        httpStatus = code
+                    )
+                }
+            } catch (e: Exception) {
+                SingleRoundOutcome(httpStatus = 0, error = e.message ?: "Network error")
+            } finally {
+                activeCallRef.compareAndSet(call, null)
+            }
+
+            if (attempt == 0 && hadThinkingConfig && res.httpStatus == 400 && !res.isAuthError) {
+                includeThinking = false
+            } else {
+                return res
+            }
+        }
+        return SingleRoundOutcome(httpStatus = 0, error = "Unable to reach Gemini right now.")
+    }
+
+    private fun parseCandidateNode(
+        chunk: JSONObject,
+        calls: MutableList<ParsedFnCall>,
+        sources: MutableMap<String, GroundingSource>,
+        queries: MutableSet<String>,
+        onVisibleTextDelta: (String) -> Unit
+    ) {
+        val candidates = chunk.optJSONArray("candidates") ?: return
+        val first = candidates.optJSONObject(0) ?: return
+        extractGroundingSources(first).forEach { src ->
+            if (src.url.isNotBlank()) sources[src.url] = src
+        }
+        extractWebSearchQueries(first).forEach { q ->
+            if (q.isNotBlank()) queries.add(q)
+        }
+        val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val isThought = part.optBoolean("thought", false)
+            if (!isThought) {
+                val delta = part.optString("text", "")
+                if (delta.isNotEmpty()) {
+                    onVisibleTextDelta(delta)
+                }
+            }
+            val fc = part.optJSONObject("functionCall")
+            if (fc != null) {
+                val fnName = fc.optString("name", "").trim()
+                if (fnName.isNotEmpty()) {
+                    val fcId = fc.optString("id", "").trim().ifEmpty { null }
+                    val thoughtSig = part.optString("thoughtSignature", "").trim().ifEmpty { null }
+                    calls.add(
+                        ParsedFnCall(
+                            name = fnName,
+                            args = fc.optJSONObject("args") ?: JSONObject(),
+                            id = fcId,
+                            thoughtSignature = thoughtSig
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -718,7 +989,51 @@ class GeminiChatClient(
 
     companion object {
         private const val TAG = "GeminiChatClient"
+        private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
         private const val MAX_INLINE_MEDIA_BYTES = 8L * 1024L * 1024L
         const val DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE = 0.9
+
+        private val COMPLEX_THINKING_KEYWORDS = listOf(
+            "code", "kotlin", "python", "java", "script", "debug", "error", "stack",
+            "algorithm", "architect", "architecture", "analyze", "analysis", "compare",
+            "explain in detail", "step by step", "math", "prove", "derive", "sql",
+            "json", "regex", "refactor", "optimize", "plan", "strategy", "write an essay",
+            "summarize", "legal", "medical", "calculate", "equation"
+        )
+
+        /**
+         * Adaptive thinking budget: casual / conversational prompts like `"Kaise ho?"` get
+         * `thinkingBudget = 0` for instant first-token latency; complex coding/analysis/media
+         * turns leave `thinkingBudget` unset (`null`) so Gemini thinks freely.
+         */
+        internal fun resolveThinkingBudgetForPrompt(prompt: String, hasMedia: Boolean): Int? {
+            if (hasMedia) return null
+            val trimmed = prompt.trim()
+            if (trimmed.isEmpty()) return 0
+            val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val lower = trimmed.lowercase()
+            val isComplex = trimmed.length > 140 ||
+                words.size > 24 ||
+                trimmed.contains("```") ||
+                COMPLEX_THINKING_KEYWORDS.any { lower.contains(it) }
+            return if (isComplex) null else 0
+        }
+
+        internal fun buildGenerationConfig(
+            model: String,
+            thinkingBudget: Int?,
+            includeThinkingConfig: Boolean
+        ): JSONObject {
+            val cfg = JSONObject().put("temperature", DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE)
+            val lowerModel = model.lowercase()
+            val supportsThinkingConfig = lowerModel.contains("2.5") ||
+                lowerModel.contains("3.") ||
+                lowerModel.contains("hydrogen") ||
+                lowerModel.contains("thinking")
+            if (includeThinkingConfig && thinkingBudget != null && supportsThinkingConfig) {
+                cfg.put("thinkingConfig", JSONObject().put("thinkingBudget", thinkingBudget))
+            }
+            return cfg
+        }
     }
 }

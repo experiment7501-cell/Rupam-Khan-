@@ -21,10 +21,28 @@ import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import com.jarvis.assistant.ui.screens.ChatScreen
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
+import com.jarvis.assistant.data.LiveConnectionState
+import com.jarvis.assistant.voice.AssistantPersonality
+import com.jarvis.assistant.voice.GeminiChatClient
+import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
+import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,12 +85,14 @@ class JarvisFullAppForensicAuditTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        GeminiModelResolver.clearCacheForTesting()
         JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         JarvisPipelineDiagnostics.clearAll()
     }
 
     @After
     fun tearDown() {
+        GeminiModelResolver.clearCacheForTesting()
         JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         JarvisPipelineDiagnostics.clearAll()
     }
@@ -452,5 +472,327 @@ class JarvisFullAppForensicAuditTest {
         assertFalse(vm.isDeveloperVaultSessionValid(baseTime + 1_000L + JarvisMainViewModel.DEV_VAULT_AUTO_LOCK_MS))
         assertFalse(vm.isDeveloperVaultUnlocked.value)
         assertEquals(ActiveModalSheet.NONE, vm.activeSheet.value)
+    }
+
+    @Test
+    fun audit09_dead20FlashLivePurgedAndDynamicListModelsResolverRanksAndCaches_verified() {
+        val retiredLive = "gemini-2.0-" + "flash-live-001"
+        val configuredAll = AssistantPersonality.LIVE_MODEL_CANDIDATES +
+            AssistantPersonality.CHAT_MODEL_CANDIDATES +
+            AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES +
+            AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES +
+            AssistantPersonality.TTS_MODEL_CANDIDATES +
+            AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES
+        assertFalse(
+            "Retired 2.0-flash-live-001 must never appear in configured models",
+            configuredAll.any { it.contains(retiredLive, ignoreCase = true) }
+        )
+
+        val server = MockWebServer()
+        val listModelsRequests = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                listModelsRequests.add(path)
+                return when {
+                    path.contains("/v1alpha/models") -> MockResponse().setResponseCode(200).setBody(
+                        """{
+                            "models": [
+                                {
+                                    "name": "models/$retiredLive",
+                                    "displayName": "Retired Live",
+                                    "supportedGenerationMethods": ["bidiGenerateContent"]
+                                },
+                                {
+                                    "name": "models/gemini-2.5-flash-native-audio-preview-12-2025",
+                                    "displayName": "Gemini 2.5 Flash Native Audio Preview",
+                                    "supportedGenerationMethods": ["bidiGenerateContent"]
+                                },
+                                {
+                                    "name": "models/gemini-2.5-flash",
+                                    "displayName": "Gemini 2.5 Flash",
+                                    "supportedGenerationMethods": ["generateContent"]
+                                }
+                            ]
+                        }""".trimIndent()
+                    )
+                    path.contains("/v1beta/models") -> MockResponse().setResponseCode(200).setBody(
+                        """{
+                            "models": [
+                                {
+                                    "name": "models/gemini-live-2.5-flash-preview",
+                                    "displayName": "Gemini Live 2.5 Flash",
+                                    "supportedGenerationMethods": ["bidiGenerateContent"]
+                                },
+                                {
+                                    "name": "models/gemini-2.5-flash-lite",
+                                    "displayName": "Gemini 2.5 Flash-Lite",
+                                    "supportedGenerationMethods": ["generateContent"]
+                                },
+                                {
+                                    "name": "models/gemini-2.5-flash-preview-tts",
+                                    "displayName": "Gemini 2.5 TTS",
+                                    "supportedGenerationMethods": ["generateContent"]
+                                }
+                            ]
+                        }""".trimIndent()
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            GeminiModelResolver.baseUrlOverrideForTesting = server.url("/").toString()
+            val apiKey = "AIzaSyMockResolverKey12345"
+
+            val liveCandidates = GeminiModelResolver.resolveLiveCandidates(context, apiKey)
+            assertTrue(liveCandidates.isNotEmpty())
+            assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", liveCandidates.first().modelId)
+            assertTrue(liveCandidates.first().supportsNativeAudio)
+            assertFalse(liveCandidates.any { it.modelId.contains(retiredLive) })
+
+            val chatCandidates = GeminiModelResolver.resolveChatModels(context, apiKey)
+            assertTrue(chatCandidates.contains("gemini-2.5-flash"))
+            assertTrue(chatCandidates.contains("gemini-2.5-flash-lite"))
+            assertFalse(chatCandidates.any { it.contains("tts") || it.contains("native-audio") })
+
+            // Verify 6h cache hit does not issue extra ListModels HTTP requests
+            val countBeforeCachedCall = listModelsRequests.size
+            GeminiModelResolver.resolveLiveCandidates(context, apiKey)
+            assertEquals(countBeforeCachedCall, listModelsRequests.size)
+        } finally {
+            GeminiModelResolver.clearCacheForTesting()
+            runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun audit10_liveClientRetriesSameModelOnV1BetaWithoutAffectiveBeforeNextModel() {
+        val server = MockWebServer()
+        val setupFrames = CopyOnWriteArrayList<JSONObject>()
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
+        val setupCompleteLatch = CountDownLatch(1)
+
+        // Socket 1: v1alpha affective dialog rejected with 1007 -> MUST retry same model without affective dialog
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    setupFrames.add(JSONObject(text))
+                    webSocket.close(1007, "Unknown name \"enableAffectiveDialog\" at 'setup.generation_config'")
+                }
+            })
+        )
+        // Socket 2: clean v1beta setup without enableAffectiveDialog -> setupComplete
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    setupFrames.add(JSONObject(text))
+                    webSocket.send("""{"setupComplete":{}}""")
+                    setupCompleteLatch.countDown()
+                }
+            })
+        )
+        server.start()
+        val wsUrl = server.url("/ws").toString().replaceFirst("http://", "ws://")
+        val client = GeminiLiveClient(
+            callbacks = object : GeminiLiveCallbacks {
+                override fun onStateChanged(state: LiveConnectionState, detail: String) = Unit
+                override fun onAudioOutput(pcm24kBytes: ByteArray) = Unit
+                override fun onBargeInInterrupted() = Unit
+                override fun onUserTranscript(text: String) = Unit
+                override fun onAssistantTranscript(text: String, turnComplete: Boolean) = Unit
+                override suspend fun onToolCall(toolName: String, args: JSONObject): JSONObject = JSONObject()
+            },
+            wsUrlOverride = wsUrl,
+            appContext = context
+        )
+        try {
+            client.connect(
+                apiKey = "AIzaSyLiveCompatKey12345",
+                systemInstruction = "Speak naturally",
+                functionDeclarations = JSONArray(),
+                webSearchEnabled = false,
+                enableAffectiveDialog = true
+            )
+            assertTrue("Expected v1beta fallback socket to complete setup", setupCompleteLatch.await(8, TimeUnit.SECONDS))
+            assertEquals(2, setupFrames.size)
+
+            val setup1 = setupFrames[0].getJSONObject("setup")
+            val setup2 = setupFrames[1].getJSONObject("setup")
+            assertEquals(setup1.getString("model"), setup2.getString("model"))
+            assertTrue(setup1.getJSONObject("generationConfig").optBoolean("enableAffectiveDialog", false))
+            assertFalse(setup2.getJSONObject("generationConfig").has("enableAffectiveDialog"))
+            assertEquals("v1beta", JarvisPipelineDiagnostics.lastTurnSnapshot.value.liveApiVersion)
+        } finally {
+            client.shutdown()
+            serverSockets.forEach { ws -> runCatching { ws.cancel() } }
+            runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun audit11_chatAdaptiveThinkingBudget400Strip404FallbackAndStreamingTagScrubber_verified(): Unit = runBlocking {
+        // 1. Adaptive thinkingBudget: casual turns -> 0, complex/code/media -> null
+        assertEquals(0, GeminiChatClient.resolveThinkingBudgetForPrompt("Kaise ho?", hasMedia = false))
+        assertEquals(null, GeminiChatClient.resolveThinkingBudgetForPrompt("Debug ```kotlin fun x() = 1 ```", hasMedia = false))
+        assertEquals(null, GeminiChatClient.resolveThinkingBudgetForPrompt("Kaise ho?", hasMedia = true))
+
+        val genCfg = GeminiChatClient.buildGenerationConfig("gemini-2.5-flash", thinkingBudget = 0, includeThinkingConfig = true)
+        assertEquals(0, genCfg.getJSONObject("thinkingConfig").getInt("thinkingBudget"))
+
+        // 2. Streaming tag scrubber buffers unclosed tags and strips closed tags cleanly
+        assertEquals("Haan", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan [lau"))
+        assertEquals("Haan sab badhiya", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan [laughs] sab badhiya"))
+        assertEquals("Haan", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan [SOFT_"))
+        assertEquals("Haan", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan *chuc"))
+        assertEquals("Haan sab badhiya", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("Haan *chuckles* sab badhiya"))
+        assertEquals("**Bold** text", NativeVocalMicroExpressionDirector.scrubStreamingUiDraft("**Bold** text"))
+
+        // 3. Mock server: Dev Vault override returns 404 -> refreshes ListModels -> hits HTTP 400 on thinkingConfig -> strips & succeeds
+        val server = MockWebServer()
+        val sawThinkingOnSecondCall = CopyOnWriteArrayList<Boolean>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("/v1alpha/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
+                        """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+                    )
+                    path.contains("/v1beta/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
+                        """{"models":[{"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]}]}"""
+                    )
+                    path.contains("/models/bad-manual-override:streamGenerateContent") -> MockResponse()
+                        .setResponseCode(404)
+                        .setBody("""{"error":{"code":404,"message":"models/bad-manual-override is not found"}}""")
+                    path.contains("/models/gemini-2.5-flash:streamGenerateContent") -> {
+                        val bodyJson = JSONObject(request.body.readUtf8())
+                        val hasThinking = bodyJson.getJSONObject("generationConfig").has("thinkingConfig")
+                        sawThinkingOnSecondCall.add(hasThinking)
+                        if (hasThinking) {
+                            MockResponse().setResponseCode(400)
+                                .setBody("""{"error":{"code":400,"message":"Unknown name thinkingConfig"}}""")
+                        } else {
+                            MockResponse().setResponseCode(200)
+                                .setHeader("Content-Type", "text/event-stream")
+                                .setBody(
+                                    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Ekdum badhiya hoon!\"}]}}]}\n\n" +
+                                        "data: [DONE]\n\n"
+                                )
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            GeminiModelResolver.baseUrlOverrideForTesting = server.url("/").toString()
+            GeminiModelResolver.setManualOverrides(context, liveModelOverride = "", chatModelOverride = "bad-manual-override")
+
+            val client = GeminiChatClient(
+                appContext = context,
+                baseUrlOverride = server.url("/").toString()
+            )
+            val result = client.streamChat(
+                apiKey = "AIzaSyChatAuditKey123456",
+                systemInstruction = "Be warm",
+                history = emptyList(),
+                userPrompt = "Kaise ho?",
+                functionDeclarations = JSONArray(),
+                webSearchEnabled = false,
+                onTokenDelta = {},
+                onToolExecuted = {},
+                executeTool = { _, _ -> JSONObject() }
+            )
+            assertEquals(null, result.error)
+            assertEquals("gemini-2.5-flash", result.modelUsed)
+            assertEquals("Ekdum badhiya hoon!", result.finalText)
+            assertEquals(listOf(true, false), sawThinkingOnSecondCall)
+        } finally {
+            GeminiModelResolver.clearAllOverridesAndCache(context)
+            GeminiModelResolver.clearCacheForTesting()
+            runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun audit12_chatViewModelZeroHangAlwaysClearsThinkingAndRetriesWithoutDuplicateTurn() {
+        val server = MockWebServer()
+        var failNextChatCall = true
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("/v1alpha/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
+                        """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+                    )
+                    path.contains("/v1beta/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
+                        """{"models":[]}"""
+                    )
+                    path.contains(":streamGenerateContent") -> {
+                        if (failNextChatCall) {
+                            MockResponse().setResponseCode(429)
+                                .setBody("""{"error":{"code":429,"message":"Rate limit exceeded"}}""")
+                        } else {
+                            MockResponse().setResponseCode(200)
+                                .setHeader("Content-Type", "text/event-stream")
+                                .setBody(
+                                    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Sab set hai, batao?\"}]}}]}\n\n" +
+                                        "data: [DONE]\n\n"
+                                )
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            GeminiModelResolver.baseUrlOverrideForTesting = server.url("/").toString()
+            val app = context.applicationContext as Application
+            val vm = JarvisMainViewModel(app)
+            vm.settingsStore.update { it.copy(geminiApiKey = "AIzaSyZeroHangViewModel123", spokenRepliesEnabled = false) }
+
+            vm.sendChatMessage("Kaise ho?")
+
+            val deadline1 = System.currentTimeMillis() + 10_000L
+            while (System.currentTimeMillis() < deadline1 && (vm.isChatStreaming.value || vm.chatErrorState.value == null)) {
+                Thread.sleep(30L)
+            }
+            assertFalse("isChatStreaming MUST never hang on Thinking... after error", vm.isChatStreaming.value)
+            assertEquals("", vm.streamingAssistantDraft.value)
+            val errBanner = vm.chatErrorState.value
+            assertNotNull("Concise retryable error banner must surface on failure", errBanner)
+            assertTrue(errBanner!!.retryable)
+            assertEquals(429, errBanner.httpStatus)
+            assertEquals(0, vm.activeSessionMessages.value.count { it.role == "assistant" })
+
+            // Retry with healthy server -> succeeds cleanly with zero duplicate user turn
+            failNextChatCall = false
+            vm.retryLastChatError()
+
+            val deadline2 = System.currentTimeMillis() + 10_000L
+            while (System.currentTimeMillis() < deadline2 && (vm.isChatStreaming.value || vm.activeSessionMessages.value.none { it.role == "assistant" })) {
+                Thread.sleep(30L)
+            }
+            assertFalse(vm.isChatStreaming.value)
+            assertEquals(null, vm.chatErrorState.value)
+            assertEquals(1, vm.activeSessionMessages.value.count { it.role == "user" })
+            val assistantMsgs = vm.activeSessionMessages.value.filter { it.role == "assistant" }
+            assertEquals(1, assistantMsgs.size)
+            assertTrue(assistantMsgs.first().text.contains("Sab set hai"))
+        } finally {
+            GeminiModelResolver.clearCacheForTesting()
+            runCatching { server.shutdown() }
+        }
     }
 }

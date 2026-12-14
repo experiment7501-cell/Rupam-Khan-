@@ -159,6 +159,15 @@ enum class ActiveModalSheet {
     DEVELOPER_VAULT
 }
 
+@androidx.annotation.Keep
+data class ChatErrorBannerState(
+    val message: String,
+    val failedPrompt: String,
+    val httpStatus: Int = 0,
+    val modelId: String = "",
+    val retryable: Boolean = true
+)
+
 /**
  * Central Pure-Native MVVM ViewModel coordinating Settings, Local Vault, Direct Gemini Live
  * WebSocket Voice/Vision, Streaming Chat SSE, CameraX Vision, Native Hardware Tools,
@@ -397,6 +406,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _streamingAssistantDraft = MutableStateFlow("")
     val streamingAssistantDraft: StateFlow<String> = _streamingAssistantDraft.asStateFlow()
 
+    private val _chatErrorState = MutableStateFlow<ChatErrorBannerState?>(null)
+    val chatErrorState: StateFlow<ChatErrorBannerState?> = _chatErrorState.asStateFlow()
+
+    val resolvedModelsState: StateFlow<com.jarvis.assistant.voice.ResolvedModelsSnapshot> =
+        com.jarvis.assistant.voice.GeminiModelResolver.stateFlow
+
     private val _pendingImageBase64 = MutableStateFlow<String?>(null)
     val pendingImageBase64: StateFlow<String?> = _pendingImageBase64.asStateFlow()
 
@@ -626,7 +641,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val isNetworkOnline: StateFlow<Boolean> = offlineSpeechFallback.isOnline
 
     private val liveClient: GeminiLiveClient = GeminiLiveClient(
-        object : GeminiLiveCallbacks {
+        callbacks = object : GeminiLiveCallbacks {
             override fun onStateChanged(state: LiveConnectionState, detail: String): Unit {
                 _liveState.update { cur ->
                     val reconnectAttemptParsed = if (state == LiveConnectionState.RECONNECTING) {
@@ -1117,7 +1132,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 _liveState.update { it.copy(activeToolStatus = "") }
                 return res
             }
-        }
+        },
+        appContext = appContext
     )
 
     init {
@@ -1138,6 +1154,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
             unifiedMemoryRepo.refresh()
             refreshV5Diagnostics()
+            val initialKey = settingsStore.current.geminiApiKey
+            if (JarvisSettings.isValidGeminiApiKeyFormat(JarvisSettings.sanitizeGeminiApiKey(initialKey))) {
+                com.jarvis.assistant.voice.GeminiModelResolver.prewarmAsync(appContext, initialKey)
+            }
         }
 
         viewModelScope.launch {
@@ -2432,7 +2452,44 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     // ── Streaming Chat ──────────────────────────────────────────────────────
 
+    fun dismissChatError() {
+        _chatErrorState.value = null
+    }
+
+    fun retryLastChatError() {
+        if (_isChatStreaming.value) return
+        val err = _chatErrorState.value ?: return
+        _chatErrorState.value = null
+        sendChatMessageInternal(err.failedPrompt, reuseExistingTrailingUserMsg = true)
+    }
+
+    private fun formatUserFriendlyChatError(result: com.jarvis.assistant.voice.ChatStreamResult): String {
+        val raw = result.error.orEmpty().trim()
+        val lower = raw.lowercase()
+        return when {
+            result.httpStatus in listOf(401, 403) || lower.contains("api key") ->
+                "Gemini API key was rejected (HTTP ${result.httpStatus.takeIf { it > 0 } ?: 401}). Check your key in Settings."
+            result.httpStatus == 429 || lower.contains("rate limit") || lower.contains("resource_exhausted") ->
+                "Gemini rate limit hit (HTTP 429). Tap Retry in a couple of seconds."
+            result.httpStatus == 404 ->
+                "Active Gemini chat model unavailable (HTTP 404). Tap Retry to auto-select an available model."
+            lower.contains("timeout") || lower.contains("timed out") ->
+                "Request timed out before Gemini finished replying. Tap Retry to try again."
+            lower.contains("unable to resolve host") || lower.contains("failed to connect") || lower.contains("network") ->
+                "Network connection interrupted. Check your connection and tap Retry."
+            raw.isNotBlank() -> raw
+            else -> "Couldn't reach Gemini right now. Tap Retry to try again."
+        }
+    }
+
     fun sendChatMessage(rawPrompt: String) {
+        sendChatMessageInternal(rawPrompt, reuseExistingTrailingUserMsg = false)
+    }
+
+    private fun sendChatMessageInternal(
+        rawPrompt: String,
+        reuseExistingTrailingUserMsg: Boolean
+    ) {
         val prompt = rawPrompt.trim()
         val attachedObj = _pendingAttachment.value
         val attachedB64 = attachedObj?.base64Data?.takeIf { !attachedObj.isVideo } ?: _pendingImageBase64.value
@@ -2444,6 +2501,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val currentSettings = settings.value
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
+        _chatErrorState.value = null
+        _streamingAssistantDraft.value = ""
+        _isChatStreaming.value = true
 
         val userMsgId = "u_${UUID.randomUUID().toString().take(8)}"
         val nowMs = System.currentTimeMillis()
@@ -2452,426 +2512,501 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         chatClient.cancelActiveStream()
         activeChatJob?.cancel()
         activeChatJob = viewModelScope.launch(Dispatchers.IO) {
-            val existingSessionId = _activeSessionId.value?.takeIf { sid ->
-                sid != _pendingUndoDelete.value?.session?.id && vault.getSessionById(sid) != null
-            }
-            val isFirstTurnInSession = existingSessionId == null
-            val targetSessionId = existingSessionId ?: vault.createSession(
-                title = SessionTitleGenerator.buildLocalFallbackTitle(
-                    rawText = effectivePrompt,
-                    mode = ChatSessionMode.CHAT,
-                    hasImage = hasAnyMedia
-                ),
-                mode = ChatSessionMode.CHAT,
-                isTitleCustom = false,
-                createdAtMs = nowMs
-            ).id
-
-            if (activeChatGeneration.get() == generation) {
-                _activeSessionId.value = targetSessionId
-            }
-
-            val (savedMediaUri, savedThumbUri) = if (attachedObj != null) {
-                vault.savePendingAttachmentFiles(targetSessionId, userMsgId, attachedObj)
-            } else {
-                val imgPath = attachedB64?.takeIf { it.isNotBlank() }?.let { b64 ->
-                    vault.saveAttachmentMediaFile(targetSessionId, userMsgId, b64)
+            try {
+                val existingSessionId = _activeSessionId.value?.takeIf { sid ->
+                    sid != _pendingUndoDelete.value?.session?.id && vault.getSessionById(sid) != null
                 }
-                imgPath to null
-            }
-            val attachmentMetaJson = if (attachedObj != null) {
-                org.json.JSONObject().apply {
-                    put("attachmentKind", attachedObj.kind)
-                    put("attachmentMimeType", attachedObj.mimeType)
-                    put("durationSec", attachedObj.durationSec)
-                    put("sizeBytes", attachedObj.sizeBytes)
-                    if (!savedThumbUri.isNullOrBlank()) put("thumbnailPath", savedThumbUri)
-                }.toString()
-            } else {
-                null
-            }
-            val userMsg = ChatMessageItem(
-                id = userMsgId,
-                role = "user",
-                text = effectivePrompt,
-                timestampMs = nowMs,
-                attachmentBase64 = attachedB64,
-                sessionId = targetSessionId,
-                mediaUri = savedMediaUri,
-                metadataJson = attachmentMetaJson
-            )
-            vault.insertMessageAndTouchSession(
-                sessionId = targetSessionId,
-                item = userMsg,
-                fallbackMode = ChatSessionMode.CHAT
-            )
+                val isFirstTurnInSession = existingSessionId == null
+                val targetSessionId = existingSessionId ?: vault.createSession(
+                    title = SessionTitleGenerator.buildLocalFallbackTitle(
+                        rawText = effectivePrompt,
+                        mode = ChatSessionMode.CHAT,
+                        hasImage = hasAnyMedia
+                    ),
+                    mode = ChatSessionMode.CHAT,
+                    isTitleCustom = false,
+                    createdAtMs = nowMs
+                ).id
 
-            val sessionMessagesBeforeReply = vault.queryMessagesForSession(targetSessionId)
-            if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
-                _activeSessionMessages.value = sessionMessagesBeforeReply
-                _isChatStreaming.value = true
-                _streamingAssistantDraft.value = ""
-            }
+                if (activeChatGeneration.get() == generation) {
+                    _activeSessionId.value = targetSessionId
+                }
 
-            val autoCfg = autoReplyConfig.value
-            val pc = companionStatus.value
-            val chatBriefingPayload = AutoReplyBriefingCoordinator.prepareBriefingInjection(
-                context = appContext,
-                language = currentSettings.language,
-                addressedUser = autoCfg.formattedUserTitle
-            )
-            latestChatBriefingIds.set(chatBriefingPayload?.itemIds.orEmpty())
+                val existingMessagesBeforeSend = if (reuseExistingTrailingUserMsg && existingSessionId != null) {
+                    vault.queryMessagesForSession(targetSessionId)
+                } else {
+                    emptyList()
+                }
+                val canReuseLastUserMsg = reuseExistingTrailingUserMsg &&
+                    !hasAnyMedia &&
+                    existingMessagesBeforeSend.lastOrNull()?.let {
+                        it.role == "user" && it.text.trim() == effectivePrompt
+                    } == true
 
-            val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
-                appContext = appContext,
-                settingsStore = settingsStore,
-                vault = vault,
-                deviceController = deviceController,
-                pcCompanionClient = pcCompanionClient,
-                isLiveActive = _liveState.value.isActive,
-                cameraVisionActive = _liveState.value.cameraVisionActive,
-                screenVisionActive = _liveState.value.screenVisionActive
-            )
-            // Direct-Intent Bypass: submitting a Chat prompt immediately suppresses any pending opening
-            greetingSegmentGuard.markDirectIntentBypass()
+                if (!canReuseLastUserMsg) {
+                    val (savedMediaUri, savedThumbUri) = if (attachedObj != null) {
+                        vault.savePendingAttachmentFiles(targetSessionId, userMsgId, attachedObj)
+                    } else {
+                        val imgPath = attachedB64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                            vault.saveAttachmentMediaFile(targetSessionId, userMsgId, b64)
+                        }
+                        imgPath to null
+                    }
+                    val attachmentMetaJson = if (attachedObj != null) {
+                        org.json.JSONObject().apply {
+                            put("attachmentKind", attachedObj.kind)
+                            put("attachmentMimeType", attachedObj.mimeType)
+                            put("durationSec", attachedObj.durationSec)
+                            put("sizeBytes", attachedObj.sizeBytes)
+                            if (!savedThumbUri.isNullOrBlank()) put("thumbnailPath", savedThumbUri)
+                        }.toString()
+                    } else {
+                        null
+                    }
+                    val userMsg = ChatMessageItem(
+                        id = userMsgId,
+                        role = "user",
+                        text = effectivePrompt,
+                        timestampMs = nowMs,
+                        attachmentBase64 = attachedB64,
+                        sessionId = targetSessionId,
+                        mediaUri = savedMediaUri,
+                        metadataJson = attachmentMetaJson
+                    )
+                    vault.insertMessageAndTouchSession(
+                        sessionId = targetSessionId,
+                        item = userMsg,
+                        fallbackMode = ChatSessionMode.CHAT
+                    )
+                }
 
-            val unifiedLiveContext = runCatching {
-                JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
-                    queryHint = effectivePrompt,
-                    includeMemories = currentSettings.memoryEnabled,
-                    maxMemories = 4,
-                    maxGuides = 3
+                val sessionMessagesBeforeReply = vault.queryMessagesForSession(targetSessionId)
+                if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                    _activeSessionMessages.value = sessionMessagesBeforeReply
+                    _isChatStreaming.value = true
+                    _streamingAssistantDraft.value = ""
+                }
+
+                val autoCfg = autoReplyConfig.value
+                val pc = companionStatus.value
+                val chatBriefingPayload = AutoReplyBriefingCoordinator.prepareBriefingInjection(
+                    context = appContext,
+                    language = currentSettings.language,
+                    addressedUser = autoCfg.formattedUserTitle
                 )
-            }.getOrDefault("")
-            val chatBondState = runCatching {
-                BondEscalationEngine.getCurrentState(appContext)
-            }.getOrDefault(CompanionBondStateRecord())
-            val v5NowMs = System.currentTimeMillis()
-            val v5Manifest = runCatching {
-                com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = v5NowMs)
-            }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
-            val v5ProjectDetect = com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
-                effectivePrompt,
-                v5Manifest.companionName
-            )
-            val v5MetaSlot = if (v5ProjectDetect.triggered || v5Manifest.hasRecentRenameBridgeAt(v5NowMs)) {
-                runCatching {
-                    com.jarvis.assistant.hyperawareness.SelfProjectDetector.buildMetaEvolutionSlotLine(
-                        autonomousDb,
-                        v5Manifest,
-                        v5ProjectDetect,
-                        v5NowMs
+                latestChatBriefingIds.set(chatBriefingPayload?.itemIds.orEmpty())
+
+                val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
+                    appContext = appContext,
+                    settingsStore = settingsStore,
+                    vault = vault,
+                    deviceController = deviceController,
+                    pcCompanionClient = pcCompanionClient,
+                    isLiveActive = _liveState.value.isActive,
+                    cameraVisionActive = _liveState.value.cameraVisionActive,
+                    screenVisionActive = _liveState.value.screenVisionActive
+                )
+                // Direct-Intent Bypass: submitting a Chat prompt immediately suppresses any pending opening
+                greetingSegmentGuard.markDirectIntentBypass()
+
+                val unifiedLiveContext = runCatching {
+                    JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
+                        queryHint = effectivePrompt,
+                        includeMemories = currentSettings.memoryEnabled,
+                        maxMemories = 4,
+                        maxGuides = 3
                     )
                 }.getOrDefault("")
-            } else {
-                ""
-            }
-            val chatAcousticSnap = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot
-            val v5Acoustic = chatAcousticSnap.mood
-            val chatImprints = runCatching { autonomousDb.getAllEmotionalImprints(limit = 4) }.getOrDefault(emptyList())
-            val chatArcs = runCatching { autonomousDb.getActiveStoryArcs(nowMs = v5NowMs, limit = 4) }.getOrDefault(emptyList())
-            val chatSubtext = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.evaluate(
-                userText = effectivePrompt,
-                acousticSnapshot = chatAcousticSnap,
-                emotionalImprints = chatImprints,
-                activeStoryArcs = chatArcs,
-                nowMs = v5NowMs
-            )
-            runCatching {
-                com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
-                    context = appContext,
-                    userText = effectivePrompt,
-                    nowMillis = v5NowMs
+                val chatBondState = runCatching {
+                    BondEscalationEngine.getCurrentState(appContext)
+                }.getOrDefault(CompanionBondStateRecord())
+                val v5NowMs = System.currentTimeMillis()
+                val v5Manifest = runCatching {
+                    com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = v5NowMs)
+                }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
+                val v5ProjectDetect = com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
+                    effectivePrompt,
+                    v5Manifest.companionName
                 )
-            }
-            val chatUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
-                context = appContext,
-                nowMillis = v5NowMs,
-                acousticMood = v5Acoustic,
-                userDistressedOrTired = chatBondState.isActualStressOverrideActiveAt(v5NowMs) ||
-                    chatSubtext.contradictionDetected
-            )
-            val v5EmpathyState = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.evaluate(
-                userText = effectivePrompt,
-                dominantDrive = chatUpdatedAff.dominantDrive,
-                subtext = chatSubtext,
-                acousticMood = v5Acoustic,
-                nowMs = v5NowMs
-            )
-            runCatching {
-                val styleKey = if (v5EmpathyState.antiFixItMode || chatSubtext.contradictionDetected) "warmth" else "conciseness"
-                com.jarvis.assistant.hyperawareness.AntiFatigueCalibrator.recordEngagementSignal(
-                    context = appContext,
-                    styleKey = styleKey,
-                    positiveEngagement = effectivePrompt.length >= 12 && !chatBondState.isActualStressOverrideActiveAt(v5NowMs),
+                val v5MetaSlot = if (v5ProjectDetect.triggered || v5Manifest.hasRecentRenameBridgeAt(v5NowMs)) {
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.SelfProjectDetector.buildMetaEvolutionSlotLine(
+                            autonomousDb,
+                            v5Manifest,
+                            v5ProjectDetect,
+                            v5NowMs
+                        )
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val chatAcousticSnap = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot
+                val v5Acoustic = chatAcousticSnap.mood
+                val chatImprints = runCatching { autonomousDb.getAllEmotionalImprints(limit = 4) }.getOrDefault(emptyList())
+                val chatArcs = runCatching { autonomousDb.getActiveStoryArcs(nowMs = v5NowMs, limit = 4) }.getOrDefault(emptyList())
+                val chatSubtext = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.evaluate(
+                    userText = effectivePrompt,
+                    acousticSnapshot = chatAcousticSnap,
+                    emotionalImprints = chatImprints,
+                    activeStoryArcs = chatArcs,
                     nowMs = v5NowMs
                 )
-            }
-            val v5OpinionEval = runCatching {
-                com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
+                        context = appContext,
+                        userText = effectivePrompt,
+                        nowMillis = v5NowMs
+                    )
+                }
+                val chatUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
                     context = appContext,
+                    nowMillis = v5NowMs,
+                    acousticMood = v5Acoustic,
+                    userDistressedOrTired = chatBondState.isActualStressOverrideActiveAt(v5NowMs) ||
+                        chatSubtext.contradictionDetected
+                )
+                val v5EmpathyState = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.evaluate(
                     userText = effectivePrompt,
                     dominantDrive = chatUpdatedAff.dominantDrive,
-                    antiFixItMode = v5EmpathyState.antiFixItMode,
-                    acousticMood = v5Acoustic
+                    subtext = chatSubtext,
+                    acousticMood = v5Acoustic,
+                    nowMs = v5NowMs
                 )
-            }.getOrNull()
-            val v5Pushback = runCatching {
-                com.jarvis.assistant.hyperawareness.LoyalPushbackEngine.evaluate(
-                    context = appContext,
-                    userText = effectivePrompt,
-                    antiFixItMode = v5EmpathyState.antiFixItMode
-                )
-            }.getOrNull()
-            val prevTopic = lastUserChatTopicForParking
-            if (prevTopic.isNotBlank()) {
                 runCatching {
-                    com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.maybeParkPreviousThread(
+                    val styleKey = if (v5EmpathyState.antiFixItMode || chatSubtext.contradictionDetected) "warmth" else "conciseness"
+                    com.jarvis.assistant.hyperawareness.AntiFatigueCalibrator.recordEngagementSignal(
                         context = appContext,
-                        previousTopicText = prevTopic,
-                        currentUserText = effectivePrompt,
+                        styleKey = styleKey,
+                        positiveEngagement = effectivePrompt.length >= 12 && !chatBondState.isActualStressOverrideActiveAt(v5NowMs),
                         nowMs = v5NowMs
                     )
                 }
-            }
-            lastUserChatTopicForParking = effectivePrompt.take(180)
-            val v5ActiveParked = runCatching {
-                com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.getTopActiveParkedThread(appContext, v5NowMs)
-            }.getOrNull()
-            runCatching {
-                com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
-                    context = appContext,
-                    userText = effectivePrompt,
-                    acousticMood = v5Acoustic,
-                    nowMs = v5NowMs
-                )
-            }
-            val v5AmbientAnchor = runCatching {
-                com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
-                    context = appContext,
-                    nowMs = v5NowMs,
-                    allowNetworkRefresh = false
-                ).promptLine
-            }.getOrDefault("")
-            val v5PatternLine = runCatching {
-                com.jarvis.assistant.hyperawareness.DeepPatternReflectionEngine.consumeInsightIfEligible(appContext, v5NowMs)
-                    ?: com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.buildChapterReflectionIfEligible(appContext, v5NowMs)
-                    ?: ""
-            }.getOrDefault("")
-            val chatStage = chatBondState.effectiveStageAt(v5NowMs, autoCfg.socialReceptivityScore)
-            val v5VocalDecision = runCatching {
-                com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.selectMicroExpression(
-                    userText = effectivePrompt,
-                    affectiveState = chatUpdatedAff,
-                    acousticMood = v5Acoustic,
-                    dominantDrive = chatUpdatedAff.dominantDrive,
-                    bondStageNumber = chatStage.stageNumber,
-                    antiFixItMode = v5EmpathyState.antiFixItMode,
-                    subtextContradictionDetected = chatSubtext.contradictionDetected,
-                    isBackgroundEphemeralAudio = false,
-                    nowMillis = v5NowMs
-                )
-            }.getOrNull()
-            val v5VocalCue = v5VocalDecision?.voiceOnlyCue.orEmpty()
-
-            UnifiedConversationMemory.recordTurn(
-                surface = UnifiedDialogueSurface.TEXT_CHAT,
-                role = UnifiedDialogueRole.USER,
-                rawText = effectivePrompt,
-                contextForBondEvolution = appContext
-            )
-            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
-                cur.copy(
-                    timestampMs = v5NowMs,
-                    surface = "TEXT_CHAT",
-                    bondScore = chatBondState.bondScore,
-                    bondStageNumber = chatStage.stageNumber,
-                    valence = chatUpdatedAff.valence,
-                    arousal = chatUpdatedAff.arousal,
-                    attachment = chatUpdatedAff.attachment,
-                    hurtScore = chatUpdatedAff.hurtScore,
-                    socialReceptivity = autoCfg.socialReceptivityScore,
-                    dominantDrive = chatUpdatedAff.dominantDrive.wireValue,
-                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(v5NowMs).wireValue,
-                    vocalExpressionWire = v5VocalDecision?.expression?.wireValue ?: "SUBTLE_PROSODY",
-                    vocalCueSummary = v5VocalCue,
-                    continuousProsodyActive = v5VocalDecision?.expression == null && v5VocalCue.isNotBlank(),
-                    subtextFlag = chatSubtext.flagWire,
-                    antiFixItActive = v5EmpathyState.antiFixItMode,
-                    wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(v5NowMs),
-                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
-                    soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
-                )
-            }
-            val systemPrompt = AssistantPersonality.buildSystemInstruction(
-                language = currentSettings.language,
-                userName = autoCfg.userName,
-                userHonorific = autoCfg.userHonorific,
-                assistantName = v5Manifest.companionName.ifBlank { autoCfg.assistantName },
-                memories = if (currentSettings.memoryEnabled) memories.value else emptyList(),
-                guides = navigationGuides.value,
-                isLiveVoice = false,
-                pcCompanionConnected = pc.connected,
-                pcTools = pc.tools,
-                recallQuery = effectivePrompt,
-                selfAwarenessSnapshot = selfSnapshot,
-                autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty(),
-                webSearchEnabled = currentSettings.webSearchEnabled,
-                unifiedContextBlock = unifiedLiveContext,
-                bondState = chatBondState,
-                sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
-                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
-                identityManifest = v5Manifest,
-                metaEvolutionLine = v5MetaSlot,
-                topOpinionLine = v5OpinionEval?.promptLine.orEmpty(),
-                opinionGateOpen = v5OpinionEval?.gateOpen == true,
-                parkedThreadLine = v5ActiveParked?.topicSummary.orEmpty(),
-                ambientWorldAnchorLine = v5AmbientAnchor,
-                patternOrChapterLine = v5PatternLine,
-                loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
-                vocalDeliveryCue = v5VocalCue
-            )
-            val declarations = AssistantPersonality.buildFunctionDeclarations(
-                hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
-                memoryEnabled = currentSettings.memoryEnabled,
-                pcTools = if (pc.connected) pc.tools else emptyList(),
-                webSearchEnabled = currentSettings.webSearchEnabled,
-                includeWebSearchDeclarationAlways = false
-            )
-            val toolLogs = mutableListOf<ToolLogEntry>()
-            pendingPcScreenshotForChat.set(null)
-
-            // Hydrate strictly from the active session's recent history (max 24 turns) + global Memory Bank
-            val priorSessionHistory = sessionMessagesBeforeReply
-                .dropLast(1)
-                .takeLast(24)
-
-            val result = chatClient.streamChat(
-                apiKey = currentSettings.geminiApiKey,
-                systemInstruction = systemPrompt,
-                history = priorSessionHistory,
-                userPrompt = effectivePrompt,
-                attachmentBase64Jpeg = attachedB64,
-                functionDeclarations = declarations,
-                webSearchEnabled = currentSettings.webSearchEnabled,
-                onTokenDelta = { fullSoFar ->
-                    if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
-                        _streamingAssistantDraft.value = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
-                            .scrubStageTagsFromUiText(PlayfulTtsModulator.stripAllTagsForDisplay(fullSoFar))
-                    }
-                },
-                onToolExecuted = { entry ->
-                    toolLogs.add(entry)
-                },
-                executeTool = { name, args ->
-                    toolExecutor.execute(name, args)
-                },
-                consumeToolScreenshotBase64 = {
-                    pendingPcScreenshotForChat.getAndSet(null)
-                },
-                activeLanguage = currentSettings.language,
-                attachment = attachedObj
-            )
-
-            val rawReplyText = when {
-                result.error != null && result.finalText.isBlank() -> result.error
-                result.finalText.isBlank() -> "Done."
-                else -> result.finalText
-            }
-            if (DirectedSpeechGate.detectCalmSupportiveStateShift(rawReplyText)) {
-                BondEscalationEngine.triggerInstantStressOverride(
-                    context = appContext,
-                    reason = "text_chat_state_shift_calm_supportive"
-                )
-            }
-            val strippedBase = PlayfulTtsModulator.stripAllTagsForDisplay(rawReplyText).ifBlank { rawReplyText }
-            val creatorGuarded = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
-                userText = effectivePrompt,
-                candidateReply = strippedBase,
-                companionName = v5Manifest.companionName,
-                creatorName = autoCfg.userName.ifBlank { v5Manifest.creatorName }
-            )
-            val greetingGuarded = if (result.error == null) {
-                com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.guardAndRecordOutgoingReply(
-                    context = appContext,
-                    candidateReply = creatorGuarded.finalText
-                )
-            } else {
-                com.jarvis.assistant.hyperawareness.OpeningGuardResult(false, creatorGuarded.finalText, "error_reply")
-            }
-            val replyText = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
-                .scrubStageTagsFromUiText(greetingGuarded.finalText)
-                .ifBlank { greetingGuarded.finalText }
-            if (result.error == null && replyText.isNotBlank()) {
-                UnifiedConversationMemory.recordTurn(
-                    surface = UnifiedDialogueSurface.TEXT_CHAT,
-                    role = UnifiedDialogueRole.JARVIS,
-                    rawText = replyText
-                )
-                if (v5ActiveParked != null) {
+                val v5OpinionEval = runCatching {
+                    com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
+                        context = appContext,
+                        userText = effectivePrompt,
+                        dominantDrive = chatUpdatedAff.dominantDrive,
+                        antiFixItMode = v5EmpathyState.antiFixItMode,
+                        acousticMood = v5Acoustic
+                    )
+                }.getOrNull()
+                val v5Pushback = runCatching {
+                    com.jarvis.assistant.hyperawareness.LoyalPushbackEngine.evaluate(
+                        context = appContext,
+                        userText = effectivePrompt,
+                        antiFixItMode = v5EmpathyState.antiFixItMode
+                    )
+                }.getOrNull()
+                val prevTopic = lastUserChatTopicForParking
+                if (prevTopic.isNotBlank()) {
                     runCatching {
-                        com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.markThreadResumed(appContext, v5ActiveParked.id)
+                        com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.maybeParkPreviousThread(
+                            context = appContext,
+                            previousTopicText = prevTopic,
+                            currentUserText = effectivePrompt,
+                            nowMs = v5NowMs
+                        )
                     }
                 }
-                // V4.5 Safeguard #2: Trigger automatic chill YouTube handoff ONLY AFTER
-                // JARVIS finishes its reassuring text reply (blocked if user already started a new draft).
-                com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.onReassuringReplyCompleted(
-                    context = appContext,
-                    isP1ToP3OrCallActive = !JarvisGlobalArbitrator.isClearForCompanion().first
+                lastUserChatTopicForParking = effectivePrompt.take(180)
+                val v5ActiveParked = runCatching {
+                    com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.getTopActiveParkedThread(appContext, v5NowMs)
+                }.getOrNull()
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
+                        context = appContext,
+                        userText = effectivePrompt,
+                        acousticMood = v5Acoustic,
+                        nowMs = v5NowMs
+                    )
+                }
+                val v5AmbientAnchor = runCatching {
+                    com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
+                        context = appContext,
+                        nowMs = v5NowMs,
+                        allowNetworkRefresh = false
+                    ).promptLine
+                }.getOrDefault("")
+                val v5PatternLine = runCatching {
+                    com.jarvis.assistant.hyperawareness.DeepPatternReflectionEngine.consumeInsightIfEligible(appContext, v5NowMs)
+                        ?: com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.buildChapterReflectionIfEligible(appContext, v5NowMs)
+                        ?: ""
+                }.getOrDefault("")
+                val chatStage = chatBondState.effectiveStageAt(v5NowMs, autoCfg.socialReceptivityScore)
+                val v5VocalDecision = runCatching {
+                    com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.selectMicroExpression(
+                        userText = effectivePrompt,
+                        affectiveState = chatUpdatedAff,
+                        acousticMood = v5Acoustic,
+                        dominantDrive = chatUpdatedAff.dominantDrive,
+                        bondStageNumber = chatStage.stageNumber,
+                        antiFixItMode = v5EmpathyState.antiFixItMode,
+                        subtextContradictionDetected = chatSubtext.contradictionDetected,
+                        isBackgroundEphemeralAudio = false,
+                        nowMillis = v5NowMs
+                    )
+                }.getOrNull()
+                val v5VocalCue = v5VocalDecision?.voiceOnlyCue.orEmpty()
+
+                val systemPrompt = AssistantPersonality.buildSystemInstruction(
+                    language = currentSettings.language,
+                    userName = autoCfg.userName,
+                    userHonorific = autoCfg.userHonorific,
+                    assistantName = v5Manifest.companionName.ifBlank { autoCfg.assistantName },
+                    memories = if (currentSettings.memoryEnabled) memories.value else emptyList(),
+                    guides = navigationGuides.value,
+                    isLiveVoice = false,
+                    pcCompanionConnected = pc.connected,
+                    pcTools = pc.tools,
+                    recallQuery = effectivePrompt,
+                    selfAwarenessSnapshot = selfSnapshot,
+                    autoReplyBriefingBlock = chatBriefingPayload?.systemContextBlock.orEmpty(),
+                    webSearchEnabled = currentSettings.webSearchEnabled,
+                    unifiedContextBlock = unifiedLiveContext,
+                    bondState = chatBondState,
+                    sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
+                    recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
+                    identityManifest = v5Manifest,
+                    metaEvolutionLine = v5MetaSlot,
+                    topOpinionLine = v5OpinionEval?.promptLine.orEmpty(),
+                    opinionGateOpen = v5OpinionEval?.gateOpen == true,
+                    parkedThreadLine = v5ActiveParked?.topicSummary.orEmpty(),
+                    ambientWorldAnchorLine = v5AmbientAnchor,
+                    patternOrChapterLine = v5PatternLine,
+                    loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
+                    vocalDeliveryCue = v5VocalCue
                 )
-                refreshV5Diagnostics()
-            }
-            val assistantMsg = ChatMessageItem(
-                id = "a_${UUID.randomUUID().toString().take(8)}",
-                role = "assistant",
-                text = replyText,
-                timestampMs = System.currentTimeMillis(),
-                toolLogs = toolLogs,
-                groundingSources = result.groundingSources,
-                webSearchQueries = result.webSearchQueries,
-                sessionId = targetSessionId
-            )
-            // Persist assistant reply only if the session still exists (wasn't deleted while streaming)
-            if (vault.getSessionById(targetSessionId) != null && _pendingUndoDelete.value?.session?.id != targetSessionId) {
-                vault.insertMessageAndTouchSession(
-                    sessionId = targetSessionId,
-                    item = assistantMsg,
-                    fallbackMode = ChatSessionMode.CHAT
+                val declarations = AssistantPersonality.buildFunctionDeclarations(
+                    hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
+                    memoryEnabled = currentSettings.memoryEnabled,
+                    pcTools = if (pc.connected) pc.tools else emptyList(),
+                    webSearchEnabled = currentSettings.webSearchEnabled,
+                    includeWebSearchDeclarationAlways = false
                 )
-            }
+                val toolLogs = mutableListOf<ToolLogEntry>()
+                pendingPcScreenshotForChat.set(null)
 
-            if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
-                _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
-                _streamingAssistantDraft.value = ""
-                _isChatStreaming.value = false
-            }
+                // Record user dialogue & diagnostics snapshot non-fatally before streaming
+                UnifiedConversationMemory.recordTurn(
+                    surface = UnifiedDialogueSurface.TEXT_CHAT,
+                    role = UnifiedDialogueRole.USER,
+                    rawText = effectivePrompt,
+                    contextForBondEvolution = appContext
+                )
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
+                    cur.copy(
+                        timestampMs = v5NowMs,
+                        surface = "TEXT_CHAT",
+                        bondScore = chatBondState.bondScore,
+                        bondStageNumber = chatStage.stageNumber,
+                        valence = chatUpdatedAff.valence,
+                        arousal = chatUpdatedAff.arousal,
+                        attachment = chatUpdatedAff.attachment,
+                        hurtScore = chatUpdatedAff.hurtScore,
+                        socialReceptivity = autoCfg.socialReceptivityScore,
+                        dominantDrive = chatUpdatedAff.dominantDrive.wireValue,
+                        bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(v5NowMs).wireValue,
+                        vocalExpressionWire = v5VocalDecision?.expression?.wireValue ?: "SUBTLE_PROSODY",
+                        vocalCueSummary = v5VocalCue,
+                        continuousProsodyActive = v5VocalDecision?.expression == null && v5VocalCue.isNotBlank(),
+                        subtextFlag = chatSubtext.flagWire,
+                        antiFixItActive = v5EmpathyState.antiFixItMode,
+                        wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(v5NowMs),
+                        visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                        soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
+                    )
+                }
 
-            if (result.error == null && result.finalText.isNotBlank() && chatBriefingPayload != null && chatBriefingPayload.itemIds.isNotEmpty()) {
-                AutoReplyBriefingCoordinator.markBatchBriefedByVoiceOrChat(appContext, chatBriefingPayload.itemIds)
-                latestChatBriefingIds.set(emptyList())
-            }
+                // Hydrate strictly from the active session's recent history (max 24 turns) + global Memory Bank
+                val priorSessionHistory = sessionMessagesBeforeReply
+                    .dropLast(1)
+                    .takeLast(24)
 
-            if (isFirstTurnInSession &&
-                result.error == null &&
-                currentSettings.hasGeminiApiKey &&
-                offlineSpeechFallback.checkCurrentlyOnline()
-            ) {
-                launchAutoTitleRefinement(
-                    sessionId = targetSessionId,
+                val result = chatClient.streamChat(
                     apiKey = currentSettings.geminiApiKey,
+                    systemInstruction = systemPrompt,
+                    history = priorSessionHistory,
                     userPrompt = effectivePrompt,
-                    assistantReply = replyText
+                    attachmentBase64Jpeg = attachedB64,
+                    functionDeclarations = declarations,
+                    webSearchEnabled = currentSettings.webSearchEnabled,
+                    onTokenDelta = { fullSoFar ->
+                        if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                            _streamingAssistantDraft.value = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                                .scrubStreamingUiDraft(PlayfulTtsModulator.stripAllTagsForDisplay(fullSoFar))
+                        }
+                    },
+                    onToolExecuted = { entry ->
+                        toolLogs.add(entry)
+                    },
+                    executeTool = { name, args ->
+                        toolExecutor.execute(name, args)
+                    },
+                    consumeToolScreenshotBase64 = {
+                        pendingPcScreenshotForChat.getAndSet(null)
+                    },
+                    activeLanguage = currentSettings.language,
+                    attachment = attachedObj
                 )
-            }
 
-            val latestSettings = settings.value
-            if (result.error == null &&
-                replyText.isNotBlank() &&
-                latestSettings.spokenRepliesEnabled &&
-                !_liveState.value.isActive &&
-                activeChatGeneration.get() == generation
-            ) {
-                speakReply(rawReplyText)
+                val hasEmptyError = result.error != null && result.finalText.isBlank()
+                if (hasEmptyError) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        component = "Chat",
+                        message = "Model=${result.modelUsed.ifBlank { "none" }} HTTP=${result.httpStatus}: ${result.error}"
+                    )
+                    if (activeChatGeneration.get() == generation) {
+                        _chatErrorState.value = ChatErrorBannerState(
+                            message = formatUserFriendlyChatError(result),
+                            failedPrompt = effectivePrompt,
+                            httpStatus = result.httpStatus,
+                            modelId = result.modelUsed,
+                            retryable = true
+                        )
+                    }
+                    return@launch
+                }
+
+                val rawReplyText = result.finalText.ifBlank { "Done." }
+                if (DirectedSpeechGate.detectCalmSupportiveStateShift(rawReplyText)) {
+                    BondEscalationEngine.triggerInstantStressOverride(
+                        context = appContext,
+                        reason = "text_chat_state_shift_calm_supportive"
+                    )
+                }
+                val strippedBase = PlayfulTtsModulator.stripAllTagsForDisplay(rawReplyText).ifBlank { rawReplyText }
+                val creatorGuarded = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
+                    userText = effectivePrompt,
+                    candidateReply = strippedBase,
+                    companionName = v5Manifest.companionName,
+                    creatorName = autoCfg.userName.ifBlank { v5Manifest.creatorName }
+                )
+                val greetingGuarded = if (result.error == null) {
+                    com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.guardAndRecordOutgoingReply(
+                        context = appContext,
+                        candidateReply = creatorGuarded.finalText
+                    )
+                } else {
+                    com.jarvis.assistant.hyperawareness.OpeningGuardResult(false, creatorGuarded.finalText, "error_reply")
+                }
+                val replyText = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                    .scrubStageTagsFromUiText(greetingGuarded.finalText)
+                    .ifBlank { greetingGuarded.finalText }
+
+                val assistantMsg = ChatMessageItem(
+                    id = "a_${UUID.randomUUID().toString().take(8)}",
+                    role = "assistant",
+                    text = replyText,
+                    timestampMs = System.currentTimeMillis(),
+                    toolLogs = toolLogs,
+                    groundingSources = result.groundingSources,
+                    webSearchQueries = result.webSearchQueries,
+                    sessionId = targetSessionId
+                )
+                // Persist assistant reply only if the session still exists (wasn't deleted while streaming)
+                if (vault.getSessionById(targetSessionId) != null && _pendingUndoDelete.value?.session?.id != targetSessionId) {
+                    vault.insertMessageAndTouchSession(
+                        sessionId = targetSessionId,
+                        item = assistantMsg,
+                        fallbackMode = ChatSessionMode.CHAT
+                    )
+                }
+
+                if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                    _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                    _streamingAssistantDraft.value = ""
+                    _isChatStreaming.value = false
+                    if (result.error != null) {
+                        _chatErrorState.value = ChatErrorBannerState(
+                            message = formatUserFriendlyChatError(result),
+                            failedPrompt = effectivePrompt,
+                            httpStatus = result.httpStatus,
+                            modelId = result.modelUsed,
+                            retryable = true
+                        )
+                    }
+                }
+
+                // Non-blocking async post-turn memory, diagnostics & auto-title work (never stalls UI)
+                if (result.error == null && replyText.isNotBlank()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            UnifiedConversationMemory.recordTurn(
+                                surface = UnifiedDialogueSurface.TEXT_CHAT,
+                                role = UnifiedDialogueRole.JARVIS,
+                                rawText = replyText
+                            )
+                        }
+                        if (v5ActiveParked != null) {
+                            runCatching {
+                                com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.markThreadResumed(
+                                    appContext,
+                                    v5ActiveParked.id
+                                )
+                            }
+                        }
+                        runCatching {
+                            com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.onReassuringReplyCompleted(
+                                context = appContext,
+                                isP1ToP3OrCallActive = !JarvisGlobalArbitrator.isClearForCompanion().first
+                            )
+                        }
+                        if (result.finalText.isNotBlank() && chatBriefingPayload != null && chatBriefingPayload.itemIds.isNotEmpty()) {
+                            runCatching {
+                                AutoReplyBriefingCoordinator.markBatchBriefedByVoiceOrChat(
+                                    appContext,
+                                    chatBriefingPayload.itemIds
+                                )
+                                latestChatBriefingIds.set(emptyList())
+                            }
+                        }
+                        refreshV5Diagnostics()
+                    }
+                }
+
+                if (isFirstTurnInSession &&
+                    result.error == null &&
+                    currentSettings.hasGeminiApiKey &&
+                    offlineSpeechFallback.checkCurrentlyOnline()
+                ) {
+                    launchAutoTitleRefinement(
+                        sessionId = targetSessionId,
+                        apiKey = currentSettings.geminiApiKey,
+                        userPrompt = effectivePrompt,
+                        assistantReply = replyText
+                    )
+                }
+
+                val latestSettings = settings.value
+                if (result.error == null &&
+                    replyText.isNotBlank() &&
+                    latestSettings.spokenRepliesEnabled &&
+                    !_liveState.value.isActive &&
+                    activeChatGeneration.get() == generation
+                ) {
+                    speakReply(rawReplyText)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "ChatViewModel",
+                    message = "Chat turn failed cleanly without hanging",
+                    throwable = t
+                )
+                if (activeChatGeneration.get() == generation) {
+                    _chatErrorState.value = ChatErrorBannerState(
+                        message = t.message?.take(180)?.ifBlank { null }
+                            ?: "Couldn't complete that message. Tap Retry to try again.",
+                        failedPrompt = effectivePrompt,
+                        retryable = true
+                    )
+                }
+            } finally {
+                if (activeChatGeneration.get() == generation) {
+                    _streamingAssistantDraft.value = ""
+                    _isChatStreaming.value = false
+                }
             }
         }
     }
@@ -2904,6 +3039,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val currentSid = _activeSessionId.value
         _streamingAssistantDraft.value = ""
         _isChatStreaming.value = false
+        _chatErrorState.value = null
         if (draft.isNotEmpty() && currentSid != null) {
             viewModelScope.launch(Dispatchers.IO) {
                 if (vault.getSessionById(currentSid) != null) {
@@ -2940,6 +3076,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopAnySpokenReply()
         _isChatStreaming.value = false
         _streamingAssistantDraft.value = ""
+        _chatErrorState.value = null
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
         _activeSessionId.value = null
@@ -2965,6 +3102,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             stopAnySpokenReply()
             _isChatStreaming.value = false
             _streamingAssistantDraft.value = ""
+            _chatErrorState.value = null
             _pendingImageBase64.value = null
             _pendingAttachment.value = null
         }
@@ -3282,6 +3420,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (clean.isEmpty()) {
             _isValidatingApiKey.value = false
             settingsStore.update { it.copy(geminiApiKey = "") }
+            com.jarvis.assistant.voice.GeminiModelResolver.clearModelCacheOnly()
             CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
             showToast("Gemini API key cleared.")
@@ -3294,6 +3433,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         settingsStore.update { it.copy(geminiApiKey = clean) }
+        com.jarvis.assistant.voice.GeminiModelResolver.clearModelCacheOnly()
+        com.jarvis.assistant.voice.GeminiModelResolver.prewarmAsync(appContext, clean)
         CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, clean, "Puck")
         _isValidatingApiKey.value = true
         _apiKeyValidationStatus.value = "Validating key..."
@@ -3305,6 +3446,43 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             _apiKeyValidationStatus.value = msg
             if (!ok && !msg.startsWith("Network unreachable")) {
                 showToast(msg)
+            }
+        }
+    }
+
+    fun saveDeveloperModelOverrides(liveOverride: String, chatOverride: String) {
+        com.jarvis.assistant.voice.GeminiModelResolver.setManualOverrides(
+            context = appContext,
+            liveModelOverride = liveOverride,
+            chatModelOverride = chatOverride
+        )
+        val msg = if (liveOverride.isBlank() && chatOverride.isBlank()) {
+            "Cleared manual model overrides · using automatic ListModels resolution."
+        } else {
+            "Saved Developer Vault model overrides (auto-falls back via ListModels on 404)."
+        }
+        showToast(msg)
+    }
+
+    fun refreshResolvedModelsNow() {
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(settings.value.geminiApiKey)
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            showToast("Add a valid Gemini API key first to query ListModels.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val liveList = com.jarvis.assistant.voice.GeminiModelResolver.resolveLiveCandidates(
+                context = appContext,
+                apiKey = cleanKey,
+                forceRefresh = true
+            )
+            val chatList = com.jarvis.assistant.voice.GeminiModelResolver.resolveChatModels(
+                context = appContext,
+                apiKey = cleanKey,
+                forceRefresh = false
+            )
+            withContext(Dispatchers.Main) {
+                showToast("ListModels refreshed · Live=${liveList.firstOrNull()?.modelId ?: "none"} · Chat=${chatList.firstOrNull() ?: "none"}")
             }
         }
     }
