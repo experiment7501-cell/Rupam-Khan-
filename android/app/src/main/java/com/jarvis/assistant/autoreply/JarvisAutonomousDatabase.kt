@@ -263,8 +263,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         super.onConfigure(db)
         // V4.5 Safeguard #1: SQLite WAL mode + 5000ms busy_timeout for zero lock contention across workers & UI
         runCatching { db.enableWriteAheadLogging() }
-        runCatching { db.rawQuery("PRAGMA journal_mode=WAL", null).use { } }
-        runCatching { db.rawQuery("PRAGMA busy_timeout=5000", null).use { } }
+        runCatching { db.rawQuery("PRAGMA journal_mode=WAL", null).use { it.moveToFirst() } }
+        runCatching { db.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() } }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -4111,12 +4111,24 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val snippet = if (normFact.length >= 6) normFact.take(28) else ""
         var totalDeleted = 0
 
+        val factKeywords = normFact.split(" ")
+            .filter { it.length >= 5 && it !in setOf("about", "building", "there", "their", "would", "could", "should", "thing", "really", "today") }
+            .toSet()
+
         fun matches(candidateText: String): Boolean {
             if (snippet.isEmpty()) return false
             val normRow = MemoryTopicHasher.normalizeFactKey(candidateText)
-            return normRow == normFact ||
+            if (normRow == normFact ||
                 normRow.contains(snippet) ||
                 (normRow.length >= 8 && normFact.contains(normRow.take(28)))
+            ) {
+                return true
+            }
+            if (factKeywords.size >= 2) {
+                val rowWords = normRow.split(" ").filter { it.length >= 5 }.toSet()
+                if (factKeywords.intersect(rowWords).size >= 2) return true
+            }
+            return false
         }
 
         // 1. daydream_sparks (by linkedMemoryIds OR sparkAngle match)

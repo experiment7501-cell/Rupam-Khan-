@@ -108,20 +108,20 @@ class JarvisV45HyperRealismTest {
         )
         assertTrue("SQLite busy_timeout should be configured >= 5000ms", db.querySqliteBusyTimeoutMs() >= 5000)
 
-        val (_, nowMs) = fixedClockAt(19, 0)
+        val nowMs = System.currentTimeMillis()
         val memId = "mem_v45_startup_01"
         val repo = UnifiedMemoryRepository.getInstance(context)
         db.upsertEpisodicMemory(
             EpisodicMemoryRecord(
                 id = memId,
+                category = EpisodicMemoryCategory.PROJECT_HOBBY,
                 factSummary = "Building an indie Android startup app",
-                category = EpisodicMemoryCategory.PROJECT,
                 emotionalTone = EpisodicEmotionalTone.EXCITED,
-                sourceType = EpisodicSourceType.TEXT_CHAT,
-                createdAt = nowMs,
-                lastReferencedAt = nowMs,
                 salienceScore = 0.9f,
-                expiresAt = nowMs + 7L * 24L * 3600_000L
+                sourceType = EpisodicSourceType.DIRECT_CHAT,
+                lastMentionedAtMillis = nowMs,
+                createdAtMillis = nowMs,
+                expiresAtMillis = nowMs + 7L * 24L * 3600_000L
             )
         )
         db.upsertLoreItem(
@@ -172,7 +172,7 @@ class JarvisV45HyperRealismTest {
         )
 
         // Verify AES-256-GCM encryption at rest (raw SQLite column must NOT store plaintext)
-        val rawCursor = db.readableDatabase.rawQuery("SELECT spark_angle FROM daydream_sparks WHERE id = ?", arrayOf("spark_startup_1"))
+        val rawCursor = db.readableDatabase.rawQuery("SELECT spark_angle_enc FROM daydream_sparks WHERE id = ?", arrayOf("spark_startup_1"))
         rawCursor.use {
             assertTrue(it.moveToFirst())
             val storedCipher = it.getString(0)
@@ -215,9 +215,13 @@ class JarvisV45HyperRealismTest {
         }
         val payload = UnifiedSoulStatePayload(
             surface = JarvisBrainSurface.TEXT_CHAT,
-            userDisplayName = "Sir",
+            userName = "",
+            userHonorific = "Sir",
             language = AssistantLanguage.HINGLISH,
-            bondStage = BondStage.STAGE_4_BEST_FRIEND,
+            bondState = CompanionBondStateRecord(
+                bondScore = 70,
+                highestUnlockedStage = 4
+            ),
             groundedMemoryLines = hugeMemoryList,
             approvedSlangPhrases = listOf("scene set hai", "ekdum solid", "full vibe", "extra slang 4", "extra slang 5"),
             loreAndStoryArcLines = listOf("Lore 1", "Arc 2", "Extra Arc 3"),
@@ -237,10 +241,10 @@ class JarvisV45HyperRealismTest {
         assertTrue("Approved slang cap <= 3", budgeted.approvedSlang.size <= UnifiedJarvisSoulProvider.MAX_V45_SLANG_ITEMS)
         assertTrue("Lore + Story Arcs cap <= 2", budgeted.loreAndArcs.size <= UnifiedJarvisSoulProvider.MAX_V45_LORE_AND_ARC_ITEMS)
 
-        val prompt = UnifiedJarvisSoulProvider.buildUnifiedSystemPrompt(payload)
+        val prompt = UnifiedJarvisSoulProvider.buildUnifiedSoulPromptSection(payload)
         assertFalse("Prompt must NEVER hardcode 'Rupam'", prompt.contains("Rupam", ignoreCase = true))
         assertTrue("Clean-slate Sir identity preserved", prompt.contains("Sir"))
-        assertTrue("V2.5/V3 contract preserved: V3 affective engine block present", prompt.contains("V3_AFFECTIVE_NEUROCHEMISTRY") || prompt.contains("AFFECTIVE"))
+        assertTrue("V2.5/V3 contract preserved: V3 affective engine block present", prompt.contains("V3 Affective Neurochemistry:"))
 
         // 7-day Mutual Growth anti-repeat gate
         MutualGrowthEngine.observeTurnForMutualGrowth(
@@ -348,7 +352,7 @@ class JarvisV45HyperRealismTest {
     fun lateNightCallPacer_andWingmanShield_repoStrip_and3hRestartSurvival() {
         val (lateClock, lateMs) = fixedClockAt(23, 45)
         LateNightCallPacer.clockOverrideForTesting = lateClock
-        ConversationalHyperAwarenessEngine.enterActiveDialogue("v45_late_night_call")
+        ConversationalHyperAwarenessEngine.resetToActiveDialogue("v45_late_night_call")
 
         assertEquals(
             "Late-night active voice timeout must extend to 25s",
@@ -483,20 +487,21 @@ class JarvisV45HyperRealismTest {
         )
         assertTrue(started.handled)
         assertEquals(VisualCoPresenceMode.SCREEN_A11Y, started.mode)
-        assertTrue(VisualCoPresenceEngine.tryAcquireScreenshotSlot(t))
-        assertFalse("Screenshots within < 1500ms must be throttled", VisualCoPresenceEngine.tryAcquireScreenshotSlot(t + 800L))
-        assertTrue("Screenshots after >= 1500ms must succeed", VisualCoPresenceEngine.tryAcquireScreenshotSlot(t + 1_600L))
+        assertTrue(VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = t).first)
+        assertFalse("Screenshots within < 1500ms must be throttled", VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = t + 800L).first)
+        assertTrue("Screenshots after >= 1500ms must succeed", VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = t + 1_600L).first)
 
         // Explicit RAM-only release executes in finally
         val released = AtomicBoolean(false)
-        VisualCoPresenceEngine.withEphemeralFrame(onReleaseFrame = { released.set(true) }) { "frame_processed" }
+        VisualCoPresenceEngine.withTransientFrameCleanup(onReleaseFrame = { released.set(true) }) { "frame_processed" }
         assertTrue("Frame release callback must always execute", released.get())
 
         // Hard 60-second inactivity auto-kill TTL
-        assertFalse(
+        assertTrue(
             "Visual Co-Presence must auto-kill after 60s inactivity",
-            VisualCoPresenceEngine.checkAndEnforceHardTtl(t + 62_000L).active
+            VisualCoPresenceEngine.checkAndEnforceHardTtl(t + 62_000L)
         )
+        assertFalse(VisualCoPresenceEngine.currentState.active)
     }
 
     // =========================================================================
@@ -549,27 +554,27 @@ class JarvisV45HyperRealismTest {
         db.upsertEpisodicMemory(
             EpisodicMemoryRecord(
                 id = "mem_daydream_a",
+                category = EpisodicMemoryCategory.PREFERENCE,
                 factSummary = "Loves rainy rooftop coffee evenings",
-                category = EpisodicMemoryCategory.HABIT_PREFERENCE,
-                emotionalTone = EpisodicEmotionalTone.WARM_POSITIVE,
-                sourceType = EpisodicSourceType.TEXT_CHAT,
-                createdAt = day1Ms,
-                lastReferencedAt = day1Ms,
+                emotionalTone = EpisodicEmotionalTone.POSITIVE,
                 salienceScore = 0.85f,
-                expiresAt = day1Ms + 10L * 24L * 3600_000L
+                sourceType = EpisodicSourceType.DIRECT_CHAT,
+                lastMentionedAtMillis = day1Ms,
+                createdAtMillis = day1Ms,
+                expiresAtMillis = day1Ms + 10L * 24L * 3600_000L
             )
         )
         db.upsertEpisodicMemory(
             EpisodicMemoryRecord(
                 id = "mem_daydream_b",
+                category = EpisodicMemoryCategory.PROJECT_HOBBY,
                 factSummary = "Learning acoustic guitar chords on weekends",
-                category = EpisodicMemoryCategory.PROJECT,
                 emotionalTone = EpisodicEmotionalTone.EXCITED,
-                sourceType = EpisodicSourceType.TEXT_CHAT,
-                createdAt = day1Ms,
-                lastReferencedAt = day1Ms,
                 salienceScore = 0.85f,
-                expiresAt = day1Ms + 10L * 24L * 3600_000L
+                sourceType = EpisodicSourceType.DIRECT_CHAT,
+                lastMentionedAtMillis = day1Ms,
+                createdAtMillis = day1Ms,
+                expiresAtMillis = day1Ms + 10L * 24L * 3600_000L
             )
         )
 
@@ -699,9 +704,9 @@ class JarvisV45HyperRealismTest {
             "Calm sanctuary must shift Living Orb to Deep-Teal/Warm-Amber preset",
             LivingOrbMoodPreset.AMBIENT_CALM_TEAL_AMBER,
             resolveLivingOrbMoodPreset(
-                affective = JarvisAffectiveStateRecord(),
-                bioClockPhase = BioClockPhase.DAY_PEAK,
-                ambientCalmActive = true
+                affectiveState = JarvisAffectiveStateRecord(),
+                bioClockPhase = BioClockPhase.SHARP_DAY,
+                ambientCalmAuraActive = true
             )
         )
 
