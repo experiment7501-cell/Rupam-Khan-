@@ -259,19 +259,56 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Volatile
     internal var keepSimulatedFailureAfterRepair: Boolean = false
 
+    init {
+        // Enable WAL at SQLiteOpenHelper level so connections open with ENABLE_WRITE_AHEAD_LOGGING from the start
+        runCatching { setWriteAheadLoggingEnabled(true) }
+    }
+
+    private fun configureConnectionPragmas(
+        db: SQLiteDatabase,
+        allowTransactionForPrimary: Boolean
+    ) {
+        // V4.5 Safeguard #1: Enable WAL FIRST so pool reconfiguration never drops per-connection PRAGMAs
+        if (!db.isWriteAheadLoggingEnabled) {
+            runCatching { db.enableWriteAheadLogging() }
+        }
+        runCatching { db.rawQuery("PRAGMA journal_mode = WAL", null).use { it.moveToFirst() } }
+        // Apply busy_timeout = 5000 via rawQuery (never execSQL for row-returning PRAGMAs)
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
+        // Also pin to primary writable connection when safe so writers & WAL readers both enforce >= 5000ms
+        if (allowTransactionForPrimary && !db.isReadOnly && !db.inTransaction()) {
+            runCatching {
+                db.beginTransactionNonExclusive()
+                try {
+                    db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        // V4.5 Safeguard #1: SQLite WAL mode + 5000ms busy_timeout for zero lock contention across workers & UI
-        runCatching { db.enableWriteAheadLogging() }
-        runCatching { db.rawQuery("PRAGMA journal_mode=WAL", null).use { it.moveToFirst() } }
-        runCatching { db.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() } }
+        configureConnectionPragmas(db, allowTransactionForPrimary = false)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        configureConnectionPragmas(db, allowTransactionForPrimary = true)
+        if (!db.isReadOnly) {
+            ensureSupplementalPhase3SchemaLocked(db)
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
+        ensureSharedSlangSchemaColumns(db)
         ensureAllIndexes(db)
+        supplementalSchemaEnsured = true
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -293,6 +330,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
+        ensureSharedSlangSchemaColumns(db)
         backfillLegacyHistoryColumns(db)
         backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
@@ -534,6 +572,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_SHARED_SLANG_VAULT (
                 phrase TEXT PRIMARY KEY,
+                phrase_enc TEXT NOT NULL DEFAULT '',
                 usage_count INTEGER NOT NULL DEFAULT 1,
                 distinct_days INTEGER NOT NULL DEFAULT 1,
                 last_seen_day_key TEXT NOT NULL DEFAULT '',
@@ -701,6 +740,15 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    private fun ensureSharedSlangSchemaColumns(db: SQLiteDatabase) {
+        val existing = readExistingColumns(db, TABLE_SHARED_SLANG_VAULT)
+        if ("phrase_enc" !in existing) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_SHARED_SLANG_VAULT ADD COLUMN phrase_enc TEXT NOT NULL DEFAULT ''")
+            }
+        }
+    }
+
     @Volatile
     private var supplementalSchemaEnsured = false
 
@@ -709,6 +757,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
+        ensureSharedSlangSchemaColumns(db)
         backfillLegacyFollowUpColumns(db)
         runCatching {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
@@ -3685,21 +3734,51 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun querySqliteBusyTimeoutMs(): Int {
         return runCatching {
-            writableDatabase.rawQuery("PRAGMA busy_timeout", null).use { c ->
-                if (c.moveToFirst()) c.getInt(0) else 0
+            val db = writableDatabase
+            if (!db.isReadOnly && !db.inTransaction()) {
+                db.beginTransactionNonExclusive()
+                try {
+                    db.rawQuery("PRAGMA busy_timeout", null).use { c ->
+                        if (c.moveToFirst()) c.getInt(0) else 0
+                    }
+                } finally {
+                    db.endTransaction()
+                }
+            } else {
+                db.rawQuery("PRAGMA busy_timeout", null).use { c ->
+                    if (c.moveToFirst()) c.getInt(0) else 0
+                }
             }
         }.getOrDefault(0)
     }
 
     // --- 1. shared_slang_vault ---
 
+    private fun normalizeSlangKey(raw: String): String =
+        raw.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    private fun computeDeterministicSlangHashKey(normalizedPhrase: String): String {
+        return runCatching {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("slang:$normalizedPhrase".toByteArray(Charsets.UTF_8))
+            "slang_" + digest.take(16).joinToString("") { b -> "%02x".format(Locale.US, b) }
+        }.getOrElse {
+            "slang_${normalizedPhrase.hashCode()}"
+        }
+    }
+
     @Synchronized
     fun upsertSharedSlang(record: SharedSlangRecord) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val key = record.phrase.trim().lowercase(Locale.ROOT)
-        if (key.isBlank()) return
+        val norm = normalizeSlangKey(record.phrase)
+        if (norm.isBlank()) return
+        val hashKey = computeDeterministicSlangHashKey(norm)
+        if (norm != hashKey) {
+            writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, "phrase = ?", arrayOf(norm))
+        }
         val cv = ContentValues().apply {
-            put("phrase", key)
+            put("phrase", hashKey)
+            put("phrase_enc", encryptField(norm))
             put("usage_count", record.usageCount.coerceAtLeast(1))
             put("distinct_days", record.distinctDays.coerceAtLeast(1))
             put("last_seen_day_key", record.lastSeenDayKey)
@@ -3712,20 +3791,24 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun getSharedSlang(phrase: String): SharedSlangRecord? {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val key = phrase.trim().lowercase(Locale.ROOT)
-        if (key.isBlank()) return null
+        val norm = normalizeSlangKey(phrase)
+        if (norm.isBlank()) return null
+        val hashKey = computeDeterministicSlangHashKey(norm)
         readableDatabase.rawQuery(
-            "SELECT phrase, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE phrase = ? LIMIT 1",
-            arrayOf(key)
+            "SELECT phrase, phrase_enc, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE phrase = ? OR phrase = ? LIMIT 1",
+            arrayOf(hashKey, norm)
         ).use { c ->
             if (!c.moveToFirst()) return null
+            val storedKey = c.getString(0).orEmpty()
+            val enc = c.getString(1).orEmpty()
+            val resolvedPhrase = decryptField(enc).ifBlank { storedKey }
             return SharedSlangRecord(
-                phrase = c.getString(0),
-                usageCount = c.getInt(1),
-                distinctDays = c.getInt(2),
-                lastSeenDayKey = c.getString(3).orEmpty(),
-                lastUsedByJarvisAt = c.getLong(4),
-                approved = c.getInt(5) != 0
+                phrase = resolvedPhrase,
+                usageCount = c.getInt(2),
+                distinctDays = c.getInt(3),
+                lastSeenDayKey = c.getString(4).orEmpty(),
+                lastUsedByJarvisAt = c.getLong(5),
+                approved = c.getInt(6) != 0
             )
         }
     }
@@ -3735,17 +3818,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val out = mutableListOf<SharedSlangRecord>()
         readableDatabase.rawQuery(
-            "SELECT phrase, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE approved = 1 ORDER BY usage_count DESC, last_used_by_jarvis_at ASC LIMIT ?",
+            "SELECT phrase, phrase_enc, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE approved = 1 ORDER BY usage_count DESC, last_used_by_jarvis_at ASC LIMIT ?",
             arrayOf(limit.coerceIn(1, 12).toString())
         ).use { c ->
             while (c.moveToNext()) {
+                val storedKey = c.getString(0).orEmpty()
+                val enc = c.getString(1).orEmpty()
+                val resolvedPhrase = decryptField(enc).ifBlank { storedKey }
                 out.add(
                     SharedSlangRecord(
-                        phrase = c.getString(0),
-                        usageCount = c.getInt(1),
-                        distinctDays = c.getInt(2),
-                        lastSeenDayKey = c.getString(3).orEmpty(),
-                        lastUsedByJarvisAt = c.getLong(4),
+                        phrase = resolvedPhrase,
+                        usageCount = c.getInt(2),
+                        distinctDays = c.getInt(3),
+                        lastSeenDayKey = c.getString(4).orEmpty(),
+                        lastUsedByJarvisAt = c.getLong(5),
                         approved = true
                     )
                 )
@@ -3757,10 +3843,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun markSharedSlangUsedByJarvis(phrase: String, nowMs: Long) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val key = phrase.trim().lowercase(Locale.ROOT)
-        if (key.isBlank()) return
+        val norm = normalizeSlangKey(phrase)
+        if (norm.isBlank()) return
+        val hashKey = computeDeterministicSlangHashKey(norm)
         val cv = ContentValues().apply { put("last_used_by_jarvis_at", nowMs) }
-        writableDatabase.update(TABLE_SHARED_SLANG_VAULT, cv, "phrase = ?", arrayOf(key))
+        writableDatabase.update(TABLE_SHARED_SLANG_VAULT, cv, "phrase = ? OR phrase = ?", arrayOf(hashKey, norm))
     }
 
     // --- 2. lore_vault ---
@@ -4194,16 +4281,18 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
         // 6. shared_slang_vault (only if phrase appears in deleted fact verbatim)
         if (snippet.isNotEmpty()) {
-            val slangPhrases = mutableListOf<String>()
-            readableDatabase.rawQuery("SELECT phrase FROM $TABLE_SHARED_SLANG_VAULT", null).use { c ->
+            val slangKeys = mutableListOf<String>()
+            readableDatabase.rawQuery("SELECT phrase, phrase_enc FROM $TABLE_SHARED_SLANG_VAULT", null).use { c ->
                 while (c.moveToNext()) {
-                    val p = c.getString(0).orEmpty()
-                    if (p.length >= 4 && normFact == MemoryTopicHasher.normalizeFactKey(p)) {
-                        slangPhrases.add(p)
+                    val key = c.getString(0).orEmpty()
+                    val enc = c.getString(1).orEmpty()
+                    val plainPhrase = decryptField(enc).ifBlank { key }
+                    if (plainPhrase.length >= 4 && normFact == MemoryTopicHasher.normalizeFactKey(plainPhrase)) {
+                        slangKeys.add(key)
                     }
                 }
             }
-            slangPhrases.forEach { totalDeleted += writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, "phrase = ?", arrayOf(it)) }
+            slangKeys.forEach { totalDeleted += writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, "phrase = ?", arrayOf(it)) }
         }
 
         return totalDeleted

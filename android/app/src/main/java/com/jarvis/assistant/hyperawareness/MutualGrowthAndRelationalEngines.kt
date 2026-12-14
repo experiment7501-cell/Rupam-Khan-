@@ -21,10 +21,46 @@ object SlangAndLoreEngine {
     const val MIN_DISTINCT_DAYS_TO_APPROVE = 2
     const val ANTI_CRINGE_MIN_TURNS_GAP = 3
 
-    private val CANDIDATE_SLANG_PATTERNS = listOf(
-        Regex("\\b(scene\\s+set\\s+hai|scene\\s+on\\s+hai|full\\s+scene|full\\s+vibe|ekdum\\s+solid|bilkul\\s+solid|sorted\\s+hai|chill\\s+scene|heavy\\s+scene|pakka\\s+scene|bawaal\\s+hai|op\\s+scene|mast\\s+scene|zyada\\s+hi|bhai\\s+scene|khatarnak\\s+hai|kadak\\s+hai|jhakaas|solid\\s+hai|vibe\\s+hai)\\b", RegexOption.IGNORE_CASE),
-        Regex("\\b(no\\s+cap|lowkey|highkey|big\\s+w|massive\\s+w|let'?s\\s+gooo?|cooked\\s+hard|locked\\s+in|clean\\s+af|straight\\s+fire|peak\\s+vibes|zero\\s+chill)\\b", RegexOption.IGNORE_CASE)
+    private data class SlangSpanMatch(
+        val start: Int,
+        val endExclusive: Int,
+        val phrase: String
     )
+
+    private val CANDIDATE_SLANG_PHRASE_PATTERNS = listOf(
+        "scene\\s+set\\s+hai",
+        "scene\\s+on\\s+hai",
+        "full\\s+scene",
+        "full\\s+vibe",
+        "ekdum\\s+solid",
+        "bilkul\\s+solid",
+        "sorted\\s+hai",
+        "chill\\s+scene",
+        "heavy\\s+scene",
+        "pakka\\s+scene",
+        "bawaal\\s+hai",
+        "op\\s+scene",
+        "mast\\s+scene",
+        "zyada\\s+hi",
+        "bhai\\s+scene",
+        "khatarnak\\s+hai",
+        "kadak\\s+hai",
+        "jhakaas",
+        "solid\\s+hai",
+        "vibe\\s+hai",
+        "no\\s+cap",
+        "lowkey",
+        "highkey",
+        "big\\s+w",
+        "massive\\s+w",
+        "let'?s\\s+gooo?",
+        "cooked\\s+hard",
+        "locked\\s+in",
+        "clean\\s+af",
+        "straight\\s+fire",
+        "peak\\s+vibes",
+        "zero\\s+chill"
+    ).map { pattern -> Regex("\\b($pattern)\\b", RegexOption.IGNORE_CASE) }
 
     private val BLOCKED_NOISE_REGEX = Regex(
         "(?:https?://|www\\.|\\d{4,}|\\b(?:fuck|fucking|shit|bitch|asshole|madarchod|behenchod|bhosdike|chutiya|gaand|lund|randi|otp|pin|cvv|password)\\b)",
@@ -51,15 +87,39 @@ object SlangAndLoreEngine {
         if (UnifiedMemoryRepository.containsBlockedPrivateSecret(clean)) return emptyList()
 
         val dayKey = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate().toString()
-        val foundPhrases = LinkedHashSet<String>()
-        for (regex in CANDIDATE_SLANG_PATTERNS) {
+        val allMatches = mutableListOf<SlangSpanMatch>()
+        for (regex in CANDIDATE_SLANG_PHRASE_PATTERNS) {
             regex.findAll(clean).forEach { m ->
                 val p = normalizeSlangPhrase(m.value)
                 if (isSafeSlangPhrase(p)) {
-                    foundPhrases.add(p)
+                    allMatches.add(
+                        SlangSpanMatch(
+                            start = m.range.first,
+                            endExclusive = m.range.last + 1,
+                            phrase = p
+                        )
+                    )
                 }
             }
         }
+        if (allMatches.isEmpty()) return emptyList()
+
+        // Resolve overlapping phrase spans deterministically by preferring the longest phrase match
+        val selectedMatches = mutableListOf<SlangSpanMatch>()
+        val sortedByLength = allMatches.sortedWith(
+            compareByDescending<SlangSpanMatch> { it.endExclusive - it.start }
+                .thenBy { it.start }
+        )
+        for (candidate in sortedByLength) {
+            val overlapsExisting = selectedMatches.any { chosen ->
+                candidate.start < chosen.endExclusive && candidate.endExclusive > chosen.start
+            }
+            if (!overlapsExisting) {
+                selectedMatches.add(candidate)
+            }
+        }
+        val foundPhrases = LinkedHashSet<String>()
+        selectedMatches.sortedBy { it.start }.forEach { foundPhrases.add(it.phrase) }
         if (foundPhrases.isEmpty()) return emptyList()
 
         val updatedList = mutableListOf<SharedSlangRecord>()
