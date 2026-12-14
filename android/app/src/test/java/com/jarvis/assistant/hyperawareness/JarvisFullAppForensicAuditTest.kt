@@ -179,7 +179,7 @@ class JarvisFullAppForensicAuditTest {
         val bond = db.getCompanionBondState()
         val aff = db.getAffectiveState()
         assertEquals(0, bond.bondScore)
-        assertEquals(0, bond.roastTolerance)
+        assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, bond.roastTolerance)
         assertEquals(1, bond.highestUnlockedStage)
         assertEquals(60f, aff.valence, 0.01f)
         assertEquals(50f, aff.arousal, 0.01f)
@@ -339,35 +339,61 @@ class JarvisFullAppForensicAuditTest {
     @Test
     fun audit07_visualCoPresencePrivacyFirewallThrottleAnd60sTtl_locked() {
         val now = 1_760_200_000_000L
-        assertFalse("Visual Co-Presence must be OFF by default", VisualCoPresenceEngine.currentState.active)
-
-        val blockedUpi = VisualCoPresenceEngine.handleVoiceCue(
-            transcript = "screen dekh",
-            foregroundPackage = "com.phonepe.app",
-            nowMillis = now
+        VisualCoPresenceEngine.clearForTesting()
+        VisualCoPresenceEngine.clockOverrideForTesting = java.time.Clock.fixed(
+            java.time.Instant.ofEpochMilli(now),
+            java.time.ZoneOffset.UTC
         )
-        assertTrue(blockedUpi.handled)
-        assertTrue(blockedUpi.privacyBlocked)
-        assertEquals(VisualCoPresenceEngine.PRIVACY_REFUSAL_LINE, blockedUpi.replyOverride)
-        assertFalse(VisualCoPresenceEngine.currentState.active)
+        try {
+            assertFalse("Visual Co-Presence must be OFF by default", VisualCoPresenceEngine.currentState.active)
 
-        val blockedFlagSecure = VisualCoPresenceEngine.evaluatePrivacyFirewall(
-            foregroundPackage = "com.example.app",
-            isFlagSecureWindow = true
-        )
-        assertFalse(blockedFlagSecure.allowed)
+            val blockedUpi = VisualCoPresenceEngine.handleVoiceCue(
+                transcript = "screen dekh",
+                foregroundPackage = "com.phonepe.app",
+                nowMillis = now
+            )
+            assertTrue(blockedUpi.handled)
+            assertTrue(blockedUpi.privacyBlocked)
+            assertEquals(VisualCoPresenceEngine.PRIVACY_REFUSAL_LINE, blockedUpi.replyOverride)
+            assertFalse(VisualCoPresenceEngine.currentState.active)
 
-        val started = VisualCoPresenceEngine.handleVoiceCue(
-            transcript = "camera dekh",
-            nowMillis = now
-        )
-        assertTrue(started.handled)
-        assertEquals(VisualCoPresenceMode.CAMERA_IMAGE_ONLY, started.mode)
-        assertTrue(VisualCoPresenceEngine.currentState.active)
+            val blockedFlagSecure = VisualCoPresenceEngine.evaluatePrivacyFirewall(
+                foregroundPackage = "com.example.app",
+                isFlagSecureWindow = true
+            )
+            assertFalse(blockedFlagSecure.allowed)
 
-        // 60s hard inactivity TTL kills session automatically
-        assertTrue(VisualCoPresenceEngine.checkAndEnforceHardTtl(now + 61_000L))
-        assertFalse(VisualCoPresenceEngine.currentState.active)
+            val startedCamera = VisualCoPresenceEngine.handleVoiceCue(
+                transcript = "camera dekh",
+                nowMillis = now
+            )
+            assertTrue(startedCamera.handled)
+            assertEquals(VisualCoPresenceMode.CAMERA_IMAGE_ONLY, startedCamera.mode)
+            assertTrue(VisualCoPresenceEngine.currentState.active)
+
+            // Verify SCREEN_A11Y mode + >=1500ms accessibility screenshot throttle
+            val startedScreen = VisualCoPresenceEngine.handleVoiceCue(
+                transcript = "screen dekh",
+                foregroundPackage = "com.instagram.android",
+                nowMillis = now
+            )
+            assertTrue(startedScreen.handled)
+            assertEquals(VisualCoPresenceMode.SCREEN_A11Y, startedScreen.mode)
+            assertTrue(VisualCoPresenceEngine.currentState.active)
+            assertTrue(VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = now).first)
+            assertFalse(VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = now + 800L).first)
+            assertTrue(VisualCoPresenceEngine.canCaptureAccessibilityScreenshot("com.instagram.android", nowMillis = now + 1_600L).first)
+
+            // 60s hard inactivity TTL kills session automatically
+            VisualCoPresenceEngine.clockOverrideForTesting = java.time.Clock.fixed(
+                java.time.Instant.ofEpochMilli(now + 61_000L),
+                java.time.ZoneOffset.UTC
+            )
+            assertTrue(VisualCoPresenceEngine.checkAndEnforceHardTtl(now + 61_000L))
+            assertFalse(VisualCoPresenceEngine.currentState.active)
+        } finally {
+            VisualCoPresenceEngine.clearForTesting()
+        }
     }
 
     @Test
