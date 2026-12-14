@@ -240,12 +240,15 @@ object SituationalGreetingEngine {
         }
 
         val shouldSpeak = !directIntentBypassed && mode != ReentryMode.SILENT_NETWORK_RECOVERY
+        val isCleanDay0FirstMeeting = prevTs == 0L && !isIncognito &&
+            (addressedUser.isBlank() || addressedUser.trim().equals("Sir", ignoreCase = true))
         val cleanUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 44).ifBlank { "Sir" }
         val directive = buildReentryDirective(
             mode = mode,
             modality = modality,
             language = language,
             addressedUser = cleanUser,
+            isCleanDay0FirstMeeting = isCleanDay0FirstMeeting,
             timeBand = timeBand,
             elapsedMs = elapsedMs,
             wasUnexpectedExit = wasUnexpectedExit,
@@ -273,6 +276,7 @@ object SituationalGreetingEngine {
         modality: GreetingModality,
         language: AssistantLanguage,
         addressedUser: String,
+        isCleanDay0FirstMeeting: Boolean,
         timeBand: LocalTimeBand,
         elapsedMs: Long,
         wasUnexpectedExit: Boolean,
@@ -322,8 +326,12 @@ object SituationalGreetingEngine {
                 "Return after $elapsedLabel (${timeBand.label}): 1-2 crisp sentences for $addressedUser covering only genuine deltas ($deltaSummary)."
             }
             ReentryMode.FRESH_DAY_OPENING -> {
-                val loopNote = if (topicSnippet.isNotBlank()) " Optionally mention open item: $topicSnippet." else ""
-                "Fresh ${timeBand.label} opening for $addressedUser in ${language.displayLabel} (1-2 natural, warm, fresh sentences).$loopNote"
+                if (isCleanDay0FirstMeeting) {
+                    "First-ever Day-0 meeting in ${language.displayLabel} (zero memories yet): give a warm, relaxed 1-2 sentence hello with an audible smile and casually ask what to call them. ZERO 'Sir', ZERO 'wait kar raha', ZERO 'kya plan hai', ZERO butler clichés."
+                } else {
+                    val loopNote = if (topicSnippet.isNotBlank()) " Optionally mention open item: $topicSnippet." else ""
+                    "Fresh ${timeBand.label} opening for $addressedUser in ${language.displayLabel} (1-2 natural, warm, fresh sentences).$loopNote"
+                }
             }
             ReentryMode.SILENT_NETWORK_RECOVERY -> ""
         }
@@ -355,7 +363,7 @@ object SituationalGreetingEngine {
             append("]\n")
             append("- User: \"$addressedUser\" (he/him). Strictly follow active language lock (${language.displayLabel}).\n")
             append("- $tierRule$ambientRule\n")
-            append("- NEVER use robotic clichés (no \"Jai Hind Sir\", no \"kya madad kar sakta hoon\", no \"How can I assist you?\", no \"Good to see you\").")
+            append("- NEVER use robotic or butler clichés (no \"Jai Hind Sir\", no \"Bas aapka hi wait kar raha tha Sir\", no \"aaj kya plan hai\", no \"loud and clear\", no \"kya madad kar sakta hoon\", no \"How can I assist you?\", no \"Good to see you\").")
             append(doNotRepeatLine)
         }.trim()
     }

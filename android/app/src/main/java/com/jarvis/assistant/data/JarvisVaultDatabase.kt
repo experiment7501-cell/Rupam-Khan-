@@ -80,6 +80,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
         runCatching { db.enableWriteAheadLogging() }
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
     }
 
     override fun onCreate(db: SQLiteDatabase) {

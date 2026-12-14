@@ -19,6 +19,10 @@ enum class AfterglowTag(val wireValue: String, val displayLabel: String) {
 
 enum class DominantInternalDrive(val wireValue: String, val displayLabel: String) {
     NONE("NONE", "Balanced"),
+    WARM_COMPANION("WARM_COMPANION", "Warm Companion"),
+    CURIOUS_SPARK("CURIOUS_SPARK", "Curious Spark"),
+    PLAYFUL_BANTER("PLAYFUL_BANTER", "Playful Banter"),
+    HURT_POUT("HURT_POUT", "Mild Hurt Pout"),
     DEEP_EMPATHY("DEEP_EMPATHY", "Deep Empathy"),
     PRIDE_HYPE("PRIDE_HYPE", "Pride Hype"),
     STUBBORN_CARE("STUBBORN_CARE", "Stubborn Care"),
@@ -28,7 +32,7 @@ enum class DominantInternalDrive(val wireValue: String, val displayLabel: String
     companion object {
         fun fromWire(raw: String?): DominantInternalDrive {
             val clean = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
-            return entries.firstOrNull { it.wireValue == clean } ?: NONE
+            return entries.firstOrNull { it.wireValue == clean } ?: WARM_COMPANION
         }
     }
 }
@@ -142,9 +146,9 @@ data class JarvisAffectiveStateRecord(
     }
 
     companion object {
-        const val DEFAULT_VALENCE = 65.0f
+        const val DEFAULT_VALENCE = 60.0f
         const val DEFAULT_AROUSAL = 50.0f
-        const val DEFAULT_ATTACHMENT = 55.0f
+        const val DEFAULT_ATTACHMENT = 15.0f
         const val DEFAULT_HURT_SCORE = 0.0f
         const val MAX_HURT_SCORE = 75.0f
 

@@ -100,6 +100,14 @@ class GeminiLiveClient(
     @Volatile
     private var activeWebSearchEnabled: Boolean = true
 
+    @Volatile
+    private var activeVoiceName: String = AssistantPersonality.LIVE_VOICE_NAME
+
+    private val affectiveDialogEnabledForSession = AtomicBoolean(true)
+
+    val isAffectiveDialogEnabled: Boolean
+        get() = affectiveDialogEnabledForSession.get()
+
     init {
         startPriorityWriterLoop()
     }
@@ -184,7 +192,9 @@ class GeminiLiveClient(
         systemInstruction: String,
         functionDeclarations: JSONArray = JSONArray(),
         webSearchEnabled: Boolean = true,
-        visionEnabled: Boolean = false
+        visionEnabled: Boolean = false,
+        voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
+        enableAffectiveDialog: Boolean = true
     ) {
         val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
@@ -202,6 +212,8 @@ class GeminiLiveClient(
         activeSystemInstruction = systemInstruction
         activeFunctionDeclarations = functionDeclarations
         activeWebSearchEnabled = webSearchEnabled
+        activeVoiceName = AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
+        affectiveDialogEnabledForSession.set(enableAffectiveDialog)
         intentionallyClosed.set(false)
         setupComplete.set(false)
         reconnectAttempts.set(0)
@@ -223,11 +235,21 @@ class GeminiLiveClient(
         webSocket = null
         try {
             activeWs?.close(1000, "User ended session")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "GeminiLiveClient",
+                "WebSocket close exception",
+                e
+            )
         }
         try {
             activeWs?.cancel()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "GeminiLiveClient",
+                "WebSocket cancel exception",
+                e
+            )
         }
         okHttp.dispatcher.cancelAll()
         okHttp.connectionPool.evictAll()
@@ -307,13 +329,22 @@ class GeminiLiveClient(
         if (queued) {
             writerWakeSignal.trySend(Unit)
         }
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveMidCallWhisper(
+            whisperText = statusNote,
+            sent = queued
+        )
         return queued
     }
 
     private fun openSocketInternal() {
         try {
             webSocket?.cancel()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "GeminiLiveClient",
+                "Previous socket cancel warning",
+                e
+            )
         }
         setupComplete.set(false)
         val attempt = reconnectAttempts.get()
@@ -322,12 +353,21 @@ class GeminiLiveClient(
             if (attempt > 0) "Reconnecting ($attempt/$maxReconnectAttempts)..." else "Connecting to Gemini Live..."
         )
 
-        val url = wsUrlOverride?.takeIf { it.isNotBlank() }
-            ?: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$activeApiKey"
-        val req = Request.Builder().url(url).build()
-
         val selectedModel = AssistantPersonality.LIVE_MODEL_CANDIDATES
             .getOrElse(modelCandidateIndex.get()) { AssistantPersonality.LIVE_MODEL_ID }
+        val useAffective = affectiveDialogEnabledForSession.get() &&
+            !selectedModel.contains("gemini-2.0-flash-live", ignoreCase = true)
+        val apiVersion = if (useAffective) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
+        val url = wsUrlOverride?.takeIf { it.isNotBlank() }
+            ?: buildWebSocketUrl(apiKey = activeApiKey, enableAffectiveDialog = useAffective)
+        val req = Request.Builder().url(url).build()
+
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveSetupStatus(
+            apiVersion = apiVersion,
+            modelId = selectedModel,
+            voiceName = activeVoiceName,
+            affectiveDialogActive = useAffective
+        )
         val gen = socketGeneration.incrementAndGet()
 
         webSocket = okHttp.newWebSocket(
@@ -342,7 +382,10 @@ class GeminiLiveClient(
                         systemInstruction = activeSystemInstruction,
                         functionDeclarations = activeFunctionDeclarations,
                         webSearchEnabled = activeWebSearchEnabled,
-                        modelId = selectedModel
+                        modelId = selectedModel,
+                        voiceName = activeVoiceName,
+                        enableAffectiveDialog = useAffective,
+                        temperature = DEFAULT_LIVE_TEMPERATURE
                     )
                     ws.send(setupPayload.toString())
                 }
@@ -382,6 +425,16 @@ class GeminiLiveClient(
                         )
                         return
                     }
+                    if (!wasSetup && isAffectiveSchemaRejectionReason(code, lowerReason) &&
+                        affectiveDialogEnabledForSession.compareAndSet(true, false)
+                    ) {
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Setup rejected affective schema ($code: $reason) — reconnecting cleanly via v1beta fallback"
+                        )
+                        openSocketInternal()
+                        return
+                    }
                     if (!wasSetup && isModelRejectedReason(code, lowerReason)) {
                         val nextIdx = modelCandidateIndex.incrementAndGet()
                         if (nextIdx < AssistantPersonality.LIVE_MODEL_CANDIDATES.size) {
@@ -407,6 +460,11 @@ class GeminiLiveClient(
                     val httpCode = response?.code ?: 0
                     val respErr = try { response?.body?.string()?.lowercase().orEmpty() } catch (_: Exception) { "" }
                     val errMsg = ((t.message ?: "") + " " + respErr).lowercase()
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        "GeminiLiveClient",
+                        "WebSocket failure (HTTP $httpCode)",
+                        t
+                    )
                     if (isAuthFailureReason(httpCode, errMsg)) {
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
@@ -421,6 +479,16 @@ class GeminiLiveClient(
                             LiveConnectionState.QUOTA_ERROR,
                             "Gemini API rate limit reached (HTTP 429). Please retry shortly."
                         )
+                        return
+                    }
+                    if (!wasSetup && isAffectiveSchemaRejectionReason(httpCode, errMsg) &&
+                        affectiveDialogEnabledForSession.compareAndSet(true, false)
+                    ) {
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Handshake rejected affective v1alpha ($httpCode) — falling back cleanly to v1beta"
+                        )
+                        openSocketInternal()
                         return
                     }
                     if (!wasSetup && isModelRejectedReason(httpCode, errMsg)) {
@@ -461,6 +529,22 @@ class GeminiLiveClient(
             lowerText.contains("quota") ||
             lowerText.contains("rate limit") ||
             lowerText.contains("429")
+    }
+
+    private fun isAffectiveSchemaRejectionReason(code: Int, lowerText: String): Boolean {
+        if (lowerText.contains("enableaffectivedialog") ||
+            lowerText.contains("enable_affective_dialog") ||
+            lowerText.contains("affective")
+        ) {
+            return true
+        }
+        val isSchemaCode = code == 1007 || code == 1008 || code == 400
+        val mentionsUnknownField = lowerText.contains("unknown name") ||
+            lowerText.contains("invalid json payload") ||
+            lowerText.contains("cannot find field") ||
+            lowerText.contains("unrecognized") ||
+            lowerText.contains("invalid argument")
+        return isSchemaCode && mentionsUnknownField && !lowerText.contains("model")
     }
 
     private fun isModelRejectedReason(code: Int, lowerText: String): Boolean {
@@ -507,7 +591,12 @@ class GeminiLiveClient(
     private fun handleServerMessage(ws: WebSocket, rawJson: String) {
         val msg = try {
             JSONObject(rawJson)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "GeminiLiveClient",
+                "Malformed JSON frame ignored",
+                e
+            )
             return
         }
 
@@ -526,6 +615,17 @@ class GeminiLiveClient(
                 intentionallyClosed.set(true)
                 ws.close(1000, "Quota error")
                 callbacks.onStateChanged(LiveConnectionState.QUOTA_ERROR, errMessage)
+                return
+            }
+            if (!setupComplete.get() && isAffectiveSchemaRejectionReason(code, lower) &&
+                affectiveDialogEnabledForSession.compareAndSet(true, false)
+            ) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Server rejected affective schema ($code: $errMessage) — reconnecting via v1beta"
+                )
+                runCatching { ws.close(1000, "Affective schema fallback") }
+                openSocketInternal()
                 return
             }
             if (!setupComplete.get() && isModelRejectedReason(code, lower)) {
@@ -580,7 +680,12 @@ class GeminiLiveClient(
                         if (mime.startsWith("audio/") && dataB64.isNotEmpty()) {
                             val pcm = try {
                                 Base64.decode(dataB64, Base64.DEFAULT)
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                    "GeminiLiveClient",
+                                    "Audio base64 decode failed",
+                                    e
+                                )
                                 null
                             }
                             if (pcm != null && pcm.isNotEmpty()) {
@@ -655,6 +760,29 @@ class GeminiLiveClient(
 
     companion object {
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 4
+        const val DEFAULT_LIVE_TEMPERATURE = 0.9
+        const val LIVE_API_VERSION_AFFECTIVE = "v1alpha"
+        const val LIVE_API_VERSION_COMPAT = "v1beta"
+
+        fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = true): String {
+            val apiVersion = if (enableAffectiveDialog) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
+            return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$apiVersion.GenerativeService.BidiGenerateContent?key=$apiKey"
+        }
+
+        fun isAffectiveSchemaRejection(closeCode: Int, reasonText: String): Boolean {
+            val lower = reasonText.lowercase()
+            val codeMatches = closeCode == 1007 || closeCode == 1008 || closeCode == 400
+            val schemaKeyword = lower.contains("enableaffectivedialog") ||
+                lower.contains("enable_affective_dialog") ||
+                lower.contains("unknown name") ||
+                lower.contains("cannot find field") ||
+                lower.contains("invalid json payload") ||
+                lower.contains("invalid argument") ||
+                lower.contains("unsupported")
+            return (codeMatches && schemaKeyword) ||
+                lower.contains("enableaffectivedialog") ||
+                lower.contains("enable_affective_dialog")
+        }
 
         /**
          * Performs a fast HTTP validation of a user-entered Gemini API key for the
@@ -704,7 +832,9 @@ class GeminiLiveClient(
             webSearchEnabled: Boolean = true,
             visionEnabled: Boolean = false,
             modelId: String = AssistantPersonality.LIVE_MODEL_ID,
-            voiceName: String = AssistantPersonality.LIVE_VOICE_NAME
+            voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
+            enableAffectiveDialog: Boolean = true,
+            temperature: Double = DEFAULT_LIVE_TEMPERATURE
         ): JSONObject {
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
@@ -718,6 +848,7 @@ class GeminiLiveClient(
                 if (it.startsWith("models/")) it else "models/$it"
             }
             val isLegacy20Live = normalizedModelId.contains("gemini-2.0-flash-live", ignoreCase = true)
+            val safeTemp = temperature.coerceIn(0.1, 1.4)
 
             return JSONObject().apply {
                 put(
@@ -728,6 +859,10 @@ class GeminiLiveClient(
                             "generationConfig",
                             JSONObject().apply {
                                 put("responseModalities", JSONArray().put("AUDIO"))
+                                put("temperature", safeTemp)
+                                if (enableAffectiveDialog && !isLegacy20Live) {
+                                    put("enableAffectiveDialog", true)
+                                }
                                 put(
                                     "speechConfig",
                                     JSONObject().put(

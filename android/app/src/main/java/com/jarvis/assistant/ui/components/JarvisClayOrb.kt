@@ -376,25 +376,6 @@ fun JarvisClayOrb(
     }
     val breathPhase = rawBreathPhase
 
-    // Natural blink rhythm (3.8s-6.2s) for ultra-minimalist geometric idle eyes
-    var isBlinking by remember { mutableStateOf(false) }
-    LaunchedEffect(animateAmbient, isListening, isSpeaking, isThinking, isMutedIdle, isBootCalibrating) {
-        val idleEyesActive = animateAmbient && !isListening && !isSpeaking && !isThinking && !isMutedIdle && !isBootCalibrating
-        if (!idleEyesActive) {
-            isBlinking = false
-            return@LaunchedEffect
-        }
-        var cycle = 0
-        while (true) {
-            val waitMs = if (bioClockPhase == BioClockPhase.LATE_NIGHT_SOFT) 3600L else (4200L + (cycle % 3) * 850L)
-            delay(waitMs)
-            isBlinking = true
-            delay(130L)
-            isBlinking = false
-            cycle++
-        }
-    }
-
     val targetScale = when {
         isPressed && !isBootCalibrating -> 0.945f
         isMutedIdle -> 1.0f
@@ -936,71 +917,12 @@ fun JarvisClayOrb(
                                 )
                             }
                             else -> {
-                                // Safeguard #4: Ultra-minimalist geometric living eyes (soft dots/crescents,
-                                // never cartoonish eyeballs) nestled subtly above the mic glyph when idle.
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    if (affectiveState != null || bondStage.stageNumber >= 1) {
-                                        Canvas(
-                                            modifier = Modifier
-                                                .size(width = 34.dp, height = 10.dp)
-                                                .testTag("living_orb_minimalist_eyes")
-                                        ) {
-                                            val eyeY = this.size.height * 0.55f
-                                            val leftX = this.size.width * 0.28f
-                                            val rightX = this.size.width * 0.72f
-                                            val strokePx = 1.9.dp.toPx()
-                                            val eyeColor = Color.White.copy(alpha = 0.88f)
-                                            if (isBlinking) {
-                                                val w = 3.2.dp.toPx()
-                                                drawLine(eyeColor, Offset(leftX - w, eyeY), Offset(leftX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
-                                                drawLine(eyeColor, Offset(rightX - w, eyeY), Offset(rightX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
-                                            } else {
-                                                when (livingMoodPreset) {
-                                                    LivingOrbMoodPreset.JOY_PRIDE_AMBER -> {
-                                                        // Soft minimalist happy crescent arcs
-                                                        val arcSize = Size(7.dp.toPx(), 5.5.dp.toPx())
-                                                        drawArc(eyeColor, 200f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-                                                        drawArc(eyeColor, 200f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-                                                    }
-                                                    LivingOrbMoodPreset.DEEP_EMPATHY_CYAN,
-                                                    LivingOrbMoodPreset.AMBIENT_CALM_TEAL_AMBER -> {
-                                                        // Softly relaxed sleepy / empathetic / calm sanctuary low crescents
-                                                        val arcSize = Size(7.dp.toPx(), 4.5.dp.toPx())
-                                                        drawArc(eyeColor, 20f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-                                                        drawArc(eyeColor, 20f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-                                                    }
-                                                    LivingOrbMoodPreset.MILD_HURT_SLATE -> {
-                                                        // Subtle flat minimalist dashes
-                                                        val w = 3.4.dp.toPx()
-                                                        drawLine(eyeColor, Offset(leftX - w, eyeY), Offset(leftX + w, eyeY + 0.6.dp.toPx()), strokeWidth = strokePx, cap = StrokeCap.Round)
-                                                        drawLine(eyeColor, Offset(rightX - w, eyeY + 0.6.dp.toPx()), Offset(rightX + w, eyeY), strokeWidth = strokePx, cap = StrokeCap.Round)
-                                                    }
-                                                    LivingOrbMoodPreset.SASSY_CHAOS_CORAL -> {
-                                                        // Playful crisp dot + wink crescent
-                                                        drawCircle(eyeColor, radius = 2.4.dp.toPx(), center = Offset(leftX, eyeY))
-                                                        val arcSize = Size(6.8.dp.toPx(), 5.dp.toPx())
-                                                        drawArc(eyeColor, 200f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
-                                                    }
-                                                    LivingOrbMoodPreset.BASELINE_TERRACOTTA -> {
-                                                        // Minimalist calm soft geometric dots
-                                                        val r = 2.2.dp.toPx()
-                                                        drawCircle(eyeColor, radius = r, center = Offset(leftX, eyeY))
-                                                        drawCircle(eyeColor, radius = r, center = Offset(rightX, eyeY))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Outlined.Mic,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
                             }
                         }
                     }

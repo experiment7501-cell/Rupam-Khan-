@@ -300,6 +300,10 @@ data class CompanionBondStateRecord(
     val rawStage: BondStage
         get() = BondStage.fromScore(bondScore)
 
+    fun isActualStressOverrideActiveAt(nowMs: Long): Boolean {
+        return stressOverrideUntilMs > nowMs
+    }
+
     fun isStressOverrideActiveAt(nowMs: Long, socialReceptivityScore: Int = 70): Boolean {
         return stressOverrideUntilMs > nowMs || socialReceptivityScore < STRESS_OVERRIDE_RECEPTIVITY_THRESHOLD
     }
@@ -315,8 +319,8 @@ data class CompanionBondStateRecord(
     fun isSilenceCooldownActiveAt(nowMs: Long): Boolean = silenceCooldownUntilMs > nowMs
 
     companion object {
-        const val DEFAULT_BOND_SCORE = 15
-        const val DEFAULT_ROAST_TOLERANCE = 20
+        const val DEFAULT_BOND_SCORE = 0
+        const val DEFAULT_ROAST_TOLERANCE = 15
         const val STRESS_OVERRIDE_RECEPTIVITY_THRESHOLD = 40
     }
 }

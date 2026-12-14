@@ -99,25 +99,6 @@ import com.jarvis.assistant.voice.SituationalGreetingEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class QuickCommandSuggestion(
-    val label: String,
-    val prompt: String
-)
-
-private val DEFAULT_QUICK_COMMANDS = listOf(
-    QuickCommandSuggestion(
-        label = "Today’s top tech headlines",
-        prompt = "Summarize today’s top 3 technology news stories concisely."
-    ),
-    QuickCommandSuggestion(
-        label = "Check my current location",
-        prompt = "Where am I right now? Use my device location."
-    ),
-    QuickCommandSuggestion(
-        label = "Remind me to drink water in 30m",
-        prompt = "Remind me to drink water in 30 minutes."
-    )
-)
 
 @Composable
 fun HomeHubScreen(
@@ -1046,8 +1027,8 @@ fun HomeHubScreen(
             }
         }
 
-        // 5. Single Unified Sculpted Starter Prompts Card with Hairline Dividers
-        item(key = "quick_command_rows") {
+        // 5. Clean Footer Link to Full Conversation (3 canned starter shortcut cards removed)
+        item(key = "home_open_conversation_footer") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1059,57 +1040,7 @@ fun HomeHubScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .claySurface(palette, cornerRadius = 24.dp, elevationDp = 5.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                ) {
-                    DEFAULT_QUICK_COMMANDS.forEachIndexed { idx, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_prompt_$idx")
-                                .clayTactileClickable(
-                                    enabled = showSecondaryUi,
-                                    cornerRadius = 14.dp,
-                                    onClick = {
-                                        onQuickPrompt(item.prompt)
-                                    }
-                                )
-                                .padding(horizontal = 18.dp, vertical = 15.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = palette.ink,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = palette.inkMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (idx < DEFAULT_QUICK_COMMANDS.lastIndex) {
-                            HorizontalDivider(
-                                thickness = 0.8.dp,
-                                color = palette.divider,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Subtle "Open full conversation" link row matching VoiceHub.tsx
+                // Subtle "Open full conversation" link row
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))

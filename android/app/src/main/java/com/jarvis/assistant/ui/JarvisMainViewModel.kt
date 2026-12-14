@@ -365,8 +365,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     )
     val v5DiagnosticsSummary: StateFlow<com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary> =
         _v5DiagnosticsSummary.asStateFlow()
+    val lastTurnDiagnostics: StateFlow<com.jarvis.assistant.hyperawareness.LastTurnPipelineSnapshot> =
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot
+    val pipelineDiagnosticErrors: StateFlow<List<com.jarvis.assistant.hyperawareness.PipelineDiagnosticError>> =
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recentErrors
     private val homeLogoTapTimestamps = ArrayDeque<Long>(6)
     private var lastUserChatTopicForParking: String = ""
+    private var lastUserLiveTopicForParking: String = ""
 
     private var live5sTestJob: Job? = null
     private val activeSessionEntryModeRef = AtomicReference(SessionEntryMode.USER_EXPLICIT_WAKE)
@@ -785,12 +790,129 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         viewModelScope.launch(Dispatchers.IO) {
+                            val liveNowMs = System.currentTimeMillis()
                             UnifiedConversationMemory.recordTurn(
                                 surface = UnifiedDialogueSurface.LIVE_VOICE,
                                 role = UnifiedDialogueRole.USER,
                                 rawText = text.trim(),
                                 contextForBondEvolution = appContext
                             )
+                            runCatching {
+                                val liveBond = BondEscalationEngine.getCurrentState(appContext)
+                                val liveAcousticSnapshot = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot
+                                val recentImprints = runCatching { autonomousDb.getAllEmotionalImprints(limit = 4) }.getOrDefault(emptyList())
+                                val activeArcs = runCatching { autonomousDb.getActiveStoryArcs(nowMs = liveNowMs, limit = 4) }.getOrDefault(emptyList())
+                                val liveSubtext = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.evaluate(
+                                    userText = text.trim(),
+                                    acousticSnapshot = liveAcousticSnapshot,
+                                    emotionalImprints = recentImprints,
+                                    activeStoryArcs = activeArcs,
+                                    nowMs = liveNowMs
+                                )
+                                val liveAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
+                                    context = appContext,
+                                    userText = text.trim(),
+                                    nowMillis = liveNowMs
+                                )
+                                val liveUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
+                                    context = appContext,
+                                    nowMillis = liveNowMs,
+                                    acousticMood = liveAcousticSnapshot.mood,
+                                    userDistressedOrTired = liveBond.isActualStressOverrideActiveAt(liveNowMs) ||
+                                        liveSubtext.contradictionDetected
+                                )
+                                val liveEmpathy = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.evaluate(
+                                    userText = text.trim(),
+                                    dominantDrive = liveUpdatedAff.dominantDrive,
+                                    subtext = liveSubtext,
+                                    acousticMood = liveAcousticSnapshot.mood,
+                                    nowMs = liveNowMs
+                                )
+                                val liveManifest = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository
+                                    .loadOrInitialize(appContext, nowMs = liveNowMs)
+                                com.jarvis.assistant.hyperawareness.SelfProjectDetector.detect(
+                                    text.trim(),
+                                    liveManifest.companionName
+                                )
+                                val livePushback = com.jarvis.assistant.hyperawareness.LoyalPushbackEngine.evaluate(
+                                    context = appContext,
+                                    userText = text.trim(),
+                                    antiFixItMode = liveEmpathy.antiFixItMode
+                                )
+                                val prevLiveTopic = lastUserLiveTopicForParking
+                                if (prevLiveTopic.isNotBlank()) {
+                                    com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.maybeParkPreviousThread(
+                                        context = appContext,
+                                        previousTopicText = prevLiveTopic,
+                                        currentUserText = text.trim(),
+                                        nowMs = liveNowMs
+                                    )
+                                }
+                                lastUserLiveTopicForParking = text.trim().take(180)
+                                com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
+                                    context = appContext,
+                                    userText = text.trim(),
+                                    acousticMood = liveAcousticSnapshot.mood,
+                                    nowMs = liveNowMs
+                                )
+                                val liveStage = liveBond.effectiveStageAt(liveNowMs, cfg.socialReceptivityScore)
+                                val liveBioPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(liveNowMs)
+                                val vocalDecision = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                                    .selectMicroExpression(
+                                        userText = text.trim(),
+                                        affectiveState = liveUpdatedAff,
+                                        acousticMood = liveAcousticSnapshot.mood,
+                                        dominantDrive = liveUpdatedAff.dominantDrive,
+                                        bondStageNumber = liveStage.stageNumber,
+                                        antiFixItMode = liveEmpathy.antiFixItMode,
+                                        subtextContradictionDetected = liveSubtext.contradictionDetected,
+                                        isBackgroundEphemeralAudio = false,
+                                        nowMillis = liveNowMs
+                                    )
+                                val shieldActiveNow = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(liveNowMs)
+                                val whisper = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
+                                    bioClockPhase = liveBioPhase,
+                                    dominantDrive = liveUpdatedAff.dominantDrive,
+                                    vocalCue = vocalDecision.voiceOnlyCue,
+                                    subtextDetected = liveSubtext.contradictionDetected,
+                                    antiFixItActive = liveEmpathy.antiFixItMode,
+                                    socialShieldActive = shieldActiveNow,
+                                    loyalPushbackActive = livePushback.triggered
+                                )
+                                if (whisper.isNotBlank() && _liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+                                    liveClient.sendSystemStatusUpdate(whisper)
+                                }
+                                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
+                                    cur.copy(
+                                        timestampMs = liveNowMs,
+                                        surface = "LIVE_VOICE",
+                                        bondScore = liveBond.bondScore,
+                                        bondStageNumber = liveStage.stageNumber,
+                                        valence = liveUpdatedAff.valence,
+                                        arousal = liveUpdatedAff.arousal,
+                                        attachment = liveUpdatedAff.attachment,
+                                        hurtScore = liveUpdatedAff.hurtScore,
+                                        socialReceptivity = cfg.socialReceptivityScore,
+                                        dominantDrive = liveUpdatedAff.dominantDrive.wireValue,
+                                        bioClockPhase = liveBioPhase.wireValue,
+                                        vocalExpressionWire = vocalDecision.expression?.wireValue ?: "SUBTLE_PROSODY",
+                                        vocalCueSummary = vocalDecision.voiceOnlyCue,
+                                        continuousProsodyActive = vocalDecision.expression == null && vocalDecision.voiceOnlyCue.isNotBlank(),
+                                        subtextFlag = liveSubtext.flagWire,
+                                        antiFixItActive = liveEmpathy.antiFixItMode,
+                                        wingmanShieldActive = shieldActiveNow,
+                                        visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                                        soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
+                                    )
+                                }
+                                refreshV5Diagnostics()
+                            }.onFailure { err ->
+                                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                    component = "LiveVoiceTurnPipeline",
+                                    message = err.message ?: "Live turn pipeline evaluation failed",
+                                    throwable = err
+                                )
+                            }
                         }
                         if (ProactiveBriefingManager.isBriefingQueryIntent(text)) {
                             viewModelScope.launch(Dispatchers.IO) {
@@ -852,7 +974,32 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         _liveState.update { it.copy(liveAssistantTranscript = "") }
                         return
                     }
-                    val completedText = parsedFull.cleanedText
+                    val rawCleanCompleted = parsedFull.cleanedText
+                    val userLine = _liveState.value.liveUserTranscript.trim()
+                    val autoCfgNow = autoReplyConfig.value
+                    val liveManifestNow = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest
+                    val creatorGuardedLive = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
+                        userText = userLine,
+                        candidateReply = rawCleanCompleted,
+                        companionName = liveManifestNow.companionName,
+                        creatorName = autoCfgNow.userName.ifBlank { liveManifestNow.creatorName }
+                    )
+                    val greetingGuardedLive = if (creatorGuardedLive.finalText.isNotBlank()) {
+                        runCatching {
+                            com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.guardAndRecordOutgoingReply(
+                                context = appContext,
+                                candidateReply = creatorGuardedLive.finalText
+                            ).finalText
+                        }.getOrDefault(creatorGuardedLive.finalText)
+                    } else {
+                        creatorGuardedLive.finalText
+                    }
+                    val completedText = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                        .scrubStageTagsFromUiText(greetingGuardedLive)
+                        .ifBlank { greetingGuardedLive }
+                    if (completedText.isNotBlank() && completedText != rawCleanCompleted) {
+                        _liveState.update { it.copy(liveAssistantTranscript = completedText) }
+                    }
                     if (DirectedSpeechGate.detectCalmSupportiveStateShift(rawCompleted)) {
                         viewModelScope.launch(Dispatchers.IO) {
                             BondEscalationEngine.triggerInstantStressOverride(
@@ -862,7 +1009,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                     if (completedText.isNotEmpty()) {
-                        val userLine = _liveState.value.liveUserTranscript.trim()
                         val mode = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
                             "live_vision"
                         } else {
@@ -1049,11 +1195,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 )
                             }.getOrDefault("")
                             val currentBond = BondEscalationEngine.getCurrentState(appContext)
+                            val switchNowMs = System.currentTimeMillis()
+                            val switchManifest = runCatching {
+                                com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository
+                                    .loadOrInitialize(appContext, nowMs = switchNowMs)
+                            }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
+                            val switchAmbient = runCatching {
+                                com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine
+                                    .getCurrentAnchor(appContext, nowMs = switchNowMs, allowNetworkRefresh = false)
+                                    .promptLine
+                            }.getOrDefault("")
+                            val switchVocalCue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                                .buildContinuousSubtleProsodyCue(
+                                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(switchNowMs),
+                                    dominantDrive = affectiveState.value.dominantDrive,
+                                    bondStageNumber = currentBond.effectiveStageAt(switchNowMs, autoCfg.socialReceptivityScore).stageNumber
+                                )
                             val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
                                 language = newLang,
                                 userName = autoCfg.userName,
                                 userHonorific = autoCfg.userHonorific,
-                                assistantName = autoCfg.assistantName,
+                                assistantName = switchManifest.companionName.ifBlank { autoCfg.assistantName },
                                 memories = if (s.memoryEnabled) memories.value else emptyList(),
                                 guides = navigationGuides.value,
                                 isLiveVoice = true,
@@ -1064,8 +1226,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 webSearchEnabled = s.webSearchEnabled,
                                 unifiedContextBlock = unifiedLiveContext,
                                 bondState = currentBond,
+                                socialReceptivityScore = autoCfg.socialReceptivityScore,
                                 sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
-                                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock()
+                                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
+                                identityManifest = switchManifest,
+                                ambientWorldAnchorLine = switchAmbient,
+                                vocalDeliveryCue = switchVocalCue
                             )
                             val declarations = AssistantPersonality.buildFunctionDeclarations(
                                 hardwareToolsEnabled = s.hardwareToolsEnabled,
@@ -1074,11 +1240,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 webSearchEnabled = s.webSearchEnabled,
                                 includeWebSearchDeclarationAlways = true
                             )
+                            val lockedVoice = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                                .resolveLockedNativeVoiceId(appContext)
                             liveClient.connect(
                                 apiKey = s.geminiApiKey,
                                 systemInstruction = updatedSystemPrompt,
                                 functionDeclarations = declarations,
-                                webSearchEnabled = s.webSearchEnabled
+                                webSearchEnabled = s.webSearchEnabled,
+                                voiceName = lockedVoice,
+                                enableAffectiveDialog = true
                             )
                         }
                     }
@@ -1752,7 +1922,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             BondEscalationEngine.getCurrentState(appContext)
         }.getOrDefault(CompanionBondStateRecord())
         val effectiveBondStage = currentBond.effectiveStageAt(nowMs, autoCfg.socialReceptivityScore)
-        val isStressOverride = currentBond.isStressOverrideActiveAt(nowMs, autoCfg.socialReceptivityScore)
+        val isStressOverride = currentBond.isActualStressOverrideActiveAt(nowMs)
+        val liveV5Manifest = runCatching {
+            com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = nowMs)
+        }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
+        val isDay0FirstMeeting = !wasIncognito &&
+            currentBond.bondScore == 0 &&
+            autoCfg.userName.isBlank() &&
+            memories.value.isEmpty()
 
         greetingInterruptedByBargeIn.set(false)
         val isSilentProactiveHandoff = resolvedEntryMode == SessionEntryMode.PROACTIVE_CONTINUATION
@@ -1769,8 +1946,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 language = returnContext.resolvedLanguage,
                 stressOverrideActive = isStressOverride
             )
-            val greetingCue = briefingPayload?.liveConnectKickoffPrompt
-                ?: "Respond with a natural, stage-matched ultra-short opener (e.g. \"$naturalWakeCue\") for ${autoCfg.formattedUserTitle} in ${returnContext.resolvedLanguage.displayLabel} following [REENTRY_DIRECTIVE] and ZERO corporate clichés."
+            val greetingCue = when {
+                briefingPayload != null -> briefingPayload.liveConnectKickoffPrompt
+                isDay0FirstMeeting -> UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildDay0FirstTimeOpeningDirective(
+                    language = returnContext.resolvedLanguage,
+                    assistantName = liveV5Manifest.companionName.ifBlank { autoCfg.assistantName }
+                )
+                else -> "Respond with a natural, warm, stage-matched ultra-short opener (e.g. \"$naturalWakeCue\") for ${autoCfg.formattedUserTitle} in ${returnContext.resolvedLanguage.displayLabel} following [REENTRY_DIRECTIVE] and ZERO corporate or butler clichés."
+            }
             pendingLiveKickoffPrompt.set(greetingCue)
             liveBriefingKickoffSent.set(false)
         } else {
@@ -1822,11 +2005,39 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             ""
         }
+        val liveAmbientAnchor = runCatching {
+            com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
+                context = appContext,
+                nowMs = nowMs,
+                allowNetworkRefresh = false
+            ).promptLine
+        }.getOrDefault("")
+        val liveAffNow = runCatching {
+            com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.getDecayedStateSync(appContext, nowMs)
+        }.getOrDefault(affectiveState.value)
+        val liveBioPhaseNow = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(nowMs)
+        val initialVocalDecision = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+            .selectMicroExpression(
+                userText = "",
+                affectiveState = liveAffNow,
+                dominantDrive = liveAffNow.dominantDrive,
+                bondStageNumber = effectiveBondStage.stageNumber,
+                isBackgroundEphemeralAudio = false,
+                nowMillis = nowMs
+            )
+        val initialVocalCue = initialVocalDecision.voiceOnlyCue.ifBlank {
+            com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                .buildContinuousSubtleProsodyCue(
+                    bioClockPhase = liveBioPhaseNow,
+                    dominantDrive = liveAffNow.dominantDrive,
+                    bondStageNumber = effectiveBondStage.stageNumber
+                )
+        }
         val systemPrompt = AssistantPersonality.buildSystemInstruction(
             language = returnContext.resolvedLanguage,
             userName = autoCfg.userName,
             userHonorific = autoCfg.userHonorific,
-            assistantName = autoCfg.assistantName,
+            assistantName = liveV5Manifest.companionName.ifBlank { autoCfg.assistantName },
             memories = if (currentSettings.memoryEnabled && !wasIncognito) memories.value else emptyList(),
             guides = navigationGuides.value,
             isLiveVoice = true,
@@ -1840,9 +2051,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             webSearchEnabled = currentSettings.webSearchEnabled,
             unifiedContextBlock = unifiedLiveContext,
             bondState = currentBond,
+            socialReceptivityScore = autoCfg.socialReceptivityScore,
             sessionEntryMode = resolvedEntryMode,
             recentUnifiedDialogueBlock = recentUnifiedDialogue,
-            immediatePriorTurnBlock = immediatePriorTurn
+            immediatePriorTurnBlock = immediatePriorTurn,
+            identityManifest = liveV5Manifest,
+            ambientWorldAnchorLine = liveAmbientAnchor,
+            vocalDeliveryCue = initialVocalCue
         )
         // Always declare perform_web_search in Live setup (no mid-call reconnects needed; Kotlin gate enforces toggle)
         val declarations = AssistantPersonality.buildFunctionDeclarations(
@@ -1852,11 +2067,39 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             webSearchEnabled = currentSettings.webSearchEnabled,
             includeWebSearchDeclarationAlways = true
         )
+        val lockedVoice = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+            .resolveLockedNativeVoiceId(appContext)
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
+            cur.copy(
+                timestampMs = nowMs,
+                surface = if (withCamera) "LIVE_CAMERA_VISION" else "LIVE_VOICE",
+                bondScore = currentBond.bondScore,
+                bondStageNumber = effectiveBondStage.stageNumber,
+                valence = liveAffNow.valence,
+                arousal = liveAffNow.arousal,
+                attachment = liveAffNow.attachment,
+                hurtScore = liveAffNow.hurtScore,
+                socialReceptivity = autoCfg.socialReceptivityScore,
+                dominantDrive = liveAffNow.dominantDrive.wireValue,
+                bioClockPhase = liveBioPhaseNow.wireValue,
+                vocalExpressionWire = initialVocalDecision.expression?.wireValue ?: "SUBTLE_PROSODY",
+                vocalCueSummary = initialVocalCue,
+                continuousProsodyActive = initialVocalDecision.expression == null && initialVocalCue.isNotBlank(),
+                subtextFlag = "NONE",
+                antiFixItActive = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState.antiFixItMode,
+                wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
+                visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                voiceName = lockedVoice,
+                soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
+            )
+        }
         liveClient.connect(
             apiKey = currentSettings.geminiApiKey,
             systemInstruction = systemPrompt,
             functionDeclarations = declarations,
-            webSearchEnabled = currentSettings.webSearchEnabled
+            webSearchEnabled = currentSettings.webSearchEnabled,
+            voiceName = lockedVoice,
+            enableAffectiveDialog = true
         )
     }
 
@@ -2289,13 +2532,36 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 ""
             }
-            val v5EmpathyState = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState
-            val v5Acoustic = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot.mood
+            val chatAcousticSnap = com.jarvis.assistant.hyperawareness.LocalAcousticMoodSensor.currentSnapshot
+            val v5Acoustic = chatAcousticSnap.mood
+            val chatImprints = runCatching { autonomousDb.getAllEmotionalImprints(limit = 4) }.getOrDefault(emptyList())
+            val chatArcs = runCatching { autonomousDb.getActiveStoryArcs(nowMs = v5NowMs, limit = 4) }.getOrDefault(emptyList())
+            val chatSubtext = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.evaluate(
+                userText = effectivePrompt,
+                acousticSnapshot = chatAcousticSnap,
+                emotionalImprints = chatImprints,
+                activeStoryArcs = chatArcs,
+                nowMs = v5NowMs
+            )
+            val chatUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
+                context = appContext,
+                nowMillis = v5NowMs,
+                acousticMood = v5Acoustic,
+                userDistressedOrTired = chatBondState.isActualStressOverrideActiveAt(v5NowMs) ||
+                    chatSubtext.contradictionDetected
+            )
+            val v5EmpathyState = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.evaluate(
+                userText = effectivePrompt,
+                dominantDrive = chatUpdatedAff.dominantDrive,
+                subtext = chatSubtext,
+                acousticMood = v5Acoustic,
+                nowMs = v5NowMs
+            )
             val v5OpinionEval = runCatching {
                 com.jarvis.assistant.hyperawareness.IndependentMindEngine.evaluateOpinionGate(
                     context = appContext,
                     userText = effectivePrompt,
-                    dominantDrive = affectiveState.value.dominantDrive,
+                    dominantDrive = chatUpdatedAff.dominantDrive,
                     antiFixItMode = v5EmpathyState.antiFixItMode,
                     acousticMood = v5Acoustic
                 )
@@ -2342,18 +2608,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     ?: com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.buildChapterReflectionIfEligible(appContext, v5NowMs)
                     ?: ""
             }.getOrDefault("")
-            val v5VocalCue = runCatching {
+            val chatStage = chatBondState.effectiveStageAt(v5NowMs, autoCfg.socialReceptivityScore)
+            val v5VocalDecision = runCatching {
                 com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.selectMicroExpression(
                     userText = effectivePrompt,
-                    affectiveState = affectiveState.value,
+                    affectiveState = chatUpdatedAff,
                     acousticMood = v5Acoustic,
-                    dominantDrive = affectiveState.value.dominantDrive,
-                    bondStageNumber = chatBondState.effectiveStageAt(v5NowMs, autoCfg.socialReceptivityScore).stageNumber,
+                    dominantDrive = chatUpdatedAff.dominantDrive,
+                    bondStageNumber = chatStage.stageNumber,
                     antiFixItMode = v5EmpathyState.antiFixItMode,
+                    subtextContradictionDetected = chatSubtext.contradictionDetected,
                     isBackgroundEphemeralAudio = false,
                     nowMillis = v5NowMs
-                ).voiceOnlyCue
-            }.getOrDefault("")
+                )
+            }.getOrNull()
+            val v5VocalCue = v5VocalDecision?.voiceOnlyCue.orEmpty()
 
             UnifiedConversationMemory.recordTurn(
                 surface = UnifiedDialogueSurface.TEXT_CHAT,
@@ -2361,6 +2630,29 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 rawText = effectivePrompt,
                 contextForBondEvolution = appContext
             )
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
+                cur.copy(
+                    timestampMs = v5NowMs,
+                    surface = "TEXT_CHAT",
+                    bondScore = chatBondState.bondScore,
+                    bondStageNumber = chatStage.stageNumber,
+                    valence = chatUpdatedAff.valence,
+                    arousal = chatUpdatedAff.arousal,
+                    attachment = chatUpdatedAff.attachment,
+                    hurtScore = chatUpdatedAff.hurtScore,
+                    socialReceptivity = autoCfg.socialReceptivityScore,
+                    dominantDrive = chatUpdatedAff.dominantDrive.wireValue,
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(v5NowMs).wireValue,
+                    vocalExpressionWire = v5VocalDecision?.expression?.wireValue ?: "SUBTLE_PROSODY",
+                    vocalCueSummary = v5VocalCue,
+                    continuousProsodyActive = v5VocalDecision?.expression == null && v5VocalCue.isNotBlank(),
+                    subtextFlag = chatSubtext.flagWire,
+                    antiFixItActive = v5EmpathyState.antiFixItMode,
+                    wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(v5NowMs),
+                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                    soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
+                )
+            }
             val systemPrompt = AssistantPersonality.buildSystemInstruction(
                 language = currentSettings.language,
                 userName = autoCfg.userName,
@@ -2828,11 +3120,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun previewVoiceEngine(engine: VoiceEnginePreference = settings.value.voiceEngine) {
         stopAnySpokenReply()
         val lang = settings.value.language
-        val userName = autoReplyConfig.value.formattedUserTitle
+        val cleanName = autoReplyConfig.value.userName.trim()
         val sample = when (lang) {
-            AssistantLanguage.ENGLISH -> "Hey $userName, JARVIS here — loud and clear, what's the scene?"
-            AssistantLanguage.BENGLISH -> "Haan $userName, JARVIS bolchi — awaj ekdom clear toh?"
-            AssistantLanguage.HINGLISH -> "Haan $userName, JARVIS bol raha hoon — awaaz bilkul clear aa rahi hai na?"
+            AssistantLanguage.ENGLISH -> if (cleanName.isNotEmpty()) {
+                "Hey $cleanName, can you hear me okay? Ready whenever you are."
+            } else {
+                "Hey, can you hear me okay? Ready whenever you are."
+            }
+            AssistantLanguage.BENGLISH -> if (cleanName.isNotEmpty()) {
+                "Hyan $cleanName, awaj thik shona jacche toh?"
+            } else {
+                "Hyan, awaj thik shona jacche toh?"
+            }
+            AssistantLanguage.HINGLISH -> if (cleanName.isNotEmpty()) {
+                "Haan $cleanName, awaaz theek aa rahi hai na?"
+            } else {
+                "Haan, awaaz theek aa rahi hai na?"
+            }
         }
         if (engine != VoiceEnginePreference.GEMINI_AI || !settings.value.hasGeminiApiKey) {
             offlineTts.speak(sample, lang)
@@ -4076,6 +4380,29 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun setSimulatedBioClockPreset(preset: com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset) {
         com.jarvis.assistant.hyperawareness.JarvisBioClock.setSimulatedPreset(preset)
         _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset()
+        val nowMs = System.currentTimeMillis()
+        val activeBioPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(nowMs)
+        if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+            val bondStageNum = bondState.value.effectiveStageAt(
+                nowMs,
+                autoReplyConfig.value.socialReceptivityScore
+            ).stageNumber
+            val cue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                .buildContinuousSubtleProsodyCue(
+                    bioClockPhase = activeBioPhase,
+                    dominantDrive = affectiveState.value.dominantDrive,
+                    bondStageNumber = bondStageNum
+                )
+            val whisper = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
+                bioClockPhase = activeBioPhase,
+                dominantDrive = affectiveState.value.dominantDrive,
+                vocalCue = cue,
+                socialShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs)
+            )
+            if (whisper.isNotBlank()) {
+                liveClient.sendSystemStatusUpdate(whisper)
+            }
+        }
         refreshV5Diagnostics()
         val label = if (preset == com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO) {
             "Bio-Clock returned to Real Clock (Auto)."
@@ -4083,6 +4410,38 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             "Simulating ${preset.chipLabel} (auto-reverts in 15m)."
         }
         showToast(label)
+    }
+
+    /**
+     * Atomically wipes all persisted companion state, memories, chats, imprints, and caches,
+     * resetting the entire app to a spotless Day-0 Stage-1 fresh start.
+     */
+    fun executeCompleteFreshStartWipe() {
+        stopLiveSession()
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
+                .executeCompleteFreshStartWipe(appContext)
+            vault.reloadAll()
+            unifiedMemoryRepo.refresh()
+            lastUserChatTopicForParking = ""
+            lastUserLiveTopicForParking = ""
+            withContext(Dispatchers.Main) {
+                _activeSessionId.value = null
+                _activeSessionMessages.value = emptyList()
+                _streamingAssistantDraft.value = ""
+                _phase4SimResults.value = emptyList()
+                _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO
+                showToast(
+                    if (result.success) {
+                        "Complete Day-0 Fresh Start ready (Bond 0 · Stage 1 · 0 memories)."
+                    } else {
+                        "Fresh-start reset completed with warnings."
+                    }
+                )
+            }
+            refreshV3AffectiveDiagnostics()
+            refreshV5Diagnostics()
+        }
     }
 
     fun refreshV5Diagnostics() {

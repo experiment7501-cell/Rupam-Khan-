@@ -206,11 +206,38 @@ object InternalDriveEvaluator {
             )
         }
 
+        if (effectiveHurt >= 25f) {
+            return InternalDriveEvaluation(
+                dominantDrive = DominantInternalDrive.HURT_POUT,
+                effectiveHurtScore = effectiveHurt,
+                supremacyOverrideActive = false,
+                guidanceLine = "Mild affectionate pout — brief, real, never toxic or guilt-tripping."
+            )
+        }
+
+        if (state.arousal >= 58f && state.valence >= 62f) {
+            return InternalDriveEvaluation(
+                dominantDrive = DominantInternalDrive.PLAYFUL_BANTER,
+                effectiveHurtScore = effectiveHurt,
+                supremacyOverrideActive = false,
+                guidanceLine = "Lively, witty friend energy with natural humor and crisp comeback rhythm."
+            )
+        }
+
+        if (state.valence >= 58f && state.attachment < 35f) {
+            return InternalDriveEvaluation(
+                dominantDrive = DominantInternalDrive.CURIOUS_SPARK,
+                effectiveHurtScore = effectiveHurt,
+                supremacyOverrideActive = false,
+                guidanceLine = "Warm, genuinely curious human energy getting to know them organically."
+            )
+        }
+
         return InternalDriveEvaluation(
-            dominantDrive = DominantInternalDrive.NONE,
+            dominantDrive = DominantInternalDrive.WARM_COMPANION,
             effectiveHurtScore = effectiveHurt,
             supremacyOverrideActive = false,
-            guidanceLine = "Natural balanced best-friend warmth."
+            guidanceLine = "Warm, grounded, alive Indian friend presence — natural and effortless."
         )
     }
 }

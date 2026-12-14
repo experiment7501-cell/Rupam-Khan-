@@ -1134,6 +1134,35 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         }
     }
 
+    /**
+     * Synchronous Day-0 fresh-start reset used by `JarvisFreshStartWiper`.
+     * Immediately resets StateFlow + syncPrefs to clean Day-0 defaults (empty userName,
+     * assistantName="JARVIS", socialReceptivity=70) and asynchronously clears DataStore.
+     */
+    fun resetForFreshDay0Sync() {
+        synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            _config.value = UserPersonalizationConfig()
+            pendingWrites.incrementAndGet()
+        }
+        runCatching {
+            syncPrefs.edit()
+                .clear()
+                .putBoolean(KEY_V17_RECEPTIVITY_RECALIBRATED, true)
+                .putInt("phase4_social_receptivity_score", UserPersonalizationConfig.DEFAULT_SOCIAL_RECEPTIVITY_SCORE)
+                .commit()
+        }
+        scope.launch {
+            try {
+                persistMutex.withLock {
+                    runCatching { appContext.jarvisAutoReplyDataStore.edit { it.clear() } }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
+        }
+    }
+
     companion object {
         private const val SYNC_PREFS_NAME = "jarvis_autoreply_sync_prefs_v1"
         private const val KEY_ZERO_RECEPTIVITY_MIGRATED = "phase4_zero_receptivity_migrated_v1"

@@ -478,6 +478,10 @@ class GeminiChatClient(
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
             )
             put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject().put("temperature", DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE)
+            )
             if (toolsArr.length() > 0) {
                 put("tools", toolsArr)
             }
@@ -715,5 +719,6 @@ class GeminiChatClient(
     companion object {
         private const val TAG = "GeminiChatClient"
         private const val MAX_INLINE_MEDIA_BYTES = 8L * 1024L * 1024L
+        const val DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE = 0.9
     }
 }

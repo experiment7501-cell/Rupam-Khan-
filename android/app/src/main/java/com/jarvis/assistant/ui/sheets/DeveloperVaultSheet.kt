@@ -14,16 +14,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -51,9 +57,11 @@ import com.jarvis.assistant.hyperawareness.ArbitratorState
 import com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
+import com.jarvis.assistant.hyperawareness.LastTurnPipelineSnapshot
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
 import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
 import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
+import com.jarvis.assistant.hyperawareness.PipelineDiagnosticError
 import com.jarvis.assistant.hyperawareness.QuietCoWorkingMode
 import com.jarvis.assistant.hyperawareness.SocialContextShield
 import com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary
@@ -97,6 +105,9 @@ fun DeveloperVaultSheet(
     simulatedBioClockPreset: BioClockSimulatedPreset,
     phase4SimResults: List<Phase4ScenarioResult>,
     live5sTestCountdownSec: Int,
+    lastTurnDiagnostics: LastTurnPipelineSnapshot = LastTurnPipelineSnapshot(),
+    diagnosticErrors: List<PipelineDiagnosticError> = emptyList(),
+    episodicMemoryCount: Int = 0,
     onDismiss: () -> Unit,
     onUpdatePhase4Settings: (
         companionMode: AutonomousCompanionMode?,
@@ -112,11 +123,50 @@ fun DeveloperVaultSheet(
     onTriggerTest5sReminder: () -> Unit = {},
     onRunPhase4DryRunScenario: (Phase4SimulationScenario) -> Unit = {},
     onRunAllPhase4DryRunScenarios: () -> Unit = {},
-    onTriggerLive5sCompanionTest: () -> Unit = {}
+    onTriggerLive5sCompanionTest: () -> Unit = {},
+    onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
+    onExecuteFreshStartWipe: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var showFreshStartWipeConfirm by remember { mutableStateOf(false) }
+
+    if (showFreshStartWipeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showFreshStartWipeConfirm = false },
+            title = {
+                Text(
+                    text = "Complete Fresh-Start Wipe?",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.ink
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently erases all chats, memories, imprints, bond progress, lore, and caches, resetting JARVIS cleanly to Day 0 (Bond 0 · Stage 1 · Valence 60 · Attachment 15).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("dev_vault_confirm_wipe_button"),
+                    onClick = {
+                        showFreshStartWipeConfirm = false
+                        onExecuteFreshStartWipe()
+                    }
+                ) {
+                    Text("Wipe to Day 0", color = palette.terracottaAccentText, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFreshStartWipeConfirm = false }) {
+                    Text("Cancel", color = palette.inkMuted)
+                }
+            }
+        )
+    }
 
     val sensorCaps = remember(context) {
         runCatching { DeviceSensorContextSampler.inspectHardwareCapabilities(context.applicationContext) }
@@ -337,6 +387,29 @@ fun DeveloperVaultSheet(
                         )
                     }
                 }
+
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("dev_vault_fresh_start_wipe_button"),
+                    tone = ClayTone.PRIMARY,
+                    cornerRadius = 13.dp,
+                    enforceMinTouchTarget = false,
+                    onClick = { showFreshStartWipeConfirm = true }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.DeleteForever, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Complete Fresh-Start Wipe (Reset Everything to Day 0)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
 
@@ -388,6 +461,84 @@ fun DeveloperVaultSheet(
                         "Living Vaults",
                         "Evo=${v5Summary.evolutionLogCount} · Opinions=${v5Summary.opinionsCount} · Parked=${v5Summary.activeParkedThreadsCount} · Chapters=${v5Summary.friendshipChaptersCount} · Ring=${v5Summary.recentOpeningsCount}/15"
                     )
+                }
+            }
+        }
+
+        item(key = "dev_vault_last_turn_diagnostics_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                    .padding(14.dp)
+                    .testTag("dev_vault_last_turn_diagnostics_card"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Last-Turn Live Pipeline Diagnostics",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DevTelemetryLine("Surface / Stage", "${lastTurnDiagnostics.surface} · Bond=${lastTurnDiagnostics.bondScore} (Stage ${lastTurnDiagnostics.bondStageNumber})")
+                    DevTelemetryLine(
+                        "4-Axis Neuro",
+                        "V=${lastTurnDiagnostics.valence.toInt()} A=${lastTurnDiagnostics.arousal.toInt()} Att=${lastTurnDiagnostics.attachment.toInt()} H=${lastTurnDiagnostics.hurtScore.toInt()}"
+                    )
+                    DevTelemetryLine("Drive / Clock", "${lastTurnDiagnostics.dominantDrive} · ${lastTurnDiagnostics.bioClockPhase}")
+                    DevTelemetryLine("Vocal Engine", "${lastTurnDiagnostics.vocalExpressionWire} (${lastTurnDiagnostics.voiceName})")
+                    if (lastTurnDiagnostics.vocalCueSummary.isNotBlank()) {
+                        DevTelemetryLine("Voice Cue", lastTurnDiagnostics.vocalCueSummary.take(72))
+                    }
+                    if (lastTurnDiagnostics.liveMidCallWhisperPreview.isNotBlank()) {
+                        DevTelemetryLine("Live Whisper", lastTurnDiagnostics.liveMidCallWhisperPreview.take(72))
+                    }
+                    DevTelemetryLine(
+                        "Live API",
+                        "${lastTurnDiagnostics.liveApiVersion} · Affective=${if (lastTurnDiagnostics.liveAffectiveDialogActive) "ON" else "OFF"}"
+                    )
+                    DevTelemetryLine(
+                        "Audio / AEC",
+                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms"
+                    )
+                    DevTelemetryLine(
+                        "Guards",
+                        "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
+                    )
+                    DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
+                }
+
+                if (diagnosticErrors.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(10.dp)
+                            .testTag("dev_vault_error_ring_card"),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Recent Pipeline Alerts (${diagnosticErrors.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = palette.terracottaAccentText
+                        )
+                        diagnosticErrors.take(5).forEach { err ->
+                            Text(
+                                text = "[${err.component}] ${err.message}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = palette.ink
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -500,12 +651,137 @@ fun DeveloperVaultSheet(
             )
         }
 
-        item(key = "dev_vault_sensor_reels_shield_card") {
+        item(key = "dev_vault_companion_brain_card") {
+            Phase4RulesCompanionBrainCard(
+                config = config,
+                episodicMemoryCount = episodicMemoryCount,
+                onSelectCompanionMode = { mode ->
+                    onUpdatePhase4Settings(mode, null, null, null, null, null)
+                },
+                onTogglePublicSpeakerGuard = { enabled ->
+                    onUpdatePhase4Settings(null, enabled, null, null, null, null)
+                },
+                onSelectIdleWindowMinutes = { mins ->
+                    onUpdatePhase4Settings(null, null, mins, null, null, null)
+                },
+                onOpenUnifiedEpisodicMemoryBank = onOpenUnifiedEpisodicMemoryBank
+            )
+        }
+
+        item(key = "comm_debounce_pacing_card") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
-                    .padding(14.dp),
+                    .padding(14.dp)
+                    .testTag("comm_debounce_pacing_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Burst Coalescing & Natural Delay",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Merges rapid multi-message bursts into one smart reply",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.tealMid.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${config.burstDebounceSeconds}s window",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.tealAccentText
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(2, 4, 5, 8, 12).forEach { seconds ->
+                        val selected = config.burstDebounceSeconds == seconds
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                            cornerRadius = 11.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(burstDebounceSeconds = seconds)
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "${seconds}s",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (selected) Color.White else palette.ink
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.75.dp, color = palette.divider)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Human-Paced Typing Delay (1.5–4s)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Scales reply pacing by message length so replies never feel robotic",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted
+                        )
+                    }
+                    ClaySwitch(
+                        checked = config.naturalDelayEnabled,
+                        onCheckedChange = { enabled ->
+                            coroutineScope.launch {
+                                UserConfigRepository.getInstance(context.applicationContext)
+                                    .updateAutoReplySettings(naturalDelayEnabled = enabled)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        item(key = "comm_hyper_awareness_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                    .padding(14.dp)
+                    .testTag("comm_hyper_awareness_card"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -515,7 +791,7 @@ fun DeveloperVaultSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
-                            text = "Sensor-Fused Context Shield",
+                            text = "Sensor-Fused Hyper-Awareness",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
                         )
@@ -527,7 +803,7 @@ fun DeveloperVaultSheet(
                     }
                     ClaySwitch(
                         checked = config.sensorFusedAwarenessEnabled,
-                        modifier = Modifier.testTag("dev_vault_sensor_fused_switch"),
+                        modifier = Modifier.testTag("comm_sensor_fused_awareness_switch"),
                         onCheckedChange = { enabled ->
                             coroutineScope.launch {
                                 UserConfigRepository.getInstance(context.applicationContext)
@@ -539,43 +815,15 @@ fun DeveloperVaultSheet(
 
                 HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = "Public Speaker Guard",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.ink
-                        )
-                        Text(
-                            text = "Downgrades speaker check-ins to silent Whisper Card in public",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.inkMuted
-                        )
-                    }
-                    ClaySwitch(
-                        checked = config.publicSpeakerGuardEnabled,
-                        modifier = Modifier.testTag("dev_vault_public_speaker_guard_switch"),
-                        onCheckedChange = { enabled ->
-                            onUpdatePhase4Settings(null, enabled, null, null, null, null)
-                        }
-                    )
-                }
-
-                HorizontalDivider(thickness = 0.6.dp, color = palette.divider)
-
                 Text(
-                    text = "Reels & Media Ack Shield",
+                    text = "Instagram Reels & Media Shares",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.ink
                 )
                 ClaySegmentedBar(
                     items = MediaReelsHandlingMode.entries,
                     selected = config.mediaReelsHandlingMode,
-                    modifier = Modifier.testTag("dev_vault_reels_bar"),
+                    modifier = Modifier.testTag("comm_media_reels_handling_bar"),
                     onSelect = { mode ->
                         coroutineScope.launch {
                             UserConfigRepository.getInstance(context.applicationContext)
@@ -586,11 +834,78 @@ fun DeveloperVaultSheet(
                     labelProvider = { it.displayLabel }
                 )
 
-                Text(
-                    text = "Anti-Chatbot Cap: max ${config.maxTurnsPerSenderWindow} replies per ${config.turnCapWindowMinutes}m · Quiet Stretch: ${config.companionIdleWindowMinutes}m",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkMuted
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 12.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Anti-Chatbot Cap: ${config.maxTurnsPerSenderWindow} replies / ${config.turnCapWindowMinutes}m",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Uniform for VIP & standard · 1-Time Boundary & Zero-Leak ON",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("comm_turn_cap_minus"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 8.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                val next = (config.maxTurnsPerSenderWindow - 1).coerceIn(1, 8)
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(maxTurnsPerSenderWindow = next)
+                                }
+                            }
+                        ) {
+                            Text("-", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                        }
+                        Text(
+                            text = "${config.maxTurnsPerSenderWindow}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = palette.tealAccentText
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("comm_turn_cap_plus"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 8.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                val next = (config.maxTurnsPerSenderWindow + 1).coerceIn(1, 8)
+                                coroutineScope.launch {
+                                    UserConfigRepository.getInstance(context.applicationContext)
+                                        .updateAutoReplySettings(maxTurnsPerSenderWindow = next)
+                                }
+                            }
+                        ) {
+                            Text("+", style = MaterialTheme.typography.labelMedium, color = palette.ink)
+                        }
+                    }
+                }
             }
         }
     }

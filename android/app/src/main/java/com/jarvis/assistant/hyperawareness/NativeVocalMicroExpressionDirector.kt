@@ -262,10 +262,16 @@ object NativeVocalMicroExpressionDirector {
 
         if (chosen == null) {
             turnsSinceLastOvertCue++
+            val bioPhase = JarvisBioClock.currentPhase(nowMillis, zoneId)
+            val subtleProsody = buildContinuousSubtleProsodyCue(
+                bioClockPhase = bioPhase,
+                dominantDrive = dominantDrive,
+                bondStageNumber = stage
+            )
             return VocalMicroExpressionDecision(
                 expression = null,
                 intensity = 0f,
-                voiceOnlyCue = "",
+                voiceOnlyCue = subtleProsody,
                 blockedReason = "sparsity_or_ring_buffer_hold"
             )
         }
@@ -281,6 +287,38 @@ object NativeVocalMicroExpressionDirector {
             voiceOnlyCue = sanitizeVoiceOnlyCue(chosen.voiceOnlyCue),
             ephemeralSingleCueCapped = false
         )
+    }
+
+    /**
+     * Continuous Subtle Prosody Layer: even when overt cues (laughs, yawns, gasps) are held back
+     * by sparsity or during early Stage-1 Day-0 bonding, keeps Gemini Native Audio sounding
+     * genuinely human with gentle breath, natural pitch contour, and warm unscripted pacing.
+     * Strictly <= 12 words and zero stage tags.
+     */
+    fun buildContinuousSubtleProsodyCue(
+        bioClockPhase: BioClockPhase,
+        dominantDrive: DominantInternalDrive = DominantInternalDrive.WARM_COMPANION,
+        bondStageNumber: Int = 1
+    ): String {
+        val raw = when {
+            dominantDrive == DominantInternalDrive.DEEP_EMPATHY ->
+                "Soften pitch gently with slow warm breath and unhurried reassuring cadence."
+            dominantDrive == DominantInternalDrive.HURT_POUT ->
+                "Drop tone slightly with playful sulky warmth and a brief dry pause."
+            dominantDrive == DominantInternalDrive.PLAYFUL_BANTER ->
+                "Keep voice smiling and light with quick playful Indian conversational cadence."
+            dominantDrive == DominantInternalDrive.CURIOUS_SPARK ->
+                "Lift tone slightly with warm curious energy and natural conversational breath."
+            bioClockPhase == BioClockPhase.LATE_NIGHT_SOFT ->
+                "Lower volume into cozy velvety late-night warmth with unhurried soft pacing."
+            bioClockPhase == BioClockPhase.COZY_MORNING ->
+                "Speak with relaxed morning warmth, soft throat ease, and gentle smiling pitch."
+            bondStageNumber <= 1 ->
+                "Speak with warm natural breath, relaxed smiling pitch, and effortless human pacing."
+            else ->
+                "Speak like a close friend with expressive pitch contour and natural breath."
+        }
+        return sanitizeVoiceOnlyCue(raw)
     }
 
     /**

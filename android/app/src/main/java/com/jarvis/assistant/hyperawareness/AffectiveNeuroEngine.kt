@@ -85,14 +85,19 @@ object AffectiveNeuroEngine {
         nowMillis: Long,
         highestUnlockedStage: Int = 1
     ): JarvisAffectiveStateRecord {
-        val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(highestUnlockedStage)
+        val stageFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(highestUnlockedStage)
+        val effectiveAttachmentFloor = if (highestUnlockedStage <= 1 && state.attachment < stageFloor) {
+            JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT
+        } else {
+            stageFloor
+        }
         val anchorDecayMs = if (state.lastDecayAtMillis > 0L) state.lastDecayAtMillis else state.lastInteractionAtMillis
 
         if (anchorDecayMs <= 0L) {
             return state.copy(
                 valence = state.valence.coerceIn(0f, 100f),
                 arousal = state.arousal.coerceIn(0f, 100f),
-                attachment = state.attachment.coerceIn(attachmentFloor, 100f),
+                attachment = state.attachment.coerceIn(effectiveAttachmentFloor, 100f),
                 hurtScore = state.hurtScore.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
                 lastDecayAtMillis = nowMillis
             )
@@ -103,7 +108,7 @@ object AffectiveNeuroEngine {
             // Clock skew guard: never apply negative decay or NaN
             val activeTag = state.activeAfterglowAt(nowMillis)
             return state.copy(
-                attachment = state.attachment.coerceIn(attachmentFloor, 100f),
+                attachment = state.attachment.coerceIn(effectiveAttachmentFloor, 100f),
                 hurtScore = state.hurtScore.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
                 afterglowTag = activeTag,
                 afterglowExpiresAtMillis = if (activeTag == AfterglowTag.NONE) 0L else state.afterglowExpiresAtMillis
@@ -124,7 +129,7 @@ object AffectiveNeuroEngine {
             maxDelta = elapsedHours * AROUSAL_DECAY_PER_HOUR
         )
 
-        val nextAttachment = state.attachment.coerceIn(attachmentFloor, 100f)
+        val nextAttachment = state.attachment.coerceIn(effectiveAttachmentFloor, 100f)
 
         val hurtElapsedMs = if (state.lastHurtIncrementAtMillis > 0L) {
             (nowMillis - state.lastHurtIncrementAtMillis).coerceAtLeast(0L)
@@ -539,6 +544,77 @@ object AffectiveNeuroEngine {
         }
     }
 
+    /**
+     * Exact Day-0 Fresh-Start reset used by `JarvisFreshStartWiper`.
+     * Sets Valence=60, Arousal=50, Attachment=15, Hurt=0, lastInteractionAtMillis=0L,
+     * and resets SocialReceptivityScore to 70.
+     */
+    fun resetToDay0FreshStartSync(
+        context: Context,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val fresh = JarvisAffectiveStateRecord(
+                valence = JarvisAffectiveStateRecord.DEFAULT_VALENCE,
+                arousal = JarvisAffectiveStateRecord.DEFAULT_AROUSAL,
+                attachment = JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT,
+                hurtScore = JarvisAffectiveStateRecord.DEFAULT_HURT_SCORE,
+                afterglowTag = AfterglowTag.NONE,
+                afterglowExpiresAtMillis = 0L,
+                lastInteractionAtMillis = 0L,
+                lastDecayAtMillis = nowMillis,
+                dominantDrive = DominantInternalDrive.WARM_COMPANION,
+                hurtClearedAtMillis = nowMillis,
+                lastHurtIncrementAtMillis = 0L,
+                momentumState = EmotionalMomentumState.STEADY,
+                banterComboCount = 0
+            )
+            db.upsertAffectiveState(fresh)
+            runCatching {
+                UserConfigRepository.getInstance(context).resetSocialReceptivityToDefault(nowMillis)
+            }.onFailure { err ->
+                JarvisPipelineDiagnostics.recordError("AffectiveNeuroEngine", "Failed resetting social receptivity", err, nowMillis)
+            }
+            _stateFlow.value = fresh
+            fresh
+        }
+    }
+
+    fun updateDominantDrive(
+        context: Context,
+        nowMillis: Long = nowMs(),
+        acousticMood: AcousticMoodFlag = LocalAcousticMoodSensor.currentSnapshot.mood,
+        userDistressedOrTired: Boolean = false
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context)
+            val current = db.getAffectiveState()
+            val idleMinutes = if (current.lastInteractionAtMillis > 0L) {
+                ((nowMillis - current.lastInteractionAtMillis).coerceAtLeast(0L)) / 60_000L
+            } else {
+                0L
+            }
+            val activeTier = JarvisGlobalArbitrator.state.value.activeTier
+            val isEmergencyOrUrgentTier = activeTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL ||
+                activeTier == ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER
+            val eval = InternalDriveEvaluator.evaluate(
+                state = current,
+                nowMillis = nowMillis,
+                idleMinutes = idleMinutes,
+                acousticMood = acousticMood,
+                isPriorityP1ToP3Active = isEmergencyOrUrgentTier,
+                userDistressedOrTired = userDistressedOrTired
+            )
+            val updated = current.copy(dominantDrive = eval.dominantDrive)
+            if (updated != current) {
+                db.upsertAffectiveState(updated)
+            }
+            _stateFlow.value = updated
+            updated
+        }
+    }
+
     private fun updateDominantDrive(
         context: Context,
         state: JarvisAffectiveStateRecord,
@@ -551,14 +627,17 @@ object AffectiveNeuroEngine {
             0L
         }
         val activeTier = JarvisGlobalArbitrator.state.value.activeTier
+        // CRITICAL FIX: P2_LIVE_VOICE_DIRECT is the user's OWN live voice conversation —
+        // it must NEVER clamp active dialogue into DEEP_EMPATHY! Only true P1 emergency/phone call
+        // or P3 urgent timed reminder triggers emergency supremacy here.
+        val isEmergencyOrUrgentTier = activeTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL ||
+            activeTier == ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER
         val eval = InternalDriveEvaluator.evaluate(
             state = state,
             nowMillis = nowMillis,
             idleMinutes = idleMinutes,
             acousticMood = acoustic.mood,
-            isPriorityP1ToP3Active = activeTier == ArbitratorPriorityTier.P1_EMERGENCY_OR_CALL ||
-                activeTier == ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT ||
-                activeTier == ArbitratorPriorityTier.P3_TIMED_VOICE_REMINDER
+            isPriorityP1ToP3Active = isEmergencyOrUrgentTier
         )
         return state.copy(dominantDrive = eval.dominantDrive)
     }

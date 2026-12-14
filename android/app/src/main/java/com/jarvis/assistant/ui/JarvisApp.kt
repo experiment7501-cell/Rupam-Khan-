@@ -169,6 +169,8 @@ fun JarvisApp(
     val companionDisplayName by viewModel.companionDisplayName.collectAsStateWithLifecycle()
     val simulatedBioClockPreset by viewModel.simulatedBioClockPreset.collectAsStateWithLifecycle()
     val v5DiagnosticsSummary by viewModel.v5DiagnosticsSummary.collectAsStateWithLifecycle()
+    val lastTurnDiagnostics by viewModel.lastTurnDiagnostics.collectAsStateWithLifecycle()
+    val pipelineDiagnosticErrors by viewModel.pipelineDiagnosticErrors.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -939,6 +941,9 @@ fun JarvisApp(
                             simulatedBioClockPreset = simulatedBioClockPreset,
                             phase4SimResults = phase4SimResults,
                             live5sTestCountdownSec = live5sTestCountdownSec,
+                            lastTurnDiagnostics = lastTurnDiagnostics,
+                            diagnosticErrors = pipelineDiagnosticErrors,
+                            episodicMemoryCount = unifiedMemories.count { it.tier == UnifiedMemoryTier.EPISODIC },
                             onDismiss = viewModel::dismissSheet,
                             onUpdatePhase4Settings = { mode, publicGuard, idleMins, hyper, pause, echo ->
                                 viewModel.updatePhase4CompanionSettings(
@@ -961,7 +966,11 @@ fun JarvisApp(
                             },
                             onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
                             onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
-                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest
+                            onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest,
+                            onOpenUnifiedEpisodicMemoryBank = {
+                                viewModel.openUnifiedMemoryBank(UnifiedMemoryFilter.EPISODIC)
+                            },
+                            onExecuteFreshStartWipe = viewModel::executeCompleteFreshStartWipe
                         )
 
                         ActiveModalSheet.HISTORY,

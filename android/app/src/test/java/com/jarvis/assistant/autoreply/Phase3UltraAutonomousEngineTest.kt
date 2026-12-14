@@ -598,12 +598,11 @@ class Phase3UltraAutonomousEngineTest {
             }
         }
 
-        // 1. Rules tab shows Hyper-Awareness, Reels/Anti-Chatbot & Proactive Voice Reminders cards
-        composeRule.onNodeWithTag("autonomous_comm_lazy_list")
-            .performScrollToNode(hasTestTag("comm_hyper_awareness_card"))
-        composeRule.onNodeWithTag("comm_hyper_awareness_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("comm_sensor_fused_awareness_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("comm_media_reels_handling_bar").assertIsDisplayed()
+        // 1. Consumer Rules tab stays clean (Proactive Voice Reminders shown; internal engineering cards moved to Developer Vault)
+        assertTrue(
+            "Internal hyper-awareness engineering card must live in Developer Vault, not consumer Rules tab",
+            composeRule.onAllNodesWithTag("comm_hyper_awareness_card").fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithTag("autonomous_comm_lazy_list")
             .performScrollToNode(hasTestTag("comm_proactive_voice_reminders_card"))
         composeRule.onNodeWithTag("comm_proactive_voice_reminders_card").assertIsDisplayed()
@@ -623,7 +622,8 @@ class Phase3UltraAutonomousEngineTest {
         composeRule.onNodeWithText("Sensor: On a call", substring = true).assertIsDisplayed()
 
         // 3. V5 Clean UI: exposed "Device" tab removed from AutonomousCommSheet;
-        //    Sensor-Fused Context Hardware & Proactive Voice Engine cards live in Hidden Developer Vault.
+        //    Sensor-Fused Context Hardware, Proactive Voice Engine, and internal Rules engineering
+        //    cards live cleanly inside the 5-Tap Hidden Developer Vault.
         assertTrue(
             "Exposed Device tab must be removed from consumer AutonomousCommSheet in V5",
             composeRule.onAllNodesWithText("Device").fetchSemanticsNodes().isEmpty()
@@ -636,5 +636,10 @@ class Phase3UltraAutonomousEngineTest {
         composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("comm_proactive_alarm_device_card"))
         composeRule.onNodeWithTag("comm_proactive_alarm_device_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("developer_vault_sheet")
+            .performScrollToNode(hasTestTag("comm_hyper_awareness_card"))
+        composeRule.onNodeWithTag("comm_hyper_awareness_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("comm_sensor_fused_awareness_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("comm_media_reels_handling_bar").assertIsDisplayed()
     }
 }
