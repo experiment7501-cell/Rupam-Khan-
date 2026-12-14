@@ -22,7 +22,6 @@ import com.jarvis.assistant.ui.theme.JarvisClayTheme
 import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OfflineTtsManager
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -267,7 +266,7 @@ class JarvisFullAppForensicAuditTest {
         assertTrue(metaWhisper.contains("Self-project", ignoreCase = true))
 
         val parkedWhisper = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
-            bioClockPhase = BioClockPhase.MIDDAY_PLAYFUL,
+            bioClockPhase = BioClockPhase.SHARP_DAY,
             dominantDrive = DominantInternalDrive.NONE,
             vocalCue = "warm natural smile",
             parkedThreadHint = "your evening gym plan"
@@ -372,8 +371,8 @@ class JarvisFullAppForensicAuditTest {
     }
 
     @Test
-    fun audit08_developerVault5TapUnlockAnd15MinuteInactivityAutoLock_verified() = runBlocking {
-        val app = context as Application
+    fun audit08_developerVault5TapUnlockAnd15MinuteInactivityAutoLock_verified() {
+        val app = context.applicationContext as Application
         val vm = JarvisMainViewModel(app)
         val baseTime = 1_760_300_000_000L
 
