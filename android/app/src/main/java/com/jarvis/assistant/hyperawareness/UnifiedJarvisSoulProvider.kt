@@ -60,7 +60,19 @@ data class UnifiedSoulStatePayload(
     val acousticMoodSnapshot: AcousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot,
     val mirroringDirective: ConversationalMirroringDirective? = null,
     val emotionalMemoryImprints: List<EmotionalMemoryImprintRecord> = emptyList(),
-    val isPriorityP1ToP3Active: Boolean = false
+    val isPriorityP1ToP3Active: Boolean = false,
+    // V4.5 Hyper-Realism & Sentient Co-Presence fields (all defaulted for 100% V2.5/V3 backwards compatibility)
+    val socialShieldActive: Boolean = SocialContextShield.isActive(nowMs),
+    val subtextAssessment: SubtextAssessment = SubtextContradictionEngine.lastAssessment,
+    val empathyLockState: EmpathyLockState = EmpathyListeningLock.currentState,
+    val cadenceGateDecision: CadenceGateDecision? = null,
+    val lateNightCallDirective: String = "",
+    val approvedSlangPhrases: List<String> = emptyList(),
+    val loreAndStoryArcLines: List<String> = emptyList(),
+    val daydreamSparkHint: String = "",
+    val activeFriendlyBetLine: String = "",
+    val mutualGrowthReflectionLine: String = "",
+    val microRitualCueLine: String = ""
 )
 
 /**
@@ -229,6 +241,14 @@ object UnifiedJarvisSoulProvider {
                 .map { it.text },
             acousticMood = payload.acousticMoodSnapshot.mood
         )
+        val cadenceDecision = payload.cadenceGateDecision ?: HumanCadenceEngine.evaluateCadenceGate(
+            isP1ToP3Active = payload.isPriorityP1ToP3Active,
+            dominantDrive = resolvedDrive,
+            antiFixItMode = payload.empathyLockState.antiFixItMode
+        )
+
+        // Deterministic <= 1350-token composer + repository-level Wingman Privacy Shield hard-strip
+        val budgeted = composeV45BudgetedContext(payload)
 
         appendLine(
             buildEmbeddedUnifiedRuntimeSoul(
@@ -251,6 +271,16 @@ object UnifiedJarvisSoulProvider {
         appendLine("V3 Dominant Internal Drive: ${resolvedDrive.wireValue} (${driveEval.guidanceLine})")
         appendLine("V3 Passive Acoustic Mood: ${payload.acousticMoodSnapshot.mood.wireValue}")
         appendLine("V3 Mirroring Cadence: ${mirroring.directive}")
+        appendLine("V4.5 Wingman Privacy Shield: ${if (payload.socialShieldActive) "ON (Public/Group Safe Mode — ZERO private memories, roasts, inside jokes, or vulnerability)" else "OFF"}")
+        appendLine("V4.5 Anti-Fix-It Empathy Lock: ${if (payload.empathyLockState.antiFixItMode) "ON (Validate warmly ONLY — ZERO unsolicited advice, bullet lists, or lectures until user explicitly asks for help)" else "OFF"}")
+        if (payload.subtextAssessment.contradictionDetected && !payload.socialShieldActive) {
+            appendLine("V4.5 Subtext Intuition: ${payload.subtextAssessment.flagWire} (${payload.subtextAssessment.intuitionHint})")
+        }
+        appendLine("V4.5 Human Cadence Gate: ${cadenceDecision.directive}")
+        if (payload.lateNightCallDirective.isNotBlank()) {
+            appendLine("V4.5 Late-Night Pacer: ${payload.lateNightCallDirective}")
+        }
+        appendLine("V4.5 Fuzzy-Time Law: Always refer to past events in warm human fuzzy time ('kal raat', 'do-teen din pehle', 'pichle hafte') — NEVER recite raw database dates or clock timestamps.")
         if (payload.selectedVibe != null) {
             appendLine("Selected Proactive Vibe: ${payload.selectedVibe.name}")
         }
@@ -269,19 +299,50 @@ object UnifiedJarvisSoulProvider {
             appendLine(payload.recentUnifiedDialogueBlock)
         }
 
-        // Inject top 1-2 Emotional Memory Imprints (prioritizing unresolved tension within 48h)
-        if (payload.emotionalMemoryImprints.isNotEmpty()) {
+        // Inject top 1-2 Emotional Memory Imprints (hard-stripped if Wingman Shield is ON)
+        if (budgeted.emotionalImprints.isNotEmpty()) {
             appendLine()
             appendLine("<emotional_memory_imprints>")
-            payload.emotionalMemoryImprints.take(2).forEachIndexed { idx, imp ->
+            budgeted.emotionalImprints.take(2).forEachIndexed { idx, imp ->
+                val fuzzyWhen = FuzzyTimeFormatter.formatCasualFuzzyTime(imp.createdAtMillis, payload.nowMs)
                 val tensionFlag = if (imp.isUnresolvedWithin48hAt(payload.nowMs)) " [UNRESOLVED_TENSION — warmly check in once]" else ""
-                appendLine("${idx + 1}. [${imp.jarvisEmotionTag.wireValue}|impact=${imp.emotionalImpact}]$tensionFlag ${DirectedSpeechGate.stripControlTags(imp.summary)}")
+                appendLine("${idx + 1}. [${imp.jarvisEmotionTag.wireValue}|$fuzzyWhen]$tensionFlag ${DirectedSpeechGate.stripControlTags(imp.summary)}")
             }
             appendLine("</emotional_memory_imprints>")
         }
 
-        // Inject Promises & Running Gags ONLY when Stage >= 3 and NOT in Stress-Override / Deep Empathy
-        if (!stressOverrideActive && !driveEval.supremacyOverrideActive &&
+        // V4.5 Budgeted Relational Intelligence Blocks (hard-stripped if Wingman Shield is ON)
+        if (!budgeted.socialShieldStripped) {
+            if (budgeted.approvedSlang.isNotEmpty() && SlangAndLoreEngine.canUseSlangThisTurn()) {
+                appendLine()
+                appendLine("<shared_slang>Use naturally at most once if it genuinely fits: ${budgeted.approvedSlang.joinToString(", ")}</shared_slang>")
+            }
+            if (budgeted.loreAndArcs.isNotEmpty()) {
+                appendLine()
+                appendLine("<lore_and_story_arcs>")
+                budgeted.loreAndArcs.forEachIndexed { idx, line -> appendLine("${idx + 1}. $line") }
+                appendLine("</lore_and_story_arcs>")
+            }
+            if (budgeted.daydreamSpark.isNotBlank()) {
+                appendLine()
+                appendLine("<daydream_spark>${budgeted.daydreamSpark}</daydream_spark>")
+            }
+            if (budgeted.activeFriendlyBet.isNotBlank() && !stressOverrideActive && !payload.empathyLockState.antiFixItMode) {
+                appendLine()
+                appendLine("<active_friendly_bet>${budgeted.activeFriendlyBet}</active_friendly_bet>")
+            }
+            if (budgeted.mutualGrowthReflection.isNotBlank()) {
+                appendLine()
+                appendLine("<mutual_growth_reflection>${budgeted.mutualGrowthReflection}</mutual_growth_reflection>")
+            }
+            if (budgeted.microRitualCue.isNotBlank()) {
+                appendLine()
+                appendLine("<micro_ritual_cue>${budgeted.microRitualCue}</micro_ritual_cue>")
+            }
+        }
+
+        // Inject Promises & Running Gags ONLY when Stage >= 3, NOT in Stress-Override / Deep Empathy, and NOT in Wingman Shield
+        if (!payload.socialShieldActive && !stressOverrideActive && !driveEval.supremacyOverrideActive &&
             effectiveStage.stageNumber >= 3 && payload.eligiblePromisesAndGags.isNotEmpty()
         ) {
             appendLine()
@@ -294,8 +355,115 @@ object UnifiedJarvisSoulProvider {
 
         if (payload.surface == JarvisBrainSurface.PROACTIVE_CHECKIN) {
             appendLine()
-            appendLine(buildProactiveExecutionBlock(payload))
+            appendLine(buildProactiveExecutionBlock(payload.copy(groundedMemoryLines = budgeted.episodicMemories)))
         }
+    }
+
+    const val MAX_V45_INJECTED_CONTEXT_TOKENS = 1_350
+    const val MAX_V45_EPISODIC_ITEMS = 8
+    const val MAX_V45_SLANG_ITEMS = 3
+    const val MAX_V45_LORE_AND_ARC_ITEMS = 2
+
+    @Volatile
+    var lastComposedContextTokens: Int = 0
+        private set
+
+    fun estimateTokenCount(text: String): Int {
+        if (text.isBlank()) return 0
+        // Conservative ~3.6 chars/token estimator covering Hinglish + English punctuation
+        return ((text.length + 3) / 4).coerceAtLeast(1)
+    }
+
+    /**
+     * Deterministic V4.5 Token-Budget Composer (`<= 1350 tokens`).
+     * Enforces hard item caps AND repository-level Wingman Privacy Shield stripping
+     * before prompt assembly so private data never even enters the LLM payload.
+     */
+    fun composeV45BudgetedContext(payload: UnifiedSoulStatePayload): V45BudgetedContext {
+        if (payload.socialShieldActive) {
+            lastComposedContextTokens = 0
+            return V45BudgetedContext(
+                episodicMemories = emptyList(),
+                approvedSlang = emptyList(),
+                loreAndArcs = emptyList(),
+                daydreamSpark = "",
+                activeFriendlyBet = "",
+                mutualGrowthReflection = "",
+                microRitualCue = "",
+                emotionalImprints = emptyList(),
+                estimatedTokens = 0,
+                socialShieldStripped = true
+            )
+        }
+
+        val episodic = payload.groundedMemoryLines
+            .filter { it.isNotBlank() && !UnifiedMemoryRepository.containsBlockedPrivateSecret(it) }
+            .take(MAX_V45_EPISODIC_ITEMS)
+            .map { it.trim().take(160) }
+            .toMutableList()
+        val slang = payload.approvedSlangPhrases
+            .filter { it.isNotBlank() }
+            .take(MAX_V45_SLANG_ITEMS)
+            .map { it.trim().take(32) }
+            .toMutableList()
+        val loreAndArcs = payload.loreAndStoryArcLines
+            .filter { it.isNotBlank() && !UnifiedMemoryRepository.containsBlockedPrivateSecret(it) }
+            .take(MAX_V45_LORE_AND_ARC_ITEMS)
+            .map { it.trim().take(150) }
+            .toMutableList()
+        var spark = payload.daydreamSparkHint.trim().take(160)
+        var bet = payload.activeFriendlyBetLine.trim().take(150)
+        var growth = payload.mutualGrowthReflectionLine.trim().take(150)
+        var ritual = payload.microRitualCueLine.trim().take(120)
+        val imprints = payload.emotionalMemoryImprints.take(2).toMutableList()
+
+        val baseOverheadTokens = estimateTokenCount(payload.recentUnifiedDialogueBlock) +
+            estimateTokenCount(payload.immediatePriorTurnBlock) + 260
+
+        fun computeTotalTokens(): Int {
+            var total = baseOverheadTokens
+            episodic.forEach { total += estimateTokenCount(it) }
+            slang.forEach { total += estimateTokenCount(it) }
+            loreAndArcs.forEach { total += estimateTokenCount(it) }
+            total += estimateTokenCount(spark)
+            total += estimateTokenCount(bet)
+            total += estimateTokenCount(growth)
+            total += estimateTokenCount(ritual)
+            imprints.forEach { total += estimateTokenCount(it.summary) }
+            return total
+        }
+
+        // Prune lowest-salience optional context deterministically until strictly <= 1350 tokens
+        while (computeTotalTokens() > MAX_V45_INJECTED_CONTEXT_TOKENS) {
+            when {
+                ritual.isNotEmpty() -> ritual = ""
+                growth.isNotEmpty() -> growth = ""
+                spark.isNotEmpty() -> spark = ""
+                bet.isNotEmpty() -> bet = ""
+                slang.isNotEmpty() -> slang.removeAt(slang.lastIndex)
+                loreAndArcs.size > 1 -> loreAndArcs.removeAt(loreAndArcs.lastIndex)
+                episodic.size > 3 -> episodic.removeAt(episodic.lastIndex)
+                imprints.size > 1 -> imprints.removeAt(imprints.lastIndex)
+                loreAndArcs.isNotEmpty() -> loreAndArcs.removeAt(loreAndArcs.lastIndex)
+                episodic.isNotEmpty() -> episodic.removeAt(episodic.lastIndex)
+                else -> break
+            }
+        }
+
+        val finalTokens = computeTotalTokens().coerceAtMost(MAX_V45_INJECTED_CONTEXT_TOKENS)
+        lastComposedContextTokens = finalTokens
+        return V45BudgetedContext(
+            episodicMemories = episodic,
+            approvedSlang = slang,
+            loreAndArcs = loreAndArcs,
+            daydreamSpark = spark,
+            activeFriendlyBet = bet,
+            mutualGrowthReflection = growth,
+            microRitualCue = ritual,
+            emotionalImprints = imprints,
+            estimatedTokens = finalTokens,
+            socialShieldStripped = false
+        )
     }
 
     fun buildSessionEntryDirective(

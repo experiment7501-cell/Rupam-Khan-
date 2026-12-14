@@ -123,8 +123,10 @@ import com.jarvis.assistant.data.LiveHubMode
 import com.jarvis.assistant.data.LiveSessionSegmentRecord
 import com.jarvis.assistant.data.PendingChatAttachment
 import com.jarvis.assistant.data.SessionTitleGenerator
+import com.jarvis.assistant.hyperawareness.TypingRhythmSensor
 import com.jarvis.assistant.ui.components.ChatCameraCaptureModal
 import com.jarvis.assistant.ui.components.EaseOutExpo
+import com.jarvis.assistant.ui.components.V45ActiveCoPresencePillsBar
 import com.jarvis.assistant.ui.components.formatMediaBytes
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
@@ -482,6 +484,8 @@ fun ChatScreen(
         }
 
         HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+        V45ActiveCoPresencePillsBar()
 
         // Message Feed / Empty State + Floating Scroll-to-Bottom Pill
         Box(
@@ -944,7 +948,13 @@ fun ChatScreen(
                         }
                         BasicTextField(
                             value = inputText,
-                            onValueChange = { inputText = it },
+                            onValueChange = { updated ->
+                                TypingRhythmSensor.onDraftChanged(
+                                    previousText = inputText,
+                                    newText = updated
+                                )
+                                inputText = updated
+                            },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = palette.ink,
                                 fontSize = 15.sp
@@ -989,6 +999,7 @@ fun ChatScreen(
                                 enforceMinTouchTarget = false,
                                 hapticStyle = HapticStyle.MEDIUM,
                                 onClick = {
+                                    TypingRhythmSensor.onDraftSubmitted()
                                     val toSend = inputText
                                     inputText = ""
                                     onSendMessage(toSend)

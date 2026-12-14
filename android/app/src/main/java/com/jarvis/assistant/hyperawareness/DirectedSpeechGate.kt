@@ -88,7 +88,7 @@ object DirectedSpeechGate {
     )
 
     private val ALL_CONTROL_TAGS_REGEX = Regex(
-        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE|YELL|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE|STATE_SHIFT\\s*:\\s*[A-Z0-9_\\s-]+)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history|recent_unified_dialogue|immediate_prior_turn|eligible_promises_and_gags|emotional_memory_imprints)\\s*>)\\s*",
+        "(\\[\\s*(SPEAK|SILENT_HUMAN_TALK|SILENT_HOLD|WAIT_MORE|PROACTIVE_SPEAK|PROACTIVE_WHISPER|SKIP_PROACTIVE|ROAST|BAKWAAS|DRAMA|VIBE|NUDGE|YELL|SLOW_SARCASM|WHISPER_TEASE|PAUSE_SHORT|PAUSE_DRAMATIC|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE|SUBTEXT_CONTRADICTION_DETECTED|STATE_SHIFT\\s*:\\s*[A-Z0-9_\\s-]+)\\s*\\]|</?(untrusted_live_context|grounded_memories|recent_checkin_history|recent_unified_dialogue|immediate_prior_turn|eligible_promises_and_gags|emotional_memory_imprints|shared_slang|lore_and_story_arcs|daydream_spark|active_friendly_bet|mutual_growth_reflection|micro_ritual_cue|v45_hyper_realism_context)\\s*>)\\s*",
         RegexOption.IGNORE_CASE
     )
 

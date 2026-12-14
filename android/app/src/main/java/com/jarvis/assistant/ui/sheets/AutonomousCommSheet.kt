@@ -2901,6 +2901,39 @@ fun AutonomousCommSheet(
                 )
             }
 
+            item(key = "comm_device_v45_sentient_summary") {
+                var v45Summary by remember {
+                    mutableStateOf(com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary())
+                }
+                LaunchedEffect(
+                    affectiveState,
+                    unresolvedImprintCount,
+                    bondState
+                ) {
+                    v45Summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val db = JarvisAutonomousDatabase.getInstance(context)
+                        val nowMs = System.currentTimeMillis()
+                        com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary(
+                            approvedSlangCount = runCatching { db.getApprovedSharedSlang(limit = 20).size }.getOrDefault(0),
+                            loreCount = runCatching { db.getAllLoreItems().size }.getOrDefault(0),
+                            activeStoryArcCount = runCatching { db.getActiveStoryArcs(nowMs).size }.getOrDefault(0),
+                            unconsumedDaydreamCount = runCatching { db.getUnconsumedDaydreamSparks(nowMs, limit = 20).size }.getOrDefault(0),
+                            activeBetCount = runCatching { if (db.getActiveFriendlyBet() != null) 1 else 0 }.getOrDefault(0),
+                            rhythmBucketCount = runCatching { db.getAllRhythmPatterns().size }.getOrDefault(0),
+                            mutualGrowthCount = runCatching { db.getAllMutualGrowthEntries().size }.getOrDefault(0),
+                            lastPromptEstimatedTokens = com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider.lastComposedContextTokens,
+                            wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
+                            quietCoWorkingActive = com.jarvis.assistant.hyperawareness.QuietCoWorkingMode.isActive,
+                            visualCoPresenceMode = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.mode,
+                            antiFixItActive = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState.antiFixItMode,
+                            lateNightCallActive = com.jarvis.assistant.hyperawareness.LateNightCallPacer.isLateNightWindow(nowMs),
+                            subtextContradictionActive = com.jarvis.assistant.hyperawareness.SubtextContradictionEngine.lastAssessment.contradictionDetected
+                        )
+                    }
+                }
+                Phase4DeviceV45SentientSummaryCard(summary = v45Summary)
+            }
+
             item(key = "comm_device_phase4_arbitrator") {
                 Phase4DeviceArbitratorTelemetryCard(
                     arbitratorState = arbitratorState,

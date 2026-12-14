@@ -61,6 +61,7 @@ import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessState
 import com.jarvis.assistant.ui.components.JarvisClayOrb
+import com.jarvis.assistant.ui.components.V45ActiveCoPresencePillsBar
 import com.jarvis.assistant.ui.theme.BricolageFontFamily
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
@@ -418,6 +419,10 @@ fun LiveVoiceScreen(
                         )
                     }
                 }
+
+                V45ActiveCoPresencePillsBar(
+                    modifier = Modifier.padding(top = 6.dp)
+                )
 
                 AnimatedVisibility(
                     visible = liveState.isIncognitoLive && !(screenVisionState.active || liveState.screenVisionActive),

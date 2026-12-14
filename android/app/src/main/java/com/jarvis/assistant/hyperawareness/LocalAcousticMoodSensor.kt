@@ -70,8 +70,17 @@ object LocalAcousticMoodSensor {
      * `HYPED` or `STRESSED`.
      */
     fun notifyHapticPulse(nowMillis: Long = nowMs()) {
+        suppressForWindowMs(HAPTIC_SUPPRESSION_WINDOW_MS, nowMillis)
+    }
+
+    /**
+     * Suppresses passive RMS ingestion for [durationMs] (clamped >= 300ms) from [nowMillis].
+     * Used by V4.5 tactile breathing pacer to hold suppression during pulses plus a 300ms tail.
+     */
+    fun suppressForWindowMs(durationMs: Long, nowMillis: Long = nowMs()) {
+        val safeDuration = durationMs.coerceAtLeast(HAPTIC_SUPPRESSION_WINDOW_MS)
         synchronized(lock) {
-            hapticSuppressUntilMs = maxOf(hapticSuppressUntilMs, nowMillis + HAPTIC_SUPPRESSION_WINDOW_MS)
+            hapticSuppressUntilMs = maxOf(hapticSuppressUntilMs, nowMillis + safeDuration)
             val cur = _snapshotFlow.value
             _snapshotFlow.value = cur.copy(hapticSuppressed = true)
         }

@@ -84,28 +84,11 @@ object UnifiedConversationMemory {
                 vibeTag = vibeTag
             )
         }
+        if (inserted != null && contextForBondEvolution != null) {
+            persistToDisk(contextForBondEvolution)
+        }
         if (inserted != null && role == UnifiedDialogueRole.USER && contextForBondEvolution != null) {
-            runCatching {
-                BondEscalationEngine.onUserTurnObserved(
-                    context = contextForBondEvolution,
-                    userText = inserted.text,
-                    nowMs = inserted.timestampMs
-                )
-            }
-            runCatching {
-                AffectiveNeuroEngine.onUserTurnObservedSync(
-                    context = contextForBondEvolution,
-                    userText = inserted.text,
-                    nowMillis = inserted.timestampMs
-                )
-            }
-            runCatching {
-                EmotionalImprintExtractor.extractAndPersistIfHighImpact(
-                    context = contextForBondEvolution,
-                    rawUserText = inserted.text,
-                    nowMillis = inserted.timestampMs
-                )
-            }
+            runV3AndV45PostTurnHooks(contextForBondEvolution, inserted.text, inserted.timestampMs)
         }
         return inserted
     }
@@ -130,30 +113,89 @@ object UnifiedConversationMemory {
             timestampMs = timestampMs,
             vibeTag = vibeTag
         )
+        if (inserted != null && contextForBondEvolution != null) {
+            persistToDisk(contextForBondEvolution)
+        }
         if (inserted != null && role == UnifiedDialogueRole.USER && contextForBondEvolution != null) {
-            runCatching {
-                BondEscalationEngine.onUserTurnObserved(
-                    context = contextForBondEvolution,
-                    userText = inserted.text,
-                    nowMs = inserted.timestampMs
-                )
-            }
-            runCatching {
-                AffectiveNeuroEngine.onUserTurnObservedSync(
-                    context = contextForBondEvolution,
-                    userText = inserted.text,
-                    nowMillis = inserted.timestampMs
-                )
-            }
-            runCatching {
-                EmotionalImprintExtractor.extractAndPersistIfHighImpact(
-                    context = contextForBondEvolution,
-                    rawUserText = inserted.text,
-                    nowMillis = inserted.timestampMs
-                )
-            }
+            runV3AndV45PostTurnHooks(contextForBondEvolution, inserted.text, inserted.timestampMs)
         }
         return inserted
+    }
+
+    private fun runV3AndV45PostTurnHooks(context: Context, userText: String, timestampMs: Long) {
+        val appCtx = context.applicationContext
+        runCatching {
+            BondEscalationEngine.onUserTurnObserved(
+                context = appCtx,
+                userText = userText,
+                nowMs = timestampMs
+            )
+        }
+        runCatching {
+            AffectiveNeuroEngine.onUserTurnObservedSync(
+                context = appCtx,
+                userText = userText,
+                nowMillis = timestampMs
+            )
+        }
+        runCatching {
+            EmotionalImprintExtractor.extractAndPersistIfHighImpact(
+                context = appCtx,
+                rawUserText = userText,
+                nowMillis = timestampMs
+            )
+        }
+        // V4.5 Hyper-Realism post-turn zero-token intelligence hooks
+        runCatching {
+            val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(appCtx)
+            val bondStage = BondEscalationEngine.getCurrentState(appCtx).highestUnlockedStage
+            val affective = AffectiveNeuroEngine.currentState
+            val imprints = db.getTopEmotionalImprintsForPrompt(timestampMs, limit = 2)
+            val arcs = db.getActiveStoryArcs(timestampMs, ActiveStoryArcRecord.MAX_ACTIVE_ARCS)
+
+            val subtext = SubtextContradictionEngine.evaluate(
+                userText = userText,
+                acousticSnapshot = LocalAcousticMoodSensor.currentSnapshot,
+                typingSnapshot = TypingRhythmSensor.getLastSubmittedSnapshot(),
+                emotionalImprints = imprints,
+                activeStoryArcs = arcs,
+                nowMs = timestampMs
+            )
+            val empathy = EmpathyListeningLock.evaluate(
+                userText = userText,
+                dominantDrive = affective.dominantDrive,
+                subtext = subtext,
+                typingCue = TypingRhythmSensor.getLastSubmittedSnapshot().cue,
+                acousticMood = LocalAcousticMoodSensor.currentSnapshot.mood,
+                nowMs = timestampMs
+            )
+            SlangAndLoreEngine.observeUserUtteranceForSlang(db, userText, timestampMs)
+            SlangAndLoreEngine.observeMomentForLoreVault(
+                db = db,
+                userText = userText,
+                valenceSpikeDetected = affective.valence >= 80f,
+                nowMs = timestampMs
+            )
+            StoryArcAndRhythmEngine.observeTurnForStoryArc(db, userText, timestampMs)
+            StoryArcAndRhythmEngine.recordEnergySample(db, userText, affective.arousal, timestampMs)
+            FriendlyBetsEngine.observeTurnForBetLifecycle(
+                db = db,
+                userText = userText,
+                bondStage = bondStage,
+                dominantDrive = affective.dominantDrive,
+                antiFixItMode = empathy.antiFixItMode,
+                socialShieldActive = SocialContextShield.isActive(timestampMs),
+                nowMs = timestampMs
+            )
+            MutualGrowthEngine.observeTurnForMutualGrowth(db, userText, bondStage, timestampMs)
+
+            // Arm/clear calm sanctuary aura when genuine stress/exhaustion is active
+            val distressed = empathy.antiFixItMode ||
+                affective.dominantDrive == DominantInternalDrive.DEEP_EMPATHY ||
+                LocalAcousticMoodSensor.currentSnapshot.mood == AcousticMoodFlag.EXHAUSTED ||
+                LocalAcousticMoodSensor.currentSnapshot.mood == AcousticMoodFlag.STRESSED
+            AmbientVibeOrchestrator.activateCalmSanctuaryForStress(distressed)
+        }
     }
 
     /**
@@ -319,12 +361,101 @@ object UnifiedConversationMemory {
         }
     }
 
-    fun clearForTesting() {
+    private const val PREFS_NAME = "jarvis_v45_persistence_prefs"
+    private const val KEY_UNIFIED_TURNS_JSON = "unified_dialogue_turns_json_v1"
+
+    fun persistToDisk(context: Context) {
+        val snapshot = getRecentTurns(MAX_TURNS)
+        runCatching {
+            val arr = org.json.JSONArray()
+            for (t in snapshot) {
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("turnId", t.turnId)
+                        put("surface", t.surface.wireValue)
+                        put("role", t.role.wireValue)
+                        put("text", t.text)
+                        put("timestampMs", t.timestampMs)
+                        if (t.vibeTag != null) put("vibeTag", t.vibeTag)
+                    }
+                )
+            }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_UNIFIED_TURNS_JSON, arr.toString())
+                .apply()
+        }
+    }
+
+    /**
+     * Rehydrates the rolling cross-surface dialogue memory after Android process death.
+     */
+    fun hydrateFromDisk(context: Context): List<UnifiedDialogueTurn> {
+        val raw = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_UNIFIED_TURNS_JSON, null)
+        }.getOrNull() ?: return getRecentTurns(MAX_TURNS)
+
+        val restored = mutableListOf<UnifiedDialogueTurn>()
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val turnId = obj.optString("turnId").trim()
+                val text = obj.optString("text").trim()
+                if (turnId.isEmpty() || text.isEmpty()) continue
+                val surface = UnifiedDialogueSurface.entries.firstOrNull {
+                    it.wireValue == obj.optString("surface")
+                } ?: UnifiedDialogueSurface.TEXT_CHAT
+                val role = UnifiedDialogueRole.entries.firstOrNull {
+                    it.wireValue == obj.optString("role")
+                } ?: UnifiedDialogueRole.USER
+                val ts = obj.optLong("timestampMs", 0L)
+                val vibe = obj.optString("vibeTag", "").takeIf { it.isNotBlank() }
+                restored.add(
+                    UnifiedDialogueTurn(
+                        turnId = turnId,
+                        surface = surface,
+                        role = role,
+                        text = text,
+                        timestampMs = ts,
+                        vibeTag = vibe
+                    )
+                )
+            }
+        }
+        if (restored.isEmpty()) return getRecentTurns(MAX_TURNS)
+
+        synchronized(syncLock) {
+            turns.clear()
+            seenTurnIds.clear()
+            restored.takeLast(MAX_TURNS).forEach { item ->
+                if (seenTurnIds.add(item.turnId)) {
+                    turns.addLast(item)
+                }
+            }
+            _recentTurnsFlow.value = turns.toList()
+            return turns.toList()
+        }
+    }
+
+    fun clearForTesting(context: Context? = null) {
         clockOverrideForTesting = null
         synchronized(syncLock) {
             turns.clear()
             seenTurnIds.clear()
             _recentTurnsFlow.value = emptyList()
+        }
+        context?.let {
+            runCatching {
+                it.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_UNIFIED_TURNS_JSON)
+                    .apply()
+            }
         }
     }
 }

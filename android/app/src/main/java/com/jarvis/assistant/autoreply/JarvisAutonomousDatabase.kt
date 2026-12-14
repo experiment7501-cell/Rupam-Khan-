@@ -24,10 +24,19 @@ import com.jarvis.assistant.hyperawareness.EpisodicSourceType
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisCompanionMood
 import com.jarvis.assistant.hyperawareness.MemoryTopicHasher
+import com.jarvis.assistant.hyperawareness.ActiveStoryArcRecord
+import com.jarvis.assistant.hyperawareness.DaydreamSparkRecord
+import com.jarvis.assistant.hyperawareness.FriendlyBetRecord
+import com.jarvis.assistant.hyperawareness.FriendlyBetStatus
+import com.jarvis.assistant.hyperawareness.LoreVaultRecord
+import com.jarvis.assistant.hyperawareness.MutualGrowthRecord
 import com.jarvis.assistant.hyperawareness.ProactiveCheckInOutcome
 import com.jarvis.assistant.hyperawareness.ProactiveCheckInRecord
 import com.jarvis.assistant.hyperawareness.PromiseAndGagSanitizer
 import com.jarvis.assistant.hyperawareness.PromiseOrGagType
+import com.jarvis.assistant.hyperawareness.RhythmPatternRecord
+import com.jarvis.assistant.hyperawareness.SharedSlangRecord
+import com.jarvis.assistant.hyperawareness.StoryArcStatus
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -249,6 +258,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Volatile
     internal var keepSimulatedFailureAfterRepair: Boolean = false
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        // V4.5 Safeguard #1: SQLite WAL mode + 5000ms busy_timeout for zero lock contention across workers & UI
+        runCatching { db.enableWriteAheadLogging() }
+        runCatching { db.rawQuery("PRAGMA journal_mode=WAL", null).use { } }
+        runCatching { db.rawQuery("PRAGMA busy_timeout=5000", null).use { } }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         createCoreTablesIfMissing(db)
@@ -511,6 +528,94 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V4.5 Additive Encrypted SQLite v18 Tables (Zero destructive migration; v13-v17 untouched)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SHARED_SLANG_VAULT (
+                phrase TEXT PRIMARY KEY,
+                usage_count INTEGER NOT NULL DEFAULT 1,
+                distinct_days INTEGER NOT NULL DEFAULT 1,
+                last_seen_day_key TEXT NOT NULL DEFAULT '',
+                last_used_by_jarvis_at INTEGER NOT NULL DEFAULT 0,
+                approved INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LORE_VAULT (
+                id TEXT PRIMARY KEY,
+                lore_title_enc TEXT NOT NULL,
+                summary_enc TEXT NOT NULL,
+                laugh_trigger_count INTEGER NOT NULL DEFAULT 1,
+                last_referenced_at INTEGER NOT NULL DEFAULT 0,
+                anniversary_epoch_day INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DAYDREAM_SPARKS (
+                id TEXT PRIMARY KEY,
+                linked_memory_ids TEXT NOT NULL DEFAULT '',
+                spark_angle_enc TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                consumed INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_ACTIVE_STORY_ARCS (
+                id TEXT PRIMARY KEY,
+                arc_title_enc TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ONGOING',
+                latest_update_enc TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FRIENDLY_BETS (
+                id TEXT PRIMARY KEY,
+                bet_summary_enc TEXT NOT NULL,
+                target_check_time_ms INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_RHYTHM_PATTERNS (
+                hour_bucket INTEGER PRIMARY KEY,
+                avg_energy_score REAL NOT NULL DEFAULT 55.0,
+                sample_count INTEGER NOT NULL DEFAULT 0,
+                ritual_tag TEXT,
+                last_ritual_fired_epoch_day INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_MUTUAL_GROWTH_LOG (
+                id TEXT PRIMARY KEY,
+                trait_shift_summary_enc TEXT NOT NULL,
+                trigger_context_enc TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                last_mentioned_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -618,6 +723,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CURIOSITY_QUEUE_ACTIVE ON $TABLE_CURIOSITY_QUEUE(consumed, expires_at_ms)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_LINKED_MEM ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(linked_memory_id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_TENSION_TS ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(unresolved_tension, followed_up_at_ms, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_SLANG_APPROVED ON $TABLE_SHARED_SLANG_VAULT(approved, usage_count DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LORE_LAUGHS ON $TABLE_LORE_VAULT(laugh_trigger_count DESC, last_referenced_at ASC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_DAYDREAM_ACTIVE ON $TABLE_DAYDREAM_SPARKS(consumed, expires_at)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -707,6 +818,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CHECKIN_TS ON $TABLE_PROACTIVE_CHECKIN_HISTORY(timestamp_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PROMISES_GAGS_ELIGIBLE ON $TABLE_BROKEN_PROMISES_AND_GAGS(times_used, cooldown_until_ms, expires_at_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_CURIOSITY_QUEUE_ACTIVE ON $TABLE_CURIOSITY_QUEUE(consumed, expires_at_ms)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_LINKED_MEM ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(linked_memory_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_IMPRINTS_TENSION_TS ON $TABLE_EMOTIONAL_MEMORY_IMPRINTS(unresolved_tension, followed_up_at_ms, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_SLANG_APPROVED ON $TABLE_SHARED_SLANG_VAULT(approved, usage_count DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LORE_LAUGHS ON $TABLE_LORE_VAULT(laugh_trigger_count DESC, last_referenced_at ASC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_DAYDREAM_ACTIVE ON $TABLE_DAYDREAM_SPARKS(consumed, expires_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
     }
 
     @Synchronized
@@ -892,6 +1011,13 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_CURIOSITY_QUEUE, null, null)
             writableDatabase.delete(TABLE_JARVIS_AFFECTIVE_STATE, null, null)
             writableDatabase.delete(TABLE_EMOTIONAL_MEMORY_IMPRINTS, null, null)
+            writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, null, null)
+            writableDatabase.delete(TABLE_LORE_VAULT, null, null)
+            writableDatabase.delete(TABLE_DAYDREAM_SPARKS, null, null)
+            writableDatabase.delete(TABLE_ACTIVE_STORY_ARCS, null, null)
+            writableDatabase.delete(TABLE_FRIENDLY_BETS, null, null)
+            writableDatabase.delete(TABLE_RHYTHM_PATTERNS, null, null)
+            writableDatabase.delete(TABLE_MUTUAL_GROWTH_LOG, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -3543,6 +3669,554 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return writableDatabase.delete(TABLE_EMOTIONAL_MEMORY_IMPRINTS, null, null)
     }
 
+    // =========================================================================
+    // V4.5 Additive Encrypted SQLite v18 Accessors & WAL Diagnostics
+    // =========================================================================
+
+    @Synchronized
+    fun querySqliteJournalMode(): String {
+        return runCatching {
+            writableDatabase.rawQuery("PRAGMA journal_mode", null).use { c ->
+                if (c.moveToFirst()) c.getString(0)?.lowercase(Locale.ROOT).orEmpty() else ""
+            }
+        }.getOrDefault("")
+    }
+
+    @Synchronized
+    fun querySqliteBusyTimeoutMs(): Int {
+        return runCatching {
+            writableDatabase.rawQuery("PRAGMA busy_timeout", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+        }.getOrDefault(0)
+    }
+
+    // --- 1. shared_slang_vault ---
+
+    @Synchronized
+    fun upsertSharedSlang(record: SharedSlangRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = record.phrase.trim().lowercase(Locale.ROOT)
+        if (key.isBlank()) return
+        val cv = ContentValues().apply {
+            put("phrase", key)
+            put("usage_count", record.usageCount.coerceAtLeast(1))
+            put("distinct_days", record.distinctDays.coerceAtLeast(1))
+            put("last_seen_day_key", record.lastSeenDayKey)
+            put("last_used_by_jarvis_at", record.lastUsedByJarvisAt)
+            put("approved", if (record.approved) 1 else 0)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_SHARED_SLANG_VAULT, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getSharedSlang(phrase: String): SharedSlangRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = phrase.trim().lowercase(Locale.ROOT)
+        if (key.isBlank()) return null
+        readableDatabase.rawQuery(
+            "SELECT phrase, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE phrase = ? LIMIT 1",
+            arrayOf(key)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return SharedSlangRecord(
+                phrase = c.getString(0),
+                usageCount = c.getInt(1),
+                distinctDays = c.getInt(2),
+                lastSeenDayKey = c.getString(3).orEmpty(),
+                lastUsedByJarvisAt = c.getLong(4),
+                approved = c.getInt(5) != 0
+            )
+        }
+    }
+
+    @Synchronized
+    fun getApprovedSharedSlang(limit: Int = 3): List<SharedSlangRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<SharedSlangRecord>()
+        readableDatabase.rawQuery(
+            "SELECT phrase, usage_count, distinct_days, last_seen_day_key, last_used_by_jarvis_at, approved FROM $TABLE_SHARED_SLANG_VAULT WHERE approved = 1 ORDER BY usage_count DESC, last_used_by_jarvis_at ASC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 12).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    SharedSlangRecord(
+                        phrase = c.getString(0),
+                        usageCount = c.getInt(1),
+                        distinctDays = c.getInt(2),
+                        lastSeenDayKey = c.getString(3).orEmpty(),
+                        lastUsedByJarvisAt = c.getLong(4),
+                        approved = true
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markSharedSlangUsedByJarvis(phrase: String, nowMs: Long) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val key = phrase.trim().lowercase(Locale.ROOT)
+        if (key.isBlank()) return
+        val cv = ContentValues().apply { put("last_used_by_jarvis_at", nowMs) }
+        writableDatabase.update(TABLE_SHARED_SLANG_VAULT, cv, "phrase = ?", arrayOf(key))
+    }
+
+    // --- 2. lore_vault ---
+
+    @Synchronized
+    fun upsertLoreItem(record: LoreVaultRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "lore_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("lore_title_enc", encryptField(record.loreTitle.trim().take(80)))
+            put("summary_enc", encryptField(record.summary.trim().take(240)))
+            put("laugh_trigger_count", record.laughTriggerCount.coerceAtLeast(1))
+            put("last_referenced_at", record.lastReferencedAt)
+            put("anniversary_epoch_day", record.anniversaryEpochDay)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_LORE_VAULT, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getTopLoreItems(limit: Int = 2, minLaughTriggers: Int = 2): List<LoreVaultRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<LoreVaultRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, lore_title_enc, summary_enc, laugh_trigger_count, last_referenced_at, anniversary_epoch_day FROM $TABLE_LORE_VAULT WHERE laugh_trigger_count >= ? ORDER BY laugh_trigger_count DESC, last_referenced_at ASC LIMIT ?",
+            arrayOf(minLaughTriggers.toString(), limit.coerceIn(1, 20).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    LoreVaultRecord(
+                        id = c.getString(0),
+                        loreTitle = decryptField(c.getString(1).orEmpty()),
+                        summary = decryptField(c.getString(2).orEmpty()),
+                        laughTriggerCount = c.getInt(3),
+                        lastReferencedAt = c.getLong(4),
+                        anniversaryEpochDay = c.getLong(5)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getAllLoreItems(): List<LoreVaultRecord> = getTopLoreItems(limit = 20, minLaughTriggers = 1)
+
+    @Synchronized
+    fun markLoreReferenced(id: String, nowMs: Long) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("last_referenced_at", nowMs) }
+        writableDatabase.update(TABLE_LORE_VAULT, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- 3. daydream_sparks (strict 48h TTL) ---
+
+    @Synchronized
+    fun insertDaydreamSpark(record: DaydreamSparkRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "spark_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("linked_memory_ids", record.linkedMemoryIds)
+            put("spark_angle_enc", encryptField(record.sparkAngle.trim().take(220)))
+            put("expires_at", record.expiresAt)
+            put("consumed", if (record.consumed) 1 else 0)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_DAYDREAM_SPARKS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun pruneExpiredDaydreamSparks(nowMs: Long): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_DAYDREAM_SPARKS, "expires_at <= ?", arrayOf(nowMs.toString()))
+    }
+
+    @Synchronized
+    fun getUnconsumedDaydreamSparks(nowMs: Long, limit: Int = 2): List<DaydreamSparkRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        pruneExpiredDaydreamSparks(nowMs)
+        val out = mutableListOf<DaydreamSparkRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, linked_memory_ids, spark_angle_enc, expires_at, consumed FROM $TABLE_DAYDREAM_SPARKS WHERE consumed = 0 AND expires_at > ? ORDER BY expires_at ASC LIMIT ?",
+            arrayOf(nowMs.toString(), limit.coerceIn(1, 10).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    DaydreamSparkRecord(
+                        id = c.getString(0),
+                        linkedMemoryIds = c.getString(1).orEmpty(),
+                        sparkAngle = decryptField(c.getString(2).orEmpty()),
+                        expiresAt = c.getLong(3),
+                        consumed = c.getInt(4) != 0
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun consumeDaydreamSpark(id: String) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("consumed", 1) }
+        writableDatabase.update(TABLE_DAYDREAM_SPARKS, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- 4. active_story_arcs (max 3 active, 21d auto-archive) ---
+
+    @Synchronized
+    fun upsertStoryArc(record: ActiveStoryArcRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "arc_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("arc_title_enc", encryptField(record.arcTitle.trim().take(90)))
+            put("status", record.status.wireValue)
+            put("latest_update_enc", encryptField(record.latestUpdate.trim().take(240)))
+            put("updated_at", record.updatedAt)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_ACTIVE_STORY_ARCS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun archiveStaleStoryArcs(nowMs: Long): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cutoff = nowMs - ActiveStoryArcRecord.AUTO_ARCHIVE_IDLE_MS
+        val cv = ContentValues().apply { put("status", StoryArcStatus.RESOLVED.wireValue) }
+        return writableDatabase.update(
+            TABLE_ACTIVE_STORY_ARCS,
+            cv,
+            "status != ? AND updated_at < ?",
+            arrayOf(StoryArcStatus.RESOLVED.wireValue, cutoff.toString())
+        )
+    }
+
+    @Synchronized
+    fun getActiveStoryArcs(nowMs: Long, limit: Int = ActiveStoryArcRecord.MAX_ACTIVE_ARCS): List<ActiveStoryArcRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        archiveStaleStoryArcs(nowMs)
+        val out = mutableListOf<ActiveStoryArcRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, arc_title_enc, status, latest_update_enc, updated_at FROM $TABLE_ACTIVE_STORY_ARCS WHERE status != ? ORDER BY updated_at DESC LIMIT ?",
+            arrayOf(StoryArcStatus.RESOLVED.wireValue, limit.coerceIn(1, 10).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    ActiveStoryArcRecord(
+                        id = c.getString(0),
+                        arcTitle = decryptField(c.getString(1).orEmpty()),
+                        status = StoryArcStatus.fromWire(c.getString(2)),
+                        latestUpdate = decryptField(c.getString(3).orEmpty()),
+                        updatedAt = c.getLong(4)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    // --- 5. friendly_bets ---
+
+    @Synchronized
+    fun upsertFriendlyBet(record: FriendlyBetRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "bet_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("bet_summary_enc", encryptField(record.betSummary.trim().take(200)))
+            put("target_check_time_ms", record.targetCheckTimeMillis)
+            put("status", record.status.wireValue)
+            put("created_at", record.createdAt)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_FRIENDLY_BETS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getActiveFriendlyBet(): FriendlyBetRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT id, bet_summary_enc, target_check_time_ms, status, created_at FROM $TABLE_FRIENDLY_BETS WHERE status = ? ORDER BY created_at DESC LIMIT 1",
+            arrayOf(FriendlyBetStatus.ACTIVE.wireValue)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return FriendlyBetRecord(
+                id = c.getString(0),
+                betSummary = decryptField(c.getString(1).orEmpty()),
+                targetCheckTimeMillis = c.getLong(2),
+                status = FriendlyBetStatus.fromWire(c.getString(3)),
+                createdAt = c.getLong(4)
+            )
+        }
+    }
+
+    @Synchronized
+    fun getLatestFriendlyBetCreatedAt(): Long {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT MAX(created_at) FROM $TABLE_FRIENDLY_BETS",
+            null
+        ).use { c ->
+            return if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+        }
+    }
+
+    @Synchronized
+    fun updateFriendlyBetStatus(id: String, status: FriendlyBetStatus) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("status", status.wireValue) }
+        writableDatabase.update(TABLE_FRIENDLY_BETS, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- 6. rhythm_patterns ---
+
+    @Synchronized
+    fun upsertRhythmPattern(record: RhythmPatternRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val bucket = record.hourBucket.coerceIn(0, 23)
+        val cv = ContentValues().apply {
+            put("hour_bucket", bucket)
+            put("avg_energy_score", record.avgEnergyScore.coerceIn(0f, 100f))
+            put("sample_count", record.sampleCount.coerceAtLeast(0))
+            if (record.ritualTag != null) put("ritual_tag", record.ritualTag.take(48)) else putNull("ritual_tag")
+            put("last_ritual_fired_epoch_day", record.lastRitualFiredEpochDay)
+            put("updated_at", record.updatedAt)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_RHYTHM_PATTERNS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getRhythmPattern(hourBucket: Int): RhythmPatternRecord? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT hour_bucket, avg_energy_score, sample_count, ritual_tag, last_ritual_fired_epoch_day, updated_at FROM $TABLE_RHYTHM_PATTERNS WHERE hour_bucket = ? LIMIT 1",
+            arrayOf(hourBucket.coerceIn(0, 23).toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return RhythmPatternRecord(
+                hourBucket = c.getInt(0),
+                avgEnergyScore = c.getFloat(1),
+                sampleCount = c.getInt(2),
+                ritualTag = if (c.isNull(3)) null else c.getString(3),
+                lastRitualFiredEpochDay = c.getLong(4),
+                updatedAt = c.getLong(5)
+            )
+        }
+    }
+
+    @Synchronized
+    fun getAllRhythmPatterns(): List<RhythmPatternRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<RhythmPatternRecord>()
+        readableDatabase.rawQuery(
+            "SELECT hour_bucket, avg_energy_score, sample_count, ritual_tag, last_ritual_fired_epoch_day, updated_at FROM $TABLE_RHYTHM_PATTERNS ORDER BY hour_bucket ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    RhythmPatternRecord(
+                        hourBucket = c.getInt(0),
+                        avgEnergyScore = c.getFloat(1),
+                        sampleCount = c.getInt(2),
+                        ritualTag = if (c.isNull(3)) null else c.getString(3),
+                        lastRitualFiredEpochDay = c.getLong(4),
+                        updatedAt = c.getLong(5)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    // --- 7. mutual_growth_log (max 12 rolling, >= 7d mention cooldown) ---
+
+    @Synchronized
+    fun insertMutualGrowthEntry(record: MutualGrowthRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val id = record.id.ifBlank { "growth_${UUID.randomUUID().toString().take(10)}" }
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("trait_shift_summary_enc", encryptField(record.traitShiftSummary.trim().take(200)))
+            put("trigger_context_enc", encryptField(record.triggerContext.trim().take(160)))
+            put("created_at_ms", record.createdAtMillis)
+            put("last_mentioned_at_ms", record.lastMentionedAtMillis)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_MUTUAL_GROWTH_LOG, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        // Enforce rolling max 12 entries
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_MUTUAL_GROWTH_LOG
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_MUTUAL_GROWTH_LOG
+                    ORDER BY created_at_ms DESC
+                    LIMIT ${MutualGrowthRecord.MAX_ROLLING_ENTRIES}
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun getAllMutualGrowthEntries(): List<MutualGrowthRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<MutualGrowthRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, trait_shift_summary_enc, trigger_context_enc, created_at_ms, last_mentioned_at_ms FROM $TABLE_MUTUAL_GROWTH_LOG ORDER BY created_at_ms DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    MutualGrowthRecord(
+                        id = c.getString(0),
+                        traitShiftSummary = decryptField(c.getString(1).orEmpty()),
+                        triggerContext = decryptField(c.getString(2).orEmpty()),
+                        createdAtMillis = c.getLong(3),
+                        lastMentionedAtMillis = c.getLong(4)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getEligibleMutualGrowthReflection(nowMs: Long): MutualGrowthRecord? {
+        val all = getAllMutualGrowthEntries()
+        if (all.isEmpty()) return null
+        val mostRecentMention = all.maxOfOrNull { it.lastMentionedAtMillis } ?: 0L
+        if (mostRecentMention > 0L && (nowMs - mostRecentMention) < MutualGrowthRecord.MENTION_COOLDOWN_MS) {
+            return null
+        }
+        return all.minByOrNull { it.lastMentionedAtMillis }
+    }
+
+    @Synchronized
+    fun markMutualGrowthMentioned(id: String, nowMs: Long) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("last_mentioned_at_ms", nowMs) }
+        writableDatabase.update(TABLE_MUTUAL_GROWTH_LOG, cv, "id = ?", arrayOf(id))
+    }
+
+    // --- V4.5 Atomic Delete Cascade across all 7 v18 tables ---
+
+    @Synchronized
+    fun deleteV45EntriesForMemory(memoryId: String, fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        val snippet = if (normFact.length >= 6) normFact.take(28) else ""
+        var totalDeleted = 0
+
+        fun matches(candidateText: String): Boolean {
+            if (snippet.isEmpty()) return false
+            val normRow = MemoryTopicHasher.normalizeFactKey(candidateText)
+            return normRow == normFact ||
+                normRow.contains(snippet) ||
+                (normRow.length >= 8 && normFact.contains(normRow.take(28)))
+        }
+
+        // 1. daydream_sparks (by linkedMemoryIds OR sparkAngle match)
+        val sparkIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, linked_memory_ids, spark_angle_enc FROM $TABLE_DAYDREAM_SPARKS", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val linked = c.getString(1).orEmpty()
+                val angle = decryptField(c.getString(2).orEmpty())
+                if ((memoryId.isNotBlank() && linked.contains(memoryId)) || matches(angle)) {
+                    sparkIds.add(id)
+                }
+            }
+        }
+        sparkIds.forEach { totalDeleted += writableDatabase.delete(TABLE_DAYDREAM_SPARKS, "id = ?", arrayOf(it)) }
+
+        // 2. lore_vault
+        val loreIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, lore_title_enc, summary_enc FROM $TABLE_LORE_VAULT", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val title = decryptField(c.getString(1).orEmpty())
+                val summary = decryptField(c.getString(2).orEmpty())
+                if (matches(title) || matches(summary)) loreIds.add(id)
+            }
+        }
+        loreIds.forEach { totalDeleted += writableDatabase.delete(TABLE_LORE_VAULT, "id = ?", arrayOf(it)) }
+
+        // 3. active_story_arcs
+        val arcIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, arc_title_enc, latest_update_enc FROM $TABLE_ACTIVE_STORY_ARCS", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val title = decryptField(c.getString(1).orEmpty())
+                val update = decryptField(c.getString(2).orEmpty())
+                if (matches(title) || matches(update)) arcIds.add(id)
+            }
+        }
+        arcIds.forEach { totalDeleted += writableDatabase.delete(TABLE_ACTIVE_STORY_ARCS, "id = ?", arrayOf(it)) }
+
+        // 4. friendly_bets
+        val betIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, bet_summary_enc FROM $TABLE_FRIENDLY_BETS", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                if (matches(summary)) betIds.add(id)
+            }
+        }
+        betIds.forEach { totalDeleted += writableDatabase.delete(TABLE_FRIENDLY_BETS, "id = ?", arrayOf(it)) }
+
+        // 5. mutual_growth_log
+        val growthIds = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, trait_shift_summary_enc, trigger_context_enc FROM $TABLE_MUTUAL_GROWTH_LOG", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val shift = decryptField(c.getString(1).orEmpty())
+                val trig = decryptField(c.getString(2).orEmpty())
+                if (matches(shift) || matches(trig)) growthIds.add(id)
+            }
+        }
+        growthIds.forEach { totalDeleted += writableDatabase.delete(TABLE_MUTUAL_GROWTH_LOG, "id = ?", arrayOf(it)) }
+
+        // 6. shared_slang_vault (only if phrase appears in deleted fact verbatim)
+        if (snippet.isNotEmpty()) {
+            val slangPhrases = mutableListOf<String>()
+            readableDatabase.rawQuery("SELECT phrase FROM $TABLE_SHARED_SLANG_VAULT", null).use { c ->
+                while (c.moveToNext()) {
+                    val p = c.getString(0).orEmpty()
+                    if (p.length >= 4 && normFact == MemoryTopicHasher.normalizeFactKey(p)) {
+                        slangPhrases.add(p)
+                    }
+                }
+            }
+            slangPhrases.forEach { totalDeleted += writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, "phrase = ?", arrayOf(it)) }
+        }
+
+        return totalDeleted
+    }
+
+    @Synchronized
+    fun clearAllV45Tables(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        var total = 0
+        writableDatabase.beginTransaction()
+        try {
+            total += writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, null, null)
+            total += writableDatabase.delete(TABLE_LORE_VAULT, null, null)
+            total += writableDatabase.delete(TABLE_DAYDREAM_SPARKS, null, null)
+            total += writableDatabase.delete(TABLE_ACTIVE_STORY_ARCS, null, null)
+            total += writableDatabase.delete(TABLE_FRIENDLY_BETS, null, null)
+            total += writableDatabase.delete(TABLE_RHYTHM_PATTERNS, null, null)
+            total += writableDatabase.delete(TABLE_MUTUAL_GROWTH_LOG, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+        return total
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -3593,7 +4267,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 17
+        const val DB_VERSION = 18
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -3611,6 +4285,13 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_CURIOSITY_QUEUE = "curiosity_queue"
         const val TABLE_JARVIS_AFFECTIVE_STATE = "jarvis_affective_state"
         const val TABLE_EMOTIONAL_MEMORY_IMPRINTS = "emotional_memory_imprints"
+        const val TABLE_SHARED_SLANG_VAULT = "shared_slang_vault"
+        const val TABLE_LORE_VAULT = "lore_vault"
+        const val TABLE_DAYDREAM_SPARKS = "daydream_sparks"
+        const val TABLE_ACTIVE_STORY_ARCS = "active_story_arcs"
+        const val TABLE_FRIENDLY_BETS = "friendly_bets"
+        const val TABLE_RHYTHM_PATTERNS = "rhythm_patterns"
+        const val TABLE_MUTUAL_GROWTH_LOG = "mutual_growth_log"
         private const val BOND_STATE_PRIMARY_ID = "primary"
         private const val AFFECTIVE_STATE_PRIMARY_ID = "primary"
 
@@ -3630,6 +4311,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_CURIOSITY_QUEUE_ACTIVE = "idx_curiosity_queue_active"
         const val IDX_IMPRINTS_LINKED_MEM = "idx_emotional_imprints_linked_mem"
         const val IDX_IMPRINTS_TENSION_TS = "idx_emotional_imprints_tension_ts"
+        const val IDX_SLANG_APPROVED = "idx_shared_slang_approved"
+        const val IDX_LORE_LAUGHS = "idx_lore_vault_laughs"
+        const val IDX_DAYDREAM_ACTIVE = "idx_daydream_sparks_active"
+        const val IDX_STORY_ARCS_STATUS = "idx_story_arcs_status"
+        const val IDX_BETS_STATUS = "idx_friendly_bets_status"
+        const val IDX_MUTUAL_GROWTH_TS = "idx_mutual_growth_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

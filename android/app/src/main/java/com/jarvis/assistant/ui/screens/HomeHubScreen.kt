@@ -80,6 +80,7 @@ import com.jarvis.assistant.ui.components.CompanionWhisperClayCard
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.JarvisClayOrb
 import com.jarvis.assistant.ui.components.ProactiveBriefingDigestClayCard
+import com.jarvis.assistant.ui.components.V45ActiveCoPresencePillsBar
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
@@ -565,6 +566,8 @@ fun HomeHubScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                V45ActiveCoPresencePillsBar()
+
                 JarvisClayOrb(
                     connectionState = liveState.connectionState,
                     audioLevelState = audioLevelState,

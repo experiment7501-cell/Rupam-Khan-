@@ -116,14 +116,19 @@ enum class LivingOrbMoodPreset(val auraColor: Color, val rimGlowColor: Color) {
     JOY_PRIDE_AMBER(Color(0xFFF2A93B), Color(0xFFFFF2C2)),
     MILD_HURT_SLATE(Color(0xFF6B7BA4), Color(0xFFD7E0F5)),
     DEEP_EMPATHY_CYAN(Color(0xFF4CA9B0), Color(0xFFD2F5F7)),
-    SASSY_CHAOS_CORAL(Color(0xFFE9564E), Color(0xFFFFD6D1))
+    SASSY_CHAOS_CORAL(Color(0xFFE9564E), Color(0xFFFFD6D1)),
+    AMBIENT_CALM_TEAL_AMBER(Color(0xFF2F7E82), Color(0xFFF5D5A3))
 }
 
 fun resolveLivingOrbMoodPreset(
     affectiveState: JarvisAffectiveStateRecord?,
     bioClockPhase: BioClockPhase = BioClockPhase.SHARP_DAY,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    ambientCalmAuraActive: Boolean = false
 ): LivingOrbMoodPreset {
+    if (ambientCalmAuraActive) {
+        return LivingOrbMoodPreset.AMBIENT_CALM_TEAL_AMBER
+    }
     val state = affectiveState ?: return when (bioClockPhase) {
         BioClockPhase.LATE_NIGHT_SOFT -> LivingOrbMoodPreset.DEEP_EMPATHY_CYAN
         else -> LivingOrbMoodPreset.BASELINE_TERRACOTTA
@@ -193,8 +198,14 @@ fun JarvisClayOrb(
         }.getOrDefault(false)
     }
     val animateAmbient = shouldAnimateLivingOrb(isLifecycleStarted, isBatterySaverOn)
-    val livingMoodPreset = remember(affectiveState, bioClockPhase) {
-        resolveLivingOrbMoodPreset(affectiveState, bioClockPhase)
+    val v45AmbientCalm = com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.currentState.calmAuraActive
+    val v45QuietCoWorking = com.jarvis.assistant.hyperawareness.QuietCoWorkingMode.isActive
+    val livingMoodPreset = remember(affectiveState, bioClockPhase, v45AmbientCalm, v45QuietCoWorking) {
+        resolveLivingOrbMoodPreset(
+            affectiveState = affectiveState,
+            bioClockPhase = bioClockPhase,
+            ambientCalmAuraActive = v45AmbientCalm || v45QuietCoWorking
+        )
     }
     val animatedEmotionalAura by animateColorAsState(
         targetValue = livingMoodPreset.auraColor,
@@ -322,7 +333,9 @@ fun JarvisClayOrb(
         }
     }
 
-    val circadianBreathMs = when (bioClockPhase) {
+    val circadianBreathMs = if (v45QuietCoWorking || v45AmbientCalm) {
+        4200
+    } else when (bioClockPhase) {
         BioClockPhase.LATE_NIGHT_SOFT -> 3600
         BioClockPhase.COZY_MORNING -> 3000
         BioClockPhase.SHARP_DAY -> 2600
@@ -952,8 +965,9 @@ fun JarvisClayOrb(
                                                         drawArc(eyeColor, 200f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
                                                         drawArc(eyeColor, 200f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
                                                     }
-                                                    LivingOrbMoodPreset.DEEP_EMPATHY_CYAN -> {
-                                                        // Softly relaxed sleepy / empathetic low crescents
+                                                    LivingOrbMoodPreset.DEEP_EMPATHY_CYAN,
+                                                    LivingOrbMoodPreset.AMBIENT_CALM_TEAL_AMBER -> {
+                                                        // Softly relaxed sleepy / empathetic / calm sanctuary low crescents
                                                         val arcSize = Size(7.dp.toPx(), 4.5.dp.toPx())
                                                         drawArc(eyeColor, 20f, 140f, false, Offset(leftX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))
                                                         drawArc(eyeColor, 20f, 140f, false, Offset(rightX - arcSize.width / 2f, eyeY - arcSize.height / 2f), arcSize, style = Stroke(strokePx, cap = StrokeCap.Round))

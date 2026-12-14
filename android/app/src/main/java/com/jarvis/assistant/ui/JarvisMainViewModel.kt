@@ -735,6 +735,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             }
                         }
                         if (BondEscalationEngine.detectStressOrDistress(text)) {
+                            com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.activateCalmSanctuaryForStress(
+                                isStressOrExhaustion = true
+                            )
                             viewModelScope.launch(Dispatchers.IO) {
                                 BondEscalationEngine.triggerInstantStressOverride(
                                     context = appContext,
@@ -743,6 +746,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             }
                             liveClient.sendSystemStatusUpdate(
                                 "[STATE_SHIFT: CALM_SUPPORTIVE] User sounds distressed or stressed. Switch immediately to calm, warm, zero-sarcasm supportive tone without announcing the shift."
+                            )
+                        }
+                        com.jarvis.assistant.hyperawareness.SocialContextShield.handleVoiceCue(
+                            transcript = text,
+                            context = appContext
+                        )
+                        com.jarvis.assistant.hyperawareness.QuietCoWorkingMode.handleVoiceCue(
+                            transcript = text,
+                            context = appContext
+                        )
+                        val visionCue = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.handleVoiceCue(
+                            transcript = text
+                        )
+                        if (visionCue.privacyBlocked && !visionCue.replyOverride.isNullOrBlank()) {
+                            liveClient.sendSystemStatusUpdate(
+                                "[PRIVACY_FIREWALL_BLOCKED] Refuse visual inspection gently and say naturally: ${visionCue.replyOverride}"
                             )
                         }
                         viewModelScope.launch(Dispatchers.IO) {
@@ -839,6 +858,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 )
                             }
                         }
+                        // V4.5 Safeguard #2: Trigger automatic chill YouTube handoff ONLY AFTER
+                        // JARVIS finishes its reassuring reply (respecting draft, Wingman, 2h cooldown, media/call).
+                        com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.onReassuringReplyCompleted(
+                            context = appContext,
+                            isP1ToP3OrCallActive = !JarvisGlobalArbitrator.isClearForCompanion().first
+                        )
                     }
 
                     // Push completed spoken opening into 5-item recent_openings ring buffer ONLY when
@@ -913,6 +938,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         )
         viewModelScope.launch(Dispatchers.IO) {
+            com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.rehydrateAllAfterProcessRestart(appContext)
             VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
             unifiedMemoryRepo.refresh()
         }
@@ -2305,6 +2331,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     surface = UnifiedDialogueSurface.TEXT_CHAT,
                     role = UnifiedDialogueRole.JARVIS,
                     rawText = replyText
+                )
+                // V4.5 Safeguard #2: Trigger automatic chill YouTube handoff ONLY AFTER
+                // JARVIS finishes its reassuring text reply (blocked if user already started a new draft).
+                com.jarvis.assistant.hyperawareness.AmbientVibeOrchestrator.onReassuringReplyCompleted(
+                    context = appContext,
+                    isP1ToP3OrCallActive = !JarvisGlobalArbitrator.isClearForCompanion().first
                 )
             }
             val assistantMsg = ChatMessageItem(

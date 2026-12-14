@@ -59,6 +59,7 @@ class ProactiveCompanionWorker(
             if (cfg.companionMode == AutonomousCompanionMode.OFF) {
                 return Result.success()
             }
+            BackgroundSurvivalLocks.rehydrateAllAfterProcessRestart(applicationContext)
             val langCode = runCatching {
                 JarvisSettingsStore.getInstance(applicationContext).current.language.bcp47
             }.getOrDefault("hi-IN")
@@ -67,14 +68,12 @@ class ProactiveCompanionWorker(
                 isLive5sTest = false,
                 speakProsodyOpener = { rawProsodyText, bondStage ->
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                            PlayfulTtsModulator.speakViaPipeline(
-                                context = applicationContext,
-                                rawText = rawProsodyText,
-                                languageCode = langCode,
-                                bondStage = bondStage
-                            )
-                        }
+                        BackgroundSurvivalLocks.speakEphemeralProactiveNativeVoice(
+                            context = applicationContext,
+                            rawProsodyText = rawProsodyText,
+                            languageCode = langCode,
+                            bondStage = bondStage
+                        )
                     }
                 }
             )
@@ -104,6 +103,7 @@ class ProactiveCompanionWorker(
                     req
                 )
                 NightlyRoastSynthesizerWorker.scheduleNightlySynthesis(context.applicationContext)
+                AutonomousDaydreamWorker.schedule(context.applicationContext)
             }.onFailure { err ->
                 Log.w(TAG, "Unable to schedule periodic companion heartbeat: ${err.message}")
             }
@@ -114,6 +114,7 @@ class ProactiveCompanionWorker(
                 WorkManager.getInstance(context.applicationContext)
                     .cancelUniqueWork(UNIQUE_PERIODIC_WORK)
                 NightlyRoastSynthesizerWorker.cancelNightlySynthesis(context.applicationContext)
+                AutonomousDaydreamWorker.cancel(context.applicationContext)
             }
         }
 
@@ -249,6 +250,30 @@ class ProactiveCompanionWorker(
             val isHeadsetOrBt = evalCtx.isPrivateHeadsetConnected
             val trigger = evalCtx.contextTrigger
 
+            // Safeguard #1: Unlock Debounce (>= 8000ms screen-on dwell after ACTION_USER_PRESENT)
+            if (!isLive5sTest && !BackgroundSurvivalLocks.hasSatisfiedUnlockDwell(nowMs)) {
+                return LiveCompanionCheckInRunResult(
+                    triggered = false,
+                    deliveryMode = CompanionDeliveryMode.DEFER,
+                    gateReason = "safeguard1_unlock_debounce_under_8000ms",
+                    whisperCard = null,
+                    routeSettledWithBtDelay = false,
+                    gentleListenWindowOpened = false
+                )
+            }
+
+            // Quiet Co-Working Mode suppresses regular proactive chatter (zero tokens)
+            if (!isLive5sTest && QuietCoWorkingMode.isActive) {
+                return LiveCompanionCheckInRunResult(
+                    triggered = false,
+                    deliveryMode = CompanionDeliveryMode.SKIP,
+                    gateReason = "v45_quiet_coworking_active",
+                    whisperCard = null,
+                    routeSettledWithBtDelay = false,
+                    gentleListenWindowOpened = false
+                )
+            }
+
             // STRICT ZERO-TOKEN BOUNDARY: Evaluate all 8 safety gates BEFORE any vibe selection or Gemini call
             val gate = ProactivePresenceEngine.evaluate8Gates(
                 config = config,
@@ -316,6 +341,27 @@ class ProactiveCompanionWorker(
                 val topEmotionalImprints = runCatching {
                     db.getTopEmotionalImprintsForPrompt(nowMs = nowMs, limit = 2)
                 }.getOrDefault(emptyList())
+                val approvedSlang = runCatching {
+                    db.getApprovedSharedSlang(limit = UnifiedJarvisSoulProvider.MAX_V45_SLANG_ITEMS).map { it.phrase }
+                }.getOrDefault(emptyList())
+                val loreAndArcs = runCatching {
+                    buildList {
+                        db.getTopLoreItems(limit = 1).forEach { add("Lore: ${it.loreTitle}") }
+                        db.getActiveStoryArcs(nowMs, limit = 2).forEach { add("Story Arc (${it.status.displayLabel}): ${it.arcTitle}") }
+                    }.take(UnifiedJarvisSoulProvider.MAX_V45_LORE_AND_ARC_ITEMS)
+                }.getOrDefault(emptyList())
+                val topDaydreamSpark = runCatching {
+                    db.getUnconsumedDaydreamSparks(nowMs = nowMs, limit = 1).firstOrNull()
+                }.getOrNull()
+                val activeBetLine = runCatching {
+                    db.getActiveFriendlyBet()?.let { "Active Friendly Bet: ${it.betSummary}" }.orEmpty()
+                }.getOrDefault("")
+                val eligibleGrowth = runCatching {
+                    MutualGrowthEngine.getEligibleReflectionForPrompt(db, effectiveBondStage.stageNumber, nowMs, markMentioned = false)
+                }.getOrNull()
+                val microRitualCue = runCatching {
+                    StoryArcAndRhythmEngine.getEligibleMicroRitualCue(db, nowMs, markAsFired = false)
+                }.getOrDefault("")
 
                 val prompt = ProactivePresenceEngine.buildContextualCompanionPrompt(
                     config = config,
@@ -329,7 +375,13 @@ class ProactiveCompanionWorker(
                     curiosityQueueItems = curiosityItems,
                     affectiveState = affectiveState,
                     emotionalMemoryImprints = topEmotionalImprints,
-                    acousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot
+                    acousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot,
+                    approvedSlangPhrases = approvedSlang,
+                    loreAndStoryArcLines = loreAndArcs,
+                    daydreamSparkHint = topDaydreamSpark?.sparkAngle.orEmpty(),
+                    activeFriendlyBetLine = activeBetLine,
+                    mutualGrowthReflectionLine = eligibleGrowth?.traitShiftSummary.orEmpty(),
+                    microRitualCueLine = microRitualCue
                 )
 
                 val effectiveGenerator: suspend (String) -> String? = llmOpenerGenerator ?: { promptText ->
@@ -358,7 +410,7 @@ class ProactiveCompanionWorker(
                     gentleListenWindowOpened = false
                 )
 
-                // Consume top curiosity item / mark referenced promise/gag used so cooldowns & max-uses apply
+                // Consume top curiosity item / daydream spark / mark referenced promise/gag used
                 runCatching {
                     val openerLower = card.openerText.lowercase()
                     eligiblePromises.firstOrNull { item ->
@@ -375,6 +427,15 @@ class ProactiveCompanionWorker(
                         ) {
                             db.consumeCuriosityItem(topCuriosity.id)
                         }
+                    }
+                    if (topDaydreamSpark != null) {
+                        db.consumeDaydreamSpark(topDaydreamSpark.id)
+                    }
+                    if (eligibleGrowth != null && openerLower.contains("learned")) {
+                        db.markMutualGrowthMentioned(eligibleGrowth.id, nowMs)
+                    }
+                    if (microRitualCue.isNotBlank()) {
+                        StoryArcAndRhythmEngine.getEligibleMicroRitualCue(db, nowMs, markAsFired = true)
                     }
                     // V3 Safeguard #3: Single follow-up guard so unresolvedTension imprints are followed up at most once
                     val matchedImprint = topEmotionalImprints.firstOrNull { imprint ->
@@ -406,6 +467,7 @@ class ProactiveCompanionWorker(
                     vibeTag = card.vibe?.prefixTag,
                     timestampMs = nowMs
                 )
+                UnifiedConversationMemory.persistToDisk(appCtx)
 
                 var settledWithBtDelay = false
                 var openedListenWindow = false
@@ -425,8 +487,13 @@ class ProactiveCompanionWorker(
                         }
                     }
 
-                    // V2.5: 450ms BT A2DP->SCO route-settle guard + EFFECT_TICK + silent Live handoff
-                    if (card.shouldAutoOpen10sListenWindow && open10sGentleListenWindow != null) {
+                    // Safeguard #1 Background Mic FGS Crash Guard:
+                    // Only auto-open 10s gentle listen window when app is foregrounded & unlocked.
+                    val allowMicAutoOpen = BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
+                        isAppInForeground = isLive5sTest || BackgroundSurvivalLocks.isAppInForegroundProvider(),
+                        isDeviceLocked = evalCtx.isDeviceLocked
+                    )
+                    if (card.shouldAutoOpen10sListenWindow && allowMicAutoOpen && open10sGentleListenWindow != null) {
                         AudioSessionCoordinator.settleRouteBeforeGentleListen(
                             context = appCtx,
                             isBluetoothOrHeadsetRouted = isHeadsetOrBt,

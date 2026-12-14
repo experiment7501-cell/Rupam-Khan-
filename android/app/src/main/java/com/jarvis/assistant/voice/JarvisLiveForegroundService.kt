@@ -58,13 +58,15 @@ class JarvisLiveForegroundService : Service() {
                 val status = intent?.getStringExtra(EXTRA_STATUS_TEXT) ?: "Listening live..."
                 val withCamera = intent?.getBooleanExtra(EXTRA_WITH_CAMERA, false) ?: false
                 val withScreenProjection = intent?.getBooleanExtra(EXTRA_WITH_SCREEN_PROJECTION, false) ?: false
-                liveVoiceSessionActive = true
+                val playbackOnly = intent?.getBooleanExtra(EXTRA_PLAYBACK_ONLY, false) ?: false
+                liveVoiceSessionActive = !playbackOnly
                 currentStatusText = status
                 running = true
                 startForegroundSafely(
                     buildNotification(status, currentMuted),
-                    withCamera = withCamera,
-                    withScreenProjection = withScreenProjection
+                    withCamera = withCamera && !playbackOnly,
+                    withScreenProjection = withScreenProjection && !playbackOnly,
+                    playbackOnly = playbackOnly
                 )
                 return START_STICKY
             }
@@ -74,42 +76,48 @@ class JarvisLiveForegroundService : Service() {
     private fun startForegroundSafely(
         notification: Notification,
         withCamera: Boolean,
-        withScreenProjection: Boolean
+        withScreenProjection: Boolean,
+        playbackOnly: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var typeMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            if (!playbackOnly &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
-            if (withCamera &&
+            if (!playbackOnly &&
+                withCamera &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
-            if (withScreenProjection) {
+            if (!playbackOnly && withScreenProjection) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, typeMask)
-            } catch (_: Exception) {
-                val safeMask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-                ) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } catch (_: SecurityException) {
+                // Android 15-17 Background Mic FGS Crash Guard: fall back cleanly to playback-only
+                runCatching {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                }.onFailure {
+                    stopSelfSafe()
                 }
-                runCatching { startForeground(NOTIFICATION_ID, notification, safeMask) }
-                    .onFailure { runCatching { startForeground(NOTIFICATION_ID, notification) } }
+            } catch (_: Exception) {
+                runCatching {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                }.onFailure {
+                    stopSelfSafe()
+                }
             }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching { startForeground(NOTIFICATION_ID, notification) }
+                .onFailure { stopSelfSafe() }
         }
     }
 
@@ -203,6 +211,7 @@ class JarvisLiveForegroundService : Service() {
         const val EXTRA_STATUS_TEXT = "statusText"
         const val EXTRA_WITH_CAMERA = "withCamera"
         const val EXTRA_WITH_SCREEN_PROJECTION = "withScreenProjection"
+        const val EXTRA_PLAYBACK_ONLY = "playbackOnly"
 
         @Volatile
         var running: Boolean = false
@@ -224,16 +233,26 @@ class JarvisLiveForegroundService : Service() {
             context: Context,
             statusText: String = "Listening live...",
             withCamera: Boolean = false,
-            withScreenProjection: Boolean = false
-        ) {
+            withScreenProjection: Boolean = false,
+            playbackOnly: Boolean = false
+        ): Boolean {
             val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_STATUS_TEXT, statusText)
-                putExtra(EXTRA_WITH_CAMERA, withCamera)
-                putExtra(EXTRA_WITH_SCREEN_PROJECTION, withScreenProjection)
+                putExtra(EXTRA_WITH_CAMERA, withCamera && !playbackOnly)
+                putExtra(EXTRA_WITH_SCREEN_PROJECTION, withScreenProjection && !playbackOnly)
+                putExtra(EXTRA_PLAYBACK_ONLY, playbackOnly)
             }
-            runCatching {
+            return try {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
+                true
+            } catch (_: IllegalStateException) {
+                // Covers Android 12+ ForegroundServiceStartNotAllowedException (subclass of IllegalStateException)
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
             }
         }
 

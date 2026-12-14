@@ -131,17 +131,33 @@ object ProactivePresenceEngine {
     private val recentHistoryCacheLock = Any()
     private val recentHumanReadableHistoryCache = ArrayDeque<String>(JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS)
 
-    fun recordHttp429RateLimit(atMs: Long = nowMs()): Long {
+    fun recordHttp429RateLimit(atMs: Long = nowMs(), context: Context? = null): Long {
         consecutiveHttp429Count = (consecutiveHttp429Count + 1).coerceAtMost(4)
         val multiplier = 1L shl (consecutiveHttp429Count - 1)
         val cooldownMs = (BASE_HTTP_429_COOLDOWN_MS * multiplier).coerceAtMost(MAX_HTTP_429_COOLDOWN_MS)
         http429CooldownUntilMs = atMs + cooldownMs
+        context?.let {
+            BackgroundSurvivalLocks.persistHttp429State(it, consecutiveHttp429Count, http429CooldownUntilMs)
+        }
         return http429CooldownUntilMs
     }
 
-    fun clearHttp429Backoff() {
+    fun clearHttp429Backoff(context: Context? = null) {
         consecutiveHttp429Count = 0
         http429CooldownUntilMs = 0L
+        context?.let {
+            BackgroundSurvivalLocks.persistHttp429State(it, 0, 0L)
+        }
+    }
+
+    fun hydrateHttp429FromDisk(context: Context, nowMillis: Long = nowMs()) {
+        val (savedCount, savedUntil) = BackgroundSurvivalLocks.readPersistedHttp429State(context)
+        if (savedUntil > nowMillis) {
+            consecutiveHttp429Count = savedCount.coerceIn(0, 4)
+            http429CooldownUntilMs = savedUntil
+        } else if (savedUntil > 0L) {
+            clearHttp429Backoff(context)
+        }
     }
 
     fun getHttp429CooldownUntilMs(): Long = http429CooldownUntilMs
@@ -436,7 +452,13 @@ object ProactivePresenceEngine {
         curiosityQueueItems: List<CuriosityQueueItem> = emptyList(),
         affectiveState: JarvisAffectiveStateRecord = AffectiveNeuroEngine.currentState,
         emotionalMemoryImprints: List<EmotionalMemoryImprintRecord> = emptyList(),
-        acousticMoodSnapshot: AcousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot
+        acousticMoodSnapshot: AcousticMoodSnapshot = LocalAcousticMoodSensor.currentSnapshot,
+        approvedSlangPhrases: List<String> = emptyList(),
+        loreAndStoryArcLines: List<String> = emptyList(),
+        daydreamSparkHint: String = "",
+        activeFriendlyBetLine: String = "",
+        mutualGrowthReflectionLine: String = "",
+        microRitualCueLine: String = ""
     ): String {
         val humanPhrase = humanContextPhraseOverride.trim()
             .ifEmpty { evalCtx.humanContextPhraseOverride.trim() }
@@ -469,7 +491,13 @@ object ProactivePresenceEngine {
                 affectiveState = affectiveState,
                 bioClockPhase = JarvisBioClock.currentPhase(evalCtx.nowMs, activeClock().zone),
                 acousticMoodSnapshot = acousticMoodSnapshot,
-                emotionalMemoryImprints = emotionalMemoryImprints
+                emotionalMemoryImprints = emotionalMemoryImprints,
+                approvedSlangPhrases = approvedSlangPhrases,
+                loreAndStoryArcLines = loreAndStoryArcLines,
+                daydreamSparkHint = daydreamSparkHint,
+                activeFriendlyBetLine = activeFriendlyBetLine,
+                mutualGrowthReflectionLine = mutualGrowthReflectionLine,
+                microRitualCueLine = microRitualCueLine
             )
         )
     }
@@ -827,5 +855,17 @@ object ProactivePresenceEngine {
         AffectiveNeuroEngine.clearForTesting()
         LocalAcousticMoodSensor.clearForTesting()
         AffectiveHapticsEngine.clearForTesting()
+        TypingRhythmSensor.clearForTesting()
+        SubtextContradictionEngine.clearForTesting()
+        EmpathyListeningLock.clearForTesting()
+        HumanCadenceEngine.clearForTesting()
+        LateNightCallPacer.clearForTesting()
+        SocialContextShield.clearForTesting()
+        VisualCoPresenceEngine.clearForTesting()
+        QuietCoWorkingMode.clearForTesting()
+        AmbientVibeOrchestrator.clearForTesting()
+        SlangAndLoreEngine.clearForTesting()
+        AutonomousDaydreamWorker.clearForTesting()
+        BackgroundSurvivalLocks.clearForTesting()
     }
 }

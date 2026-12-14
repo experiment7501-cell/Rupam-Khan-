@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -642,6 +643,87 @@ fun Phase4DeviceV3NeurochemistryCard(
                     color = palette.ink
                 )
             }
+        }
+    }
+}
+
+/**
+ * Device Tab · Compact V4.5 Sentient Co-Presence & Mutual Growth Diagnostics Summary Card.
+ * Confirmed Phase 1 Design: Shows Slang, Lore, Story Arcs, Daydream Sparks, Friendly Bets,
+ * Mutual Growth, Token Budget, Wingman Shield, Quiet Co-Working, and Empathy Lock status.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Phase4DeviceV45SentientSummaryCard(
+    summary: com.jarvis.assistant.hyperawareness.V45DiagnosticsSummary
+) {
+    val palette = JarvisTheme.clay
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+            .padding(14.dp)
+            .testTag("device_v45_sentient_summary_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clayIconTile(palette, tone = ClayTone.SOFT, cornerRadius = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = palette.terracottaAccentText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "V4.5 Sentient Co-Presence",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                Text(
+                    text = "Prompt budget: ${summary.lastPromptEstimatedTokens}/1350 tok · SQLite v18 WAL",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = palette.inkMuted
+                )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TelemetryStatusChip("Slang: ${summary.approvedSlangCount}", summary.approvedSlangCount > 0)
+            TelemetryStatusChip("Lore: ${summary.loreCount}", summary.loreCount > 0)
+            TelemetryStatusChip("Arcs: ${summary.activeStoryArcCount}/3", summary.activeStoryArcCount > 0)
+            TelemetryStatusChip("Sparks: ${summary.unconsumedDaydreamCount}", summary.unconsumedDaydreamCount > 0)
+            TelemetryStatusChip("Bets: ${summary.activeBetCount}/1", summary.activeBetCount > 0)
+            TelemetryStatusChip("Growth: ${summary.mutualGrowthCount}", summary.mutualGrowthCount > 0)
+            TelemetryStatusChip(
+                "Wingman: ${if (summary.wingmanShieldActive) "ON" else "OFF"}",
+                summary.wingmanShieldActive
+            )
+            TelemetryStatusChip(
+                "Quiet Mode: ${if (summary.quietCoWorkingActive) "ON" else "OFF"}",
+                summary.quietCoWorkingActive
+            )
+            TelemetryStatusChip(
+                "Empathy Lock: ${if (summary.antiFixItActive) "ON" else "OFF"}",
+                summary.antiFixItActive
+            )
+            TelemetryStatusChip(
+                "Vision: ${summary.visualCoPresenceMode.displayLabel}",
+                summary.visualCoPresenceMode != com.jarvis.assistant.hyperawareness.VisualCoPresenceMode.OFF
+            )
         }
     }
 }
