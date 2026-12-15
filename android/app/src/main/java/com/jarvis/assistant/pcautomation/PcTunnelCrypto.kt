@@ -1,6 +1,7 @@
 package com.jarvis.assistant.pcautomation
 
-import android.util.Base64
+import android.util.Base64 as AndroidBase64
+import java.util.Base64 as JavaBase64
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -68,6 +69,22 @@ object PcTunnelCrypto {
         }
     }
 
+    private fun decodeBase64Safe(input: String): ByteArray? {
+        return runCatching {
+            JavaBase64.getDecoder().decode(input)
+        }.recoverCatching {
+            AndroidBase64.decode(input, AndroidBase64.DEFAULT)
+        }.getOrNull()
+    }
+
+    private fun encodeBase64NoWrapSafe(bytes: ByteArray): String {
+        return runCatching {
+            JavaBase64.getEncoder().encodeToString(bytes)
+        }.recoverCatching {
+            AndroidBase64.encodeToString(bytes, AndroidBase64.NO_WRAP)
+        }.getOrDefault("")
+    }
+
     fun normalizeCertPin(rawPin: String): String? {
         val trimmed = rawPin.trim()
         if (trimmed.isBlank()) return null
@@ -76,20 +93,19 @@ object PcTunnelCrypto {
         } else {
             trimmed
         }
-        val decoded = runCatching {
-            val std = body.replace('-', '+').replace('_', '/')
-            val padded = std + "=".repeat((4 - std.length % 4) % 4)
-            Base64.decode(padded, Base64.DEFAULT)
-        }.getOrNull() ?: return null
+        val std = body.replace('-', '+').replace('_', '/').replace(' ', '+')
+        val padded = std + "=".repeat((4 - std.length % 4) % 4)
+        val decoded = decodeBase64Safe(padded) ?: return null
         if (decoded.size != 32) return null
-        val canonicalB64 = Base64.encodeToString(decoded, Base64.NO_WRAP)
+        val canonicalB64 = encodeBase64NoWrapSafe(decoded)
+        if (canonicalB64.isBlank()) return null
         return "sha256/$canonicalB64"
     }
 
     fun computeSpkiSha256Pin(cert: X509Certificate): String {
         val spkiBytes = cert.publicKey.encoded
         val digest = MessageDigest.getInstance("SHA-256").digest(spkiBytes)
-        return "sha256/${Base64.encodeToString(digest, Base64.NO_WRAP)}"
+        return "sha256/${encodeBase64NoWrapSafe(digest)}"
     }
 
     fun verifyCertificatePin(cert: X509Certificate, expectedCertPin: String): Boolean {

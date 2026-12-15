@@ -21,6 +21,8 @@ Production Architecture:
 
 from __future__ import annotations
 
+DAEMON_VERSION = "5.6.0"
+
 import argparse
 import asyncio
 import base64

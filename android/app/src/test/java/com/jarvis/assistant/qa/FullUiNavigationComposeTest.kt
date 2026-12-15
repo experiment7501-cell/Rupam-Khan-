@@ -237,15 +237,15 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         assertEquals(!prevWebSearch, vm.settings.value.webSearchEnabled)
 
-        // Verify Desktop PC Automation setting is collapsed/hidden by default and expands when tapped
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("pc_bridge_toggle_setup_button"))
-        composeRule.onNodeWithTag("pc_bridge_1click_setup_panel").assertDoesNotExist()
-        composeRule.onNodeWithTag("pc_bridge_toggle_setup_button").clickInModalSheet()
+        // Verify V5.6 Connect PC setting card is present with Copy Setup Command, Scan QR & manual pair actions
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("settings_connect_pc_card"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("pc_bridge_mode_lan"))
+        composeRule.onNodeWithTag("settings_connect_pc_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_copy_setup_command_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_scan_qr_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_toggle_manual_pair_button").clickInModalSheet()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pc_bridge_mode_lan").assertIsDisplayed()
-        composeRule.onNodeWithTag("pc_bridge_1click_setup_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_pair_secure_tunnel_button").assertIsDisplayed()
     }
 
     @Test
