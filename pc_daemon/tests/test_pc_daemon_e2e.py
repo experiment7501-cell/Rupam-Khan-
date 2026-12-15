@@ -28,9 +28,11 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import gc
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -255,8 +257,64 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         self.cfg = daemon.ensure_pairing_state(self.data_dir, wss_port=0)
 
+    def _release_temp_file_handlers(self) -> None:
+        """
+        Iterates over root, daemon, and all loggers in logging.Logger.manager.loggerDict,
+        calling handler.flush(), handler.close(), and logger.removeHandler(handler) for every
+        FileHandler / RotatingFileHandler pointing inside self._tmp.name, followed by
+        logging.shutdown() and gc.collect() so Windows immediately releases file locks.
+        """
+        tmp_name = getattr(self, "_tmp", None) and getattr(self._tmp, "name", None)
+        if not tmp_name:
+            return
+        tmp_base = str(Path(tmp_name).resolve())
+
+        all_loggers: List[logging.Logger] = [logging.getLogger(), daemon.LOGGER]
+        for name, obj in list(logging.Logger.manager.loggerDict.items()):
+            if isinstance(obj, logging.Logger) and obj not in all_loggers:
+                all_loggers.append(obj)
+
+        for log in all_loggers:
+            for h in list(log.handlers):
+                is_file_h = isinstance(h, (logging.FileHandler, daemon.RotatingFileHandler))
+                h_file = getattr(h, "baseFilename", None)
+                if not h_file:
+                    stream = getattr(h, "stream", None)
+                    h_file = getattr(stream, "name", None)
+
+                in_tmp = False
+                if h_file:
+                    try:
+                        in_tmp = str(Path(h_file).resolve()).startswith(tmp_base)
+                    except Exception:
+                        in_tmp = str(h_file).startswith(tmp_base)
+
+                if is_file_h or in_tmp:
+                    try:
+                        h.flush()
+                    except Exception:
+                        pass
+                    try:
+                        h.close()
+                    except Exception:
+                        pass
+                    log.removeHandler(h)
+
+        daemon.close_daemon_log_handlers()
+        logging.shutdown()
+        gc.collect()
+
     def tearDown(self) -> None:
-        self._tmp.cleanup()
+        self._release_temp_file_handlers()
+        try:
+            self._tmp.cleanup()
+        except Exception:
+            time.sleep(0.05)
+            gc.collect()
+            try:
+                self._tmp.cleanup()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Suite (a): TLS 1.3 WSS + SPKI Pin + MITM Rejection + Mutual HMAC + Anti-Replay
@@ -748,10 +806,17 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
             self.assertTrue(log_file.exists())
             self.assertIn("Headless pythonw.exe test message", log_file.read_text(encoding="utf-8"))
         finally:
+            self._release_temp_file_handlers()
             if sys.stdout is not orig_out and sys.stdout is not None:
-                sys.stdout.close()
+                try:
+                    sys.stdout.close()
+                except Exception:
+                    pass
             if sys.stderr is not orig_err and sys.stderr is not None:
-                sys.stderr.close()
+                try:
+                    sys.stderr.close()
+                except Exception:
+                    pass
             sys.stdout, sys.stderr = orig_out, orig_err
 
         install_ps1 = (PC_DAEMON_DIR / "install_jarvis_pc.ps1").read_text(encoding="utf-8")

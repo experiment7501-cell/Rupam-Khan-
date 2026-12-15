@@ -101,6 +101,30 @@ def default_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "JarvisPcDaemon"
 
 
+def close_daemon_log_handlers(target_logger: Optional[logging.Logger] = None) -> None:
+    """
+    Safely flushes, closes, and removes all FileHandler and RotatingFileHandler
+    instances from root, daemon, or specified loggers so underlying file descriptors
+    are released immediately (critical on Windows to avoid WinError 32 file locks).
+    """
+    targets: List[logging.Logger] = [logging.getLogger(), LOGGER]
+    if target_logger and target_logger not in targets:
+        targets.append(target_logger)
+
+    for lg in targets:
+        for h in list(lg.handlers):
+            if isinstance(h, (logging.FileHandler, RotatingFileHandler)):
+                try:
+                    h.flush()
+                except Exception:
+                    pass
+                try:
+                    h.close()
+                except Exception:
+                    pass
+                lg.removeHandler(h)
+
+
 def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
     """
     Safely configures logging even when launched via `pythonw.exe` where
@@ -116,7 +140,18 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
 
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
+
+    # Cleanly flush, close, and remove existing handlers before creating a new RotatingFileHandler
+    close_daemon_log_handlers(root)
     for h in list(root.handlers):
+        try:
+            h.flush()
+        except Exception:
+            pass
+        try:
+            h.close()
+        except Exception:
+            pass
         root.removeHandler(h)
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")

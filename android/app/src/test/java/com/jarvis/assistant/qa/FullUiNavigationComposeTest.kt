@@ -243,7 +243,11 @@ class FullUiNavigationComposeTest {
         composeRule.onNodeWithTag("settings_connect_pc_card").assertIsDisplayed()
         composeRule.onNodeWithTag("pc_copy_setup_command_button").assertIsDisplayed()
         composeRule.onNodeWithTag("pc_scan_qr_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("pc_toggle_manual_pair_button"))
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_toggle_manual_pair_button").clickInModalSheet()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("pc_pair_secure_tunnel_button"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_pair_secure_tunnel_button").assertIsDisplayed()
     }

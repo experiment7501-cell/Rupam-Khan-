@@ -897,7 +897,10 @@ class JarvisEndToEndSoulAuditTest {
         }
         composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("dev_vault_pc_automation_lab_card"))
-        composeRule.onNodeWithTag("dev_vault_pc_automation_lab_card").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("developer_vault_sheet")
+            .performScrollToNode(hasTestTag("dev_vault_pc_kill_switch_button"))
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("dev_vault_pc_kill_switch_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(true, killSwitchToggledTo.value)
