@@ -355,7 +355,6 @@ object BackgroundSurvivalLocks {
         CallerIntelligencePipeline.rehydrateHttp429FromDisk(appCtx, nowMillis)
         runCatching {
             IdentityRenameBridge.hydrateFromManifest(appCtx, nowMillis)
-            IndependentMindEngine.seedDefaultOpinionsIfEmpty(appCtx)
         }
     }
 

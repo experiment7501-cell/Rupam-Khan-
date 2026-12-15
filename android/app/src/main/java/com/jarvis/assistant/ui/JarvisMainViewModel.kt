@@ -165,6 +165,7 @@ enum class ActiveModalSheet {
     MEMORY_AND_GUIDES,
     REMINDERS,
     AUTONOMOUS_COMM,
+    SECURITY_SENTINEL,
     DEVELOPER_VAULT
 }
 
@@ -2588,6 +2589,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val effectivePrompt = prompt.ifBlank {
             if (attachedObj?.isVideo == true) "Analyze this attached video." else "Analyze this attached image."
         }
+        // V6.5 Pillar 2: Silent Stealth Voice Duress Codeword check (never alters visible reply or alerts attacker)
+        if (effectivePrompt.isNotBlank()) {
+            val stealthTriggered = com.jarvis.assistant.sos.StealthSosEngine
+                .checkStealthVoiceCodewordAndTrigger(appContext, effectivePrompt)
+            if (stealthTriggered) {
+                com.jarvis.assistant.sentinel.SentinelGuardService.startServiceAction(
+                    appContext,
+                    com.jarvis.assistant.sentinel.SentinelGuardService.ACTION_START_SOS_TICKER
+                )
+            } else {
+                handleV65ConversationalIntentAsync(effectivePrompt)
+            }
+        }
         val currentSettings = settings.value
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
@@ -3647,7 +3661,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (clean.isEmpty()) {
             _isValidatingApiKey.value = false
             settingsStore.update { it.copy(geminiApiKey = "") }
-            com.jarvis.assistant.voice.GeminiModelResolver.clearModelCacheOnly()
+            com.jarvis.assistant.voice.GeminiModelResolver.onApiKeyCleared(appContext)
             CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
             showToast("API key cleared.")
@@ -4933,10 +4947,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setSimulatedBioClockPreset(preset: com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset) {
-        com.jarvis.assistant.hyperawareness.JarvisBioClock.setSimulatedPreset(preset)
-        _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset()
         val nowMs = System.currentTimeMillis()
-        val activeBioPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(nowMs)
+        val activeBioPhase = com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
+            .setSimulatedPreset(preset, nowMs)
+        _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset(nowMs)
         if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
             val bondStageNum = bondState.value.effectiveStageAt(
                 nowMs,
@@ -5000,7 +5014,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val now = System.currentTimeMillis()
-                val manifest = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(appContext, nowMs = now)
+                val appVer = com.jarvis.assistant.BuildConfig.VERSION_NAME
+                val manifest = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.loadOrInitialize(
+                    appContext,
+                    currentAppVersion = appVer,
+                    nowMs = now
+                )
+                com.jarvis.assistant.hyperawareness.UnifiedSoulSnapshotRepository.refreshFromDatabase(appContext, now)
                 val cfg = autoReplyConfigRepo.currentConfig
                 val activePreset = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset(now)
                 val remSec = com.jarvis.assistant.hyperawareness.JarvisBioClock.remainingSimulationSeconds(now)
@@ -5017,7 +5037,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         explicitUserName = cfg.userName,
                         manifest = manifest
                     ),
-                    manifestVersion = manifest.appVersionName,
+                    manifestVersion = manifest.appVersionName.ifBlank { appVer },
                     evolutionLogCount = autonomousDb.getRecentSelfEvolutionMilestones(limit = 40).size,
                     opinionsCount = autonomousDb.getAllCompanionOpinions(limit = 40).size,
                     activeParkedThreadsCount = autonomousDb.getActiveParkedThreads(nowMs = now, limit = 10).size,
@@ -5157,6 +5177,77 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             sourceType = EpisodicSourceType.DIRECT_CHAT,
             rawTranscriptForPrivacyCheck = cleanText
         )
+    }
+
+    private fun handleV65ConversationalIntentAsync(utterance: String) {
+        val parsed = com.jarvis.assistant.sentinel.SentinelAndStudioIntentRouter.parse(utterance)
+        if (parsed.action == com.jarvis.assistant.sentinel.V65IntentAction.NONE) return
+        viewModelScope.launch(Dispatchers.IO) {
+            when (parsed.action) {
+                com.jarvis.assistant.sentinel.V65IntentAction.ARM_SENTINEL -> {
+                    com.jarvis.assistant.sentinel.SentinelGuardService.armSentinel(appContext)
+                    com.jarvis.assistant.sentinel.SentinelGuardService.startServiceAction(
+                        appContext,
+                        com.jarvis.assistant.sentinel.SentinelGuardService.ACTION_ARM_SENTINEL
+                    )
+                    showToast("JARVIS Sentinel armed.")
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.DISARM_SENTINEL -> {
+                    val res = com.jarvis.assistant.sentinel.SentinelGuardService.attemptDisarm(appContext)
+                    showToast(res.message)
+                    if (!res.allowed) {
+                        openSheet(ActiveModalSheet.SECURITY_SENTINEL)
+                    }
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.START_SAFETY_CHECK_IN -> {
+                    com.jarvis.assistant.sos.StealthSosEngine.startSafetyCheckIn(
+                        context = appContext,
+                        durationMinutes = parsed.checkInMinutes
+                    )
+                    showToast("Safety Check-In set for ${parsed.checkInMinutes} minutes.")
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.CONFIRM_IM_SAFE -> {
+                    if (com.jarvis.assistant.sos.StealthSosEngine.confirmImSafe(appContext)) {
+                        showToast("Safety Check-In confirmed — glad you're safe.")
+                    }
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.LOCK_PC_VAULT -> {
+                    val (_, msg) = com.jarvis.assistant.vault.PcVaultController.panicLockPcVault(appContext)
+                    showToast(msg)
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.UNLOCK_PC_VAULT -> {
+                    openSheet(ActiveModalSheet.SECURITY_SENTINEL)
+                    showToast("Verify with strong biometrics to release Phone 2FA share.")
+                }
+                com.jarvis.assistant.sentinel.V65IntentAction.STUDIO_EDIT_PPT -> {
+                    val activeDeckId = com.jarvis.assistant.studio.ExecutiveStudioController.activeDeckId()
+                    if (!activeDeckId.isNullOrBlank()) {
+                        val edits = org.json.JSONObject()
+                        parsed.requestedTheme?.let { edits.put("theme", it) }
+                        if (parsed.requestedSlideIndex != null && parsed.requestedChartType != null) {
+                            edits.put(
+                                "slide_updates",
+                                org.json.JSONArray().put(
+                                    org.json.JSONObject()
+                                        .put("slide_index", parsed.requestedSlideIndex)
+                                        .put("layout", "chart_slide")
+                                        .put("chart_type", parsed.requestedChartType)
+                                )
+                            )
+                        }
+                        if (edits.length() > 0) {
+                            val (_, msg) = com.jarvis.assistant.studio.ExecutiveStudioController.editPresentation(
+                                context = appContext,
+                                deckId = activeDeckId,
+                                edits = edits
+                            )
+                            showToast(msg)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
     }
 
     override fun onCleared() {

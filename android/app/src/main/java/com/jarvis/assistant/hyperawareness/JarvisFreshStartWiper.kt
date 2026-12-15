@@ -129,6 +129,7 @@ object JarvisFreshStartWiper {
                 openLoopHint = "",
                 nowMs = nowMs
             )
+            UnifiedSoulSnapshotRepository.resetToDay0(nowMs)
 
             FreshStartWipeReport(
                 success = true,

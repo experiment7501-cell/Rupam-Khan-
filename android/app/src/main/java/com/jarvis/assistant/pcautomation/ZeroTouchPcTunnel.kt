@@ -784,6 +784,39 @@ class ZeroTouchPcTunnel private constructor(
         return resp?.optBoolean("ok", false) == true
     }
 
+    /**
+     * JARVIS V6.5 — Direct signed E2EE WSS invocation for Vault (#109..#114),
+     * Executive Studio (#115..#119), and Sentinel PC Alerts (#120).
+     */
+    suspend fun invokeCapabilityAction(
+        action: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = 20_000L
+    ): JSONObject? {
+        val cap = PcCapabilityRegistry.findByCodeName(action)
+        val payload = JSONObject().apply {
+            put("method", "tools/call")
+            put("capabilityId", cap?.id ?: 0)
+            put("codeName", action)
+            put("channel", PcExecutionChannel.NATIVE_API.wireValue)
+            put("arguments", args)
+        }
+        return sendSignedRpc("rpc_request", payload, timeoutMs = timeoutMs)
+    }
+
+    fun enqueueOrSendPriorityAction(
+        action: String,
+        args: JSONObject = JSONObject()
+    ): Boolean {
+        if (currentCredentials() == null) return false
+        scope.launch {
+            runCatching {
+                invokeCapabilityAction(action = action, args = args, timeoutMs = 10_000L)
+            }
+        }
+        return true
+    }
+
     fun updateGuardianStatus(
         networkCallbackRegistered: Boolean? = null,
         bootReceiverArmed: Boolean? = null,

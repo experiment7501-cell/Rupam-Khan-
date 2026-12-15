@@ -21,6 +21,7 @@ from . import (
     media_audio_display,
     productivity_office,
     system_health_power,
+    vault_studio_sentinel,
     window_desktop,
 )
 from .base import (
@@ -47,6 +48,7 @@ _ALL_MODULES = (
     productivity_office,
     system_health_power,
     hybrid_uia_vision,
+    vault_studio_sentinel,
 )
 
 CAPABILITY_SPECS: List[CapabilitySpec] = []
@@ -67,8 +69,8 @@ for _mod in _ALL_MODULES:
         HANDLERS_BY_ID[_spec.id] = _fn
         HANDLERS_BY_CODE[_spec.code_name] = _fn
 
-if len(CAPABILITY_SPECS) != 108:
-    raise RuntimeError(f"Expected exactly 108 capabilities, found {len(CAPABILITY_SPECS)}")
+if len(CAPABILITY_SPECS) != 120:
+    raise RuntimeError(f"Expected exactly 120 capabilities, found {len(CAPABILITY_SPECS)}")
 
 
 def resolve_capability(id_or_code: str) -> Optional[Tuple[CapabilitySpec, HandlerFn]]:

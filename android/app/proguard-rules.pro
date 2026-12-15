@@ -64,6 +64,10 @@
 -keep class com.jarvis.assistant.diagnostics.** { *; }
 -keep class com.jarvis.assistant.automation.** { *; }
 -keep class com.jarvis.assistant.voice.** { *; }
+-keep class com.jarvis.assistant.sentinel.** { *; }
+-keep class com.jarvis.assistant.sos.** { *; }
+-keep class com.jarvis.assistant.vault.** { *; }
+-keep class com.jarvis.assistant.studio.** { *; }
 -keep class com.jarvis.assistant.data.JarvisAutoBackupWorker { *; }
 
 # JDK reflection safety under R8 full mode

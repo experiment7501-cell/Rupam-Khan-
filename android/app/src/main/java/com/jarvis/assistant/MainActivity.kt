@@ -9,11 +9,11 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
  * manages edge-to-edge insets, runtime permissions, MediaProjection Screen Vision consent,
  * and Storage Access Framework (SAF) JSON Vault Export/Import.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: JarvisMainViewModel by viewModels()
 
@@ -175,6 +175,14 @@ class MainActivity : ComponentActivity() {
             targetIntent.removeExtra(CommitmentReminderNotificationHelper.EXTRA_OPEN_SHEET)
             targetIntent.removeExtra(CommitmentReminderNotificationHelper.EXTRA_COMM_TAB)
             viewModel.openAutonomousCommMsgs()
+        }
+        if (targetIntent?.getBooleanExtra(
+                com.jarvis.assistant.sentinel.SentinelGuardService.EXTRA_OPEN_SECURITY_SHEET,
+                false
+            ) == true
+        ) {
+            targetIntent.removeExtra(com.jarvis.assistant.sentinel.SentinelGuardService.EXTRA_OPEN_SECURITY_SHEET)
+            viewModel.openSheet(com.jarvis.assistant.ui.ActiveModalSheet.SECURITY_SENTINEL)
         }
     }
 

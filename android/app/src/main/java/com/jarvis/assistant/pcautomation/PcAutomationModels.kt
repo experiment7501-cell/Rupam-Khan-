@@ -21,7 +21,8 @@ enum class PcCapabilityDomain(val wireValue: String, val displayLabel: String) {
     MEDIA_AUDIO_DISPLAY("MEDIA_AUDIO_DISPLAY", "Media, Audio & Display"),
     PRODUCTIVITY_OFFICE("PRODUCTIVITY_OFFICE", "Productivity & Clipboard"),
     SYSTEM_HEALTH_POWER("SYSTEM_HEALTH_POWER", "System, Network & Power"),
-    HYBRID_UIA_VISION_SKILL("HYBRID_UIA_VISION_SKILL", "Hybrid UIA, Vision & Skills");
+    HYBRID_UIA_VISION_SKILL("HYBRID_UIA_VISION_SKILL", "Hybrid UIA, Vision & Skills"),
+    VAULT_STUDIO_SENTINEL("VAULT_STUDIO_SENTINEL", "PC Vault, Studio & Sentinel");
 
     companion object {
         fun fromWire(raw: String?): PcCapabilityDomain =

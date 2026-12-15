@@ -169,6 +169,28 @@ object JarvisPipelineDiagnostics {
         }
     }
 
+    fun syncFromUnifiedSoul(snapshot: UnifiedSoulSnapshot) {
+        updateLastTurn { cur ->
+            cur.copy(
+                bondScore = snapshot.bondScore,
+                bondStageNumber = snapshot.bondStageNumber,
+                valence = snapshot.valence,
+                arousal = snapshot.arousal,
+                attachment = snapshot.attachment,
+                hurtScore = snapshot.hurtScore,
+                socialReceptivity = snapshot.socialReceptivity,
+                dominantDrive = snapshot.dominantDrive.wireValue,
+                bioClockPhase = snapshot.bioClockPhase.wireValue
+            )
+        }
+    }
+
+    fun syncLiveBioPhase(phase: BioClockPhase) {
+        updateLastTurn { cur ->
+            cur.copy(bioClockPhase = phase.wireValue)
+        }
+    }
+
     fun getRecentErrorsSnapshot(): List<PipelineDiagnosticError> = synchronized(lock) {
         errorRing.toList().reversed()
     }

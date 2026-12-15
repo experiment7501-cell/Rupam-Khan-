@@ -57,18 +57,40 @@ data class LiveModelCandidate(
 }
 
 @Keep
+enum class ModelResolverStatus {
+    UNCONFIGURED,
+    LIST_MODELS_LIVE,
+    LOCAL_FALLBACK
+}
+
+@Keep
 data class ResolvedModelsSnapshot(
     val apiKeyFingerprint: String = "",
     val liveCandidates: List<LiveModelCandidate> = emptyList(),
     val chatCandidates: List<String> = emptyList(),
-    val activeLiveModel: String = AssistantPersonality.LIVE_MODEL_ID,
+    val activeLiveModel: String = "",
     val activeLiveApiVersion: String = GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE,
-    val activeChatModel: String = AssistantPersonality.PRIMARY_CHAT_MODEL,
+    val activeChatModel: String = "",
     val lastResolvedAtMs: Long = 0L,
     val resolvedFromListModels: Boolean = false,
     val manualLiveOverride: String = "",
-    val manualChatOverride: String = ""
-)
+    val manualChatOverride: String = "",
+    val status: ModelResolverStatus = ModelResolverStatus.UNCONFIGURED
+) {
+    val resolvedLiveModel: String?
+        get() = activeLiveModel.trim().ifBlank { null }
+
+    val resolvedChatModel: String?
+        get() = activeChatModel.trim().ifBlank { null }
+
+    val effectiveStatus: ModelResolverStatus
+        get() = when {
+            resolvedFromListModels -> ModelResolverStatus.LIST_MODELS_LIVE
+            status != ModelResolverStatus.UNCONFIGURED -> status
+            activeLiveModel.isNotBlank() || activeChatModel.isNotBlank() -> ModelResolverStatus.LOCAL_FALLBACK
+            else -> ModelResolverStatus.UNCONFIGURED
+        }
+}
 
 /**
  * Dynamic, per-API-key 6-hour cached Gemini `ListModels` resolver (`v1alpha` + `v1beta`).
@@ -119,6 +141,8 @@ object GeminiModelResolver {
 
     private val _stateFlow = MutableStateFlow(ResolvedModelsSnapshot())
     val stateFlow: StateFlow<ResolvedModelsSnapshot> = _stateFlow.asStateFlow()
+    val resolvedModelsFlow: StateFlow<ResolvedModelsSnapshot>
+        get() = stateFlow
 
     fun getManualLiveOverride(context: Context?): String {
         val ctx = context?.applicationContext ?: return _stateFlow.value.manualLiveOverride
@@ -217,10 +241,16 @@ object GeminiModelResolver {
         fromListModels: Boolean
     ) {
         val norm = normalizeResourceName(modelId)
+        val fromList = fromListModels || _stateFlow.value.resolvedFromListModels
         _stateFlow.value = _stateFlow.value.copy(
             activeLiveModel = norm,
             activeLiveApiVersion = apiVersion,
-            resolvedFromListModels = fromListModels || _stateFlow.value.resolvedFromListModels
+            resolvedFromListModels = fromList,
+            status = when {
+                fromList -> ModelResolverStatus.LIST_MODELS_LIVE
+                norm.isNotBlank() -> ModelResolverStatus.LOCAL_FALLBACK
+                else -> _stateFlow.value.status
+            }
         )
     }
 
@@ -230,9 +260,11 @@ object GeminiModelResolver {
     ) {
         val short = modelId.removePrefix("models/").trim()
         if (short.isBlank()) return
+        val fromList = fromListModels || _stateFlow.value.resolvedFromListModels
         _stateFlow.value = _stateFlow.value.copy(
             activeChatModel = short,
-            resolvedFromListModels = fromListModels || _stateFlow.value.resolvedFromListModels
+            resolvedFromListModels = fromList,
+            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
         )
     }
 
@@ -247,17 +279,29 @@ object GeminiModelResolver {
         val manualLive = getManualLiveOverride(context)
         val manualChat = getManualChatOverride(context)
 
-        val entry = if (JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
-        } else {
-            null
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            _stateFlow.value = ResolvedModelsSnapshot(
+                apiKeyFingerprint = "",
+                liveCandidates = emptyList(),
+                chatCandidates = emptyList(),
+                activeLiveModel = "",
+                activeChatModel = "",
+                lastResolvedAtMs = 0L,
+                resolvedFromListModels = false,
+                manualLiveOverride = manualLive,
+                manualChatOverride = manualChat,
+                status = ModelResolverStatus.UNCONFIGURED
+            )
+            return emptyList()
         }
 
-        val resolvedBase = entry?.liveRanked?.takeIf { it.isNotEmpty() }
+        val entry = getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
+
+        val resolvedBase = entry.liveRanked.takeIf { it.isNotEmpty() }
             ?: fallbackLiveCandidates()
         val withOverride = buildList {
             if (manualLive.isNotBlank() && !manualLive.contains(RETIRED_LIVE_PREFIX, ignoreCase = true)) {
-                val matchedDiscovered = entry?.modelsByShortId?.get(manualLive.lowercase())
+                val matchedDiscovered = entry.modelsByShortId[manualLive.lowercase()]
                 add(
                     LiveModelCandidate(
                         modelId = "models/$manualLive",
@@ -281,21 +325,23 @@ object GeminiModelResolver {
 
         val chatList = mergeManualChatOverride(
             manualChat = manualChat,
-            ranked = entry?.chatRanked?.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
+            ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
         )
 
         val firstLive = withOverride.firstOrNull()
+        val fromList = entry.usedListModels
         _stateFlow.value = _stateFlow.value.copy(
             apiKeyFingerprint = fp,
             liveCandidates = withOverride,
             chatCandidates = chatList,
-            activeLiveModel = firstLive?.modelId ?: AssistantPersonality.LIVE_MODEL_ID,
+            activeLiveModel = firstLive?.modelId.orEmpty(),
             activeLiveApiVersion = GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE,
-            activeChatModel = chatList.firstOrNull() ?: AssistantPersonality.PRIMARY_CHAT_MODEL,
-            lastResolvedAtMs = entry?.fetchedAtMs ?: _stateFlow.value.lastResolvedAtMs,
-            resolvedFromListModels = entry?.usedListModels == true,
+            activeChatModel = chatList.firstOrNull().orEmpty(),
+            lastResolvedAtMs = entry.fetchedAtMs,
+            resolvedFromListModels = fromList,
             manualLiveOverride = manualLive,
-            manualChatOverride = manualChat
+            manualChatOverride = manualChat,
+            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
         )
         return withOverride
     }
@@ -311,25 +357,40 @@ object GeminiModelResolver {
         val manualLive = getManualLiveOverride(context)
         val manualChat = getManualChatOverride(context)
 
-        val entry = if (JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
-        } else {
-            null
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            _stateFlow.value = ResolvedModelsSnapshot(
+                apiKeyFingerprint = "",
+                liveCandidates = emptyList(),
+                chatCandidates = emptyList(),
+                activeLiveModel = "",
+                activeChatModel = "",
+                lastResolvedAtMs = 0L,
+                resolvedFromListModels = false,
+                manualLiveOverride = manualLive,
+                manualChatOverride = manualChat,
+                status = ModelResolverStatus.UNCONFIGURED
+            )
+            return emptyList()
         }
 
-        val ranked = entry?.chatRanked?.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
+        val entry = getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
+
+        val ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
         val withOverride = mergeManualChatOverride(manualChat, ranked)
-        val liveList = entry?.liveRanked?.takeIf { it.isNotEmpty() } ?: fallbackLiveCandidates()
+        val liveList = entry.liveRanked.takeIf { it.isNotEmpty() } ?: fallbackLiveCandidates()
+        val fromList = entry.usedListModels
 
         _stateFlow.value = _stateFlow.value.copy(
             apiKeyFingerprint = fp,
             liveCandidates = liveList,
             chatCandidates = withOverride,
-            activeChatModel = withOverride.firstOrNull() ?: AssistantPersonality.PRIMARY_CHAT_MODEL,
-            lastResolvedAtMs = entry?.fetchedAtMs ?: _stateFlow.value.lastResolvedAtMs,
-            resolvedFromListModels = entry?.usedListModels == true,
+            activeLiveModel = _stateFlow.value.activeLiveModel.ifBlank { liveList.firstOrNull()?.modelId.orEmpty() },
+            activeChatModel = withOverride.firstOrNull().orEmpty(),
+            lastResolvedAtMs = entry.fetchedAtMs,
+            resolvedFromListModels = fromList,
             manualLiveOverride = manualLive,
-            manualChatOverride = manualChat
+            manualChatOverride = manualChat,
+            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
         )
         return withOverride
     }

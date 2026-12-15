@@ -335,6 +335,20 @@ fun SettingsSheet(
                     subtitle = "Message auto-reply, quiet hours & language rules",
                     onClick = { onOpenSubSheet(ActiveModalSheet.AUTONOMOUS_COMM) }
                 )
+                HorizontalDivider(
+                    thickness = 0.8.dp,
+                    color = palette.divider,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Box(modifier = Modifier.testTag("settings_open_security_sentinel")) {
+                    SettingsNavRow(
+                        icon = Icons.Filled.Shield,
+                        iconTint = palette.terracottaAccentText,
+                        title = "Security & Sentinel",
+                        subtitle = "Anti-theft guard, stealth SOS, PC vault & intruder log",
+                        onClick = { onOpenSubSheet(ActiveModalSheet.SECURITY_SENTINEL) }
+                    )
+                }
             }
         }
 

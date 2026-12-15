@@ -85,8 +85,10 @@ import com.jarvis.assistant.ui.sheets.DeveloperVaultSheet
 import com.jarvis.assistant.ui.sheets.HistoryDrawerContent
 import com.jarvis.assistant.ui.sheets.MemoryAndGuidesSheet
 import com.jarvis.assistant.ui.sheets.RemindersSheet
+import com.jarvis.assistant.ui.sheets.SecuritySentinelSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.sheets.UndoDeleteSessionBanner
+import com.jarvis.assistant.studio.ExecutiveStudioController
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
@@ -176,6 +178,7 @@ fun JarvisApp(
     val pipelineDiagnosticErrors by viewModel.pipelineDiagnosticErrors.collectAsStateWithLifecycle()
     val pcAutomationLabSnapshot by viewModel.pcAutomationLabSnapshot.collectAsStateWithLifecycle()
     val thinkDeeperMode by viewModel.thinkDeeperMode.collectAsStateWithLifecycle()
+    val latestStudioCard by ExecutiveStudioController.latestCard.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -483,7 +486,29 @@ fun JarvisApp(
                                     onDismissChatError = viewModel::dismissChatError,
                                     thinkDeeperMode = thinkDeeperMode,
                                     onTapThinkDeeper = viewModel::onTapThinkDeeper,
-                                    onLongPressThinkDeeper = viewModel::onLongPressThinkDeeper
+                                    onLongPressThinkDeeper = viewModel::onLongPressThinkDeeper,
+                                    studioPreviewCard = latestStudioCard,
+                                    onSwitchStudioTheme = { nextTheme ->
+                                        val deckId = latestStudioCard?.artifactId ?: return@ChatScreen
+                                        drawerScope.launch {
+                                            val (_, msg) = ExecutiveStudioController.editPresentation(
+                                                context = appContext,
+                                                deckId = deckId,
+                                                edits = org.json.JSONObject().put("theme", nextTheme)
+                                            )
+                                            viewModel.showToast(msg)
+                                        }
+                                    },
+                                    onExportStudioPdf = {
+                                        val path = latestStudioCard?.pcFilePath.orEmpty()
+                                        if (path.isNotBlank()) {
+                                            drawerScope.launch {
+                                                val (_, msg) = ExecutiveStudioController.exportArtifactToPdf(appContext, path)
+                                                viewModel.showToast(msg)
+                                            }
+                                        }
+                                    },
+                                    onDismissStudioPreview = ExecutiveStudioController::clearPreview
                                 )
                             }
                         }
@@ -995,6 +1020,12 @@ fun JarvisApp(
                             onSavePcDaemonInstallerBaseUrl = viewModel::savePcDaemonInstallerBaseUrl,
                             onResetPcPairing = viewModel::regeneratePcPairing,
                             onOpenUnrestrictedBatterySettings = viewModel::openUnrestrictedBatterySettingsForPcTunnel
+                        )
+
+                        ActiveModalSheet.SECURITY_SENTINEL -> SecuritySentinelSheet(
+                            onDismiss = viewModel::dismissSheet,
+                            onBackToSettings = { viewModel.openSheet(ActiveModalSheet.SETTINGS) },
+                            onShowToast = viewModel::showToast
                         )
 
                         ActiveModalSheet.HISTORY,

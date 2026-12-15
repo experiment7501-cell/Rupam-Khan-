@@ -26,7 +26,8 @@ data class SelfIdentityManifestRecord(
     companion object {
         const val SINGLETON_ID = 1
         const val DEFAULT_COMPANION_NAME = "JARVIS"
-        const val DEFAULT_APP_VERSION = "5.0"
+        val DEFAULT_APP_VERSION: String
+            get() = com.jarvis.assistant.BuildConfig.VERSION_NAME
         const val DEFAULT_ORIGIN_STORY =
             "Built from scratch on Android as a loyal, joyful, single-voice digital best friend."
         const val DEFAULT_CORE_PURPOSE =

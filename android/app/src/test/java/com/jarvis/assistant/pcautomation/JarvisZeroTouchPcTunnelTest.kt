@@ -99,9 +99,9 @@ class JarvisZeroTouchPcTunnelTest {
         assertFalse(PcPairingPayloadParser.parseManual("http://192.168.1.42:8766", sampleToken, samplePin).ok)
         assertFalse(PcPairingPayloadParser.parseManual("https://192.168.1.42:8766", sampleToken, samplePin).ok)
 
-        // All 108 PC capabilities present with zero Tailscale references
-        assertEquals(108, PcCapabilityRegistry.EXPECTED_TOTAL_CAPABILITIES)
-        assertEquals(108, PcCapabilityRegistry.allCapabilities.size)
+        // All 120 PC capabilities present with zero Tailscale references
+        assertEquals(120, PcCapabilityRegistry.EXPECTED_TOTAL_CAPABILITIES)
+        assertEquals(120, PcCapabilityRegistry.allCapabilities.size)
         assertTrue(
             "No PC capability may reference legacy Tailscale",
             PcCapabilityRegistry.allCapabilities.none {
@@ -405,7 +405,7 @@ class JarvisZeroTouchPcTunnelTest {
         assertFalse(cmd.contains("vercel", ignoreCase = true))
 
         val assets = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals("All 23 modular PC daemon files must be bundled in Android assets", 23, assets.size)
+        assertEquals("All 33 modular PC daemon files must be bundled in Android assets", 33, assets.size)
         assertTrue(assets.contains("install_jarvis_pc.ps1"))
         assertTrue(assets.contains("uninstall_jarvis_pc.ps1"))
         assertTrue(assets.contains("jarvis_pc_daemon.py"))
@@ -419,12 +419,15 @@ class JarvisZeroTouchPcTunnelTest {
         assertTrue(assets.contains("smart_clipboard.py"))
         assertTrue(assets.contains("handlers/__init__.py"))
         assertTrue(assets.contains("handlers/hybrid_uia_vision.py"))
+        assertTrue(assets.contains("handlers/vault_studio_sentinel.py"))
+        assertTrue(assets.contains("vault/crypto_vault.py"))
+        assertTrue(assets.contains("studio/pptx_engine.py"))
 
         val bundle = PcDaemonBundleExporter.exportCompleteOfflineBundleZip(context)
         assertNotNull(bundle)
         assertTrue(bundle!!.file.exists())
         assertTrue(bundle.file.length() > 10_000L)
-        assertEquals(23, bundle.includedFiles.size)
+        assertEquals(33, bundle.includedFiles.size)
     }
 
     // -------------------------------------------------------------------------

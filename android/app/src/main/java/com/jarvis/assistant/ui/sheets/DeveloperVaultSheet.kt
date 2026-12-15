@@ -490,7 +490,7 @@ fun DeveloperVaultSheet(
                         )
                         Column {
                             Text(
-                                text = "V5.6 Zero-Touch PC Tunnel & Auto-Sync Lab",
+                                text = "V${com.jarvis.assistant.BuildConfig.VERSION_NAME} Zero-Touch PC Tunnel & Auto-Sync Lab",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
@@ -764,7 +764,7 @@ fun DeveloperVaultSheet(
         // (b) LIVE TELEMETRY
         // =====================================================================
         item(key = "dev_vault_telemetry_label") {
-            ClaySectionLabel(text = "LIVE TELEMETRY · V5 LIVING SOUL")
+            ClaySectionLabel(text = "LIVE TELEMETRY · V${com.jarvis.assistant.BuildConfig.VERSION_NAME} LIVING SOUL")
         }
 
         item(key = "dev_vault_v5_telemetry_card") {
@@ -777,7 +777,7 @@ fun DeveloperVaultSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "V5 Living Soul & Vocal Director",
+                    text = "V${com.jarvis.assistant.BuildConfig.VERSION_NAME} Living Soul & Vocal Director",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.ink
                 )
@@ -842,12 +842,16 @@ fun DeveloperVaultSheet(
                     )
                     DevTelemetryLine(
                         "Live Model",
-                        resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }.ifBlank { "auto" }
+                        resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }
+                            .ifBlank { "None (unconfigured)" }
                     )
                     DevTelemetryLine(
                         "Chat Model",
                         buildString {
-                            append(lastTurnDiagnostics.chatModelId.ifBlank { resolvedModelsState.activeChatModel })
+                            append(
+                                lastTurnDiagnostics.chatModelId.ifBlank { resolvedModelsState.activeChatModel }
+                                    .ifBlank { "None (unconfigured)" }
+                            )
                             if (lastTurnDiagnostics.chatHttpStatus > 0) {
                                 append(" · HTTP ${lastTurnDiagnostics.chatHttpStatus}")
                             }
@@ -930,12 +934,16 @@ fun DeveloperVaultSheet(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
+                            val resolverSubtitle = when (resolvedModelsState.effectiveStatus) {
+                                com.jarvis.assistant.voice.ModelResolverStatus.LIST_MODELS_LIVE ->
+                                    "ListModels active (${resolvedModelsState.liveCandidates.size} Live · ${resolvedModelsState.chatCandidates.size} Chat)"
+                                com.jarvis.assistant.voice.ModelResolverStatus.LOCAL_FALLBACK ->
+                                    "Local fallback active (${resolvedModelsState.liveCandidates.size} Live · ${resolvedModelsState.chatCandidates.size} Chat) · refreshes automatically on 404/1008"
+                                com.jarvis.assistant.voice.ModelResolverStatus.UNCONFIGURED ->
+                                    "Unconfigured (add API key) · 0 Live · 0 Chat"
+                            }
                             Text(
-                                text = if (resolvedModelsState.resolvedFromListModels) {
-                                    "ListModels active (${resolvedModelsState.liveCandidates.size} live · ${resolvedModelsState.chatCandidates.size} chat)"
-                                } else {
-                                    "Local fallback active · refreshes automatically on 404/1008"
-                                },
+                                text = resolverSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.inkMuted
                             )
@@ -974,9 +982,16 @@ fun DeveloperVaultSheet(
                 ) {
                     DevTelemetryLine(
                         "Resolved Live",
-                        "${resolvedModelsState.activeLiveModel} (${resolvedModelsState.activeLiveApiVersion})"
+                        if (resolvedModelsState.activeLiveModel.isBlank()) {
+                            "None (unconfigured)"
+                        } else {
+                            "${resolvedModelsState.activeLiveModel} (${resolvedModelsState.activeLiveApiVersion})"
+                        }
                     )
-                    DevTelemetryLine("Resolved Chat", resolvedModelsState.activeChatModel)
+                    DevTelemetryLine(
+                        "Resolved Chat",
+                        resolvedModelsState.activeChatModel.ifBlank { "None (unconfigured)" }
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

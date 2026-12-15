@@ -88,6 +88,30 @@ object ReactiveTimeMoodEngine {
     )
     val homePresence: StateFlow<HomePresenceState> = _homePresence.asStateFlow()
 
+    private val _currentPhase = MutableStateFlow(JarvisBioClock.currentPhase())
+    val currentPhase: StateFlow<BioClockPhase> = _currentPhase.asStateFlow()
+
+    fun syncBioClockPhase(
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): BioClockPhase {
+        val phase = JarvisBioClock.currentPhase(nowMs, zoneId)
+        _currentPhase.value = phase
+        return phase
+    }
+
+    fun setSimulatedPreset(
+        preset: BioClockSimulatedPreset,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): BioClockPhase {
+        JarvisBioClock.setSimulatedPreset(preset, nowMillis)
+        val phase = syncBioClockPhase(nowMillis, zoneId)
+        UnifiedSoulSnapshotRepository.updateLiveBioPhase(phase)
+        refreshNow(nowMs = nowMillis, zoneId = zoneId)
+        return phase
+    }
+
     fun startObserving(context: Context) = synchronized(lock) {
         if (timeTickReceiver != null) {
             refreshNow()
@@ -156,6 +180,8 @@ object ReactiveTimeMoodEngine {
             openLoopHint = openLoopHint
         )
         _homePresence.value = next
+        val livePhase = syncBioClockPhase(nowMs, zoneId)
+        JarvisPipelineDiagnostics.syncLiveBioPhase(livePhase)
         next
     }
 

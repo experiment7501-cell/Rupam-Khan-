@@ -35,7 +35,7 @@ object PcDaemonBundleExporter {
 
     const val ASSET_DIR: String = "pc_daemon"
     const val EXPORT_SUBDIR: String = "pc_daemon_exports"
-    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V6_OfflineBundle.zip"
+    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V65_OfflineBundle.zip"
 
     fun normalizeInstallerBaseUrl(raw: String): String {
         return JarvisSettings.migrateLegacyPcDaemonBaseUrl(raw)
@@ -125,7 +125,7 @@ object PcDaemonBundleExporter {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/zip"
             putExtra(Intent.EXTRA_STREAM, bundle.contentUri)
-            putExtra(Intent.EXTRA_SUBJECT, "JARVIS V5.6 PC Daemon Offline Bundle")
+            putExtra(Intent.EXTRA_SUBJECT, "JARVIS v${PcCapabilityRegistry.TARGET_DAEMON_VERSION} PC Daemon Offline Bundle")
             putExtra(
                 Intent.EXTRA_TEXT,
                 "Unzip pc_daemon/ on your Windows 10/11 PC and run: powershell -ExecutionPolicy Bypass -File .\\pc_daemon\\install_jarvis_pc.ps1 -OfflineDir .\\pc_daemon"

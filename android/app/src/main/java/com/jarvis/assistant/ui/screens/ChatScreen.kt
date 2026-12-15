@@ -186,7 +186,11 @@ fun ChatScreen(
     onDismissChatError: () -> Unit = {},
     thinkDeeperMode: com.jarvis.assistant.ui.ThinkDeeperMode = com.jarvis.assistant.ui.ThinkDeeperMode.OFF,
     onTapThinkDeeper: () -> Unit = {},
-    onLongPressThinkDeeper: () -> Unit = {}
+    onLongPressThinkDeeper: () -> Unit = {},
+    studioPreviewCard: com.jarvis.assistant.studio.StudioArtifactPreviewCard? = null,
+    onSwitchStudioTheme: (String) -> Unit = {},
+    onExportStudioPdf: () -> Unit = {},
+    onDismissStudioPreview: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -718,6 +722,16 @@ fun ChatScreen(
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             HorizontalDivider(thickness = 1.dp, color = palette.divider)
+
+            if (studioPreviewCard != null) {
+                com.jarvis.assistant.ui.components.StudioPreviewCard(
+                    card = studioPreviewCard,
+                    onSwitchTheme = onSwitchStudioTheme,
+                    onExportPdf = onExportStudioPdf,
+                    onDismiss = onDismissStudioPreview,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
 
             if (chatErrorState != null) {
                 Row(

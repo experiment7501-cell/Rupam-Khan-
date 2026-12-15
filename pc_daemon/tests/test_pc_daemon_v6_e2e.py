@@ -1,8 +1,8 @@
 """
 JARVIS V6 Ultimate — Windows & Cross-Platform PC Daemon E2E Verification Suite (`test_pc_daemon_v6_e2e.py`).
 
-Verifies ALL 7 V6 PC superpowers, canonical `Rupam-Khan-` URL lock, 108/108 Android<->PC
-capability parity, AST non-stub audit (`108 + 7`), One-Soul WSS sync, and byte-for-byte
+Verifies ALL 7 V6 PC superpowers, canonical `Rupam-Khan-` URL lock, 120/120 Android<->PC
+capability parity, AST non-stub audit (`120 + 7`), One-Soul WSS sync, and byte-for-byte
 asset mirror parity — 100% headless CI & Windows `WinError 32`-safe.
 """
 
@@ -422,7 +422,7 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
             st = await srv._process_signed_envelope(env2)
             assert st is not None
             self.assertTrue(st["ok"])
-            self.assertEqual(st["capabilitiesCount"], 108)
+            self.assertEqual(st["capabilitiesCount"], 120)
             self.assertEqual(st["v6ModulesCount"], 7)
 
         asyncio.run(_exercise_envelopes())
@@ -465,8 +465,8 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
                 self.assertTrue(mirrored.exists(), f"Missing mirrored asset: {rel}")
                 self.assertEqual(item.read_bytes(), mirrored.read_bytes(), f"Mirror drift in {rel}")
 
-        # 4. 108/108 Android PcCapabilityRegistry <-> Python CAPABILITY_SPECS parity (both ID & codeName)
-        self.assertEqual(len(CAPABILITY_SPECS), 108)
+        # 4. 120/120 Android PcCapabilityRegistry <-> Python CAPABILITY_SPECS parity (both ID & codeName)
+        self.assertEqual(len(CAPABILITY_SPECS), 120)
         if ANDROID_REGISTRY_KT.exists():
             kt_src = ANDROID_REGISTRY_KT.read_text(encoding="utf-8")
             kt_pairs = {
@@ -474,7 +474,7 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
                 for num, code_name in re.findall(r'cap\(\s*(\d+)\s*,\s*"([^"]+)"', kt_src)
             }
             py_pairs = {(s.id, s.code_name) for s in CAPABILITY_SPECS}
-            self.assertEqual(len(kt_pairs), 108)
+            self.assertEqual(len(kt_pairs), 120)
             self.assertEqual(kt_pairs, py_pairs)
 
 
