@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-        Local LAN / Tailscale IPv4 endpoints (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 100.64-127.x.x)
-        cannot be enumerated via CIDR masks in Android XML, so base-config permits local HTTP transport
-        while PcBridgeClient strictly enforces private-LAN/Tailscale-only cleartext + AES-256-GCM E2EE
-        payload encryption, and all Google/Gemini cloud API domains are locked to HTTPS-only below.
+        JARVIS V5.6 Zero-Touch Local E2EE PC Tunnel:
+        - All PC communication runs over certificate-pinned TLS 1.3 WSS (wss://<rfc1918_ip>:<port>)
+          via ZeroTouchPcTunnel's custom SPKI-pinned X509TrustManager + mutual HMAC-SHA256.
+        - Google / Gemini cloud APIs are strictly locked to HTTPS-only.
+        - Zero third-party VPN relays and zero public-internet cleartext endpoints.
     -->
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
@@ -15,12 +16,11 @@
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="true">local</domain>
-        <domain includeSubdomains="true">ts.net</domain>
     </domain-config>
 
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">googleapis.com</domain>
         <domain includeSubdomains="true">generativelanguage.googleapis.com</domain>
+        <domain includeSubdomains="true">raw.githubusercontent.com</domain>
     </domain-config>
 </network-security-config>

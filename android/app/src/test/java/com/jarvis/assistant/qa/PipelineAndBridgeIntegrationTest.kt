@@ -6,7 +6,12 @@ import com.jarvis.assistant.automation.AccessibilityTreePruner
 import com.jarvis.assistant.automation.RawUiNode
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
-import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.pcautomation.PcAutoSyncCoordinator
+import com.jarvis.assistant.pcautomation.PcExecutionChannel
+import com.jarvis.assistant.pcautomation.PcPlannedStep
+import com.jarvis.assistant.pcautomation.PcStepExecutionResult
+import com.jarvis.assistant.pcautomation.PcTunnelCrypto
+import com.jarvis.assistant.pcautomation.PcTunnelTransport
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.ChatMessageItem
@@ -204,9 +209,7 @@ class PipelineAndBridgeIntegrationTest {
             it.copy(
                 language = AssistantLanguage.BENGLISH,
                 themeMode = JarvisThemeMode.DARK,
-                autoScreenVisionEnabled = true,
-                pcBridgeUrl = "http://192.168.1.77:8765",
-                pcBridgeToken = "qa-token-xyz"
+                autoScreenVisionEnabled = true
             )
         }
 
@@ -267,66 +270,59 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun pcCompanionClient_discoversToolsRelaysScreenshotsAndHandlesUnauthorizedError(): Unit = runBlocking<Unit> {
-        val server = MockWebServer()
-        val authSeen = CopyOnWriteArrayList<String>()
+    fun zeroTouchPcTunnel_verifiesSignedUdpKnockAndIdempotentDeltaAutoSync(): Unit = runBlocking<Unit> {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        PcTunnelCrypto.clearReplayCacheForTesting()
+        PcAutoSyncCoordinator.clearQueueForTesting()
 
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                authSeen.add(request.getHeader("X-Bridge-Token").orEmpty())
-                if (request.getHeader("X-Bridge-Token") != "valid-pc-secret") {
-                    return MockResponse().setResponseCode(401).setBody("""{"error":"Unauthorized"}""")
-                }
-                return when {
-                    request.path == "/health" -> MockResponse()
-                        .setResponseCode(200)
-                        .setBody("""{"ok":true,"version":"4.4.0","hostname":"JARVIS-WORKSTATION","platform":"Windows"}""")
-                    request.path == "/mcp" && request.method == "POST" -> {
-                        val reqJson = JSONObject(request.body.readUtf8())
-                        when (reqJson.optString("method")) {
-                            "tools/list" -> MockResponse().setResponseCode(200).setBody(
-                                """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"take_screenshot","description":"Capture desktop","inputSchema":{"type":"OBJECT"}},{"name":"open_app","description":"Open PC app","inputSchema":{"type":"OBJECT"}}]}}"""
-                            )
-                            "tools/call" -> MockResponse().setResponseCode(200).setBody(
-                                """{"jsonrpc":"2.0","id":2,"result":{"isError":false,"content":[{"type":"text","text":"Screenshot captured"},{"type":"image","data":"iVBORw0KGgoAAAANS","mimeType":"image/jpeg"}]}}"""
-                            )
-                            else -> MockResponse().setResponseCode(404)
-                        }
-                    }
-                    else -> MockResponse().setResponseCode(404)
-                }
-            }
+        val token = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        val nowSec = 1_760_970_000L
+        val packet = PcTunnelCrypto.buildSignedUdpKnockPacket(
+            deviceId = "pc_workstation_1",
+            wssPort = 8766,
+            token = token,
+            epochSeconds = nowSec,
+            nonce = "nonce_qa_123456"
+        )
+
+        // Valid Hotspot/LAN sender IP succeeds once, replay rejected, wrong token rejected
+        val verified = PcTunnelCrypto.verifySignedUdpKnockPacket(
+            rawBytes = packet,
+            senderIp = "192.168.43.88",
+            expectedDeviceId = "pc_workstation_1",
+            token = token,
+            nowEpochSeconds = nowSec + 2L
+        )
+        assertNotNull(verified)
+        assertEquals("192.168.43.88", verified!!.senderIp)
+        assertEquals(8766, verified.wssPort)
+
+        assertTrue(
+            PcTunnelCrypto.verifySignedUdpKnockPacket(
+                rawBytes = packet,
+                senderIp = "192.168.43.88",
+                expectedDeviceId = "pc_workstation_1",
+                token = token,
+                nowEpochSeconds = nowSec + 3L
+            ) == null
+        )
+
+        // Idempotent delta auto-sync via unified PcTunnelTransport
+        val mockTransport = object : PcTunnelTransport {
+            override suspend fun executeStep(step: PcPlannedStep, channelOverride: PcExecutionChannel) =
+                PcStepExecutionResult(step.capability.id, step.capability.codeName, true, channelOverride, "OK")
+
+            override suspend fun sendDeltaSync(deltaJson: String): String =
+                """{"ok":true,"telemetry":{"cpuPercent":21.5,"ramPercent":48.0,"batteryPercent":92,"charging":true,"osLabel":"Windows 11"}}"""
         }
-        server.start()
+        val firstSync = PcAutoSyncCoordinator.syncNow(ctx, mockTransport, eventIdOverride = "qa_sync_evt_1", nowMs = nowSec * 1000L)
+        assertTrue(firstSync.ok)
+        assertEquals(1, firstSync.newlyAppliedEvents)
 
-        try {
-            val client = PcCompanionClient()
-            val capturedScreenshots = CopyOnWriteArrayList<Pair<String, String>>()
-            client.onPcScreenshotCaptured = { b64, tool -> capturedScreenshots.add(b64 to tool) }
-
-            val baseUrl = server.url("/").toString().trimEnd('/')
-
-            // Unauthorized token handled cleanly
-            val badHealth = client.checkHealthAndDiscoverTools(baseUrl, "wrong-token")
-            assertFalse(badHealth.connected)
-            assertTrue(badHealth.lastError.contains("401"))
-
-            // Valid token health + dynamic MCP tool discovery
-            val okHealth = client.checkHealthAndDiscoverTools(baseUrl, "valid-pc-secret")
-            assertTrue(okHealth.connected)
-            assertEquals("JARVIS-WORKSTATION", okHealth.hostname)
-            assertEquals(2, okHealth.toolCount)
-
-            // Execute tool returning desktop screenshot -> relays image without leaking giant blob
-            val toolOutcome = client.executeTool(baseUrl, "valid-pc-secret", "pc_take_screenshot", JSONObject())
-            assertTrue(toolOutcome.optBoolean("ok", false))
-            assertTrue(toolOutcome.optBoolean("imageForwardedToVision", false))
-            assertEquals(1, capturedScreenshots.size)
-            assertEquals("iVBORw0KGgoAAAANS", capturedScreenshots.first().first)
-            assertEquals("take_screenshot", capturedScreenshots.first().second)
-        } finally {
-            server.shutdown()
-        }
+        val repeatSync = PcAutoSyncCoordinator.syncNow(ctx, mockTransport, eventIdOverride = "qa_sync_evt_1", nowMs = nowSec * 1000L + 500L)
+        assertTrue(repeatSync.ok)
+        assertEquals(0, repeatSync.newlyAppliedEvents)
+        assertEquals(1, repeatSync.skippedDuplicateEvents)
     }
 
     @Test
@@ -464,7 +460,7 @@ class PipelineAndBridgeIntegrationTest {
             assertFalse(states.contains(LiveConnectionState.RECONNECTING))
 
             val defSettings = JarvisSettings()
-            assertFalse(defSettings.pcBridgeAutoConnect)
+            assertEquals(JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL, defSettings.pcDaemonInstallerBaseUrl)
             assertFalse(defSettings.allTimeBgVoice)
         } finally {
             client.shutdown()

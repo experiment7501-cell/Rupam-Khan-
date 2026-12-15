@@ -8,8 +8,9 @@
 -keep class net.zetetic.** { *; }
 -keep class com.jarvis.assistant.data.** { *; }
 -keep class com.jarvis.assistant.autoreply.** { *; }
--keep class com.jarvis.assistant.companion.** { *; }
 -keep class com.jarvis.assistant.pcautomation.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
 -keep class com.jarvis.assistant.hyperawareness.** { *; }
 -keep class com.jarvis.assistant.reminders.** { *; }
 -keep class com.jarvis.assistant.audio.** { *; }

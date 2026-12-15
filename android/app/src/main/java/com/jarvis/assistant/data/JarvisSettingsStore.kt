@@ -60,10 +60,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val AUTO_SCREEN_VISION = booleanPreferencesKey("auto_screen_vision")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val HAPTICS_INTENSITY = floatPreferencesKey("haptics_intensity")
-        val PC_BRIDGE_URL = stringPreferencesKey("pc_bridge_url")
-        val PC_BRIDGE_TOKEN = stringPreferencesKey("pc_bridge_token")
-        val PC_BRIDGE_AUTO_CONNECT = booleanPreferencesKey("pc_bridge_auto_connect")
-        val PC_BRIDGE_INSTALLER_ORIGIN = stringPreferencesKey("pc_bridge_installer_origin")
+        val PC_DAEMON_INSTALLER_BASE_URL = stringPreferencesKey("pc_daemon_installer_base_url")
         val CONTACTS_SYNCED_AT = longPreferencesKey("contacts_synced_at")
         val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
         val MIGRATION_COMPLETED = booleanPreferencesKey("first_launch_migration_completed")
@@ -135,13 +132,9 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     autoScreenVisionEnabled = prefs[Keys.AUTO_SCREEN_VISION] ?: false,
                     hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
                     hapticsIntensity = (prefs[Keys.HAPTICS_INTENSITY] ?: 0.70f).coerceIn(0.1f, 1.0f),
-                    pcBridgeUrl = prefs[Keys.PC_BRIDGE_URL]?.trim()?.ifEmpty { "http://127.0.0.1:8765" }
-                        ?: "http://127.0.0.1:8765",
-                    pcBridgeToken = prefs[Keys.PC_BRIDGE_TOKEN]?.trim().orEmpty(),
-                    pcBridgeAutoConnect = prefs[Keys.PC_BRIDGE_AUTO_CONNECT] ?: false,
-                    pcBridgeInstallerOrigin = prefs[Keys.PC_BRIDGE_INSTALLER_ORIGIN]?.trim()?.trimEnd('/')
-                        ?.ifEmpty { JarvisSettings.DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN }
-                        ?: JarvisSettings.DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN,
+                    pcDaemonInstallerBaseUrl = prefs[Keys.PC_DAEMON_INSTALLER_BASE_URL]?.trim()?.trimEnd('/')
+                        ?.ifEmpty { JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL }
+                        ?: JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
                     contactsSyncedAtMs = prefs[Keys.CONTACTS_SYNCED_AT] ?: 0L,
                     lastAutoBackupAtMs = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
                     firstLaunchMigrationCompleted = prefs[Keys.MIGRATION_COMPLETED] ?: false
@@ -166,10 +159,8 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         geminiApiKey = JarvisSettings.sanitizeGeminiApiKey(s.geminiApiKey),
         voiceEngine = VoiceEnginePreference.GEMINI_AI,
         hapticsIntensity = s.hapticsIntensity.coerceIn(0.1f, 1.0f),
-        pcBridgeUrl = s.pcBridgeUrl.trim().ifEmpty { "http://127.0.0.1:8765" },
-        pcBridgeToken = s.pcBridgeToken.trim(),
-        pcBridgeInstallerOrigin = s.pcBridgeInstallerOrigin.trim().trimEnd('/')
-            .ifEmpty { JarvisSettings.DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN }
+        pcDaemonInstallerBaseUrl = s.pcDaemonInstallerBaseUrl.trim().trimEnd('/')
+            .ifEmpty { JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL }
     )
 
     private fun writeSyncGeminiKey(cleanKey: String) {
@@ -256,10 +247,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             prefs[Keys.AUTO_SCREEN_VISION] = s.autoScreenVisionEnabled
             prefs[Keys.HAPTICS_ENABLED] = s.hapticsEnabled
             prefs[Keys.HAPTICS_INTENSITY] = s.hapticsIntensity
-            prefs[Keys.PC_BRIDGE_URL] = s.pcBridgeUrl
-            prefs[Keys.PC_BRIDGE_TOKEN] = s.pcBridgeToken
-            prefs[Keys.PC_BRIDGE_AUTO_CONNECT] = s.pcBridgeAutoConnect
-            prefs[Keys.PC_BRIDGE_INSTALLER_ORIGIN] = s.pcBridgeInstallerOrigin
+            prefs[Keys.PC_DAEMON_INSTALLER_BASE_URL] = s.pcDaemonInstallerBaseUrl
             prefs[Keys.CONTACTS_SYNCED_AT] = s.contactsSyncedAtMs
             prefs[Keys.LAST_AUTO_BACKUP_AT] = s.lastAutoBackupAtMs
             prefs[Keys.MIGRATION_COMPLETED] = s.firstLaunchMigrationCompleted

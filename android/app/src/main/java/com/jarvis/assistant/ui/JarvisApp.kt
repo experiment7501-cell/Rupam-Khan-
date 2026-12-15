@@ -151,7 +151,8 @@ fun JarvisApp(
     val unbriefedAutoReplySummary by viewModel.unbriefedAutoReplySummary.collectAsStateWithLifecycle()
     val autonomousCommInitialTab by viewModel.autonomousCommInitialTab.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
-    val lastExportedBridgeFile by viewModel.lastExportedBridgeFile.collectAsStateWithLifecycle()
+    val zeroTouchTunnelSnapshot by viewModel.zeroTouchTunnelSnapshot.collectAsStateWithLifecycle()
+    val lastExportedPcBundle by viewModel.lastExportedPcBundle.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val macroState by viewModel.macroState.collectAsStateWithLifecycle()
     val macroConfirmationFocusNonce by viewModel.macroConfirmationFocusNonce.collectAsStateWithLifecycle()
@@ -762,7 +763,8 @@ fun JarvisApp(
                             chatsCount = visibleSessionsCount,
                             contactsCount = contacts.size,
                             screenShareActive = screenVisionState.active || permissions.screenShareRunning,
-                            lastExportedBridgeFile = lastExportedBridgeFile,
+                            zeroTouchTunnelSnapshot = zeroTouchTunnelSnapshot,
+                            lastExportedPcBundle = lastExportedPcBundle,
                             onDismiss = viewModel::dismissSheet,
                             onOpenSubSheet = viewModel::openSheet,
                             onUpdateSettings = { transform -> viewModel.settingsStore.update(transform) },
@@ -799,16 +801,13 @@ fun JarvisApp(
                             pinnedSessionsCount = pinnedSessionsCount,
                             onDeleteAllUnpinnedChats = viewModel::deleteAllUnpinnedSessions,
                             onClearAllChatHistory = viewModel::clearAllChatHistory,
-                            onSavePcBridge = viewModel::updatePcBridgeConfig,
-                            onSavePcBridgeValidated = viewModel::savePcBridgeConfig,
-                            onTestPcBridgeValidated = viewModel::testPcBridgeConfig,
-                            onSavePcBridgeOrigin = viewModel::savePcBridgeInstallerOrigin,
-                            onExportPcBridgePs1 = viewModel::exportPcBridgePowerShellInstaller,
-                            onExportPcBridgePy = viewModel::exportPcBridgePythonScript,
-                            onExportPcDaemonPy = viewModel::exportPcDaemonPythonScript,
-                            onShareExportedBridgeFile = viewModel::shareExportedBridgeFile,
-                            onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
-                            onTestPcBridge = viewModel::checkPcCompanion,
+                            onPairPcFromQrOrPaste = viewModel::pairPcFromQrOrPaste,
+                            onPairPcManual = { wssOrUri, tok, pin, cb ->
+                                viewModel.pairPcManual(wssOrUri, tok, pin, onResult = cb)
+                            },
+                            onUnpairPcTunnel = viewModel::unpairPcTunnel,
+                            onExportOfflinePcBundle = viewModel::exportOfflinePcDaemonBundle,
+                            onShareExportedPcBundle = viewModel::shareExportedPcDaemonBundle,
                             onRequestRuntimePermissions = onRequestRuntimePermissions,
                             onOpenSystemSettings = viewModel.deviceController::openAndroidSettingsScreen,
                             onRefreshPermissions = viewModel::refreshPermissionsHealth,
@@ -984,7 +983,14 @@ fun JarvisApp(
                             onRefreshResolvedModels = viewModel::refreshResolvedModelsNow,
                             pcAutomationLabSnapshot = pcAutomationLabSnapshot,
                             onTogglePcKillSwitch = viewModel::togglePcAutomationKillSwitch,
-                            onClearPcAutomationAudits = viewModel::clearPcAutomationAudits
+                            onClearPcAutomationAudits = viewModel::clearPcAutomationAudits,
+                            zeroTouchTunnelSnapshot = zeroTouchTunnelSnapshot,
+                            pcDaemonInstallerBaseUrl = settings.pcDaemonInstallerBaseUrl,
+                            onForceSyncPcTunnel = viewModel::forceSyncPcTunnel,
+                            onUpdatePcKillSwitchKey = viewModel::updatePcKillSwitchTriggerKey,
+                            onSavePcDaemonInstallerBaseUrl = viewModel::savePcDaemonInstallerBaseUrl,
+                            onResetPcPairing = viewModel::regeneratePcPairing,
+                            onOpenUnrestrictedBatterySettings = viewModel::openUnrestrictedBatterySettingsForPcTunnel
                         )
 
                         ActiveModalSheet.HISTORY,

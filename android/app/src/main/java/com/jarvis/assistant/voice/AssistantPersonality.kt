@@ -677,11 +677,43 @@ object AssistantPersonality {
             )
             arr.put(
                 fn(
-                    name = "pc_companion_execute",
-                    description = "Execute a tool or command on the user's connected Local PC Companion (`jarvis_os_bridge.py`) over MCP / HTTP.",
+                    name = "pc_automation_goal",
+                    description = "Execute any natural-language or explicit 108-capability automation goal on the user's paired Windows PC over the Zero-Touch Local E2EE WSS Tunnel (3-tier safety enforced).",
                     properties = mapOf(
-                        "tool_name" to prop("string", "MCP tool name or OS command action"),
-                        "arguments_json" to prop("string", "JSON object string of arguments for the PC tool")
+                        "goal" to prop("string", "Natural-language goal or multi-step PC request in Hinglish/English"),
+                        "capability" to prop("string", "Optional explicit capability ID (#001-#108) or codeName"),
+                        "screen_context" to prop("string", "Optional observed PC screen/OCR text for Visual Firewall gating")
+                    ),
+                    required = listOf("goal")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_confirm_tier_b",
+                    description = "Confirm a pending Tier-B PC automation action after the user explicitly approves it within the 45-second window.",
+                    properties = mapOf(
+                        "utterance" to prop("string", "The user's spoken/typed confirmation utterance (e.g. 'haan kar do', 'yes')")
+                    ),
+                    required = listOf("utterance")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_kill_switch",
+                    description = "Immediately engage or release the Emergency PC Automation Kill-Switch over the encrypted local tunnel.",
+                    properties = mapOf(
+                        "engage" to prop("boolean", "true to engage immediate emergency stop, false to release")
+                    ),
+                    required = listOf("engage")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_companion_execute",
+                    description = "Execute a specific capability ID (#001-#108) or codeName on the paired Windows PC over the Zero-Touch Local E2EE WSS Tunnel.",
+                    properties = mapOf(
+                        "tool_name" to prop("string", "PC capability ID (#001-#108) or codeName"),
+                        "arguments_json" to prop("string", "JSON object string of arguments for the PC capability")
                     ),
                     required = listOf("tool_name")
                 )

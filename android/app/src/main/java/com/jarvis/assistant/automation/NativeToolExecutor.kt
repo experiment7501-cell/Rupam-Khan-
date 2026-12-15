@@ -3,8 +3,10 @@ package com.jarvis.assistant.automation
 import android.content.Context
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
-import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.context.JarvisContextEngine
+import com.jarvis.assistant.pcautomation.PcAutomationOrchestrator
+import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
+import com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.ContactResolver
 import com.jarvis.assistant.data.JarvisAutoBackupWorker
@@ -38,7 +40,6 @@ class NativeToolExecutor(
     private val vault: JarvisVaultDatabase,
     private val deviceController: NativeDeviceController,
     private val torchController: HardwareTorchController,
-    private val pcCompanionClient: PcCompanionClient,
     private val getLatestBriefingBatchIds: () -> List<String> = { emptyList() },
     private val onBriefingMarked: () -> Unit = {},
     private val onForgetRecentLiveMemory: (suspend (query: String, lastTurnCount: Int) -> JSONObject)? = null,
@@ -52,15 +53,29 @@ class NativeToolExecutor(
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
         val cleanName = toolName.trim()
 
-        // Direct prefixed PC Companion MCP tool
-        if (cleanName.startsWith("pc_") && cleanName != "pc_companion_execute") {
-            val s = settingsStore.current
-            return pcCompanionClient.executeTool(
-                baseUrl = s.pcBridgeUrl,
-                token = s.pcBridgeToken,
-                toolName = cleanName.removePrefix("pc_"),
-                arguments = args
-            )
+        // Direct prefixed PC capability calls (e.g. `pc_sys_health_snapshot`) route cleanly through
+        // V5.6 PcAutomationOrchestrator -> ZeroTouchPcTunnel, NEVER intercepting top-level V5.6 tools!
+        val reservedPcTools = setOf(
+            "pc_automation_goal",
+            "pc_confirm_tier_b",
+            "pc_kill_switch",
+            "pc_companion_execute"
+        )
+        if (cleanName.startsWith("pc_") && cleanName.lowercase() !in reservedPcTools) {
+            val rawCap = cleanName.removePrefix("pc_")
+            val argMap = linkedMapOf<String, String>()
+            val keys = args.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                argMap[k] = args.optString(k, "")
+            }
+            return PcAutomationOrchestrator.executeGoal(
+                context = appContext,
+                goalText = rawCap,
+                explicitCapabilityIdOrCode = rawCap,
+                explicitArguments = argMap,
+                transport = ZeroTouchPcTunnel.getInstance(appContext)
+            ).toToolResponseJson()
         }
 
         val lowerName = cleanName.lowercase()
@@ -667,8 +682,7 @@ class NativeToolExecutor(
                 appContext = appContext,
                 settingsStore = settingsStore,
                 vault = vault,
-                deviceController = deviceController,
-                pcCompanionClient = pcCompanionClient
+                deviceController = deviceController
             )
 
             "manage_reminder" -> handleReminderTool(args, lowerName)
@@ -835,7 +849,6 @@ class NativeToolExecutor(
             }
 
             "pc_automation_goal" -> {
-                val s = settingsStore.current
                 val goal = args.optString("goal", args.optString("command", "")).trim()
                 val capCode = args.optString("capability", "").trim().ifBlank { null }
                 val screenCtx = args.optString("screen_context", "").trim()
@@ -847,31 +860,23 @@ class NativeToolExecutor(
                         argMap[k] = args.optString(k, "")
                     }
                 }
-                val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
-                    legacyFallbackClient = pcCompanionClient
-                )
-                val outcome = com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.executeGoal(
+                val outcome = PcAutomationOrchestrator.executeGoal(
                     context = appContext,
                     goalText = goal.ifBlank { capCode.orEmpty() },
-                    baseUrl = s.pcBridgeUrl,
-                    secret = s.pcBridgeToken,
                     explicitCapabilityIdOrCode = capCode,
                     explicitArguments = argMap,
                     observedScreenContext = screenCtx,
-                    transport = bridgeClient
+                    transport = ZeroTouchPcTunnel.getInstance(appContext)
                 )
                 outcome.toToolResponseJson()
             }
 
             "pc_confirm_tier_b" -> {
                 val utterance = args.optString("utterance", "yes").trim()
-                val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
-                    legacyFallbackClient = pcCompanionClient
-                )
-                val outcome = com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.confirmPendingTierBByVoice(
+                val outcome = PcAutomationOrchestrator.confirmPendingTierBByVoice(
                     context = appContext,
                     utterance = utterance,
-                    transport = bridgeClient
+                    transport = ZeroTouchPcTunnel.getInstance(appContext)
                 )
                 outcome?.toToolResponseJson()
                     ?: JSONObject()
@@ -880,55 +885,44 @@ class NativeToolExecutor(
             }
 
             "pc_kill_switch" -> {
-                val s = settingsStore.current
                 val engage = args.optBoolean("engage", true)
                 if (engage) {
-                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.engageKillSwitch(
+                    PcAutomationOrchestrator.engageKillSwitch(
                         context = appContext,
-                        baseUrl = s.pcBridgeUrl,
-                        secret = s.pcBridgeToken,
-                        sendRemoteKill = s.pcBridgeUrl.isNotBlank()
+                        sendRemoteKill = true,
+                        reason = "REMOTE_PHONE_KILL",
+                        transport = ZeroTouchPcTunnel.getInstance(appContext)
                     )
-                    JSONObject().put("ok", true).put("message", "V5.5 PC Automation Emergency Kill-Switch engaged.")
+                    JSONObject().put("ok", true).put("message", "PC Automation Emergency Kill-Switch engaged over E2EE tunnel.")
                 } else {
-                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.releaseKillSwitch(appContext)
-                    JSONObject().put("ok", true).put("message", "V5.5 PC Automation Kill-Switch released.")
+                    PcAutomationOrchestrator.releaseKillSwitch(appContext)
+                    JSONObject().put("ok", true).put("message", "PC Automation Kill-Switch released.")
                 }
             }
 
             "pc_companion_execute" -> {
-                val s = settingsStore.current
-                val pcTool = args.optString("tool_name", "")
+                val pcTool = args.optString("tool_name", "").trim()
                 val rawArgs = args.optString("arguments_json", "{}")
                 val parsedArgs = try {
                     JSONObject(rawArgs.ifBlank { "{}" })
                 } catch (_: Exception) {
                     JSONObject()
                 }
-                val matchedV55 = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.findByCodeName(pcTool)
-                    ?: com.jarvis.assistant.pcautomation.PcCapabilityRegistry.findById(pcTool)
-                if (matchedV55 != null) {
-                    val argMap = linkedMapOf<String, String>()
-                    val keys = parsedArgs.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        argMap[k] = parsedArgs.optString(k, "")
-                    }
-                    val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
-                        legacyFallbackClient = pcCompanionClient
-                    )
-                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.executeGoal(
-                        context = appContext,
-                        goalText = matchedV55.title,
-                        baseUrl = s.pcBridgeUrl,
-                        secret = s.pcBridgeToken,
-                        explicitCapabilityIdOrCode = matchedV55.id,
-                        explicitArguments = argMap,
-                        transport = bridgeClient
-                    ).toToolResponseJson()
-                } else {
-                    pcCompanionClient.executeTool(s.pcBridgeUrl, s.pcBridgeToken, pcTool, parsedArgs)
+                val argMap = linkedMapOf<String, String>()
+                val keys = parsedArgs.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    argMap[k] = parsedArgs.optString(k, "")
                 }
+                val matched = PcCapabilityRegistry.findByCodeName(pcTool)
+                    ?: PcCapabilityRegistry.findById(pcTool)
+                PcAutomationOrchestrator.executeGoal(
+                    context = appContext,
+                    goalText = matched?.title ?: pcTool,
+                    explicitCapabilityIdOrCode = matched?.id ?: pcTool.ifBlank { null },
+                    explicitArguments = argMap,
+                    transport = ZeroTouchPcTunnel.getInstance(appContext)
+                ).toToolResponseJson()
             }
 
             else -> JSONObject().put("ok", false).put("error", "Unknown tool: $cleanName")

@@ -32,7 +32,6 @@ import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.GreetingModality
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.SituationalGreetingEngine
-import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
 import com.jarvis.assistant.pcautomation.DeviceElectionLock
 import com.jarvis.assistant.pcautomation.HumanPcGoalPlanner
 import com.jarvis.assistant.pcautomation.LearnedPcSkillRepository
@@ -41,15 +40,18 @@ import com.jarvis.assistant.pcautomation.OtavSelfHealingFsm
 import com.jarvis.assistant.pcautomation.PcActionAuditRecord
 import com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot
 import com.jarvis.assistant.pcautomation.PcAutomationOrchestrator
-import com.jarvis.assistant.pcautomation.PcBridgeClient
-import com.jarvis.assistant.pcautomation.PcBridgeTransport
 import com.jarvis.assistant.pcautomation.PcCapabilityDomain
 import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
+import com.jarvis.assistant.pcautomation.PcDaemonBundleExporter
 import com.jarvis.assistant.pcautomation.PcExecutionChannel
 import com.jarvis.assistant.pcautomation.PcLearnedSkillRecord
+import com.jarvis.assistant.pcautomation.PcPairingPayloadParser
+import com.jarvis.assistant.pcautomation.PcPlannedStep
 import com.jarvis.assistant.pcautomation.PcRiskTier
 import com.jarvis.assistant.pcautomation.PcSafetyVerdictType
 import com.jarvis.assistant.pcautomation.PcStepExecutionResult
+import com.jarvis.assistant.pcautomation.PcTunnelCrypto
+import com.jarvis.assistant.pcautomation.PcTunnelTransport
 import com.jarvis.assistant.pcautomation.ThreeTierPcSafetyGuard
 import com.jarvis.assistant.pcautomation.VisualPromptInjectionFirewall
 import kotlinx.coroutines.runBlocking
@@ -699,18 +701,21 @@ class JarvisEndToEndSoulAuditTest {
         // 5. OTAV Self-Healing FSM channel escalation (NATIVE_API -> UIA_HYBRID -> success) + Kill-Switch abort
         val step = HumanPcGoalPlanner.buildPlan("start chrome and list files").steps.first()
         val seenChannels = mutableListOf<PcExecutionChannel>()
-        val flakyTransport = PcBridgeTransport { _, _, s, ch ->
-            seenChannels.add(ch)
-            if (ch == PcExecutionChannel.NATIVE_API || ch == PcExecutionChannel.MCP) {
-                PcStepExecutionResult(s.capability.id, s.capability.codeName, false, ch, "", "UIA fallback needed")
-            } else {
-                PcStepExecutionResult(s.capability.id, s.capability.codeName, true, ch, "Recovered via $ch")
+        val flakyTransport = object : PcTunnelTransport {
+            override suspend fun executeStep(
+                step: PcPlannedStep,
+                channelOverride: PcExecutionChannel
+            ): PcStepExecutionResult {
+                seenChannels.add(channelOverride)
+                return if (channelOverride == PcExecutionChannel.NATIVE_API || channelOverride == PcExecutionChannel.MCP) {
+                    PcStepExecutionResult(step.capability.id, step.capability.codeName, false, channelOverride, "", "UIA fallback needed")
+                } else {
+                    PcStepExecutionResult(step.capability.id, step.capability.codeName, true, channelOverride, "Recovered via $channelOverride")
+                }
             }
         }
         val otavRes = OtavSelfHealingFsm.executeStepWithRecovery(
             step = step,
-            baseUrl = "http://127.0.0.1:7777",
-            secret = "test_secret_256bit_key_1234567890",
             transport = flakyTransport
         )
         assertTrue(otavRes.result.success)
@@ -731,26 +736,27 @@ class JarvisEndToEndSoulAuditTest {
         assertFalse(DeviceElectionLock.tryAcquireLease("lane_chat", nowMs = t0 + 2_000L))
         DeviceElectionLock.releaseKillSwitch()
 
-        // 8. AES-256-GCM E2EE round-trip + HMAC-SHA256 verification + LAN/Tailscale cleartext guard
-        val secret = "jarvis_256bit_pairing_secret_abc1234567890"
-        val plain = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sys_cpu_ram_disk_telemetry"}}"""
-        val encrypted = PcBridgeClient.encryptPayload(plain, secret)
-        assertTrue(encrypted.contains(PcBridgeClient.E2EE_SCHEME_V1))
-        assertFalse(encrypted.contains("sys_cpu_ram_disk_telemetry"))
-        assertEquals(plain, PcBridgeClient.decryptPayload(encrypted, secret))
-        assertNull("Wrong secret must fail GCM tag verification", PcBridgeClient.decryptPayload(encrypted, "wrong_secret"))
+        // 8. V5.6 E2EE Mutual HMAC-SHA256 + Anti-Replay + Strict Direct Local LAN Guard (Zero Tailscale / Zero unencrypted ws)
+        PcTunnelCrypto.clearReplayCacheForTesting()
+        val secret = "jarvis_256bit_pairing_secret_abc1234567890_v56_e2ee_key"
+        val nowSec = 1_760_950_000L
+        val payload = """{"capability":"sys_cpu_ram_disk_telemetry"}"""
+        val envSig = PcTunnelCrypto.signEnvelopePayload(secret, "req_e2e_1", nowSec, payload)
+        assertTrue(PcTunnelCrypto.verifyEnvelopePayload(secret, "req_e2e_1", nowSec, payload, envSig, nowSec + 3L))
+        assertFalse(PcTunnelCrypto.verifyEnvelopePayload(secret, "req_e2e_1", nowSec, payload + "x", envSig, nowSec + 3L))
+        assertFalse(PcTunnelCrypto.verifyEnvelopePayload(secret, "req_e2e_1", nowSec - 45L, payload, envSig, nowSec))
 
-        val sig = PcBridgeClient.computeHmacSignature(secret, "1760950000", "nonce_abc12345", encrypted)
-        assertTrue(PcBridgeClient.verifyHmacSignature(secret, "1760950000", "nonce_abc12345", encrypted, sig))
-        assertFalse(PcBridgeClient.verifyHmacSignature(secret, "1760950000", "nonce_abc12345", encrypted + "x", sig))
-
-        // Public internet HTTP MUST be rejected; LAN, localhost, Tailscale 100.64.0.0/10, and HTTPS allowed
-        assertNull(PcBridgeClient.validateAndNormalizeTransportUrl("http://evil.example.com:7777"))
-        assertNotNull(PcBridgeClient.validateAndNormalizeTransportUrl("http://127.0.0.1:7777"))
-        assertNotNull(PcBridgeClient.validateAndNormalizeTransportUrl("http://192.168.1.42:7777"))
-        assertNotNull(PcBridgeClient.validateAndNormalizeTransportUrl("http://100.88.12.5:7777"))
-        assertNotNull(PcBridgeClient.validateAndNormalizeTransportUrl("http://my-pc.tailnet.ts.net:7777"))
-        assertNotNull(PcBridgeClient.validateAndNormalizeTransportUrl("https://my-pc.example.com:7777"))
+        // Strict V5.6 Direct Local LAN ONLY: RFC1918 & loopback allowed; Tailscale, public IPs, and non-wss rejected
+        val samplePin = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        assertTrue(PcTunnelCrypto.isDirectLocalLanHost("127.0.0.1"))
+        assertTrue(PcTunnelCrypto.isDirectLocalLanHost("192.168.1.42"))
+        assertTrue(PcTunnelCrypto.isDirectLocalLanHost("10.0.0.18"))
+        assertTrue(PcTunnelCrypto.isDirectLocalLanHost("172.20.10.3"))
+        assertFalse(PcTunnelCrypto.isDirectLocalLanHost("100.88.12.5"))
+        assertFalse(PcTunnelCrypto.isDirectLocalLanHost("my-pc.tailnet.ts.net"))
+        assertFalse(PcTunnelCrypto.isDirectLocalLanHost("evil.example.com"))
+        assertFalse(PcPairingPayloadParser.parseManual("http://192.168.1.42:8766", secret, samplePin).ok)
+        assertTrue(PcPairingPayloadParser.parseManual("wss://192.168.1.42:8766", secret, samplePin).ok)
     }
 
     // -------------------------------------------------------------------------
@@ -766,14 +772,16 @@ class JarvisEndToEndSoulAuditTest {
         val now = 1_760_960_000_000L
 
         // 2. End-to-end orchestrator run persists encrypted audit row & learned skill
-        val okTransport = PcBridgeTransport { _, _, s, ch ->
-            PcStepExecutionResult(s.capability.id, s.capability.codeName, true, ch, "CPU 18% | RAM 42%")
+        val okTransport = object : PcTunnelTransport {
+            override suspend fun executeStep(
+                step: PcPlannedStep,
+                channelOverride: PcExecutionChannel
+            ): PcStepExecutionResult =
+                PcStepExecutionResult(step.capability.id, step.capability.codeName, true, channelOverride, "CPU 18% | RAM 42%")
         }
         val outcome = PcAutomationOrchestrator.executeGoal(
             context = context,
             goalText = "disk space",
-            baseUrl = "http://127.0.0.1:7777",
-            secret = "test_secret_1234567890",
             transport = okTransport,
             nowMs = now
         )
@@ -828,11 +836,19 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(0, wipeReport.bondScoreAfterWipe)
         assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, autoDb.getCompanionBondState().roastTolerance)
 
-        // 5. Bundled V5.5 Python daemon asset is readable & zero-bloat
-        val daemonSource = PcBridgeInstallerGenerator.readBundledPcDaemonPython(context)
-        assertTrue(daemonSource.contains("DAEMON_VERSION = \"5.5.0\""))
-        assertTrue(daemonSource.contains("aes-256-gcm-v1"))
-        assertTrue(daemonSource.contains("ABORT_EVENT"))
+        // 5. Bundled V5.6 multi-file Python daemon & PowerShell assets are complete & zero-bloat (17 files)
+        val bundledFiles = PcDaemonBundleExporter.listBundledDaemonAssets(context)
+        assertEquals(17, bundledFiles.size)
+        assertTrue(bundledFiles.contains("jarvis_pc_daemon.py"))
+        assertTrue(bundledFiles.contains("kill_switch.py"))
+        assertTrue(bundledFiles.contains("install_jarvis_pc.ps1"))
+        assertTrue(bundledFiles.contains("uninstall_jarvis_pc.ps1"))
+        assertTrue(bundledFiles.contains("handlers/__init__.py"))
+
+        val daemonSource = PcDaemonBundleExporter.readBundledAssetText(context, "jarvis_pc_daemon.py")
+        assertTrue(daemonSource.contains("DAEMON_VERSION = \"5.6.0\""))
+        assertTrue(daemonSource.contains("jarvis-wss-v56"))
+        assertTrue(daemonSource.contains("KILL_SWITCH_TRIGGERED"))
         assertFalse(daemonSource.contains("shell=True"))
 
         // 6. Developer Vault PC Automation Audit & Kill-Switch Lab Compose UI check

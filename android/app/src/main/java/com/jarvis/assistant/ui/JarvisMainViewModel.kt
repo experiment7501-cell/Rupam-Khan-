@@ -27,10 +27,19 @@ import com.jarvis.assistant.autoreply.OemCompatibilityWizard
 import com.jarvis.assistant.autoreply.UnbriefedActivitySummary
 import com.jarvis.assistant.autoreply.UserConfigRepository
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
-import com.jarvis.assistant.companion.ExportedBridgeFile
-import com.jarvis.assistant.companion.PcBridgeInstallerGenerator
-import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.context.JarvisContextEngine
+import com.jarvis.assistant.pcautomation.DeviceElectionLock
+import com.jarvis.assistant.pcautomation.ExportedPcDaemonBundle
+import com.jarvis.assistant.pcautomation.PcAutoSyncCoordinator
+import com.jarvis.assistant.pcautomation.PcAutomationOrchestrator
+import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
+import com.jarvis.assistant.pcautomation.PcDaemonBundleExporter
+import com.jarvis.assistant.pcautomation.PcKillSwitchTriggerKey
+import com.jarvis.assistant.pcautomation.PcPairingPayloadParser
+import com.jarvis.assistant.pcautomation.PcTunnelBackgroundGuardian
+import com.jarvis.assistant.pcautomation.ThreeTierPcSafetyGuard
+import com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel
+import com.jarvis.assistant.pcautomation.ZeroTouchTunnelSnapshot
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.ChatMessageItem
@@ -188,7 +197,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val torchController = HardwareTorchController.getInstance(appContext)
     val cameraVisionController = CameraVisionController(appContext)
     val screenVisionController = ScreenVisionController(appContext)
-    val pcCompanionClient = PcCompanionClient()
+    val zeroTouchPcTunnel: ZeroTouchPcTunnel = ZeroTouchPcTunnel.getInstance(appContext)
     val audioEngine = NativeAudioEngine(appContext)
     val offlineTts = OfflineTtsManager(appContext)
 
@@ -222,7 +231,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         vault = vault,
         deviceController = deviceController,
         torchController = torchController,
-        pcCompanionClient = pcCompanionClient,
         getLatestBriefingBatchIds = {
             pendingLiveBriefingIds.get().ifEmpty { latestChatBriefingIds.get() }
         },
@@ -329,7 +337,26 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val autoReplyConfig: StateFlow<UserPersonalizationConfig> = autoReplyConfigRepo.configFlow
     val unbriefedAutoReplySummary: StateFlow<UnbriefedActivitySummary> = AutoReplyBriefingCoordinator.unbriefedSummaryFlow
-    val companionStatus: StateFlow<CompanionStatus> = pcCompanionClient.status
+    val zeroTouchTunnelSnapshot: StateFlow<ZeroTouchTunnelSnapshot> = zeroTouchPcTunnel.snapshot
+    val companionStatus: StateFlow<CompanionStatus> = zeroTouchPcTunnel.snapshot.map { snap ->
+        CompanionStatus(
+            connected = snap.isConnected,
+            baseUrl = if (snap.resolvedIp.isNotBlank()) "wss://${snap.resolvedIp}:${snap.wssPort}" else "",
+            version = if (snap.isConnected) "5.6-E2EE" else "",
+            tools = if (snap.isConnected) {
+                PcCapabilityRegistry.allCapabilities.map { spec ->
+                    com.jarvis.assistant.data.CompanionToolInfo(
+                        name = spec.codeName,
+                        description = "${spec.id} ${spec.title} (${spec.riskTier.wireValue})"
+                    )
+                }
+            } else {
+                emptyList()
+            },
+            lastError = if (snap.isConnected) "" else snap.statusDetail,
+            latencyMs = snap.rttLatencyMs.coerceAtLeast(0L)
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, CompanionStatus())
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
     val screenVisionGateState: StateFlow<ScreenVisionGateState> = ScreenVisionGate.state
     val isTorchOn: StateFlow<Boolean> = torchController.isTorchOn
@@ -457,8 +484,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     )
     val oemCompatibilityReport: StateFlow<OemCompatibilityReport> = _oemCompatibilityReport.asStateFlow()
 
-    private val _lastExportedBridgeFile = MutableStateFlow<ExportedBridgeFile?>(null)
-    val lastExportedBridgeFile: StateFlow<ExportedBridgeFile?> = _lastExportedBridgeFile.asStateFlow()
+    private val _lastExportedPcBundle = MutableStateFlow<ExportedPcDaemonBundle?>(null)
+    val lastExportedPcBundle: StateFlow<ExportedPcDaemonBundle?> = _lastExportedPcBundle.asStateFlow()
 
     private val assistantTurnBuffer = StringBuilder()
     @Volatile
@@ -761,6 +788,43 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
                         macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
                         showToast("Macro stopped.")
+                    }
+                    if (zeroTouchTunnelSnapshot.value.isPaired && MacroSafetyGate.isVoiceKillSwitch(text)) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            PcAutomationOrchestrator.engageKillSwitch(
+                                context = appContext,
+                                sendRemoteKill = zeroTouchTunnelSnapshot.value.isConnected,
+                                reason = "LIVE_VOICE_KILL_SWITCH"
+                            )
+                        }
+                        showToast("PC Kill-Switch engaged.")
+                    } else if (ThreeTierPcSafetyGuard.currentPendingConfirmation() != null &&
+                        ThreeTierPcSafetyGuard.matchVoiceApprovalToPendingToken(text) != null
+                    ) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val confirmed = PcAutomationOrchestrator.confirmPendingTierBByVoice(
+                                context = appContext,
+                                utterance = text
+                            )
+                            if (confirmed != null) {
+                                liveClient.sendSystemStatusUpdate(
+                                    "[PC_TIER_B_CONFIRMED_RESULT] ${confirmed.summary}"
+                                )
+                            }
+                        }
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        PcAutomationOrchestrator.looksLikeDirectPcCommand(text)
+                    ) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val outcome = PcAutomationOrchestrator.executeGoal(
+                                context = appContext,
+                                goalText = text,
+                                ownerId = "jarvis_live_voice"
+                            )
+                            liveClient.sendSystemStatusUpdate(
+                                "[PC_AUTOMATION_DIRECT_RESULT ok=${outcome.ok}] ${outcome.summary}"
+                            )
+                        }
                     }
                     if (!liveBriefingKickoffSent.get() || greetingSegmentGuard.isOpeningInFlight()) {
                         greetingSegmentGuard.markDirectIntentBypass()
@@ -1233,7 +1297,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 settingsStore = settingsStore,
                                 vault = vault,
                                 deviceController = deviceController,
-                                pcCompanionClient = pcCompanionClient,
                                 isLiveActive = true,
                                 cameraVisionActive = withCamera,
                                 screenVisionActive = _liveState.value.screenVisionActive
@@ -1363,22 +1426,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         )
 
-        // Forward PC Companion returned screenshots directly into Gemini Live & Chat Vision
-        pcCompanionClient.onPcScreenshotCaptured = { base64Jpeg, sourceTool ->
-            if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
-                liveClient.sendVisionJpegFrame(base64Jpeg)
-                showToast("PC screenshot ($sourceTool) forwarded to Gemini Live.")
-            } else {
-                pendingPcScreenshotForChat.set(base64Jpeg)
+        // Arm V5.6 Zero-Touch Local E2EE PC Tunnel Background Guardian & auto-reconnect if paired
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                PcTunnelBackgroundGuardian.armGuardian(appContext)
+                if (zeroTouchPcTunnel.currentCredentials() != null) {
+                    zeroTouchPcTunnel.triggerZeroTouchReconnect(reason = "viewmodel_startup")
+                }
             }
         }
-
-        // Start resilient 15s HTTP/1.1 Keep-Alive auto-connect heartbeat for Local PC Companion
-        pcCompanionClient.startAutoConnectHeartbeat(
-            urlProvider = { settingsStore.current.pcBridgeUrl },
-            tokenProvider = { settingsStore.current.pcBridgeToken },
-            enabledProvider = { settingsStore.current.pcBridgeAutoConnect }
-        )
 
         viewModelScope.launch(Dispatchers.IO) {
             // Schedule daily rotating WorkManager Auto-Backup Vault (keep latest 5)
@@ -2038,7 +2094,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             settingsStore = settingsStore,
             vault = vault,
             deviceController = deviceController,
-            pcCompanionClient = pcCompanionClient,
             isLiveActive = true,
             cameraVisionActive = withCamera,
             screenVisionActive = _liveState.value.screenVisionActive
@@ -2598,12 +2653,53 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 latestChatBriefingIds.set(chatBriefingPayload?.itemIds.orEmpty())
 
+                // Fast-path V5.6 Direct PC Automation & Tier-B Confirmation routing in Chat when tunnel is online
+                if (!hasAnyMedia && zeroTouchTunnelSnapshot.value.isConnected) {
+                    val directPcOutcome = when {
+                        ThreeTierPcSafetyGuard.currentPendingConfirmation() != null &&
+                            ThreeTierPcSafetyGuard.matchVoiceApprovalToPendingToken(effectivePrompt) != null -> {
+                            PcAutomationOrchestrator.confirmPendingTierBByVoice(
+                                context = appContext,
+                                utterance = effectivePrompt
+                            )
+                        }
+                        PcAutomationOrchestrator.looksLikeDirectPcCommand(effectivePrompt) -> {
+                            PcAutomationOrchestrator.executeGoal(
+                                context = appContext,
+                                goalText = effectivePrompt,
+                                ownerId = "jarvis_chat_direct"
+                            )
+                        }
+                        else -> null
+                    }
+                    if (directPcOutcome != null) {
+                        val replyText = directPcOutcome.summary.ifBlank {
+                            if (directPcOutcome.ok) "Done — executed on your PC." else "Could not complete that PC action."
+                        }
+                        val assistantMsg = ChatMessageItem(
+                            id = "a_${UUID.randomUUID().toString().take(8)}",
+                            role = "assistant",
+                            text = replyText,
+                            timestampMs = System.currentTimeMillis(),
+                            sessionId = targetSessionId
+                        )
+                        vault.insertMessageAndTouchSession(
+                            sessionId = targetSessionId,
+                            item = assistantMsg,
+                            fallbackMode = ChatSessionMode.CHAT
+                        )
+                        if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                            _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                        }
+                        return@launch
+                    }
+                }
+
                 val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
                     appContext = appContext,
                     settingsStore = settingsStore,
                     vault = vault,
                     deviceController = deviceController,
-                    pcCompanionClient = pcCompanionClient,
                     isLiveActive = _liveState.value.isActive,
                     cameraVisionActive = _liveState.value.cameraVisionActive,
                     screenVisionActive = _liveState.value.screenVisionActive
@@ -3489,134 +3585,162 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun savePcBridgeConfig(rawUrl: String, token: String): Pair<Boolean, String> {
-        val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(rawUrl)
-        if (!norm.ok) {
-            showToast(norm.error)
-            return false to norm.error
-        }
-        val cleanToken = token.trim()
-        settingsStore.update { it.copy(pcBridgeUrl = norm.url, pcBridgeToken = cleanToken) }
+    fun buildOneLinePcSetupCommand(): String =
+        PcDaemonBundleExporter.buildOneLinePowerShellCommand(
+            installerBaseUrl = settingsStore.current.pcDaemonInstallerBaseUrl
+        )
+
+    fun savePcDaemonInstallerBaseUrl(rawUrl: String) {
+        val clean = PcDaemonBundleExporter.normalizeInstallerBaseUrl(rawUrl)
+        settingsStore.update { it.copy(pcDaemonInstallerBaseUrl = clean) }
         scheduleDebouncedAutoBackup()
-        val msg = "Saved PC Bridge (${norm.url})."
-        showToast(msg)
-        return true to msg
+        showToast("PC installer base URL updated.")
     }
 
-    fun testPcBridgeConfig(
-        rawUrl: String,
-        token: String,
+    fun pairPcFromQrOrPaste(
+        rawPayload: String,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val norm = PcBridgeInstallerGenerator.normalizeBridgeUrl(rawUrl)
-        if (!norm.ok) {
-            showToast(norm.error)
-            onResult?.invoke(false, norm.error)
+        val parsed = PcPairingPayloadParser.parsePairingUri(rawPayload)
+        if (!parsed.ok || parsed.credentials == null) {
+            val err = parsed.error.ifBlank { "Invalid pairing payload." }
+            showToast(err)
+            onResult?.invoke(false, err)
             return
         }
-        val cleanToken = token.trim()
-        viewModelScope.launch {
-            val st = pcCompanionClient.checkHealthAndDiscoverTools(
-                baseUrl = norm.url,
-                token = cleanToken,
-                fetchToolsIfAlreadyConnected = true
-            )
-            if (st.connected) {
-                settingsStore.update { it.copy(pcBridgeUrl = norm.url, pcBridgeToken = cleanToken) }
-                scheduleDebouncedAutoBackup()
-                val msg = "PC Bridge connected · v${st.version.ifBlank { "4.2" }} (${st.latencyMs}ms)"
+        val creds = parsed.credentials
+        viewModelScope.launch(Dispatchers.IO) {
+            zeroTouchPcTunnel.pairWithCredentials(creds, autoConnect = true)
+            PcTunnelBackgroundGuardian.armGuardian(appContext)
+            withContext(Dispatchers.Main) {
+                val msg = "Paired ${creds.deviceName} (${creds.lastKnownIp}) — pinned TLS 1.3 tunnel armed."
                 showToast(msg)
                 onResult?.invoke(true, msg)
-            } else {
-                val err = st.lastError.ifBlank { "PC Bridge unreachable at ${norm.url}" }
-                showToast(err)
-                onResult?.invoke(false, err)
             }
         }
     }
 
-    fun savePcBridgeInstallerOrigin(rawOrigin: String) {
-        val cleanOrigin = PcBridgeInstallerGenerator.sanitizeInstallerOrigin(rawOrigin)
-        settingsStore.update { it.copy(pcBridgeInstallerOrigin = cleanOrigin) }
-        showToast("Installer origin updated.")
+    fun pairPcManual(
+        wssUrl: String,
+        token: String,
+        certPin: String,
+        deviceName: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val trimmedInput = wssUrl.trim()
+        if (trimmedInput.startsWith("jarvis-pair://", ignoreCase = true)) {
+            pairPcFromQrOrPaste(trimmedInput, onResult)
+            return
+        }
+        val parsed = PcPairingPayloadParser.buildManualCredentials(
+            rawWssUrl = wssUrl,
+            rawToken = token,
+            rawCertPin = certPin,
+            deviceName = deviceName
+        )
+        if (!parsed.ok || parsed.credentials == null) {
+            val err = parsed.error.ifBlank { "Invalid manual pairing credentials." }
+            showToast(err)
+            onResult?.invoke(false, err)
+            return
+        }
+        val creds = parsed.credentials
+        viewModelScope.launch(Dispatchers.IO) {
+            zeroTouchPcTunnel.pairWithCredentials(creds, autoConnect = true)
+            PcTunnelBackgroundGuardian.armGuardian(appContext)
+            withContext(Dispatchers.Main) {
+                val msg = "Paired ${creds.deviceName} (${creds.lastKnownIp}) — pinned TLS 1.3 tunnel armed."
+                showToast(msg)
+                onResult?.invoke(true, msg)
+            }
+        }
     }
 
-    fun exportPcBridgePowerShellInstaller(localOnly: Boolean) {
+    fun unpairPcTunnel() {
         viewModelScope.launch(Dispatchers.IO) {
-            val template = PcBridgeInstallerGenerator.readBundledInstallerTemplate(appContext)
-            val bridgePy = PcBridgeInstallerGenerator.readBundledBridgePython(appContext)
-            val script = PcBridgeInstallerGenerator.buildStandalonePowerShellInstaller(
-                templateScript = template,
-                sourceBaseUrl = settingsStore.current.pcBridgeInstallerOrigin,
-                localOnlyDefault = localOnly,
-                embeddedBridgePython = bridgePy
-            )
-            val exported = PcBridgeInstallerGenerator.exportBridgeScriptForSaveAndShare(
-                context = appContext,
-                fileName = "setup-jarvis-pc.ps1",
-                mimeType = "text/plain",
-                content = script
-            )
-            _lastExportedBridgeFile.value = exported
+            zeroTouchPcTunnel.unpairAndWipe(wipeSkillsAndAudits = true)
+            PcTunnelBackgroundGuardian.disarmGuardian(appContext)
             withContext(Dispatchers.Main) {
-                if (exported != null) {
-                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
+                showToast("PC unpaired & encrypted tunnel credentials wiped.")
+            }
+        }
+    }
+
+    fun regeneratePcPairing() {
+        unpairPcTunnel()
+    }
+
+    fun forceSyncPcTunnel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!zeroTouchPcTunnel.snapshot.value.isConnected) {
+                zeroTouchPcTunnel.triggerZeroTouchReconnect("dev_vault_force_sync")
+            }
+            val result = PcAutoSyncCoordinator.syncNow(appContext, zeroTouchPcTunnel)
+            withContext(Dispatchers.Main) {
+                if (result.ok) {
+                    showToast("Synced ${result.syncedSkillsCount} skills & ${result.flushedEventsCount} delta events.")
                 } else {
-                    showToast("Failed to export setup-jarvis-pc.ps1.")
+                    showToast(result.error.ifBlank { "PC offline — delta queued for auto-sync." })
                 }
             }
         }
     }
 
-    fun exportPcBridgePythonScript() {
+    fun updatePcKillSwitchTriggerKey(key: PcKillSwitchTriggerKey) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bridgePy = PcBridgeInstallerGenerator.readBundledBridgePython(appContext)
-            val exported = PcBridgeInstallerGenerator.exportBridgeScriptForSaveAndShare(
-                context = appContext,
-                fileName = "jarvis_os_bridge.py",
-                mimeType = "text/x-python",
-                content = bridgePy
-            )
-            _lastExportedBridgeFile.value = exported
+            val synced = zeroTouchPcTunnel.sendKillSwitchConfig(key)
+            withContext(Dispatchers.Main) {
+                showToast(
+                    if (synced) "PC Kill-Switch updated to ${key.displayLabel} (synced)."
+                    else "PC Kill-Switch set to ${key.displayLabel} (will sync on connect)."
+                )
+            }
+        }
+    }
+
+    fun exportOfflinePcDaemonBundle() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exported = PcDaemonBundleExporter.exportCompleteOfflineBundleZip(appContext)
+            _lastExportedPcBundle.value = exported
             withContext(Dispatchers.Main) {
                 if (exported != null) {
-                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
+                    showToast("Exported ${exported.fileName} (${exported.includedFiles.size} files) — ready to Share.")
                 } else {
-                    showToast("Failed to export jarvis_os_bridge.py.")
+                    showToast("Failed to export offline PC daemon bundle.")
                 }
             }
         }
     }
 
-    fun exportPcDaemonPythonScript() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val exported = PcBridgeInstallerGenerator.exportPcDaemonForSaveAndShare(appContext)
-            _lastExportedBridgeFile.value = exported
-            withContext(Dispatchers.Main) {
-                if (exported != null) {
-                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
-                } else {
-                    showToast("Failed to export jarvis_pc_daemon.py.")
-                }
-            }
+    fun shareExportedPcDaemonBundle(bundle: ExportedPcDaemonBundle) {
+        runCatching {
+            appContext.startActivity(PcDaemonBundleExporter.buildShareBundleIntent(bundle))
+        }.onFailure {
+            showToast("Unable to open Share sheet for ${bundle.fileName}.")
+        }
+    }
+
+    fun openUnrestrictedBatterySettingsForPcTunnel() {
+        runCatching {
+            appContext.startActivity(PcTunnelBackgroundGuardian.buildUnrestrictedBatteryIntent(appContext))
+        }.onFailure {
+            showToast("Open Android Settings → Apps → JARVIS → Battery → Unrestricted.")
         }
     }
 
     fun togglePcAutomationKillSwitch(engage: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             if (engage) {
-                val s = settingsStore.current
-                com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.engageKillSwitch(
+                PcAutomationOrchestrator.engageKillSwitch(
                     context = appContext,
-                    baseUrl = s.pcBridgeUrl,
-                    secret = s.pcBridgeToken,
-                    sendRemoteKill = s.pcBridgeUrl.isNotBlank()
+                    sendRemoteKill = zeroTouchTunnelSnapshot.value.isConnected,
+                    reason = "DEV_VAULT_EMERGENCY_KILL"
                 )
                 withContext(Dispatchers.Main) {
                     showToast("PC Automation Kill-Switch ENGAGED.")
                 }
             } else {
-                com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.releaseKillSwitch(appContext)
+                PcAutomationOrchestrator.releaseKillSwitch(appContext)
                 withContext(Dispatchers.Main) {
                     showToast("PC Automation Kill-Switch released.")
                 }
@@ -3631,30 +3755,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 showToast("Cleared PC automation skills & audit trail.")
             }
         }
-    }
-
-    fun shareExportedBridgeFile(file: ExportedBridgeFile) {
-        runCatching {
-            appContext.startActivity(PcBridgeInstallerGenerator.buildShareToPcIntent(file))
-        }.onFailure {
-            showToast("Unable to open Share sheet for ${file.fileName}.")
-        }
-    }
-
-    fun updatePcBridgeConfig(url: String, token: String) {
-        testPcBridgeConfig(url, token)
-    }
-
-    fun setPcBridgeAutoConnect(enabled: Boolean) {
-        settingsStore.update { it.copy(pcBridgeAutoConnect = enabled) }
-        if (enabled) {
-            checkPcCompanion()
-        }
-    }
-
-    fun checkPcCompanion() {
-        val s = settings.value
-        testPcBridgeConfig(s.pcBridgeUrl, s.pcBridgeToken)
     }
 
     private fun scheduleDebouncedAutoBackup() {
@@ -4933,7 +5033,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(null, null)
         flushPendingDeleteImmediately()
         stopBackgroundVoiceStandby(keepAlive = false)
-        pcCompanionClient.stopAutoConnectHeartbeat()
         screenVisionController.detach()
         offlineSpeechFallback.release()
         stopLiveSession()

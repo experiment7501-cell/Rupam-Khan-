@@ -219,12 +219,7 @@ object BackupVaultManager {
         if (settings.geminiApiKey.isNotBlank()) {
             storage.put("jarvis_custom_gemini_api_key", settings.geminiApiKey)
         }
-        storage.put("jarvis_local_bridge_url_v1", settings.pcBridgeUrl)
-        storage.put("jarvis_local_bridge_autoconnect_v1", settings.pcBridgeAutoConnect.toString())
-        storage.put("jarvis_pc_bridge_installer_origin_v1", settings.pcBridgeInstallerOrigin)
-        if (settings.pcBridgeToken.isNotBlank()) {
-            storage.put("jarvis_local_bridge_token_v1", settings.pcBridgeToken)
-        }
+        storage.put("jarvis_pc_daemon_installer_base_url_v56", settings.pcDaemonInstallerBaseUrl)
 
         val nowMs = System.currentTimeMillis()
         val statsObj = JSONObject().apply {
@@ -274,10 +269,7 @@ object BackupVaultManager {
         val langRaw = storage.optString("jarvis_assistant_language_v1", "")
         val themeRaw = storage.optString("jarvis_theme_v1", settingsObj?.optString("theme", "") ?: "")
         val apiKeyRaw = storage.optString("jarvis_custom_gemini_api_key", "").trim()
-        val bridgeUrlRaw = storage.optString("jarvis_local_bridge_url_v1", "").trim()
-        val bridgeTokenRaw = storage.optString("jarvis_local_bridge_token_v1", "").trim()
-        val bridgeAutoRaw = storage.optString("jarvis_local_bridge_autoconnect_v1", "")
-        val bridgeInstallerOriginRaw = storage.optString("jarvis_pc_bridge_installer_origin_v1", "").trim()
+        val daemonInstallerBaseUrlRaw = storage.optString("jarvis_pc_daemon_installer_base_url_v56", "").trim()
         val autoVisionRaw = storage.optString("jarvis_auto_screen_vision_v1", "")
         val hapticsEnabledRaw = storage.optString("jarvis_haptics_enabled_v1", "")
         val hapticsIntensityRaw = storage.optString("jarvis_haptics_intensity_v1", "")
@@ -300,10 +292,7 @@ object BackupVaultManager {
                 autoScreenVisionEnabled = autoVisionRaw.toBooleanStrictOrNull() ?: cur.autoScreenVisionEnabled,
                 hapticsEnabled = hapticsEnabledRaw.toBooleanStrictOrNull() ?: cur.hapticsEnabled,
                 hapticsIntensity = hapticsIntensityRaw.toFloatOrNull()?.coerceIn(0.1f, 1.0f) ?: cur.hapticsIntensity,
-                pcBridgeUrl = bridgeUrlRaw.ifBlank { cur.pcBridgeUrl },
-                pcBridgeToken = bridgeTokenRaw.ifBlank { cur.pcBridgeToken },
-                pcBridgeAutoConnect = bridgeAutoRaw.toBooleanStrictOrNull() ?: cur.pcBridgeAutoConnect,
-                pcBridgeInstallerOrigin = bridgeInstallerOriginRaw.ifBlank { cur.pcBridgeInstallerOrigin }
+                pcDaemonInstallerBaseUrl = daemonInstallerBaseUrlRaw.ifBlank { cur.pcDaemonInstallerBaseUrl }
             )
         }
 

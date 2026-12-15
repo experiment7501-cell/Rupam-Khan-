@@ -772,6 +772,35 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V5.6 Additive Encrypted Zero-Touch PC Tunnel Credentials & Idempotent Sync Ledger (DB_VERSION = 19 preserved)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PC_TUNNEL_CREDENTIALS (
+                slot_id TEXT PRIMARY KEY,
+                device_id_enc TEXT NOT NULL,
+                device_name_enc TEXT NOT NULL,
+                last_known_ip_enc TEXT NOT NULL,
+                wss_port INTEGER NOT NULL,
+                discovery_port INTEGER NOT NULL,
+                token_enc TEXT NOT NULL,
+                cert_pin_enc TEXT NOT NULL,
+                kill_switch_key TEXT NOT NULL DEFAULT 'Escape',
+                paired_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PC_SYNC_DEDUP_LEDGER (
+                event_id TEXT PRIMARY KEY,
+                sync_domain TEXT NOT NULL,
+                payload_hash TEXT NOT NULL DEFAULT '',
+                synced_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -1206,6 +1235,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
             writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
             writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
+            writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
+            writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -5071,11 +5102,138 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         try {
             total += writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
             total += writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
+            total += writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
+            total += writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
         }
         return total
+    }
+
+    // =========================================================================
+    // V5.6 ZERO-TOUCH E2EE PC TUNNEL CREDENTIALS & IDEMPOTENT SYNC LEDGER
+    // =========================================================================
+
+    @Synchronized
+    fun savePcTunnelCredentials(creds: com.jarvis.assistant.pcautomation.PcTunnelCredentials) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("slot_id", PC_TUNNEL_PRIMARY_SLOT_ID)
+            put("device_id_enc", encryptField(creds.deviceId))
+            put("device_name_enc", encryptField(creds.deviceName))
+            put("last_known_ip_enc", encryptField(creds.lastKnownIp))
+            put("wss_port", creds.wssPort)
+            put("discovery_port", creds.discoveryPort)
+            put("token_enc", encryptField(creds.token))
+            put("cert_pin_enc", encryptField(creds.certPin))
+            put("kill_switch_key", creds.killSwitchKey.wireValue)
+            put("paired_at_ms", creds.pairedAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PC_TUNNEL_CREDENTIALS,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    @Synchronized
+    fun getPcTunnelCredentials(): com.jarvis.assistant.pcautomation.PcTunnelCredentials? {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        writableDatabase.rawQuery(
+            """
+            SELECT device_id_enc, device_name_enc, last_known_ip_enc, wss_port, discovery_port,
+                   token_enc, cert_pin_enc, kill_switch_key, paired_at_ms
+            FROM $TABLE_PC_TUNNEL_CREDENTIALS
+            WHERE slot_id = ?
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(PC_TUNNEL_PRIMARY_SLOT_ID)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            val deviceId = decryptField(c.getString(0).orEmpty()).trim()
+            val token = decryptField(c.getString(5).orEmpty()).trim()
+            val certPin = decryptField(c.getString(6).orEmpty()).trim()
+            if (deviceId.isBlank() || token.isBlank() || certPin.isBlank()) return null
+            return com.jarvis.assistant.pcautomation.PcTunnelCredentials(
+                deviceId = deviceId,
+                deviceName = decryptField(c.getString(1).orEmpty()).ifBlank { "My Windows PC" },
+                lastKnownIp = decryptField(c.getString(2).orEmpty()).trim(),
+                wssPort = c.getInt(3).coerceIn(1024, 65535),
+                discoveryPort = c.getInt(4).coerceIn(1024, 65535),
+                token = token,
+                certPin = certPin,
+                killSwitchKey = com.jarvis.assistant.pcautomation.PcKillSwitchTriggerKey.fromWire(
+                    c.getString(7).orEmpty()
+                ),
+                pairedAtMs = c.getLong(8)
+            )
+        }
+    }
+
+    @Synchronized
+    fun clearPcTunnelCredentials(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        var deleted = 0
+        writableDatabase.beginTransaction()
+        try {
+            deleted += writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
+            deleted += writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+        return deleted
+    }
+
+    /**
+     * Records an idempotent sync event UUID in `pc_sync_dedup_ledger`.
+     * Returns `true` if this eventId is new and was inserted, or `false` if already processed.
+     */
+    @Synchronized
+    fun recordIdempotentPcSyncEvent(
+        eventId: String,
+        syncDomain: String,
+        payloadHash: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = eventId.trim()
+        if (cleanId.isBlank()) return false
+        val cv = ContentValues().apply {
+            put("event_id", cleanId)
+            put("sync_domain", syncDomain.trim().ifBlank { "delta" })
+            put("payload_hash", payloadHash.trim())
+            put("synced_at_ms", nowMs)
+        }
+        val rowId = writableDatabase.insertWithOnConflict(
+            TABLE_PC_SYNC_DEDUP_LEDGER,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
+        if (rowId != -1L) {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_PC_SYNC_DEDUP_LEDGER
+                WHERE event_id NOT IN (
+                    SELECT event_id FROM $TABLE_PC_SYNC_DEDUP_LEDGER
+                    ORDER BY synced_at_ms DESC
+                    LIMIT 500
+                )
+                """.trimIndent()
+            )
+        }
+        return rowId != -1L
+    }
+
+    @Synchronized
+    fun countPcSyncDedupEntries(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        writableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_PC_SYNC_DEDUP_LEDGER", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
     }
 
     private fun encryptField(plainText: String): String {
@@ -5161,6 +5319,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_FRIENDSHIP_CHAPTERS = "friendship_chapters"
         const val TABLE_PC_LEARNED_SKILLS = "pc_learned_skills"
         const val TABLE_PC_ACTION_AUDIT_LOG = "pc_action_audit_log"
+        const val TABLE_PC_TUNNEL_CREDENTIALS = "pc_tunnel_credentials"
+        const val TABLE_PC_SYNC_DEDUP_LEDGER = "pc_sync_dedup_ledger"
+        private const val PC_TUNNEL_PRIMARY_SLOT_ID = "primary_pc_v56"
         private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
         private const val AFFECTIVE_STATE_PRIMARY_ID = "primary"

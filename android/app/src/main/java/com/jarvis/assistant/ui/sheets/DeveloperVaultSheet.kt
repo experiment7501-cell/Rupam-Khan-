@@ -148,12 +148,22 @@ fun DeveloperVaultSheet(
             )
         ),
     onTogglePcKillSwitch: (engage: Boolean) -> Unit = {},
-    onClearPcAutomationAudits: () -> Unit = {}
+    onClearPcAutomationAudits: () -> Unit = {},
+    zeroTouchTunnelSnapshot: com.jarvis.assistant.pcautomation.ZeroTouchTunnelSnapshot =
+        com.jarvis.assistant.pcautomation.ZeroTouchTunnelSnapshot(),
+    pcDaemonInstallerBaseUrl: String =
+        com.jarvis.assistant.data.JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
+    onForceSyncPcTunnel: () -> Unit = {},
+    onUpdatePcKillSwitchKey: (com.jarvis.assistant.pcautomation.PcKillSwitchTriggerKey) -> Unit = {},
+    onSavePcDaemonInstallerBaseUrl: (String) -> Unit = {},
+    onResetPcPairing: () -> Unit = {},
+    onOpenUnrestrictedBatterySettings: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showFreshStartWipeConfirm by remember { mutableStateOf(false) }
+    var installerBaseUrlDraft by remember(pcDaemonInstallerBaseUrl) { mutableStateOf(pcDaemonInstallerBaseUrl) }
 
     if (showFreshStartWipeConfirm) {
         AlertDialog(
@@ -480,12 +490,12 @@ fun DeveloperVaultSheet(
                         )
                         Column {
                             Text(
-                                text = "V5.5 PC Automation Audit & Kill-Switch Lab",
+                                text = "V5.6 Zero-Touch PC Tunnel & Auto-Sync Lab",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
                             Text(
-                                text = "${pcAutomationLabSnapshot.totalCapabilities} Capabilities · AES-256-GCM + HMAC-SHA256 · Tier A/B/C Guard",
+                                text = "${pcAutomationLabSnapshot.totalCapabilities} Capabilities · TLS 1.3 SPKI Pinned WSS · Direct Local LAN",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.inkMuted
                             )
@@ -501,9 +511,43 @@ fun DeveloperVaultSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     DevTelemetryLine(
-                        "Kill-Switch",
-                        if (pcAutomationLabSnapshot.killSwitchEngaged) "ENGAGED (ALL PC RUNS HALTED)" else "ARMED (READY)"
+                        "Tunnel State",
+                        "${zeroTouchTunnelSnapshot.state.name} · ${zeroTouchTunnelSnapshot.activeDiscoveryLayer.name}"
                     )
+                    DevTelemetryLine(
+                        "Resolved LAN",
+                        if (zeroTouchTunnelSnapshot.resolvedIp.isNotBlank()) {
+                            "${zeroTouchTunnelSnapshot.resolvedIp}:${zeroTouchTunnelSnapshot.wssPort} (${if (zeroTouchTunnelSnapshot.rttLatencyMs >= 0) "${zeroTouchTunnelSnapshot.rttLatencyMs}ms" else "--"})"
+                        } else {
+                            "Unpaired / Standby"
+                        }
+                    )
+                    DevTelemetryLine(
+                        "SPKI Cert Pin",
+                        zeroTouchTunnelSnapshot.certPinPreview.ifBlank { "Not paired" }
+                    )
+                    DevTelemetryLine(
+                        "BG Guardian",
+                        "NetCB=${if (zeroTouchTunnelSnapshot.networkCallbackRegistered) "ON" else "OFF"} · Boot=${if (zeroTouchTunnelSnapshot.bootReceiverArmed) "ON" else "OFF"} · Batt=${if (zeroTouchTunnelSnapshot.batteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED"}"
+                    )
+                    DevTelemetryLine(
+                        "Auto-Sync",
+                        "${zeroTouchTunnelSnapshot.syncedSkillsCount} skills · ${zeroTouchTunnelSnapshot.pendingQueueCount} queued"
+                    )
+                    DevTelemetryLine(
+                        "Kill-Switch",
+                        if (pcAutomationLabSnapshot.killSwitchEngaged) {
+                            "ENGAGED (${zeroTouchTunnelSnapshot.killSwitchTriggerKey.displayLabel})"
+                        } else {
+                            "ARMED (${zeroTouchTunnelSnapshot.killSwitchTriggerKey.displayLabel} · Corner<=6px · Tug>120px)"
+                        }
+                    )
+                    zeroTouchTunnelSnapshot.lastKillSwitchEvent?.let { ksEv ->
+                        DevTelemetryLine(
+                            "Last Kill Event",
+                            "${ksEv.reason} · ${ksEv.detail.take(44)}"
+                        )
+                    }
                     DevTelemetryLine(
                         "Registry Tiers",
                         "A=${pcAutomationLabSnapshot.tierACount} · B=${pcAutomationLabSnapshot.tierBCount} · C=${pcAutomationLabSnapshot.tierCCount}"
@@ -512,14 +556,81 @@ fun DeveloperVaultSheet(
                         "Desktop Lease",
                         pcAutomationLabSnapshot.activeLeaseHolder ?: "Idle (no active owner)"
                     )
-                    DevTelemetryLine(
-                        "Learned Skills",
-                        "${pcAutomationLabSnapshot.learnedSkillsCount} encrypted macros · ${pcAutomationLabSnapshot.recentAuditLogs.size} audit rows"
-                    )
                     pcAutomationLabSnapshot.pendingConfirmation?.let { pending ->
                         DevTelemetryLine(
                             "Pending Tier-B",
                             "${pending.capabilityId} (${pending.codeName}) · 45s token active"
+                        )
+                    }
+                }
+
+                // Single-Key PC Kill-Switch Trigger Selector (Esc x2 / Pause x2 / Insert x2 / F12 x2)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "PC Hardware Kill-Switch Key (Double-Tap <= 350ms)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.inkSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.jarvis.assistant.pcautomation.PcKillSwitchTriggerKey.entries.forEach { keyOpt ->
+                            val selected = zeroTouchTunnelSnapshot.killSwitchTriggerKey == keyOpt
+                            ClayButtonContainer(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("dev_vault_pc_ks_key_${keyOpt.wireValue.lowercase()}"),
+                                tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
+                                cornerRadius = 10.dp,
+                                enforceMinTouchTarget = false,
+                                onClick = { onUpdatePcKillSwitchKey(keyOpt) }
+                            ) {
+                                Text(
+                                    text = keyOpt.displayLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selected) Color.White else palette.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("dev_vault_pc_force_sync_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onForceSyncPcTunnel
+                    ) {
+                        Text(
+                            text = "Force Sync Now",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("dev_vault_pc_battery_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onOpenUnrestrictedBatterySettings
+                    ) {
+                        Text(
+                            text = "Unrestricted Batt",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
                         )
                     }
                 }
@@ -542,7 +653,7 @@ fun DeveloperVaultSheet(
                             text = if (pcAutomationLabSnapshot.killSwitchEngaged) {
                                 "Release Kill-Switch"
                             } else {
-                                "Engage Kill-Switch"
+                                "PC Emergency Kill"
                             },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
@@ -562,6 +673,61 @@ fun DeveloperVaultSheet(
                             text = "Clear PC Audits",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
+                        )
+                    }
+                }
+
+                // Editable PowerShell 1-Command Installer Base URL + Reset Pairing
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "PowerShell Installer Base URL (HTTPS)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.inkSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.jarvis.assistant.ui.theme.ClayTextField(
+                            value = installerBaseUrlDraft,
+                            onValueChange = { installerBaseUrlDraft = it },
+                            placeholder = com.jarvis.assistant.data.JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
+                            monospace = true,
+                            inputTestTag = "dev_vault_pc_installer_url_input",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("dev_vault_pc_installer_url_save"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 12.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = { onSavePcDaemonInstallerBaseUrl(installerBaseUrlDraft) }
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.ink,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .testTag("dev_vault_pc_reset_pair_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onResetPcPairing
+                    ) {
+                        Text(
+                            text = "Regenerate / Reset PC Pairing",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.terracottaAccentText
                         )
                     }
                 }

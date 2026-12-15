@@ -1,7 +1,8 @@
 package com.jarvis.assistant.phase1
 
-import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.AssistantLanguage
+import com.jarvis.assistant.pcautomation.PcPairingPayloadParser
+import com.jarvis.assistant.pcautomation.PcTunnelCrypto
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.ChatMessageItem
 import com.jarvis.assistant.data.ContactAliasRecord
@@ -35,9 +36,7 @@ class JarvisPureNativePhase1Test {
             voiceEngine = VoiceEnginePreference.GEMINI_AI,
             keepAwake = false,
             hapticsEnabled = true,
-            hapticsIntensity = 0.85f,
-            pcBridgeUrl = "http://192.168.1.44:8765",
-            pcBridgeToken = "secret-token-99"
+            hapticsIntensity = 0.85f
         )
         val memories = listOf(
             MemoryItem(
@@ -86,8 +85,6 @@ class JarvisPureNativePhase1Test {
         assertEquals(AssistantLanguage.BENGLISH, restoredSettings.language)
         assertEquals(JarvisThemeMode.DARK, restoredSettings.themeMode)
         assertEquals("AIzaSyTestPureNativeKey1234567890", restoredSettings.geminiApiKey)
-        assertEquals("http://192.168.1.44:8765", restoredSettings.pcBridgeUrl)
-        assertEquals("secret-token-99", restoredSettings.pcBridgeToken)
         assertEquals(0.85f, restoredSettings.hapticsIntensity, 0.01f)
         assertEquals(1, parsed.memories.size)
         assertEquals("User is Alex from Kolkata", parsed.memories.first().fact)
@@ -124,35 +121,23 @@ class JarvisPureNativePhase1Test {
     }
 
     @Test
-    fun pcCompanionClient_parsesHealthAndMcpJsonRpcSchemas() {
-        val health = PcCompanionClient.parseHealthJson(
-            """{"ok":true,"version":"4.4.0","platform":"Windows"}""",
-            "http://127.0.0.1:8765",
-            18L
-        )
-        assertTrue(health.connected)
-        assertEquals("4.4.0", health.version)
-        assertEquals("Windows", health.platform)
-        assertEquals(18L, health.latencyMs)
+    fun zeroTouchPcPairing_enforcesEncryptedWssLocalLanAndCertPin() {
+        val token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val pin = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val uri = "jarvis-pair://v1?url=wss%3A%2F%2F192.168.1.44%3A8766&token=$token&certPin=sha256%2FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D&deviceId=pc_home_1&name=HomePC"
 
-        val tools = PcCompanionClient.parseMcpToolsListJson(
-            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"open_desktop_app","description":"Open app on PC","inputSchema":{"type":"OBJECT"}}]}}"""
-        )
-        assertEquals(1, tools.size)
-        assertEquals("open_desktop_app", tools.first().name)
+        val parsed = PcPairingPayloadParser.parseQrOrBundle(uri)
+        assertTrue(parsed.ok)
+        assertNotNull(parsed.credentials)
+        assertEquals("pc_home_1", parsed.credentials!!.deviceId)
+        assertEquals("192.168.1.44", parsed.credentials!!.lastKnownIp)
+        assertEquals(8766, parsed.credentials!!.wssPort)
+        assertEquals("HomePC", parsed.credentials!!.deviceName)
 
-        val callOk = PcCompanionClient.parseMcpCallResponse(
-            """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Opened VS Code"}],"isError":false}}"""
-        )
-        assertNotNull(callOk)
-        assertTrue(callOk!!.getBoolean("ok"))
-        assertEquals("Opened VS Code", callOk.getString("message"))
-
-        val callErr = PcCompanionClient.parseMcpCallResponse(
-            """{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Unauthorized token"}}"""
-        )
-        assertNotNull(callErr)
-        assertFalse(callErr!!.getBoolean("ok"))
+        // Reject unencrypted ws:// and non-local/Tailscale IPs
+        assertFalse(PcPairingPayloadParser.parseManual("ws://192.168.1.44:8766", token, pin).ok)
+        assertFalse(PcPairingPayloadParser.parseManual("wss://100.88.12.5:8766", token, pin).ok)
+        assertTrue(PcTunnelCrypto.isDirectLocalLanHost("192.168.43.10"))
     }
 
     @Test

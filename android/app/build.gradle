@@ -147,6 +147,9 @@ dependencies {
     implementation "androidx.camera:camera-video:$cameraxVersion"
     implementation "androidx.camera:camera-view:$cameraxVersion"
 
+    // Offline QR Code Decoder for CameraX Zero-Touch PC Pairing (zero Play Services)
+    implementation "com.google.zxing:core:3.5.3"
+
     // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Reply Config)
     implementation "androidx.datastore:datastore-preferences:1.1.1"
 

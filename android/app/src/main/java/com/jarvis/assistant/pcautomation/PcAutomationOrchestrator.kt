@@ -4,10 +4,10 @@ import android.content.Context
 import java.util.UUID
 
 /**
- * JARVIS V5.5 — Unified 108-Capability Human-Like PC Automation Orchestrator.
+ * JARVIS V5.6 — Unified 108-Capability Human-Like PC Automation Orchestrator.
  *
- * Wires together all V5.5 layers in strict defense-in-depth order:
- * 1. Atomic Emergency Kill-Switch gate (`DeviceElectionLock`)
+ * Re-bound cleanly onto the single `ZeroTouchPcTunnel` (`PcTunnelTransport`) transport layer:
+ * 1. Atomic Emergency Kill-Switch gate (`DeviceElectionLock`) + PC `KILL_SWITCH_TRIGGERED` no-retry lock
  * 2. Visual Prompt Injection Firewall on untrusted screen/OCR observations
  * 3. `HumanPcGoalPlanner` (explicit capability -> learned macro skill -> compound 108-cap plan)
  * 4. `ThreeTierPcSafetyGuard` (Tier-A auto, Tier-B 45s single-use hash-bound voice confirm, Tier-C hard block)
@@ -19,29 +19,44 @@ object PcAutomationOrchestrator {
 
     private data class HeldTierBContext(
         val plan: PcGoalPlan,
-        val baseUrl: String,
-        val secret: String,
         val ownerId: String
     )
 
     private val heldLock = Any()
     private val heldPlansByToken = linkedMapOf<String, HeldTierBContext>()
 
+    /**
+     * Heuristic detector for direct natural-language PC automation requests in Live Voice & Chat
+     * when the paired PC tunnel is connected (complements Gemini tool-calling).
+     */
+    fun looksLikeDirectPcCommand(utterance: String): Boolean {
+        val lower = utterance.trim().lowercase()
+        if (lower.length < 4) return false
+        val hasPcTarget = lower.contains(" pc") ||
+            lower.startsWith("pc ") ||
+            lower.contains("laptop") ||
+            lower.contains("desktop") ||
+            lower.contains("computer") ||
+            lower.contains("windows ")
+        if (!hasPcTarget) return false
+        val plan = HumanPcGoalPlanner.buildPlan(goalText = utterance)
+        return plan.steps.isNotEmpty()
+    }
+
     suspend fun executeGoal(
         context: Context,
         goalText: String,
-        baseUrl: String,
-        secret: String,
         explicitCapabilityIdOrCode: String? = null,
         explicitArguments: Map<String, String> = emptyMap(),
         observedScreenContext: String = "",
         confirmationTokenId: String? = null,
         ownerId: String = "jarvis_android_main",
-        transport: PcBridgeTransport = PcBridgeClient(),
+        transport: PcTunnelTransport = ZeroTouchPcTunnel.getInstance(context.applicationContext),
         nowMs: Long = System.currentTimeMillis()
     ): PcOrchestrationOutcome {
         val startedMs = System.currentTimeMillis()
-        val repo = LearnedPcSkillRepository.getInstance(context.applicationContext)
+        val appCtx = context.applicationContext
+        val repo = LearnedPcSkillRepository.getInstance(appCtx)
         val planIdFallback = "plan_${UUID.randomUUID().toString().replace("-", "").take(10)}"
 
         // 1. Kill-switch check
@@ -55,7 +70,7 @@ object PcAutomationOrchestrator {
                     riskTier = PcRiskTier.TIER_A_AUTO.wireValue,
                     executionChannel = PcExecutionChannel.NATIVE_API.wireValue,
                     outcomeStatus = "KILLED",
-                    safetyReason = "Blocked while V5.5 Emergency Kill-Switch is engaged",
+                    safetyReason = "Blocked while Emergency Kill-Switch is engaged",
                     durationMs = 1L,
                     killedByUser = true,
                     createdAtMs = nowMs
@@ -167,8 +182,6 @@ object PcAutomationOrchestrator {
                             heldPlansByToken.clear()
                             heldPlansByToken[pending.tokenId] = HeldTierBContext(
                                 plan = plan,
-                                baseUrl = baseUrl,
-                                secret = secret,
                                 ownerId = ownerId
                             )
                         }
@@ -222,13 +235,11 @@ object PcAutomationOrchestrator {
             var batchExecuted = false
             var startStepIdx = 0
 
-            // 6A. Speculative Batch fast path when using PcBridgeClient on eligible Tier-A multi-step plans
-            if (plan.speculativeBatchEligible && transport is PcBridgeClient) {
+            // 6A. Speculative Batch fast path on eligible Tier-A multi-step plans
+            if (plan.speculativeBatchEligible) {
                 val batchOutcome = SpeculativeBatchExecutor.tryExecuteBatch(
                     plan = plan,
-                    baseUrl = baseUrl,
-                    secret = secret,
-                    bridgeClient = transport
+                    transport = transport
                 )
                 if (batchOutcome.abortedByKillSwitch) {
                     return PcOrchestrationOutcome(
@@ -257,8 +268,6 @@ object PcAutomationOrchestrator {
                 val step = plan.steps[idx]
                 val stepOutcome = OtavSelfHealingFsm.executeStepWithRecovery(
                     step = step,
-                    baseUrl = baseUrl,
-                    secret = secret,
                     transport = transport
                 )
                 allResults.add(stepOutcome.result)
@@ -292,7 +301,6 @@ object PcAutomationOrchestrator {
                 }
             }
 
-            // Log batch audit rows when full batch succeeded
             if (batchExecuted) {
                 allResults.forEachIndexed { idx, res ->
                     val cap = plan.steps.getOrNull(idx)?.capability
@@ -344,14 +352,10 @@ object PcAutomationOrchestrator {
         }
     }
 
-    /**
-     * Resumes a pending Tier-B action ONLY when the user utters an explicit affirmative within
-     * the strict 45-second TTL and the single-use capability/args hash token validates.
-     */
     suspend fun confirmPendingTierBByVoice(
         context: Context,
         utterance: String,
-        transport: PcBridgeTransport = PcBridgeClient(),
+        transport: PcTunnelTransport = ZeroTouchPcTunnel.getInstance(context.applicationContext),
         nowMs: Long = System.currentTimeMillis()
     ): PcOrchestrationOutcome? {
         val pending = ThreeTierPcSafetyGuard.matchVoiceApprovalToPendingToken(utterance, nowMs)
@@ -362,8 +366,6 @@ object PcAutomationOrchestrator {
         return executeGoal(
             context = context,
             goalText = held.plan.goalText,
-            baseUrl = held.baseUrl,
-            secret = held.secret,
             explicitCapabilityIdOrCode = firstStep.capability.id,
             explicitArguments = firstStep.arguments,
             confirmationTokenId = pending.tokenId,
@@ -375,10 +377,9 @@ object PcAutomationOrchestrator {
 
     suspend fun engageKillSwitch(
         context: Context,
-        baseUrl: String = "",
-        secret: String = "",
-        sendRemoteKill: Boolean = false,
-        bridgeClient: PcBridgeClient = PcBridgeClient(),
+        sendRemoteKill: Boolean = true,
+        reason: String = "REMOTE_PHONE_KILL",
+        transport: PcTunnelTransport = ZeroTouchPcTunnel.getInstance(context.applicationContext),
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         DeviceElectionLock.engageKillSwitch()
@@ -387,21 +388,21 @@ object PcAutomationOrchestrator {
         repo.recordAudit(
             PcActionAuditRecord(
                 auditId = "pca_${UUID.randomUUID().toString().take(10)}",
-                goalSummary = "Emergency Kill-Switch Engaged",
+                goalSummary = "Emergency Kill-Switch Engaged ($reason)",
                 capabilityId = "#108",
                 domain = PcCapabilityDomain.HYBRID_UIA_VISION_SKILL.wireValue,
                 riskTier = PcRiskTier.TIER_A_AUTO.wireValue,
                 executionChannel = PcExecutionChannel.NATIVE_API.wireValue,
                 outcomeStatus = "KILLED",
-                safetyReason = "User triggered V5.5 Emergency Kill-Switch",
+                safetyReason = "User triggered Emergency Kill-Switch ($reason)",
                 durationMs = 1L,
                 killedByUser = true,
                 createdAtMs = nowMs
             ),
             nowMs = nowMs
         )
-        return if (sendRemoteKill && baseUrl.isNotBlank()) {
-            bridgeClient.sendEmergencyKill(baseUrl, secret)
+        return if (sendRemoteKill) {
+            transport.sendEmergencyKill(reason)
         } else {
             true
         }
@@ -413,11 +414,19 @@ object PcAutomationOrchestrator {
     }
 
     fun clearRuntimeStateForWipe(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val appCtx = context.applicationContext
         DeviceElectionLock.clearForTesting()
         ThreeTierPcSafetyGuard.clearForTesting()
+        PcAutoSyncCoordinator.clearQueueForTesting()
         synchronized(heldLock) { heldPlansByToken.clear() }
         runCatching {
-            val repo = LearnedPcSkillRepository.getInstance(context.applicationContext)
+            ZeroTouchPcTunnel.getInstance(appCtx).unpairAndWipe(wipeSkillsAndAudits = true, nowMs = nowMs)
+        }
+        runCatching {
+            PcTunnelBackgroundGuardian.disarmGuardian(appCtx, skipWorkManagerForTesting = true)
+        }
+        runCatching {
+            val repo = LearnedPcSkillRepository.getInstance(appCtx)
             repo.clearAll(nowMs)
             repo.refreshLabSnapshot(nowMs)
         }

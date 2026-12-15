@@ -5,9 +5,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.autoreply.NotificationListenerHealth
-import com.jarvis.assistant.companion.PcCompanionClient
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
+import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
+import com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel
 import com.jarvis.assistant.vision.ScreenVisionGate
 import com.jarvis.assistant.voice.AssistantAudioFocusController
 import org.json.JSONArray
@@ -31,7 +32,6 @@ object JarvisSelfAwareness {
         settingsStore: JarvisSettingsStore,
         vault: JarvisVaultDatabase,
         deviceController: NativeDeviceController,
-        pcCompanionClient: PcCompanionClient,
         isLiveActive: Boolean = false,
         cameraVisionActive: Boolean = false,
         screenVisionActive: Boolean = false
@@ -40,7 +40,7 @@ object JarvisSelfAwareness {
         val perms = deviceController.inspectPermissionsHealth()
         val notifHealth = JarvisNotificationListenerService.getHealthSnapshot(appContext)
         val gateState = ScreenVisionGate.state.value
-        val pcStatus = pcCompanionClient.status.value
+        val pcTunnel = ZeroTouchPcTunnel.getInstance(appContext).snapshot.value
         val online = isInternetValidated(appContext)
 
         val pendingReminders = vault.reminders.value.count { !it.completed }
@@ -99,7 +99,7 @@ object JarvisSelfAwareness {
             appendLine(
                 "Vault & Bridges: memories=$memCount, guides=$guideCount, pendingReminders=$pendingReminders, " +
                     "contacts=$contactCount, historyMsgs=$chatCount, " +
-                    "pcCompanion=${if (pcStatus.connected) "CONNECTED (${pcStatus.tools.size} tools)" else "OFFLINE"}"
+                    "pcTunnel=${if (pcTunnel.isConnected) "CONNECTED_E2EE (${PcCapabilityRegistry.allCapabilities.size} capabilities, ${pcTunnel.resolvedIp})" else pcTunnel.consumerStatusPill}"
             )
             appendLine("Permissions Health (${perms.grantedCount}/${perms.totalCount}): $permLines")
             if (fixTips.isNotEmpty()) {
@@ -120,14 +120,13 @@ object JarvisSelfAwareness {
         appContext: Context,
         settingsStore: JarvisSettingsStore,
         vault: JarvisVaultDatabase,
-        deviceController: NativeDeviceController,
-        pcCompanionClient: PcCompanionClient
+        deviceController: NativeDeviceController
     ): JSONObject {
         val s = settingsStore.current
         val perms = deviceController.inspectPermissionsHealth()
         val notifHealth = JarvisNotificationListenerService.getHealthSnapshot(appContext)
         val gateState = ScreenVisionGate.state.value
-        val pcStatus = pcCompanionClient.status.value
+        val pcTunnel = ZeroTouchPcTunnel.getInstance(appContext).snapshot.value
         val online = isInternetValidated(appContext)
         val fixTips = buildFixTips(
             perms = perms,
@@ -182,8 +181,7 @@ object JarvisSelfAwareness {
             appContext = appContext,
             settingsStore = settingsStore,
             vault = vault,
-            deviceController = deviceController,
-            pcCompanionClient = pcCompanionClient
+            deviceController = deviceController
         )
 
         return JSONObject().apply {
@@ -191,8 +189,10 @@ object JarvisSelfAwareness {
             put("online", online)
             put("settings", settingsJson)
             put("permissions", permissionsJson)
-            put("pcCompanionConnected", pcStatus.connected)
-            put("pcCompanionTools", pcStatus.tools.size)
+            put("pcCompanionConnected", pcTunnel.isConnected)
+            put("pcCompanionTools", PcCapabilityRegistry.allCapabilities.size)
+            put("pcTunnelState", pcTunnel.state.name)
+            put("pcTunnelIp", pcTunnel.resolvedIp)
             put("fixTips", tipsArr)
             put("message", summary)
         }

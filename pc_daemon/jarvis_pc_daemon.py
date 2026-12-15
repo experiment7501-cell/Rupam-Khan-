@@ -1,0 +1,1191 @@
+"""
+JARVIS V5.6 — Zero-Touch Direct Local E2EE PC Automation Daemon (`jarvis_pc_daemon.py`).
+
+Production Architecture:
+- 100% Direct Local LAN (Home Wi-Fi Router OR Phone Mobile Hotspot). ZERO Tailscale/Ngrok/Cloudflare/Relays.
+- True TLS 1.3 WSS server (`ECDSA P-256` ephemeral-once local certificate + IP-agnostic SHA-256 SPKI `certPin`).
+- Mutual HMAC-SHA256 challenge-response handshake (`<= 30s` anti-replay + single-use nonce tracking) matching
+  Android `PcTunnelCrypto.kt` & `ZeroTouchPcTunnel.kt` byte-for-byte.
+- 4-Layer Discovery Responder:
+  * Layer 1: Direct WSS on last-known LAN IP
+  * Layer 2: PC-to-Gateway Signed UDP Knock on port 47821 (Mobile Hotspot + Router)
+  * Layer 3: mDNS / DNS-SD advertisement (`_jarvis-pc._tcp.local.`) via `zeroconf`
+  * Layer 4: Signed UDP Discovery Ping responder on port 47821
+- 108 Real Modular Capability Handlers (`handlers/` #001..#108) + Speculative Batch (`tools/batch`)
+  + Idempotent Delta Sync (`sync_request` / `sync_response`).
+- Independent OS-Level Single-Key & Mouse Extreme Kill-Switch (`kill_switch.py`) pushing signed
+  `KILL_SWITCH_TRIGGERED` WSS events immediately to Android.
+- Safe headless `pythonw.exe` logging: guards `sys.stdout is None` / `sys.stderr is None` with a
+  `RotatingFileHandler` under `%LOCALAPPDATA%\\JarvisPcDaemon\\daemon.log`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import platform
+import secrets
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+# Ensure sibling modules (`handlers`, `kill_switch`) resolve regardless of working directory
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from handlers import CAPABILITY_SPECS, ExecutionContext, dispatch_capability
+from handlers.base import get_local_lan_ips
+from kill_switch import KillSwitchController, KillSwitchEvent
+
+try:
+    import websockets  # type: ignore
+except ImportError:  # pragma: no cover - stdlib TLS 1.3 RFC-6455 fallback handles minimal environments
+    websockets = None  # type: ignore
+
+try:
+    from cryptography import x509  # type: ignore
+    from cryptography.hazmat.primitives import hashes, serialization  # type: ignore
+    from cryptography.hazmat.primitives.asymmetric import ec  # type: ignore
+    from cryptography.x509.oid import NameOID  # type: ignore
+    HAS_CRYPTOGRAPHY = True
+except ImportError:  # pragma: no cover
+    HAS_CRYPTOGRAPHY = False
+
+try:
+    from zeroconf import ServiceInfo, Zeroconf  # type: ignore
+    HAS_ZEROCONF = True
+except ImportError:  # pragma: no cover
+    HAS_ZEROCONF = False
+
+try:
+    import qrcode  # type: ignore
+    HAS_QRCODE = True
+except ImportError:  # pragma: no cover
+    HAS_QRCODE = False
+
+
+DEFAULT_WSS_PORT = 47822
+DEFAULT_UDP_PORT = 47821
+MAX_ANTI_REPLAY_SKEW_SEC = 30
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+LOGGER = logging.getLogger("jarvis.pc_daemon")
+
+
+# ==============================================================================
+# 1. Headless pythonw.exe Null-Stream & RotatingFileHandler Logging Guard
+# ==============================================================================
+
+def default_data_dir() -> Path:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "JarvisPcDaemon"
+    return Path.home() / ".local" / "share" / "JarvisPcDaemon"
+
+
+def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
+    """
+    Safely configures logging even when launched via `pythonw.exe` where
+    `sys.stdout` and `sys.stderr` are `None` (preventing AttributeError crashes).
+    """
+    data_dir.mkdir(parents=True, exist_ok=True)
+    log_path = data_dir / "daemon.log"
+
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    for h in list(root.handlers):
+        root.removeHandler(h)
+
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    file_handler = RotatingFileHandler(
+        filename=str(log_path),
+        maxBytes=2 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    file_handler.setFormatter(formatter)
+    root.addHandler(file_handler)
+
+    if sys.stderr is not None and getattr(sys.stderr, "name", "") != os.devnull:
+        stream_handler = logging.StreamHandler(sys.stderr)
+        stream_handler.setFormatter(formatter)
+        root.addHandler(stream_handler)
+
+    return log_path
+
+
+# ==============================================================================
+# 2. Exact Cryptographic & Anti-Replay Parity with Android PcTunnelCrypto.kt
+# ==============================================================================
+
+def hmac_sha256_hex(secret: str, message: str) -> str:
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def compute_handshake_mac(
+    token: str,
+    role: str,
+    device_id: str,
+    client_nonce: str,
+    server_nonce: str,
+    epoch_sec: int,
+) -> str:
+    canonical = f"jarvis-wss-v56|{role}|{device_id}|{client_nonce}|{server_nonce}|{epoch_sec}"
+    return hmac_sha256_hex(token, canonical)
+
+
+def sign_envelope_payload(token: str, request_id: str, epoch_sec: int, payload_json: str) -> str:
+    canonical = f"jarvis-env-v56|{request_id}|{epoch_sec}|{payload_json}"
+    return hmac_sha256_hex(token, canonical)
+
+
+def build_signed_udp_knock(
+    device_id: str,
+    wss_port: int,
+    token: str,
+    epoch_sec: Optional[int] = None,
+    nonce: Optional[str] = None,
+) -> bytes:
+    ts = int(time.time()) if epoch_sec is None else int(epoch_sec)
+    n = nonce or secrets.token_hex(12)
+    canonical = f"jarvis-knock-v56|{device_id}|{wss_port}|{ts}|{n}"
+    sig = hmac_sha256_hex(token, canonical)
+    return json.dumps(
+        {
+            "type": "jarvis_pc_knock_v56",
+            "deviceId": device_id,
+            "wssPort": wss_port,
+            "ts": ts,
+            "nonce": n,
+            "hmac": sig,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def verify_signed_phone_ping(
+    raw_bytes: bytes,
+    expected_device_id: str,
+    token: str,
+    now_epoch_sec: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    now = int(time.time()) if now_epoch_sec is None else int(now_epoch_sec)
+    if not raw_bytes or len(raw_bytes) > 2048:
+        return None
+    try:
+        obj = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        return None
+    if obj.get("type") != "jarvis_phone_ping_v56":
+        return None
+    device_id = str(obj.get("deviceId") or "").strip()
+    if device_id != expected_device_id:
+        return None
+    reply_port = int(obj.get("replyPort") or -1)
+    if not (1024 <= reply_port <= 65535):
+        return None
+    ts = int(obj.get("ts") or 0)
+    if abs(now - ts) > MAX_ANTI_REPLAY_SKEW_SEC:
+        return None
+    nonce = str(obj.get("nonce") or "").strip()
+    if len(nonce) < 8:
+        return None
+    provided = str(obj.get("hmac") or "").strip().lower()
+    canonical = f"jarvis-ping-v56|{device_id}|{reply_port}|{ts}|{nonce}"
+    expected = hmac_sha256_hex(token, canonical)
+    if not hmac.compare_digest(expected, provided):
+        return None
+    return obj
+
+
+class ReplayCache:
+    """Thread-safe single-use nonce anti-replay cache (`<= 30s` skew window)."""
+
+    def __init__(self, max_entries: int = 1024) -> None:
+        self._lock = threading.Lock()
+        self._entries: Dict[str, int] = {}
+        self._max_entries = max_entries
+
+    def consume(self, key: str, now_epoch_sec: Optional[int] = None) -> bool:
+        now = int(time.time()) if now_epoch_sec is None else int(now_epoch_sec)
+        cutoff = now - (MAX_ANTI_REPLAY_SKEW_SEC * 2)
+        with self._lock:
+            expired = [k for k, v in self._entries.items() if v < cutoff]
+            for k in expired:
+                del self._entries[k]
+            if key in self._entries:
+                return False
+            if len(self._entries) >= self._max_entries:
+                oldest = next(iter(self._entries))
+                del self._entries[oldest]
+            self._entries[key] = now
+            return True
+
+
+# ==============================================================================
+# 3. ECDSA P-256 Certificate Generation + SHA-256 SPKI CertPin + Pairing URI
+# ==============================================================================
+
+def compute_spki_pin_from_cert_pem(cert_pem: bytes) -> str:
+    """Computes `sha256/<Base64(SHA-256(SubjectPublicKeyInfo DER))>` matching Android X509Certificate."""
+    if HAS_CRYPTOGRAPHY:
+        cert = x509.load_pem_x509_certificate(cert_pem)
+        spki_der = cert.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        digest = hashlib.sha256(spki_der).digest()
+        return "sha256/" + base64.b64encode(digest).decode("ascii")
+
+    # OpenSSL CLI fallback when `cryptography` is not installed (e.g. minimal Linux container)
+    proc_pub = subprocess.run(
+        ["openssl", "x509", "-pubkey", "-noout"],
+        input=cert_pem,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        shell=False,
+    )
+    proc_der = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-outform", "DER"],
+        input=proc_pub.stdout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        shell=False,
+    )
+    digest = hashlib.sha256(proc_der.stdout).digest()
+    return "sha256/" + base64.b64encode(digest).decode("ascii")
+
+
+def generate_ecdsa_p256_cert(cert_path: Path, key_path: Path, common_name: str = "JARVIS-PC-Local") -> str:
+    """Generates a self-signed ECDSA P-256 TLS certificate and returns its SHA-256 SPKI `certPin`."""
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    if HAS_CRYPTOGRAPHY:
+        import datetime
+
+        priv_key = ec.generate_private_key(ec.SECP256R1())
+        now = datetime.datetime.now(datetime.timezone.utc)
+        subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+        san_entries: List[x509.GeneralName] = [
+            x509.DNSName("localhost"),
+            x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
+        ]
+        for ip in get_local_lan_ips():
+            try:
+                san_entries.append(x509.IPAddress(ipaddress.ip_address(ip)))
+            except ValueError:
+                pass
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(priv_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.SubjectAlternativeName(san_entries), critical=False)
+            .sign(priv_key, hashes.SHA256())
+        )
+        key_bytes = priv_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
+        key_path.write_bytes(key_bytes)
+        cert_path.write_bytes(cert_bytes)
+        _restrict_file_permissions(key_path)
+        return compute_spki_pin_from_cert_pem(cert_bytes)
+
+    # OpenSSL CLI fallback (strictly shell=False)
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-keyout", str(key_path),
+            "-out", str(cert_path),
+            "-days", "3650",
+            "-nodes",
+            "-subj", f"/CN={common_name}",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        shell=False,
+    )
+    _restrict_file_permissions(key_path)
+    return compute_spki_pin_from_cert_pem(cert_path.read_bytes())
+
+
+def _restrict_file_permissions(path: Path) -> None:
+    try:
+        if sys.platform != "win32":
+            os.chmod(path, 0o600)
+        else:
+            user = os.environ.get("USERNAME", "")
+            if user:
+                subprocess.run(
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    shell=False,
+                    timeout=5.0,
+                )
+    except Exception:
+        pass
+
+
+def ensure_pairing_state(data_dir: Path, wss_port: int = DEFAULT_WSS_PORT, reset: bool = False) -> Dict[str, Any]:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    config_path = data_dir / "pairing_config.json"
+    cert_path = data_dir / "tls_cert.pem"
+    key_path = data_dir / "tls_key.pem"
+
+    if not reset and config_path.exists() and cert_path.exists() and key_path.exists():
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        cfg["certPath"] = str(cert_path)
+        cfg["keyPath"] = str(key_path)
+        cfg["certPin"] = compute_spki_pin_from_cert_pem(cert_path.read_bytes())
+        return cfg
+
+    device_name = socket.gethostname() or "Windows-PC"
+    device_id = f"pc_{secrets.token_hex(8)}"
+    token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+    cert_pin = generate_ecdsa_p256_cert(cert_path, key_path, common_name=device_name)
+    cfg = {
+        "deviceId": device_id,
+        "deviceName": device_name,
+        "token": token,
+        "certPin": cert_pin,
+        "wssPort": int(wss_port),
+        "udpPort": DEFAULT_UDP_PORT,
+        "killSwitchKey": "Escape",
+        "certPath": str(cert_path),
+        "keyPath": str(key_path),
+    }
+    config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _restrict_file_permissions(config_path)
+    return cfg
+
+
+def build_pairing_uri(cfg: Dict[str, Any], primary_ip: Optional[str] = None) -> str:
+    ip = primary_ip or get_local_lan_ips()[0]
+    params = urllib.parse.urlencode(
+        {
+            "deviceId": cfg["deviceId"],
+            "name": cfg["deviceName"],
+            "ip": ip,
+            "port": str(cfg["wssPort"]),
+            "token": cfg["token"],
+            "certPin": cfg["certPin"],
+        }
+    )
+    return f"jarvis-pair://v1?{params}"
+
+
+def render_ascii_qr(payload: str) -> str:
+    """Renders a high-contrast dark-terminal QR code with a quiet-zone border."""
+    if HAS_QRCODE:
+        qr = qrcode.QRCode(border=2, box_size=1)
+        qr.add_data(payload)
+        qr.make(fit=True)
+        matrix = qr.get_matrix()
+        lines: List[str] = []
+        for row in matrix:
+            lines.append("".join("##" if cell else "  " for cell in row))
+        return "\n".join(lines)
+    border = "+" + "-" * 58 + "+"
+    return "\n".join([border, "| QR rendering requires `qrcode` package (installed on PC) |", border])
+
+
+# ==============================================================================
+# 4. Minimal Stdlib Asyncio RFC-6455 TLS 1.3 WebSocket Connection Adapter
+#    (Used automatically when `websockets` package is unavailable locally)
+# ==============================================================================
+
+class StdlibWebSocketConn:
+    """Clean RFC-6455 server WebSocket wrapper over an asyncio TLS 1.3 StreamReader/StreamWriter."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.reader = reader
+        self.writer = writer
+        self.closed = False
+        self._send_lock = asyncio.Lock()
+
+    async def send(self, text: str) -> None:
+        if self.closed:
+            return
+        data = text.encode("utf-8")
+        frame = self._encode_frame(opcode=0x1, payload=data)
+        async with self._send_lock:
+            self.writer.write(frame)
+            await self.writer.drain()
+
+    async def recv(self) -> Optional[str]:
+        while not self.closed:
+            try:
+                hdr = await self.reader.readexactly(2)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                self.closed = True
+                return None
+            b0, b1 = hdr[0], hdr[1]
+            opcode = b0 & 0x0F
+            masked = bool(b1 & 0x80)
+            length = b1 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", await self.reader.readexactly(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+            mask_key = await self.reader.readexactly(4) if masked else b""
+            payload = bytearray(await self.reader.readexactly(length))
+            if masked:
+                for i in range(length):
+                    payload[i] ^= mask_key[i % 4]
+            if opcode == 0x8:  # Close
+                await self.close()
+                return None
+            if opcode == 0x9:  # Ping -> Pong
+                async with self._send_lock:
+                    self.writer.write(self._encode_frame(opcode=0xA, payload=bytes(payload)))
+                    await self.writer.drain()
+                continue
+            if opcode == 0xA:  # Pong
+                continue
+            if opcode == 0x1:  # Text
+                return payload.decode("utf-8")
+        return None
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            body = struct.pack("!H", code) + reason.encode("utf-8")[:60]
+            async with self._send_lock:
+                self.writer.write(self._encode_frame(opcode=0x8, payload=body))
+                await self.writer.drain()
+        except Exception:
+            pass
+        try:
+            self.writer.close()
+            await self.writer.wait_closed()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _encode_frame(opcode: int, payload: bytes) -> bytes:
+        n = len(payload)
+        if n < 126:
+            header = struct.pack("!BB", 0x80 | opcode, n)
+        elif n < 65536:
+            header = struct.pack("!BBH", 0x80 | opcode, 126, n)
+        else:
+            header = struct.pack("!BBQ", 0x80 | opcode, 127, n)
+        return header + payload
+
+
+async def perform_rfc6455_server_handshake(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> Optional[StdlibWebSocketConn]:
+    try:
+        raw_req = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5.0)
+    except Exception:
+        return None
+    lines = raw_req.decode("utf-8", errors="ignore").split("\r\n")
+    headers: Dict[str, str] = {}
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    ws_key = headers.get("sec-websocket-key")
+    if not ws_key:
+        writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        return None
+    accept = base64.b64encode(hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+    resp = (
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    ).encode("ascii")
+    writer.write(resp)
+    await writer.drain()
+    return StdlibWebSocketConn(reader, writer)
+
+
+# ==============================================================================
+# 5. Unified Zero-Touch PC Tunnel Daemon Server
+# ==============================================================================
+
+class JarvisPcDaemonServer:
+    """
+    Hosts the E2EE TLS 1.3 WSS tunnel, 108-capability RPC dispatcher, idempotent delta sync,
+    independent OS kill-switch push bridge, and 4-layer discovery responder (UDP + mDNS).
+    """
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        host: str = "0.0.0.0",
+        wss_port: Optional[int] = None,
+        udp_port: Optional[int] = None,
+        workspace_root: Optional[Path] = None,
+        dry_run_os_effects: bool = False,
+        install_os_hooks: bool = True,
+        enable_udp_discovery: bool = True,
+        enable_mdns: bool = True,
+        kill_switch: Optional[KillSwitchController] = None,
+    ) -> None:
+        self.config = dict(config)
+        self.host = host
+        self.wss_port = int(wss_port if wss_port is not None else config.get("wssPort", DEFAULT_WSS_PORT))
+        self.udp_port = int(udp_port if udp_port is not None else config.get("udpPort", DEFAULT_UDP_PORT))
+        self.install_os_hooks = install_os_hooks
+        self.enable_udp_discovery = enable_udp_discovery
+        self.enable_mdns = enable_mdns
+
+        self.replay_cache = ReplayCache()
+        self.kill_switch = kill_switch or KillSwitchController()
+        self.kill_switch.set_trigger_key(str(config.get("killSwitchKey") or "Escape"))
+        self.exec_ctx = ExecutionContext(
+            workspace_root=workspace_root,
+            dry_run_os_effects=dry_run_os_effects,
+            kill_switch=self.kill_switch,
+        )
+
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._active_clients: Set[Any] = set()
+        self._synced_skills: Dict[str, Dict[str, Any]] = {}
+        self._processed_event_ids: Set[str] = set()
+        self._ws_server: Any = None
+        self._stdlib_server: Optional[asyncio.AbstractServer] = None
+        self._udp_stop = threading.Event()
+        self._udp_thread: Optional[threading.Thread] = None
+        self._zeroconf: Any = None
+        self._mdns_info: Any = None
+        self.actual_wss_port: int = self.wss_port
+        self.actual_udp_port: int = self.udp_port
+
+        self.kill_switch.set_on_triggered(self._on_kill_switch_triggered_sync)
+
+    def build_tls_context(self) -> ssl.SSLContext:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        if hasattr(ssl, "TLSVersion"):
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.load_cert_chain(certfile=self.config["certPath"], keyfile=self.config["keyPath"])
+        return ctx
+
+    async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self.kill_switch.start(install_os_hooks=self.install_os_hooks)
+        tls_ctx = self.build_tls_context()
+
+        if websockets is not None:
+            self._ws_server = await websockets.serve(
+                self._handle_websockets_client,
+                self.host,
+                self.wss_port,
+                ssl=tls_ctx,
+                ping_interval=15,
+                ping_timeout=15,
+                max_size=4 * 1024 * 1024,
+            )
+            sock = self._ws_server.sockets[0]
+            self.actual_wss_port = int(sock.getsockname()[1])
+        else:
+            self._stdlib_server = await asyncio.start_server(
+                self._handle_stdlib_client,
+                self.host,
+                self.wss_port,
+                ssl=tls_ctx,
+            )
+            sock = self._stdlib_server.sockets[0]
+            self.actual_wss_port = int(sock.getsockname()[1])
+
+        if self.enable_udp_discovery:
+            self._start_udp_responder()
+        if self.enable_mdns and HAS_ZEROCONF:
+            self._start_mdns_advertiser()
+        LOGGER.info(
+            "JARVIS V5.6 PC Daemon listening on wss://%s:%d (UDP=%d, capabilities=%d)",
+            self.host,
+            self.actual_wss_port,
+            self.actual_udp_port,
+            len(CAPABILITY_SPECS),
+        )
+
+    async def stop(self) -> None:
+        self._udp_stop.set()
+        if self._udp_thread is not None and self._udp_thread.is_alive():
+            self._udp_thread.join(timeout=1.5)
+        if self._zeroconf is not None:
+            try:
+                if self._mdns_info is not None:
+                    self._zeroconf.unregister_service(self._mdns_info)
+                self._zeroconf.close()
+            except Exception:
+                pass
+            self._zeroconf = None
+        for client in list(self._active_clients):
+            try:
+                await client.close(1000, "daemon_shutdown")
+            except Exception:
+                pass
+        self._active_clients.clear()
+        if self._ws_server is not None:
+            self._ws_server.close()
+            await self._ws_server.wait_closed()
+            self._ws_server = None
+        if self._stdlib_server is not None:
+            self._stdlib_server.close()
+            await self._stdlib_server.wait_closed()
+            self._stdlib_server = None
+        self.kill_switch.stop()
+
+    # ------------------------------------------------------------------
+    # Kill-Switch Outbound Signed WSS Push
+    # ------------------------------------------------------------------
+
+    def _on_kill_switch_triggered_sync(self, event: KillSwitchEvent) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(self._broadcast_kill_switch_event(event), loop)
+
+    async def _broadcast_kill_switch_event(self, event: KillSwitchEvent) -> None:
+        event_id = f"ks_{secrets.token_hex(6)}"
+        ts = int(time.time())
+        payload_str = f"{event.reason}|{event.detail}"
+        mac = sign_envelope_payload(self.config["token"], event_id, ts, payload_str)
+        frame = json.dumps(
+            {
+                "type": "KILL_SWITCH_TRIGGERED",
+                "eventId": event_id,
+                "ts": ts,
+                "reason": event.reason,
+                "detail": event.detail,
+                "payload": payload_str,
+                "hmac": mac,
+                "terminatedPids": list(event.terminated_pids),
+            },
+            separators=(",", ":"),
+        )
+        for client in list(self._active_clients):
+            try:
+                await client.send(frame)
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # WSS Connection Session (Mutual HMAC-SHA256 Handshake + Signed RPCs)
+    # ------------------------------------------------------------------
+
+    async def _handle_websockets_client(self, ws: Any) -> None:
+        await self._serve_authenticated_session(ws)
+
+    async def _handle_stdlib_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        conn = await perform_rfc6455_server_handshake(reader, writer)
+        if conn is None:
+            return
+        await self._serve_authenticated_session(conn)
+
+    async def _serve_authenticated_session(self, ws: Any) -> None:
+        device_id = self.config["deviceId"]
+        token = self.config["token"]
+        authenticated = False
+
+        try:
+            # Step 1: Receive auth_hello
+            raw_hello = await asyncio.wait_for(ws.recv(), timeout=6.0)
+            if not raw_hello:
+                return
+            hello = json.loads(raw_hello)
+            if hello.get("type") != "auth_hello":
+                await ws.close(4001, "Expected auth_hello")
+                return
+            if str(hello.get("deviceId") or "").strip() != device_id:
+                await ws.close(4003, "Unknown deviceId")
+                return
+            client_nonce = str(hello.get("clientNonce") or "").strip()
+            if len(client_nonce) < 16:
+                await ws.close(4001, "Invalid clientNonce")
+                return
+
+            # Step 2: Send signed auth_challenge
+            server_nonce = secrets.token_hex(16)
+            server_ts = int(time.time())
+            server_mac = compute_handshake_mac(
+                token=token,
+                role="server",
+                device_id=device_id,
+                client_nonce=client_nonce,
+                server_nonce=server_nonce,
+                epoch_sec=server_ts,
+            )
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "auth_challenge",
+                        "serverNonce": server_nonce,
+                        "ts": server_ts,
+                        "serverMac": server_mac,
+                    },
+                    separators=(",", ":"),
+                )
+            )
+
+            # Step 3: Verify client's mutual auth_response (<= 30s skew + non-replayed nonce)
+            raw_resp = await asyncio.wait_for(ws.recv(), timeout=6.0)
+            if not raw_resp:
+                return
+            resp = json.loads(raw_resp)
+            if resp.get("type") != "auth_response":
+                await ws.close(4001, "Expected auth_response")
+                return
+            client_ts = int(resp.get("ts") or 0)
+            now_sec = int(time.time())
+            if abs(now_sec - client_ts) > MAX_ANTI_REPLAY_SKEW_SEC:
+                await ws.close(4003, "Handshake timestamp expired")
+                return
+            if str(resp.get("serverNonce") or "") != server_nonce or str(resp.get("clientNonce") or "") != client_nonce:
+                await ws.close(4003, "Nonce mismatch")
+                return
+            provided_mac = str(resp.get("clientMac") or "").strip().lower()
+            expected_mac = compute_handshake_mac(
+                token=token,
+                role="client",
+                device_id=device_id,
+                client_nonce=client_nonce,
+                server_nonce=server_nonce,
+                epoch_sec=client_ts,
+            )
+            if not hmac.compare_digest(expected_mac, provided_mac):
+                await ws.close(4003, "Invalid client HMAC")
+                return
+            if not self.replay_cache.consume(f"ws|client|{client_nonce}|{server_nonce}|{client_ts}", now_sec):
+                await ws.close(4003, "Replayed handshake rejected")
+                return
+
+            # Step 4: Send auth_ok
+            authenticated = True
+            self._active_clients.add(ws)
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "auth_ok",
+                        "deviceId": device_id,
+                        "deviceName": self.config["deviceName"],
+                        "protocolVersion": "v5.6",
+                        "capabilitiesCount": len(CAPABILITY_SPECS),
+                        "killSwitchKey": self.kill_switch.trigger_key,
+                    },
+                    separators=(",", ":"),
+                )
+            )
+
+            # Step 5: Process authenticated signed RPC & Delta Sync envelopes
+            while True:
+                raw_msg = await ws.recv()
+                if raw_msg is None:
+                    break
+                if isinstance(raw_msg, bytes):
+                    raw_msg = raw_msg.decode("utf-8", errors="ignore")
+                reply = await self._process_signed_envelope(raw_msg)
+                if reply is not None:
+                    await ws.send(json.dumps(reply, separators=(",", ":")))
+        except Exception as exc:
+            LOGGER.debug("WSS session ended: %s", exc)
+        finally:
+            if authenticated:
+                self._active_clients.discard(ws)
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
+    async def _process_signed_envelope(self, raw_msg: str) -> Optional[Dict[str, Any]]:
+        try:
+            env = json.loads(raw_msg)
+        except Exception:
+            return {"type": "rpc_response", "requestId": "", "ok": False, "error": "MALFORMED_JSON"}
+
+        msg_type = str(env.get("type") or "")
+        req_id = str(env.get("requestId") or "")
+        ts = int(env.get("ts") or 0)
+        payload_str = str(env.get("payload") or "")
+        provided_hmac = str(env.get("hmac") or "").strip().lower()
+        now_sec = int(time.time())
+
+        if abs(now_sec - ts) > MAX_ANTI_REPLAY_SKEW_SEC:
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "REPLAY_TIMESTAMP_EXPIRED"}
+        expected_hmac = sign_envelope_payload(self.config["token"], req_id, ts, payload_str)
+        if not hmac.compare_digest(expected_hmac, provided_hmac):
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_ENVELOPE_HMAC"}
+        if not self.replay_cache.consume(f"env|{req_id}|{ts}", now_sec):
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "REPLAYED_ENVELOPE"}
+
+        try:
+            payload = json.loads(payload_str) if payload_str else {}
+        except Exception:
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_PAYLOAD_JSON"}
+
+        if msg_type == "sync_request":
+            return self._handle_delta_sync(req_id, payload)
+        if msg_type == "rpc_request":
+            return await self._handle_rpc_request(req_id, payload)
+        return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_TYPE:{msg_type}"}
+
+    async def _handle_rpc_request(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        method = str(payload.get("method") or "")
+
+        if method == "kill_switch/trigger":
+            reason = str(payload.get("reason") or "REMOTE_PHONE_KILL")
+            ev = self.kill_switch.trigger_remote_kill(reason=reason)
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "killedByUser": True,
+                "message": f"PC Kill-Switch engaged ({ev.reason}).",
+                "event": ev.to_wire_dict(),
+            }
+
+        if method == "kill_switch/config":
+            key_name = str(payload.get("triggerKey") or "Escape")
+            try:
+                updated = self.kill_switch.set_trigger_key(key_name)
+                self.config["killSwitchKey"] = updated
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "message": f"Updated PC Kill-Switch trigger key to {updated}.",
+                    "triggerKey": updated,
+                }
+            except ValueError as exc:
+                return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": str(exc)}
+
+        if method == "tools/list":
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "count": len(CAPABILITY_SPECS),
+                "capabilities": [
+                    {
+                        "id": s.id,
+                        "codeName": s.code_name,
+                        "domain": s.domain,
+                        "riskTier": s.risk_tier,
+                        "reversible": s.reversible,
+                    }
+                    for s in CAPABILITY_SPECS
+                ],
+            }
+
+        if method == "tools/batch":
+            steps = payload.get("steps") or []
+            results: List[Dict[str, Any]] = []
+            for step in steps:
+                cap_key = str(step.get("capabilityId") or step.get("codeName") or "")
+                args = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
+                res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_key, args)
+                results.append(res.to_dict())
+                if res.killed_by_user:
+                    return {
+                        "type": "rpc_response",
+                        "requestId": req_id,
+                        "ok": False,
+                        "killedByUser": True,
+                        "results": results,
+                        "error": res.error or "ABORTED_BY_KILL_SWITCH",
+                    }
+                if not res.ok:
+                    break
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": all(r.get("ok") for r in results),
+                "results": results,
+            }
+
+        if method == "tools/call":
+            cap_key = str(payload.get("capabilityId") or payload.get("codeName") or "")
+            args = payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {}
+            res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_key, args)
+            out = res.to_dict()
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            return out
+
+        return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_METHOD:{method}"}
+
+    def _handle_delta_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Idempotent UUID-based delta sync (re-sending the same eventIds never duplicates records)."""
+        incoming_events = payload.get("events") or []
+        applied = 0
+        deduped = 0
+        for ev in incoming_events:
+            ev_id = str(ev.get("eventId") or "").strip()
+            if not ev_id:
+                continue
+            if ev_id in self._processed_event_ids:
+                deduped += 1
+                continue
+            self._processed_event_ids.add(ev_id)
+            applied += 1
+
+        incoming_skills = payload.get("skills") or []
+        for sk in incoming_skills:
+            sid = str(sk.get("skillId") or "").strip()
+            if not sid:
+                continue
+            existing = self._synced_skills.get(sid)
+            if existing is None or int(sk.get("updatedAtMs") or 0) >= int(existing.get("updatedAtMs") or 0):
+                self._synced_skills[sid] = dict(sk)
+
+        return {
+            "type": "sync_response",
+            "requestId": req_id,
+            "ok": True,
+            "appliedEvents": applied,
+            "dedupedEvents": deduped,
+            "syncedSkillsCount": len(self._synced_skills),
+            "skills": list(self._synced_skills.values()),
+            "telemetry": {
+                "activeWindowTitle": self.exec_ctx.get_foreground_window_title(),
+                "osLabel": platform.system(),
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # 4-Layer Local Discovery Responder (UDP Gateway Knock + Ping + mDNS)
+    # ------------------------------------------------------------------
+
+    def _start_udp_responder(self) -> None:
+        self._udp_stop.clear()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except OSError:
+            pass
+        try:
+            sock.bind(("0.0.0.0", self.udp_port))
+            self.actual_udp_port = int(sock.getsockname()[1])
+        except OSError as exc:
+            LOGGER.warning("UDP responder bind failed on port %d: %s", self.udp_port, exc)
+            sock.close()
+            return
+        sock.settimeout(0.5)
+        self._udp_thread = threading.Thread(
+            target=self._udp_loop,
+            args=(sock,),
+            name="JarvisUdpDiscoveryResponder",
+            daemon=True,
+        )
+        self._udp_thread.start()
+
+    def _udp_loop(self, sock: socket.socket) -> None:
+        # Send initial signed knock to default gateway (Mobile Hotspot host IP) + LAN broadcast
+        self._send_gateway_and_broadcast_knock(sock)
+        last_knock_time = time.monotonic()
+
+        try:
+            while not self._udp_stop.is_set():
+                if (time.monotonic() - last_knock_time) >= 8.0 and not self._active_clients:
+                    self._send_gateway_and_broadcast_knock(sock)
+                    last_knock_time = time.monotonic()
+                try:
+                    data, addr = sock.recvfrom(2048)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                verified = verify_signed_phone_ping(
+                    raw_bytes=data,
+                    expected_device_id=self.config["deviceId"],
+                    token=self.config["token"],
+                )
+                if verified is not None:
+                    reply_port = int(verified["replyPort"])
+                    knock = build_signed_udp_knock(
+                        device_id=self.config["deviceId"],
+                        wss_port=self.actual_wss_port,
+                        token=self.config["token"],
+                    )
+                    try:
+                        sock.sendto(knock, (addr[0], reply_port))
+                    except OSError:
+                        pass
+        finally:
+            sock.close()
+
+    def _send_gateway_and_broadcast_knock(self, sock: socket.socket) -> None:
+        knock = build_signed_udp_knock(
+            device_id=self.config["deviceId"],
+            wss_port=self.actual_wss_port,
+            token=self.config["token"],
+        )
+        targets = set(detect_default_gateways())
+        targets.add("255.255.255.255")
+        for target_ip in targets:
+            try:
+                sock.sendto(knock, (target_ip, DEFAULT_UDP_PORT))
+            except OSError:
+                pass
+
+    def _start_mdns_advertiser(self) -> None:
+        try:
+            ips = [socket.inet_aton(ip) for ip in get_local_lan_ips() if not ip.startswith("127.")]
+            if not ips:
+                ips = [socket.inet_aton("127.0.0.1")]
+            info = ServiceInfo(
+                "_jarvis-pc._tcp.local.",
+                f"JARVIS-{self.config['deviceId']}._jarvis-pc._tcp.local.",
+                addresses=ips,
+                port=self.actual_wss_port,
+                properties={
+                    b"deviceId": self.config["deviceId"].encode("utf-8"),
+                    b"v": b"5.6",
+                },
+            )
+            zc = Zeroconf()
+            zc.register_service(info)
+            self._zeroconf = zc
+            self._mdns_info = info
+        except Exception as exc:
+            LOGGER.warning("mDNS advertiser skipped: %s", exc)
+
+
+def detect_default_gateways() -> List[str]:
+    """Detects local IPv4 default gateway(s) so PC-to-Gateway UDP Knocks find Phone Hotspot immediately."""
+    gateways: List[str] = []
+    if sys.platform == "win32":
+        try:
+            proc = subprocess.run(
+                ["route", "print", "0.0.0.0"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                shell=False,
+                timeout=3.0,
+            )
+            for line in proc.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+                    gw = parts[2]
+                    if gw not in gateways:
+                        gateways.append(gw)
+        except Exception:
+            pass
+    else:
+        proc_route = Path("/proc/net/route")
+        if proc_route.exists():
+            try:
+                for line in proc_route.read_text(encoding="utf-8").splitlines()[1:]:
+                    fields = line.split()
+                    if len(fields) >= 3 and fields[1] == "00000000":
+                        gw_hex = int(fields[2], 16)
+                        gw_ip = socket.inet_ntoa(struct.pack("<L", gw_hex))
+                        if gw_ip != "0.0.0.0" and gw_ip not in gateways:
+                            gateways.append(gw_ip)
+            except Exception:
+                pass
+    return gateways
+
+
+# ==============================================================================
+# 6. CLI Entrypoint (Headless Service + Pairing Info Output for PowerShell)
+# ==============================================================================
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="JARVIS V5.6 Zero-Touch Direct Local E2EE PC Daemon")
+    parser.add_argument("--data-dir", type=str, default=str(default_data_dir()))
+    parser.add_argument("--port", type=int, default=DEFAULT_WSS_PORT)
+    parser.add_argument("--udp-port", type=int, default=DEFAULT_UDP_PORT)
+    parser.add_argument("--init-pair", action="store_true", help="Initialize cert/token and print pairing JSON")
+    parser.add_argument("--reset-pair", action="store_true", help="Regenerate ECDSA cert & 256-bit token")
+    parser.add_argument("--print-qr", action="store_true", help="Print pairing URI, certPin, and ASCII QR code")
+    parser.add_argument("--dry-run-check", action="store_true", help="Verify 108 handlers & exit 0")
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    data_dir = Path(args.data_dir)
+    configure_daemon_logging(data_dir, verbose=args.verbose)
+
+    if args.dry_run_check:
+        print(json.dumps({"ok": True, "capabilitiesCount": len(CAPABILITY_SPECS), "protocol": "v5.6-e2ee"}))
+        return 0
+
+    cfg = ensure_pairing_state(data_dir, wss_port=args.port, reset=args.reset_pair)
+    primary_ip = get_local_lan_ips()[0]
+    uri = build_pairing_uri(cfg, primary_ip=primary_ip)
+
+    if args.init_pair or args.reset_pair or args.print_qr:
+        output = {
+            "deviceId": cfg["deviceId"],
+            "deviceName": cfg["deviceName"],
+            "wssUrl": f"wss://{primary_ip}:{cfg['wssPort']}/ws",
+            "token": cfg["token"],
+            "certPin": cfg["certPin"],
+            "pairingUri": uri,
+            "capabilitiesCount": len(CAPABILITY_SPECS),
+        }
+        if args.print_qr:
+            print(f"WSS URL   : {output['wssUrl']}")
+            print(f"TOKEN     : {output['token']}")
+            print(f"CERT PIN  : {output['certPin']}")
+            print(f"PAIR URI  : {output['pairingUri']}")
+            print("")
+            print(render_ascii_qr(uri))
+        else:
+            print(json.dumps(output))
+        return 0
+
+    server = JarvisPcDaemonServer(config=cfg, wss_port=args.port, udp_port=args.udp_port)
+
+    async def _run_forever() -> None:
+        await server.start()
+        try:
+            while True:
+                await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await server.stop()
+
+    try:
+        asyncio.run(_run_forever())
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

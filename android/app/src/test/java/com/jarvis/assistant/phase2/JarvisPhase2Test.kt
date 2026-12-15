@@ -2,7 +2,7 @@ package com.jarvis.assistant.phase2
 
 import com.jarvis.assistant.automation.AccessibilityTreePruner
 import com.jarvis.assistant.automation.RawUiNode
-import com.jarvis.assistant.companion.PcCompanionClient
+import com.jarvis.assistant.pcautomation.PcTunnelCrypto
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.BackupVaultManager
 import com.jarvis.assistant.data.ContactAliasRecord
@@ -66,34 +66,24 @@ class JarvisPhase2Test {
     }
 
     @Test
-    fun pcCompanionClient_extractsScreenshotAndSanitizesPayloadForLlm() {
-        val mcpWithImage = """
-            {
-              "jsonrpc": "2.0",
-              "id": 42,
-              "result": {
-                "isError": false,
-                "content": [
-                  {"type": "text", "text": "Captured primary display (1920x1080)"},
-                  {"type": "image", "data": "/9j/4AAQSkZJRgABAQ==", "mimeType": "image/jpeg"}
-                ]
-              }
-            }
-        """.trimIndent()
+    fun zeroTouchPcCrypto_verifiesMutualHmacAndBlocksStaleOrReplayedFrames() {
+        PcTunnelCrypto.clearReplayCacheForTesting()
+        val token = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"
+        val clientNonce = "11112222333344445555666677778888"
+        val serverNonce = "aaaabbbbccccddddeeeeffff00001111"
+        val nowSec = 1_760_950_000L
 
-        val outcome = PcCompanionClient.parseMcpCallOutcome(mcpWithImage)
-        assertNotNull(outcome)
-        assertTrue(outcome!!.responseJson.getBoolean("ok"))
-        assertTrue(outcome.responseJson.getBoolean("imageForwardedToVision"))
-        assertEquals("/9j/4AAQSkZJRgABAQ==", outcome.screenshotBase64)
+        val mac = PcTunnelCrypto.computeHandshakeMac(token, "server", "pc_1", clientNonce, serverNonce, nowSec)
+        assertTrue(PcTunnelCrypto.verifyHandshakeMac(token, "server", "pc_1", clientNonce, serverNonce, nowSec, mac, nowSec))
+        // Replay with identical nonce must fail
+        assertFalse(PcTunnelCrypto.verifyHandshakeMac(token, "server", "pc_1", clientNonce, serverNonce, nowSec, mac, nowSec + 1L))
+        // Timestamp skew > 30s must fail
+        val staleMac = PcTunnelCrypto.computeHandshakeMac(token, "server", "pc_1", clientNonce, "bbbbccccddddeeeeffff000011112222", nowSec - 45L)
+        assertFalse(PcTunnelCrypto.verifyHandshakeMac(token, "server", "pc_1", clientNonce, "bbbbccccddddeeeeffff000011112222", nowSec - 45L, staleMac, nowSec))
 
-        val legacyWithBlob = """
-            {"ok": true, "message": "Done", "inlineImageBase64": "AAAA1234", "data": {"inlineImageBase64": "AAAA1234"}}
-        """.trimIndent()
-        val legacyOutcome = PcCompanionClient.parseLegacyExecuteOutcome(legacyWithBlob)
-        assertEquals("AAAA1234", legacyOutcome.screenshotBase64)
-        assertFalse(legacyOutcome.responseJson.has("inlineImageBase64"))
-        assertTrue(legacyOutcome.responseJson.getBoolean("imageForwardedToVision"))
+        val envSig = PcTunnelCrypto.signEnvelopePayload(token, "req_42", nowSec, """{"capability":"sys_cpu_ram"}""")
+        assertTrue(PcTunnelCrypto.verifyEnvelopePayload(token, "req_42", nowSec, """{"capability":"sys_cpu_ram"}""", envSig, nowSec + 5L))
+        assertFalse(PcTunnelCrypto.verifyEnvelopePayload(token, "req_42", nowSec, """{"capability":"tampered"}""", envSig, nowSec + 5L))
     }
 
     @Test

@@ -11,14 +11,16 @@ data class OtavStepOutcome(
 )
 
 /**
- * JARVIS V5.5 — Observe → Think → Act → Verify → Recover (OTAV) Self-Healing FSM.
+ * JARVIS V5.6 — Observe → Think → Act → Verify → Recover (OTAV) Self-Healing FSM.
  *
  * Key Guarantees:
- * - Checks `DeviceElectionLock.isKillSwitchEngaged()` before EVERY phase transition.
- * - Escalates execution channels automatically on failure:
+ * - Checks `DeviceElectionLock.isKillSwitchEngaged()` before & after EVERY phase transition.
+ * - Hard No-Retry Lock: If the PC daemon reports `KILL_SWITCH_TRIGGERED` (keyboard double-tap,
+ *   mouse corner slam, human mouse takeover, or remote phone kill), immediately locks
+ *   `DeviceElectionLock` and aborts WITHOUT retrying or escalating channels.
+ * - Escalates execution channels automatically on transient failures:
  *   `NATIVE_API` / `MCP` / `SHELL_SANDBOX` → `UIA_HYBRID` → `VISION_FALLBACK` (up to `maxRetries`).
- * - Gates every observed/returned PC output through `VisualPromptInjectionFirewall` so untrusted
- *   screen text or OCR cannot inject instructions into JARVIS.
+ * - Gates every observed/returned PC output through `VisualPromptInjectionFirewall`.
  */
 object OtavSelfHealingFsm {
 
@@ -44,9 +46,7 @@ object OtavSelfHealingFsm {
 
     suspend fun executeStepWithRecovery(
         step: PcPlannedStep,
-        baseUrl: String,
-        secret: String,
-        transport: PcBridgeTransport,
+        transport: PcTunnelTransport,
         maxRetries: Int = DEFAULT_MAX_RETRIES
     ): OtavStepOutcome {
         val ladder = escalationLadder(step.capability.executionChannel, step.fallbackChannel)
@@ -65,7 +65,7 @@ object OtavSelfHealingFsm {
                         success = false,
                         channelUsed = ladder[attemptIdx],
                         outputSummary = "",
-                        error = "Aborted immediately by V5.5 Emergency Kill-Switch.",
+                        error = "Aborted immediately by Emergency Kill-Switch (no retry).",
                         retryCount = attemptIdx
                     ),
                     finalPhase = OtavPhase.ABORTED,
@@ -77,20 +77,23 @@ object OtavSelfHealingFsm {
             val channel = ladder[attemptIdx]
             attempted.add(channel)
 
-            // ACT phase
+            // ACT phase over single unified ZeroTouchPcTunnel transport
             val rawResult = transport.executeStep(
-                baseUrl = baseUrl,
-                secret = secret,
                 step = step,
                 channelOverride = channel
             )
 
-            // Post-ACT kill-switch check
-            if (DeviceElectionLock.isKillSwitchEngaged()) {
+            // Hard No-Retry Lock: NEVER auto-retry when PC Kill-Switch triggered
+            val remoteKillTriggered = rawResult.error.contains("KILL_SWITCH_TRIGGERED", ignoreCase = true) ||
+                rawResult.outputSummary.contains("KILL_SWITCH_TRIGGERED", ignoreCase = true)
+            if (remoteKillTriggered || DeviceElectionLock.isKillSwitchEngaged()) {
+                if (remoteKillTriggered) {
+                    DeviceElectionLock.engageKillSwitch()
+                }
                 return OtavStepOutcome(
                     result = rawResult.copy(
                         success = false,
-                        error = "Aborted immediately by V5.5 Emergency Kill-Switch.",
+                        error = rawResult.error.ifBlank { "KILL_SWITCH_TRIGGERED: Aborted by user (no retry)." },
                         retryCount = attemptIdx
                     ),
                     finalPhase = OtavPhase.ABORTED,

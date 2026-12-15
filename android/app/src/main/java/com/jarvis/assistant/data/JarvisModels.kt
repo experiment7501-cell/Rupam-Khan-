@@ -114,10 +114,7 @@ data class JarvisSettings(
     val autoScreenVisionEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val hapticsIntensity: Float = 0.70f,
-    val pcBridgeUrl: String = "http://127.0.0.1:8765",
-    val pcBridgeToken: String = "",
-    val pcBridgeAutoConnect: Boolean = false,
-    val pcBridgeInstallerOrigin: String = DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN,
+    val pcDaemonInstallerBaseUrl: String = DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
     val contactsSyncedAtMs: Long = 0L,
     val lastAutoBackupAtMs: Long = 0L,
     val firstLaunchMigrationCompleted: Boolean = false
@@ -126,7 +123,8 @@ data class JarvisSettings(
         get() = isValidGeminiApiKeyFormat(geminiApiKey)
 
     companion object {
-        const val DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN: String = "https://jarvis-chat-bot-seven.vercel.app"
+        const val DEFAULT_PC_DAEMON_INSTALLER_BASE_URL: String =
+            "https://raw.githubusercontent.com/experiment7501-cell/Jarvis-chat-bot-/main/pc_daemon"
 
         fun sanitizeGeminiApiKey(raw: String): String {
             var clean = raw.trim()
@@ -638,7 +636,7 @@ data class CompanionToolSchema(
 data class CompanionStatus(
     val connected: Boolean = false,
     val checking: Boolean = false,
-    val url: String = "http://127.0.0.1:8765",
+    val url: String = "",
     val version: String = "",
     val platform: String = "",
     val hostname: String = "",
@@ -651,7 +649,7 @@ data class CompanionStatus(
     val lastError: String = "",
     val lanMode: Boolean = false,
     val universalUrl: String = "",
-    val routeMode: String = "direct", // "same_pc_loopback" | "native_android_lan" | "direct"
+    val routeMode: String = "e2ee_local_lan",
     val capabilities: Map<String, Boolean> = emptyMap(),
     val mcpEnabled: Boolean = false
 )
