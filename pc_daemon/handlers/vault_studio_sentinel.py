@@ -45,7 +45,8 @@ def _resolve_vault_and_guard(ctx: ExecutionContext, args: Dict[str, Any]) -> Tup
     )
 
     custom_root = str(args.get("vault_root") or "").strip()
-    base_dir = Path(custom_root).resolve() if custom_root else (ctx.data_dir / "jarvis_vault").resolve()
+    ctx_root = Path(getattr(ctx, "data_dir", None) or ctx.workspace_root)
+    base_dir = Path(custom_root).resolve() if custom_root else (ctx_root / "jarvis_vault").resolve()
     key = str(base_dir)
     if key not in _VAULT_INSTANCES:
         vault = JarvisCryptoVault(base_dir)
@@ -69,7 +70,8 @@ def lock_all_active_vaults(reason: str = "KILL_SWITCH_PANIC") -> int:
 
 def _studio_dir(ctx: ExecutionContext, args: Dict[str, Any]) -> Path:
     custom = str(args.get("output_dir") or "").strip()
-    out = Path(custom).resolve() if custom else (ctx.data_dir / "studio_outputs").resolve()
+    ctx_root = Path(getattr(ctx, "data_dir", None) or ctx.workspace_root)
+    out = Path(custom).resolve() if custom else (ctx_root / "studio_outputs").resolve()
     out.mkdir(parents=True, exist_ok=True)
     return out
 
@@ -372,7 +374,8 @@ def handle_sentinel_pc_alert(ctx: ExecutionContext, args: Dict[str, Any]) -> Exe
     # Immediately lock any unlocked PC Vault if an emergency theft/SOS alert arrives from Android
     vaults_locked = lock_all_active_vaults(reason=f"ANDROID_{event_type}")
 
-    alert_log_path = ctx.data_dir / "sentinel_pc_alerts.jsonl"
+    ctx_root = Path(getattr(ctx, "data_dir", None) or ctx.workspace_root)
+    alert_log_path = ctx_root / "sentinel_pc_alerts.jsonl"
     try:
         with open(alert_log_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")

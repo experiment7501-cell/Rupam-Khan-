@@ -53,4 +53,4 @@ if (Test-Path $InstallRoot) {
     Remove-Item -Path $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "[OK] JARVIS V6 Ultimate PC Daemon completely uninstalled." -ForegroundColor Green
+Write-Host "[OK] JARVIS V6.5 Sentinel & Studio PC Daemon completely uninstalled." -ForegroundColor Green

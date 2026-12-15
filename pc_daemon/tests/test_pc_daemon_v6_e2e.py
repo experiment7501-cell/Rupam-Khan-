@@ -454,8 +454,10 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
                     func_name = getattr(node.exc.func, "id", "")
                     self.assertNotEqual(func_name, "NotImplementedError", f"Stub found in {fname}")
 
-        # 3. Byte-for-byte mirror parity between pc_daemon/ and android/app/src/main/assets/pc_daemon/
+        # 3. Mirror parity between pc_daemon/ and android/app/src/main/assets/pc_daemon/
+        #    (Normalize CRLF -> LF on text files to stay immune to Windows git autocrlf checkout)
         self.assertTrue(ANDROID_ASSET_MIRROR.exists())
+        text_exts = {".py", ".ps1", ".txt", ".json", ".md"}
         for item in PC_DAEMON_DIR.rglob("*"):
             rel = item.relative_to(PC_DAEMON_DIR)
             if rel.parts[0] in ("tests", "__pycache__") or "__pycache__" in rel.parts or item.suffix == ".pyc":
@@ -463,7 +465,12 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
             if item.is_file():
                 mirrored = ANDROID_ASSET_MIRROR / rel
                 self.assertTrue(mirrored.exists(), f"Missing mirrored asset: {rel}")
-                self.assertEqual(item.read_bytes(), mirrored.read_bytes(), f"Mirror drift in {rel}")
+                src_bytes = item.read_bytes()
+                dst_bytes = mirrored.read_bytes()
+                if item.suffix.lower() in text_exts:
+                    src_bytes = src_bytes.replace(b"\r\n", b"\n")
+                    dst_bytes = dst_bytes.replace(b"\r\n", b"\n")
+                self.assertEqual(src_bytes, dst_bytes, f"Mirror drift in {rel}")
 
         # 4. 120/120 Android PcCapabilityRegistry <-> Python CAPABILITY_SPECS parity (both ID & codeName)
         self.assertEqual(len(CAPABILITY_SPECS), 120)

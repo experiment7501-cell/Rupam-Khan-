@@ -191,6 +191,10 @@ class ExecutionContext:
         self.mcp_registry: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {}
         self.recycle_bin_dir: Path = self.workspace_root / ".jarvis_recycle_bin"
 
+    @property
+    def data_dir(self) -> Path:
+        return self.workspace_root
+
     def resolve_safe_path(self, raw_path: str, must_exist: bool = False) -> Path:
         raw = (raw_path or "").strip()
         if not raw:

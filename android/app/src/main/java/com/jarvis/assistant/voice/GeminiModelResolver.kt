@@ -214,7 +214,18 @@ object GeminiModelResolver {
             }
         }
         cacheByKeyFingerprint.clear()
-        _stateFlow.value = ResolvedModelsSnapshot()
+        _stateFlow.value = ResolvedModelsSnapshot(status = ModelResolverStatus.UNCONFIGURED)
+    }
+
+    fun onApiKeyCleared(context: Context? = null) {
+        clearAllOverridesAndCache(context)
+        JarvisPipelineDiagnostics.updateLastTurn { cur ->
+            cur.copy(
+                liveModelId = "",
+                chatModelId = "",
+                resolvedFromListModels = false
+            )
+        }
     }
 
     fun clearCacheForTesting() {
