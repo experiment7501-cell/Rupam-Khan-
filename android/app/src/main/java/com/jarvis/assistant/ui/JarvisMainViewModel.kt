@@ -341,11 +341,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val companionStatus: StateFlow<CompanionStatus> = zeroTouchPcTunnel.snapshot.map { snap ->
         CompanionStatus(
             connected = snap.isConnected,
-            baseUrl = if (snap.resolvedIp.isNotBlank()) "wss://${snap.resolvedIp}:${snap.wssPort}" else "",
+            url = if (snap.resolvedIp.isNotBlank()) "wss://${snap.resolvedIp}:${snap.wssPort}" else "",
             version = if (snap.isConnected) "5.6-E2EE" else "",
+            platform = if (snap.isConnected) "Windows" else "",
+            hostname = snap.deviceName,
+            latencyMs = snap.rttLatencyMs.coerceAtLeast(0L),
+            toolCount = if (snap.isConnected) PcCapabilityRegistry.allCapabilities.size else 0,
             tools = if (snap.isConnected) {
                 PcCapabilityRegistry.allCapabilities.map { spec ->
-                    com.jarvis.assistant.data.CompanionToolInfo(
+                    com.jarvis.assistant.data.CompanionToolSchema(
                         name = spec.codeName,
                         description = "${spec.id} ${spec.title} (${spec.riskTier.wireValue})"
                     )
@@ -353,8 +357,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 emptyList()
             },
-            lastError = if (snap.isConnected) "" else snap.statusDetail,
-            latencyMs = snap.rttLatencyMs.coerceAtLeast(0L)
+            lastError = if (snap.isConnected) "" else snap.statusDetail
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, CompanionStatus())
     val screenVisionState: StateFlow<ScreenVisionState> = screenVisionController.state
@@ -3601,9 +3604,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         rawPayload: String,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val parsed = PcPairingPayloadParser.parsePairingUri(rawPayload)
+        val parsed = PcPairingPayloadParser.parseQrOrBundle(rawPayload)
         if (!parsed.ok || parsed.credentials == null) {
-            val err = parsed.error.ifBlank { "Invalid pairing payload." }
+            val err: String = parsed.error.ifBlank { "Invalid pairing payload." }
             showToast(err)
             onResult?.invoke(false, err)
             return
@@ -3632,14 +3635,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             pairPcFromQrOrPaste(trimmedInput, onResult)
             return
         }
-        val parsed = PcPairingPayloadParser.buildManualCredentials(
+        val parsed = PcPairingPayloadParser.parseManual(
             rawWssUrl = wssUrl,
             rawToken = token,
             rawCertPin = certPin,
-            deviceName = deviceName
+            rawDeviceName = deviceName.ifBlank { "Windows PC" }
         )
         if (!parsed.ok || parsed.credentials == null) {
-            val err = parsed.error.ifBlank { "Invalid manual pairing credentials." }
+            val err: String = parsed.error.ifBlank { "Invalid manual pairing credentials." }
             showToast(err)
             onResult?.invoke(false, err)
             return
@@ -3678,9 +3681,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val result = PcAutoSyncCoordinator.syncNow(appContext, zeroTouchPcTunnel)
             withContext(Dispatchers.Main) {
                 if (result.ok) {
-                    showToast("Synced ${result.syncedSkillsCount} skills & ${result.flushedEventsCount} delta events.")
+                    val deltaCount = result.newlyAppliedEvents + result.flushedQueueCount
+                    showToast("Synced ${result.syncedSkillsCount} skills & $deltaCount delta events.")
                 } else {
-                    showToast(result.error.ifBlank { "PC offline — delta queued for auto-sync." })
+                    val pendingCount = PcAutoSyncCoordinator.pendingQueueCount()
+                    showToast("PC offline — delta queued for auto-sync ($pendingCount pending).")
                 }
             }
         }

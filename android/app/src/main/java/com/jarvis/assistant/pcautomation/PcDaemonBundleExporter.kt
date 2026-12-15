@@ -27,7 +27,7 @@ data class ExportedPcDaemonBundle(
  *   (editable inside the 5-Tap Hidden Developer Vault).
  * - Offline Export zips ALL modular files from `assets/pc_daemon/` (`install_jarvis_pc.ps1`,
  *   `uninstall_jarvis_pc.ps1`, `jarvis_pc_daemon.py`, `kill_switch.py`, `requirements.txt`,
- *   and `handlers/*.py`) into `cacheDir/pc_daemon_exports/` (registered in `file_paths.xml`)
+ *   and all Python modules under `handlers/`) into `cacheDir/pc_daemon_exports/` (registered in `file_paths.xml`)
  *   so Windows NEVER hits `ModuleNotFoundError`.
  */
 object PcDaemonBundleExporter {
@@ -88,7 +88,7 @@ object PcDaemonBundleExporter {
 
     /**
      * Exports ALL modular PC daemon files (`install_jarvis_pc.ps1`, `uninstall_jarvis_pc.ps1`,
-     * `jarvis_pc_daemon.py`, `kill_switch.py`, `requirements.txt`, `handlers/*.py`) into a single
+     * `jarvis_pc_daemon.py`, `kill_switch.py`, `requirements.txt`, and `handlers/` modules) into a single
      * offline ZIP inside `cacheDir/pc_daemon_exports/` ready for FileProvider sharing.
      */
     fun exportCompleteOfflineBundleZip(context: Context): ExportedPcDaemonBundle? {

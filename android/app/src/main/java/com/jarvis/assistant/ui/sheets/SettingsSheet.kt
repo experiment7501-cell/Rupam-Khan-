@@ -2399,9 +2399,9 @@ fun SettingsSheet(
 
             if (showPcQrScanner) {
                 PcQrCodeScannerSheet(
-                    onPayloadScanned = { scannedPayload ->
+                    onQrScanned = { scannedPayload: String ->
                         showPcQrScanner = false
-                        onPairPcFromQrOrPaste(scannedPayload) { ok, msg ->
+                        onPairPcFromQrOrPaste(scannedPayload) { ok: Boolean, msg: String ->
                             pcInlineNotice = ok to msg
                         }
                     },
