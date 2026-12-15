@@ -192,25 +192,27 @@ class PcBridgeClient(
         if (!outcome.ok) return@withContext null
 
         val totalMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
-        runCatching {
+        runCatching<List<PcStepExecutionResult>?> {
             val root = JSONObject(outcome.body)
             val result = root.optJSONObject("result") ?: root
             val resultsArr = result.optJSONArray("results") ?: return@runCatching null
-            buildList {
+            buildList<PcStepExecutionResult> {
                 for (i in 0 until steps.size) {
-                    val step = steps[i]
-                    val item = resultsArr.optJSONObject(i)
-                    val ok = item?.optBoolean("ok", false) ?: false
-                    val msg = item?.optString("message", "").orEmpty()
-                    val err = item?.optString("error", "").orEmpty()
+                    val step: PcPlannedStep = steps[i]
+                    val item: JSONObject? = resultsArr.optJSONObject(i)
+                    val ok: Boolean = item?.optBoolean("ok", false) ?: false
+                    val msg: String = item?.optString("message", "").orEmpty()
+                    val err: String = item?.optString("error", "").orEmpty()
+                    val outputSummaryText: String = if (msg.isNotBlank()) msg else if (ok) "Batch step completed" else ""
+                    val errorText: String = if (ok) "" else if (err.isNotBlank()) err else "Batch step failed"
                     add(
                         PcStepExecutionResult(
                             capabilityId = step.capability.id,
                             codeName = step.capability.codeName,
                             success = ok,
                             channelUsed = step.capability.executionChannel,
-                            outputSummary = msg.ifBlank { if (ok) "Batch step completed" else "" },
-                            error = if (ok) "" else err.ifBlank { "Batch step failed" },
+                            outputSummary = outputSummaryText,
+                            error = errorText,
                             durationMs = (totalMs / steps.size.coerceAtLeast(1)).coerceAtLeast(1L),
                             verifiedByObservation = ok
                         )

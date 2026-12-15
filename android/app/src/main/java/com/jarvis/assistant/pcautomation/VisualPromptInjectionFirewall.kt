@@ -61,6 +61,12 @@ object VisualPromptInjectionFirewall {
     }
 
     /**
+     * Sanitizes untrusted screen OCR, window titles, or clipboard text.
+     */
+    fun scanAndSanitize(untrustedScreenText: String): VisualInjectionScanResult =
+        inspectAndSanitize(untrustedScreenText)
+
+    /**
      * Quick check for whether untrusted OCR/screen content attempts to force a dangerous action.
      */
     fun containsAdversarialInjection(untrustedText: String): Boolean =
