@@ -3,7 +3,7 @@
 JARVIS V5.5 — Hardened Local PC Automation Daemon (MCP-2026 + Hybrid UIA/Vision).
 
 Zero-bloat, local-only Android <-> PC automation bridge over private LAN or Tailscale.
-- Zero Web dashboard, zero IoT/ESP32 code, zero `shell=True` invocations.
+- Zero Web dashboard, zero IoT/ESP32 code, zero shell invocation (strict shell=False).
 - Lazy-guarded optional Windows/desktop packages (`cryptography`, `pywinauto`, `mss`,
   `psutil`, `pyautogui`) so fresh Windows boots cleanly with ZERO ImportError.
 - True AES-256-GCM payload E2EE (when `cryptography` is installed) + mandatory
