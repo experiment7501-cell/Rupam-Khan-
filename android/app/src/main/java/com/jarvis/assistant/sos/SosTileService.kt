@@ -42,7 +42,7 @@ class SosTileService : TileService() {
                 this,
                 6512,
                 intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT,
                 false
             )
             TileServiceCompat.startActivityAndCollapse(this, wrapper)
