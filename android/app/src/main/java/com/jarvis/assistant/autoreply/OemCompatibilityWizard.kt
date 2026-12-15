@@ -163,7 +163,7 @@ object OemCompatibilityWizard {
                 key = "voice_and_dial",
                 title = "Microphone & Direct Dialing",
                 granted = voiceAndDialGranted,
-                description = "Supports Gemini Live voice sessions and direct outbound dialing via Android Phone"
+                description = "Supports JARVIS Live voice sessions and direct outbound dialing via Android Phone"
             ),
             OemPermissionCheckItem(
                 key = "contacts_lookup",

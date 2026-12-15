@@ -143,7 +143,7 @@ fun LiveVoiceScreen(
 
     val orbCaption = when (liveState.connectionState) {
         LiveConnectionState.IDLE -> "Ready when you are · Tap Call below"
-        LiveConnectionState.CONNECTING -> "Connecting to Gemini Live..."
+        LiveConnectionState.CONNECTING -> "Connecting to JARVIS Live..."
         LiveConnectionState.RECONNECTING -> "Reconnecting automatically..."
         LiveConnectionState.LISTENING -> if (liveState.isMuted) "Microphone muted" else "Listening to your voice..."
         LiveConnectionState.SPEAKING -> "JARVIS is speaking..."
@@ -154,10 +154,12 @@ fun LiveVoiceScreen(
         } else {
             "Offline voice (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }})"
         }
-        LiveConnectionState.AUTH_ERROR -> "Gemini API key required"
+        LiveConnectionState.AUTH_ERROR -> "API key required"
         LiveConnectionState.QUOTA_ERROR -> "Rate limit reached"
         LiveConnectionState.NETWORK_ERROR -> "Connection lost"
-        LiveConnectionState.ERROR -> liveState.errorMessage.ifBlank { "Disconnected" }
+        LiveConnectionState.ERROR -> com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+            .sanitizeUserFacingError(liveState.errorMessage)
+            .ifBlank { "Disconnected" }
     }
 
     BoxWithConstraints(
@@ -473,9 +475,11 @@ fun LiveVoiceScreen(
                             color = palette.ink
                         )
                         Text(
-                            text = liveState.errorMessage.ifBlank {
-                                "Please verify your Gemini API key in Settings or check your connection."
-                            },
+                            text = com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                                .sanitizeUserFacingError(liveState.errorMessage)
+                                .ifBlank {
+                                    "Please verify your API key in Settings or check your connection."
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkSecondary,
                             textAlign = TextAlign.Center

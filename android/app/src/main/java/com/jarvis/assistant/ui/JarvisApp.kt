@@ -175,6 +175,7 @@ fun JarvisApp(
     val lastTurnDiagnostics by viewModel.lastTurnDiagnostics.collectAsStateWithLifecycle()
     val pipelineDiagnosticErrors by viewModel.pipelineDiagnosticErrors.collectAsStateWithLifecycle()
     val pcAutomationLabSnapshot by viewModel.pcAutomationLabSnapshot.collectAsStateWithLifecycle()
+    val thinkDeeperMode by viewModel.thinkDeeperMode.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -479,7 +480,10 @@ fun JarvisApp(
                                     sessionSegments = activeSessionSegments,
                                     chatErrorState = chatErrorState,
                                     onRetryChatError = viewModel::retryLastChatError,
-                                    onDismissChatError = viewModel::dismissChatError
+                                    onDismissChatError = viewModel::dismissChatError,
+                                    thinkDeeperMode = thinkDeeperMode,
+                                    onTapThinkDeeper = viewModel::onTapThinkDeeper,
+                                    onLongPressThinkDeeper = viewModel::onLongPressThinkDeeper
                                 )
                             }
                         }

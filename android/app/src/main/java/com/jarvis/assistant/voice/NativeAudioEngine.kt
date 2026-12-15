@@ -3,6 +3,7 @@ package com.jarvis.assistant.voice
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -22,6 +23,9 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.exp
 import kotlin.math.sqrt
 
 /**
@@ -77,6 +81,8 @@ class NativeAudioEngine(private val appContext: Context) {
 
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var oddPcmCarryByte: Byte? = null
     private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
 
     @Volatile
@@ -137,10 +143,15 @@ class NativeAudioEngine(private val appContext: Context) {
 
         audioRecord = record
         attachHardwareEffects(record.audioSessionId)
+        oddPcmCarryByte = null
 
         val isHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
-        val routeProfile = resolvePlaybackRouteProfile(isHeadsetConnected = isHeadset)
+        val routeProfile = resolvePlaybackRouteProfile(
+            isHeadsetConnected = isHeadset,
+            hardwareAecAttached = hardwareAecAttached.get()
+        )
         activeRouteProfile = routeProfile
+        registerBluetoothHotSwapCallback()
 
         val minPlayBuf = AudioTrack.getMinBufferSize(
             PLAYBACK_SAMPLE_RATE,
@@ -320,17 +331,39 @@ class NativeAudioEngine(private val appContext: Context) {
 
     fun enqueuePlaybackPcm(pcm24kMono: ByteArray) {
         if (!running.get() || pcm24kMono.isEmpty()) return
+        val aligned = alignPcm16WithCarryOver(pcm24kMono)
+        if (aligned.isEmpty()) return
         focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
-        if (!playbackQueue.offer(pcm24kMono)) {
+        if (!playbackQueue.offer(aligned)) {
             val dropped = playbackQueue.poll()
             if (dropped != null) {
                 queuedPlaybackBytes.addAndGet(-dropped.size)
             }
-            if (playbackQueue.offer(pcm24kMono)) {
-                queuedPlaybackBytes.addAndGet(pcm24kMono.size)
+            if (playbackQueue.offer(aligned)) {
+                queuedPlaybackBytes.addAndGet(aligned.size)
             }
         } else {
-            queuedPlaybackBytes.addAndGet(pcm24kMono.size)
+            queuedPlaybackBytes.addAndGet(aligned.size)
+        }
+    }
+
+    @Synchronized
+    private fun alignPcm16WithCarryOver(chunk: ByteArray): ByteArray {
+        val prev = oddPcmCarryByte
+        val combined = if (prev != null) {
+            ByteArray(chunk.size + 1).apply {
+                this[0] = prev
+                System.arraycopy(chunk, 0, this, 1, chunk.size)
+            }
+        } else {
+            chunk
+        }
+        return if (combined.size % 2 == 1) {
+            oddPcmCarryByte = combined[combined.lastIndex]
+            combined.copyOf(combined.size - 1)
+        } else {
+            oddPcmCarryByte = null
+            combined
         }
     }
 
@@ -369,6 +402,8 @@ class NativeAudioEngine(private val appContext: Context) {
         }
         captureThread = null
         playbackThread = null
+        oddPcmCarryByte = null
+        unregisterBluetoothHotSwapCallback()
 
         releaseHardwareEffects()
 
@@ -463,6 +498,46 @@ class NativeAudioEngine(private val appContext: Context) {
         return null
     }
 
+    private fun registerBluetoothHotSwapCallback() {
+        runCatching {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (audioDeviceCallback != null) return
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshHotSwapRoute()
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshHotSwapRoute()
+                }
+            }
+            am.registerAudioDeviceCallback(cb, null)
+            audioDeviceCallback = cb
+        }
+    }
+
+    private fun unregisterBluetoothHotSwapCallback() {
+        val cb = audioDeviceCallback ?: return
+        audioDeviceCallback = null
+        runCatching {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.unregisterAudioDeviceCallback(cb)
+        }
+    }
+
+    private fun refreshHotSwapRoute() {
+        val isHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
+        val nextProfile = resolvePlaybackRouteProfile(
+            isHeadsetConnected = isHeadset,
+            hardwareAecAttached = hardwareAecAttached.get()
+        )
+        activeRouteProfile = nextProfile
+        JarvisPipelineDiagnostics.recordAudioRouteStatus(
+            outputRoute = nextProfile.routeLabel,
+            hardwareAecAttached = hardwareAecAttached.get(),
+            postSpeechEchoLockoutMs = nextProfile.postSpeechEchoLockoutMs
+        )
+    }
+
     private fun abandonAudioFocus() {
         focusController.release(FOCUS_TAG_LIVE_SPEAKING)
         focusController.release(FOCUS_TAG_LIVE_LISTENING)
@@ -498,7 +573,13 @@ class NativeAudioEngine(private val appContext: Context) {
             }.getOrDefault(false)
         }
 
-        fun resolvePlaybackRouteProfile(isHeadsetConnected: Boolean): NativeAudioRouteProfile {
+        const val HARDWARE_AEC_ECHO_LOCKOUT_MS = 160L
+        const val FADE_RAMP_MS = 8
+
+        fun resolvePlaybackRouteProfile(
+            isHeadsetConnected: Boolean,
+            hardwareAecAttached: Boolean = true
+        ): NativeAudioRouteProfile {
             return if (isHeadsetConnected) {
                 NativeAudioRouteProfile(
                     isHeadsetOrEarbudsConnected = true,
@@ -512,8 +593,8 @@ class NativeAudioEngine(private val appContext: Context) {
                     isHeadsetOrEarbudsConnected = false,
                     playbackUsage = AudioAttributes.USAGE_ASSISTANT,
                     playbackContentType = AudioAttributes.CONTENT_TYPE_SPEECH,
-                    routeLabel = "SPEAKER_AEC_24K",
-                    postSpeechEchoLockoutMs = POST_SPEECH_ECHO_LOCKOUT_MS
+                    routeLabel = if (hardwareAecAttached) "SPEAKER_AEC_HW_24K" else "SPEAKER_AEC_SW_24K",
+                    postSpeechEchoLockoutMs = if (hardwareAecAttached) HARDWARE_AEC_ECHO_LOCKOUT_MS else POST_SPEECH_ECHO_LOCKOUT_MS
                 )
             }
         }
@@ -530,13 +611,13 @@ class NativeAudioEngine(private val appContext: Context) {
         }
 
         /**
-         * Applies a smooth 6ms (~144 samples at 24kHz) linear fade-in ramp on the first chunk
-         * of a speaking turn to eliminate onset clicks/pops.
+         * Applies a smooth 8ms (~192 samples at 24kHz) linear fade-in ramp on the first chunk
+         * of a speaking turn to eliminate onset clicks/pops while keeping 24kHz breath unfiltered.
          */
         fun applyMicroFadeIn(pcm16Le: ByteArray): ByteArray {
             if (pcm16Le.size < 8) return pcm16Le
             val out = pcm16Le.copyOf()
-            val rampSamples = minOf(144, out.size / 2)
+            val rampSamples = minOf((PLAYBACK_SAMPLE_RATE * FADE_RAMP_MS) / 1000, out.size / 2)
             for (s in 0 until rampSamples) {
                 val byteIdx = s * 2
                 val lo = out[byteIdx].toInt() and 0xFF
@@ -548,6 +629,78 @@ class NativeAudioEngine(private val appContext: Context) {
                 out[byteIdx + 1] = ((scaled shr 8) and 0xFF).toByte()
             }
             return out
+        }
+
+        /**
+         * Applies a smooth 8ms linear fade-out ramp on the tail of a speaking turn to prevent
+         * end-of-utterance pops.
+         */
+        fun applyMicroFadeOut(pcm16Le: ByteArray): ByteArray {
+            if (pcm16Le.size < 8) return pcm16Le
+            val out = pcm16Le.copyOf()
+            val totalSamples = out.size / 2
+            val rampSamples = minOf((PLAYBACK_SAMPLE_RATE * FADE_RAMP_MS) / 1000, totalSamples)
+            val startSample = totalSamples - rampSamples
+            for (s in 0 until rampSamples) {
+                val byteIdx = (startSample + s) * 2
+                val lo = out[byteIdx].toInt() and 0xFF
+                val hi = out[byteIdx + 1].toInt() shl 8
+                val sample = (hi or lo).toShort().toInt()
+                val gain = (rampSamples - s - 1).toFloat() / rampSamples.toFloat()
+                val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out[byteIdx] = (scaled and 0xFF).toByte()
+                out[byteIdx + 1] = ((scaled shr 8) and 0xFF).toByte()
+            }
+            return out
+        }
+
+        /**
+         * Computes a lightweight Spectral Flatness approximation (0.0 tonal voice .. 1.0 flat noise/fan)
+         * from 16-bit PCM frames for the Breath-Safe mic noise gate.
+         */
+        fun computeSpectralFlatnessApprox(pcm16Le: ByteArray): Float {
+            if (pcm16Le.size < 32) return 1.0f
+            val bands = 8
+            val totalSamples = pcm16Le.size / 2
+            val bandSize = (totalSamples / bands).coerceAtLeast(1)
+            var sumEnergy = 0.0
+            var sumLogEnergy = 0.0
+            for (b in 0 until bands) {
+                var e = 1e-9
+                val start = b * bandSize
+                val end = minOf(start + bandSize, totalSamples)
+                for (s in start until end) {
+                    val idx = s * 2
+                    val sample = ((pcm16Le[idx + 1].toInt() shl 8) or (pcm16Le[idx].toInt() and 0xFF)).toShort().toDouble() / 32768.0
+                    e += abs(sample)
+                }
+                val meanBand = e / (end - start).coerceAtLeast(1)
+                sumEnergy += meanBand
+                sumLogEnergy += ln(meanBand + 1e-9)
+            }
+            val arithMean = sumEnergy / bands
+            if (arithMean <= 1e-8) return 1.0f
+            val geomMean = exp(sumLogEnergy / bands)
+            return (geomMean / arithMean).toFloat().coerceIn(0f, 1f)
+        }
+
+        /**
+         * Pure 2-byte PCM alignment utility for chunked network streams.
+         */
+        fun alignPcm16EvenBytes(chunk: ByteArray, carryIn: Byte?): Pair<ByteArray, Byte?> {
+            val combined = if (carryIn != null) {
+                ByteArray(chunk.size + 1).apply {
+                    this[0] = carryIn
+                    System.arraycopy(chunk, 0, this, 1, chunk.size)
+                }
+            } else {
+                chunk
+            }
+            return if (combined.size % 2 == 1) {
+                combined.copyOf(combined.size - 1) to combined[combined.lastIndex]
+            } else {
+                combined to null
+            }
         }
 
         fun computeNormalizedRms(pcm16Le: ByteArray): Float {

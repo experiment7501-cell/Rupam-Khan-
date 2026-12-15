@@ -440,8 +440,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
     companion object {
         private const val TAG = "JarvisCallerPipeline"
-        private const val DEFAULT_CLOUD_SERVER_BASE_URL =
-            "https://ais-pre-z3zzxe47pyl5yji66pavqz-638226836144.asia-southeast1.run.app"
+        private const val DEFAULT_CLOUD_SERVER_BASE_URL = ""
         private const val PREFS_NAME = "CapWebViewSettings"
         private const val KEY_SERVER_BASE_URL = "server_base_url"
         private const val KEY_GEMINI_API_KEY = "jarvis_custom_gemini_api_key"
@@ -474,20 +473,20 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         private fun buildVoiceFailureDiagnostic(context: Context): String {
             if (!isNetworkAvailable(context)) {
-                return "No internet connection for Gemini voice."
+                return "No internet connection for JARVIS Voice."
             }
             val hasCustomKey = resolveConfiguredGeminiApiKey(context).isNotEmpty()
             return when {
                 hasCustomKey && lastDirectHttpStatus in listOf(400, 401, 403) ->
-                    "Gemini API key rejected (HTTP $lastDirectHttpStatus). Check your API key in Settings."
+                    "API key was rejected. Check your key in Settings."
                 hasCustomKey && lastDirectHttpStatus == 429 ->
-                    "Gemini API rate limit hit (HTTP 429). Retry shortly or check quota."
+                    "JARVIS Voice is temporarily busy. Please retry shortly."
                 !hasCustomKey && lastBackendHttpStatus in listOf(401, 403, 302) ->
-                    "Cloud voice endpoint requires authentication (HTTP $lastBackendHttpStatus). Add your Gemini API key in Settings."
+                    "JARVIS Voice requires an API key. Add your key in Settings."
                 !hasCustomKey && lastBackendHttpStatus == 0 ->
-                    "Could not reach JARVIS voice server. Add your Gemini API key in Settings for direct Gemini voice."
+                    "Could not reach JARVIS Voice right now. Check your API key in Settings."
                 else ->
-                    "Gemini voice synthesis failed (backend HTTP $lastBackendHttpStatus, direct HTTP $lastDirectHttpStatus). Check network & Gemini API key in Settings."
+                    "JARVIS Voice is temporarily unavailable. Check your connection and Settings."
             }
         }
 
@@ -1474,14 +1473,19 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 urgency = urgency,
                 relationship = relationship,
                 shouldSkip = shouldSkip,
-                skipReason = if (shouldSkip) reason.ifEmpty { "Gemini decided no reply needed (should_reply=false)" } else "",
+                skipReason = if (shouldSkip) {
+                    com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingText(reason)
+                        .ifEmpty { "JARVIS AI decided no reply needed" }
+                } else {
+                    ""
+                },
                 decision = if (shouldSkip) "IGNORE" else finalDecision,
                 confidence = finalConf,
                 riskFlags = finalFlags,
-                triageReason = reason.ifEmpty {
+                triageReason = com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingText(reason).ifEmpty {
                     if (finalFlags.contains("MONEY_UPI")) "Held as draft due to MONEY_UPI"
                     else if (shouldSkip) "No reply needed"
-                    else "Gemini context-aware $finalDecision (${(finalConf * 100).toInt()}%)"
+                    else "JARVIS AI context-aware $finalDecision (${(finalConf * 100).toInt()}%)"
                 },
                 replySource = replySource,
                 fallbackReason = ""
@@ -1673,66 +1677,69 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     diagnosticNotes.add("No Gemini API key configured")
                 }
 
-                // Secondary path: Cloud backend proxy
-                val historyArr = JSONArray()
-                val labeledLines = formatLabeledThreadTurns(
-                    threadTurns = request.threadTurns,
-                    conversationHistory = request.conversationHistory,
-                    previousJarvisReplies = request.previousJarvisReplies,
-                    assistantName = request.config.assistantName
-                ).split('\n').filter { it.isNotBlank() }
-                labeledLines.forEach { historyArr.put(it) }
-                val prevRepliesArr = JSONArray()
-                request.previousJarvisReplies.takeLast(6).forEach { prevRepliesArr.put(it) }
-                val screenArr = JSONArray()
-                request.screenContext.takeLast(8).forEach { screenArr.put(it) }
-
-                val payload = JSONObject().apply {
-                    put("userName", request.config.userName)
-                    put("userHonorific", request.config.userHonorific)
-                    put("assistantName", request.config.assistantName)
-                    put("appPackage", request.appPackage)
-                    put("appLabel", request.appLabel)
-                    put("senderName", request.sanitizedFirstName)
-                    put("sanitizedSenderFirstName", request.sanitizedFirstName)
-                    put("preferredSenderAddress", request.preferredRomanAddress)
-                    put("preferredSenderAddressBangla", request.preferredBanglaAddress)
-                    put("senderGenderConfidence", request.inferredGenderWireValue)
-                    put("activeThreadLanguage", request.activeThreadLanguage)
-                    put("alreadyInformedAway", request.alreadyInformedAway)
-                    put("incomingMessage", AutoReplyPromptSandbox.wrapIncomingMessageXml(request.incomingMessage))
-                    put("conversationHistory", historyArr)
-                    put("previousJarvisReplies", prevRepliesArr)
-                    put("screenContext", screenArr)
-                    put("isGroupConversation", request.isGroupConversation)
-                    put("availabilityStatus", request.config.groundedStatusSummary)
-                    put("hyperContextDossier", request.hyperContext.buildPrivacyScopedPromptDossier(request.config))
-                    if (request.config.customBusyMessage.isNotBlank()) {
-                        put("customBusyMessage", request.config.customBusyMessage.trim())
-                    }
-                }
-
-                val cloud = postJsonWithRetry("/api/autoreply/chat-reply", payload, context, readTimeoutMs = 10_000)
-                if (cloud != null && cloud.optBoolean("ok", false)) {
-                    val parsedCloud = parseStructuredAutoReplyJson(
-                        parsed = cloud,
-                        incomingMessage = request.incomingMessage,
-                        senderName = request.senderName,
-                        threadKey = request.threadKey,
-                        config = request.config,
-                        hyperContext = request.hyperContext,
-                        deterministicFlags = request.deterministicRiskFlags,
+                // Secondary path: Cloud backend proxy (strictly opt-in; skipped cleanly when unconfigured to avoid phantom Cloud HTTP 404)
+                val configuredCloudBaseUrl = resolveConfiguredServerBaseUrl(context).trim()
+                if (configuredCloudBaseUrl.isNotEmpty()) {
+                    val historyArr = JSONArray()
+                    val labeledLines = formatLabeledThreadTurns(
                         threadTurns = request.threadTurns,
+                        conversationHistory = request.conversationHistory,
                         previousJarvisReplies = request.previousJarvisReplies,
-                        replySource = "cloud"
-                    )
-                    if (parsedCloud != null) {
-                        return AutoReplyLlmResponse(result = parsedCloud, providerId = "cloud")
+                        assistantName = request.config.assistantName
+                    ).split('\n').filter { it.isNotBlank() }
+                    labeledLines.forEach { historyArr.put(it) }
+                    val prevRepliesArr = JSONArray()
+                    request.previousJarvisReplies.takeLast(6).forEach { prevRepliesArr.put(it) }
+                    val screenArr = JSONArray()
+                    request.screenContext.takeLast(8).forEach { screenArr.put(it) }
+
+                    val payload = JSONObject().apply {
+                        put("userName", request.config.userName)
+                        put("userHonorific", request.config.userHonorific)
+                        put("assistantName", request.config.assistantName)
+                        put("appPackage", request.appPackage)
+                        put("appLabel", request.appLabel)
+                        put("senderName", request.sanitizedFirstName)
+                        put("sanitizedSenderFirstName", request.sanitizedFirstName)
+                        put("preferredSenderAddress", request.preferredRomanAddress)
+                        put("preferredSenderAddressBangla", request.preferredBanglaAddress)
+                        put("senderGenderConfidence", request.inferredGenderWireValue)
+                        put("activeThreadLanguage", request.activeThreadLanguage)
+                        put("alreadyInformedAway", request.alreadyInformedAway)
+                        put("incomingMessage", AutoReplyPromptSandbox.wrapIncomingMessageXml(request.incomingMessage))
+                        put("conversationHistory", historyArr)
+                        put("previousJarvisReplies", prevRepliesArr)
+                        put("screenContext", screenArr)
+                        put("isGroupConversation", request.isGroupConversation)
+                        put("availabilityStatus", request.config.groundedStatusSummary)
+                        put("hyperContextDossier", request.hyperContext.buildPrivacyScopedPromptDossier(request.config))
+                        if (request.config.customBusyMessage.isNotBlank()) {
+                            put("customBusyMessage", request.config.customBusyMessage.trim())
+                        }
                     }
-                    diagnosticNotes.add("Cloud proxy returned empty reply")
-                } else {
-                    val cloudStatus = lastBackendHttpStatus
-                    diagnosticNotes.add(if (cloudStatus > 0) "Cloud HTTP $cloudStatus" else "Cloud proxy unreachable")
+
+                    val cloud = postJsonWithRetry("/api/autoreply/chat-reply", payload, context, readTimeoutMs = 10_000)
+                    if (cloud != null && cloud.optBoolean("ok", false)) {
+                        val parsedCloud = parseStructuredAutoReplyJson(
+                            parsed = cloud,
+                            incomingMessage = request.incomingMessage,
+                            senderName = request.senderName,
+                            threadKey = request.threadKey,
+                            config = request.config,
+                            hyperContext = request.hyperContext,
+                            deterministicFlags = request.deterministicRiskFlags,
+                            threadTurns = request.threadTurns,
+                            previousJarvisReplies = request.previousJarvisReplies,
+                            replySource = "cloud"
+                        )
+                        if (parsedCloud != null) {
+                            return AutoReplyLlmResponse(result = parsedCloud, providerId = "cloud")
+                        }
+                        diagnosticNotes.add("Cloud proxy returned empty reply")
+                    } else {
+                        val cloudStatus = lastBackendHttpStatus
+                        diagnosticNotes.add(if (cloudStatus > 0) "Cloud HTTP $cloudStatus" else "Cloud proxy unreachable")
+                    }
                 }
 
                 return AutoReplyLlmResponse(
@@ -1750,7 +1757,17 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val responseSchema = buildAutoReplyResponseSchema()
                 val errorTraces = mutableListOf<String>()
 
-                for (model in com.jarvis.assistant.voice.AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES) {
+                val queue = ArrayDeque(
+                    com.jarvis.assistant.voice.GeminiModelResolver
+                        .resolveChatModels(context, apiKey)
+                        .ifEmpty { com.jarvis.assistant.voice.AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES }
+                )
+                val attempted = mutableSetOf<String>()
+                var refreshedAfter404 = false
+
+                while (queue.isNotEmpty()) {
+                    val model = queue.removeFirst()
+                    if (!attempted.add(model)) continue
                     var body = buildThinkingAwareBody(
                         model = model,
                         sysPrompt = request.systemPrompt,
@@ -1788,6 +1805,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
                     if (outcome.json == null) {
                         errorTraces.add("$model: ${outcome.errorSummary}")
+                        if (outcome.httpStatus == 404 && !refreshedAfter404) {
+                            refreshedAfter404 = true
+                            val refreshed = com.jarvis.assistant.voice.GeminiModelResolver
+                                .refreshChatModelsAfter404(context, apiKey, model)
+                            refreshed.forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
+                        }
                         if (outcome.httpStatus == 401 || outcome.httpStatus == 403) {
                             break
                         }
@@ -2110,9 +2133,16 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 }
             }
 
-            // CLEAN LOCAL FALLBACK ENGINE (zero topic-word extraction, thread-matched language, he/him pronouns, full diagnostic reason logged)
-            val fallbackReason = diagnosticNotes.joinToString(" | ").ifBlank { "LLM provider unavailable" }
-            Log.w(TAG, "Auto-Reply using local fallback for $senderName ($appPackage): $fallbackReason")
+            // CLEAN LOCAL FALLBACK ENGINE (raw HTTP/model diagnostics routed strictly to hidden Dev Vault logs;
+            // user-facing Auto-Reply cards receive clean JARVIS-branded fallback copy)
+            val rawDiagnosticFallback = diagnosticNotes.joinToString(" | ").ifBlank { "LLM provider unavailable" }
+            Log.w(TAG, "Auto-Reply using local fallback for $senderName ($appPackage): $rawDiagnosticFallback")
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "AutoReply",
+                message = "Local fallback ($senderName/$appPackage): $rawDiagnosticFallback"
+            )
+            val fallbackReason = com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                .sanitizeAutoReplyFallbackReason(rawDiagnosticFallback)
 
             val fallbackLang = AutoReplyHyperContextEngine.detectLanguageWithThreadContinuity(
                 incomingMessage = incomingMessage,
@@ -2175,9 +2205,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 confidence = if (isFinancialHold) 0.72f else 0.85f,
                 riskFlags = deterministicFlags,
                 triageReason = if (isFinancialHold) {
-                    "Held as draft due to MONEY_UPI (Fallback: $fallbackReason)"
+                    "Held as draft due to MONEY_UPI ($fallbackReason)"
                 } else {
-                    "Local fallback: $fallbackReason"
+                    fallbackReason
                 },
                 replySource = "local_fallback",
                 fallbackReason = fallbackReason

@@ -74,7 +74,7 @@ import org.robolectric.annotation.Config
  * 8. 5-Tap Hidden Developer Vault unlock + strict 15-minute inactivity auto-lock + restart re-lock.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class JarvisFullAppForensicAuditTest {
 
     @get:Rule

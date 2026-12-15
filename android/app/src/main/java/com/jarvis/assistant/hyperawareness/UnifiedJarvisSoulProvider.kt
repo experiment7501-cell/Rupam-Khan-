@@ -428,6 +428,7 @@ object UnifiedJarvisSoulProvider {
     }
 
     const val MAX_V45_INJECTED_CONTEXT_TOKENS = 1_350
+    const val MAX_SOUL_SLOT_TOKENS = 1_450
     const val MAX_V5_INJECTED_CONTEXT_TOKENS = 1_450
     const val MAX_V45_EPISODIC_ITEMS = 8
     const val MAX_V45_SLANG_ITEMS = 3

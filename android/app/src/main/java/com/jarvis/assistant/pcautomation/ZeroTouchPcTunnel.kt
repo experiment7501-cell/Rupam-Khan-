@@ -774,6 +774,16 @@ class ZeroTouchPcTunnel private constructor(
         return resp.toString()
     }
 
+    /**
+     * JARVIS V6 — Pushes unified One-Soul state (3-language mode/register, mood, bond stage,
+     * Opinions/Parked vault snapshot) over the signed E2EE WSS tunnel to the Windows PC daemon.
+     */
+    suspend fun sendOneSoulSync(payloadJson: String): Boolean {
+        val payload = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return false
+        val resp = sendSignedRpc("one_soul_sync", payload, timeoutMs = 5_000L)
+        return resp?.optBoolean("ok", false) == true
+    }
+
     fun updateGuardianStatus(
         networkCallbackRegistered: Boolean? = null,
         bootReceiverArmed: Boolean? = null,

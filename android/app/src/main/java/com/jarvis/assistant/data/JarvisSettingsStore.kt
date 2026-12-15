@@ -48,6 +48,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
+        val LANGUAGE_MODE = stringPreferencesKey("language_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val VOICE_ENGINE = stringPreferencesKey("voice_engine")
@@ -61,6 +62,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val HAPTICS_INTENSITY = floatPreferencesKey("haptics_intensity")
         val PC_DAEMON_INSTALLER_BASE_URL = stringPreferencesKey("pc_daemon_installer_base_url")
+        val PC_WAKE_ON_LAN_MAC = stringPreferencesKey("pc_wake_on_lan_mac")
         val CONTACTS_SYNCED_AT = longPreferencesKey("contacts_synced_at")
         val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
         val MIGRATION_COMPLETED = booleanPreferencesKey("first_launch_migration_completed")
@@ -118,8 +120,16 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                 val explicit = storedRaw != null || syncPrefs.getBoolean(SYNC_KEY_EXPLICIT, false)
                 val resolvedKey = if (explicit) storedKey else legacyKey
 
+                val rawStoredPcUrl = prefs[Keys.PC_DAEMON_INSTALLER_BASE_URL]
+                val migratedPcUrl = JarvisSettings.migrateLegacyPcDaemonBaseUrl(rawStoredPcUrl)
+                val needsSilentUrlMigration = rawStoredPcUrl != null &&
+                    rawStoredPcUrl.trim().trimEnd('/') != migratedPcUrl
+                val storedLangMode = LanguageMode.fromWire(prefs[Keys.LANGUAGE_MODE])
+                val storedLang = storedLangMode.lockedLanguage ?: AssistantLanguage.fromWire(prefs[Keys.LANGUAGE])
+
                 val loaded = JarvisSettings(
-                    language = AssistantLanguage.fromWire(prefs[Keys.LANGUAGE]),
+                    language = storedLang,
+                    languageMode = storedLangMode,
                     themeMode = JarvisThemeMode.fromWire(prefs[Keys.THEME_MODE] ?: "light"),
                     geminiApiKey = resolvedKey,
                     voiceEngine = VoiceEnginePreference.GEMINI_AI,
@@ -132,9 +142,8 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     autoScreenVisionEnabled = prefs[Keys.AUTO_SCREEN_VISION] ?: false,
                     hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
                     hapticsIntensity = (prefs[Keys.HAPTICS_INTENSITY] ?: 0.70f).coerceIn(0.1f, 1.0f),
-                    pcDaemonInstallerBaseUrl = prefs[Keys.PC_DAEMON_INSTALLER_BASE_URL]?.trim()?.trimEnd('/')
-                        ?.ifEmpty { JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL }
-                        ?: JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
+                    pcDaemonInstallerBaseUrl = migratedPcUrl,
+                    pcWakeOnLanMac = prefs[Keys.PC_WAKE_ON_LAN_MAC].orEmpty().trim(),
                     contactsSyncedAtMs = prefs[Keys.CONTACTS_SYNCED_AT] ?: 0L,
                     lastAutoBackupAtMs = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
                     firstLaunchMigrationCompleted = prefs[Keys.MIGRATION_COMPLETED] ?: false
@@ -150,17 +159,25 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                 }
                 if (applied) {
                     applySideEffects(loaded)
+                    if (needsSilentUrlMigration) {
+                        runCatching {
+                            appContext.jarvisCoreSettingsDataStore.edit { p ->
+                                p[Keys.PC_DAEMON_INSTALLER_BASE_URL] = migratedPcUrl
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     private fun normalize(s: JarvisSettings): JarvisSettings = s.copy(
+        language = s.languageMode.lockedLanguage ?: s.language,
         geminiApiKey = JarvisSettings.sanitizeGeminiApiKey(s.geminiApiKey),
         voiceEngine = VoiceEnginePreference.GEMINI_AI,
         hapticsIntensity = s.hapticsIntensity.coerceIn(0.1f, 1.0f),
-        pcDaemonInstallerBaseUrl = s.pcDaemonInstallerBaseUrl.trim().trimEnd('/')
-            .ifEmpty { JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL }
+        pcDaemonInstallerBaseUrl = JarvisSettings.migrateLegacyPcDaemonBaseUrl(s.pcDaemonInstallerBaseUrl),
+        pcWakeOnLanMac = s.pcWakeOnLanMac.trim().uppercase()
     )
 
     private fun writeSyncGeminiKey(cleanKey: String) {
@@ -235,6 +252,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
     private suspend fun persist(s: JarvisSettings) {
         appContext.jarvisCoreSettingsDataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = s.language.wireValue
+            prefs[Keys.LANGUAGE_MODE] = s.languageMode.wireValue
             prefs[Keys.THEME_MODE] = s.themeMode.wireValue
             prefs[Keys.GEMINI_API_KEY] = s.geminiApiKey
             prefs[Keys.VOICE_ENGINE] = s.voiceEngine.wireValue
@@ -248,6 +266,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
             prefs[Keys.HAPTICS_ENABLED] = s.hapticsEnabled
             prefs[Keys.HAPTICS_INTENSITY] = s.hapticsIntensity
             prefs[Keys.PC_DAEMON_INSTALLER_BASE_URL] = s.pcDaemonInstallerBaseUrl
+            prefs[Keys.PC_WAKE_ON_LAN_MAC] = s.pcWakeOnLanMac
             prefs[Keys.CONTACTS_SYNCED_AT] = s.contactsSyncedAtMs
             prefs[Keys.LAST_AUTO_BACKUP_AT] = s.lastAutoBackupAtMs
             prefs[Keys.MIGRATION_COMPLETED] = s.firstLaunchMigrationCompleted

@@ -74,7 +74,8 @@ class GeminiChatClient(
         executeTool: suspend (String, JSONObject) -> JSONObject,
         consumeToolScreenshotBase64: () -> String? = { null },
         activeLanguage: com.jarvis.assistant.data.AssistantLanguage? = null,
-        attachment: com.jarvis.assistant.data.PendingChatAttachment? = null
+        attachment: com.jarvis.assistant.data.PendingChatAttachment? = null,
+        thinkDeeperEnabled: Boolean = false
     ): ChatStreamResult = withContext(Dispatchers.IO) {
         val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
@@ -82,7 +83,7 @@ class GeminiChatClient(
                 finalText = "",
                 toolLogs = emptyList(),
                 modelUsed = "",
-                error = "Gemini API Key is not configured yet. Open Settings -> Gemini API Key to add your key."
+                error = "API key is not configured yet. Open Settings to add your key."
             )
         }
 
@@ -135,7 +136,7 @@ class GeminiChatClient(
                         finalText = "",
                         toolLogs = emptyList(),
                         modelUsed = "",
-                        error = "Could not upload video to Gemini. Try a shorter clip or check your internet connection."
+                        error = "Could not upload video right now. Try a shorter clip or check your internet connection."
                     )
                 }
                 currentUserParts.put(
@@ -208,7 +209,11 @@ class GeminiChatClient(
         val accumulatedSources = linkedMapOf<String, GroundingSource>()
         val accumulatedQueries = linkedSetOf<String>()
         val accumulatedText = StringBuilder()
-        val thinkingBudget = resolveThinkingBudgetForPrompt(effectivePrompt, hasAnyAttachment)
+        val thinkingBudget = resolveThinkingBudgetForPrompt(
+            prompt = effectivePrompt,
+            hasMedia = hasAnyAttachment,
+            thinkDeeperEnabled = thinkDeeperEnabled
+        )
         var modelsToTry = GeminiModelResolver.resolveChatModels(appContext, cleanKey)
         var resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
         var didRefresh404 = false
@@ -321,7 +326,7 @@ class GeminiChatClient(
                     webSearchQueries = accumulatedQueries.toList(),
                     modelUsed = modelUsed,
                     httpStatus = lastHttpStatus,
-                    error = lastError.ifBlank { "Unable to reach Gemini right now." }
+                    error = lastError.ifBlank { "Unable to reach JARVIS Engine right now." }
                 )
             }
 
@@ -618,7 +623,7 @@ class GeminiChatClient(
                 return unary
             }
             if (outcome.error == null && outcome.emittedText.isEmpty() && outcome.functionCalls.isEmpty()) {
-                return outcome.copy(error = "Gemini returned an empty response.")
+                return outcome.copy(error = "JARVIS Engine returned an empty response.")
             }
         }
         return outcome
@@ -672,8 +677,8 @@ class GeminiChatClient(
                                 lowerErr.contains("invalid api key")
                             ))
                     val friendly = when {
-                        isAuthErr -> "Gemini API key rejected (HTTP $code). Verify your key in Settings."
-                        code == 429 -> "Gemini API rate limit hit (HTTP 429). Please retry in a few seconds."
+                        isAuthErr -> "API key rejected (HTTP $code). Verify your key in Settings."
+                        code == 429 -> "JARVIS Engine rate limit hit (HTTP 429). Please retry in a few seconds."
                         else -> extractFriendlyGeminiError(errText, code)
                     }
                     return SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
@@ -793,8 +798,8 @@ class GeminiChatClient(
                                     lowerErr.contains("invalid api key")
                                 ))
                         val friendly = when {
-                            isAuthErr -> "Gemini API key rejected (HTTP $code). Verify your key in Settings."
-                            code == 429 -> "Gemini API rate limit hit (HTTP 429). Please retry in a few seconds."
+                            isAuthErr -> "API key rejected (HTTP $code). Verify your key in Settings."
+                            code == 429 -> "JARVIS Engine rate limit hit (HTTP 429). Please retry in a few seconds."
                             else -> extractFriendlyGeminiError(raw, code)
                         }
                         return@use SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
@@ -834,7 +839,7 @@ class GeminiChatClient(
                 return res
             }
         }
-        return SingleRoundOutcome(httpStatus = 0, error = "Unable to reach Gemini right now.")
+        return SingleRoundOutcome(httpStatus = 0, error = "Unable to reach JARVIS Engine right now.")
     }
 
     private fun parseCandidateNode(
@@ -1006,7 +1011,12 @@ class GeminiChatClient(
          * `thinkingBudget = 0` for instant first-token latency; complex coding/analysis/media
          * turns leave `thinkingBudget` unset (`null`) so Gemini thinks freely.
          */
-        internal fun resolveThinkingBudgetForPrompt(prompt: String, hasMedia: Boolean): Int? {
+        internal fun resolveThinkingBudgetForPrompt(
+            prompt: String,
+            hasMedia: Boolean,
+            thinkDeeperEnabled: Boolean = false
+        ): Int? {
+            if (thinkDeeperEnabled) return 4096
             if (hasMedia) return null
             val trimmed = prompt.trim()
             if (trimmed.isEmpty()) return 0

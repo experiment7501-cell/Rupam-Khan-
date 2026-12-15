@@ -244,7 +244,7 @@ object CreatorAttributionGuard {
  * Meta-Evolution Project Detector (`SelfProjectDetector`).
  *
  * Fires `SELF_EVOLUTION_CONTEXT` ONLY on high-confidence project anchors in chat or Visual Co-Presence:
- * - Repository/codebase symbols (`Jarvis-chat-bot-`, `UnifiedJarvisSoulProvider`,
+ * - Repository/codebase symbols (`Rupam-Khan-`, `UnifiedJarvisSoulProvider`,
  *   `NativeVocalMicroExpressionDirector`, `JarvisAutonomousDatabase`, `SelfIdentityManifestRepository`, etc.)
  * - OR current `companionName` combined explicitly with upgrade/bug-fix/code/rename intent.
  * NEVER triggers falsely on random YouTube coding videos or generic Android tutorials.
@@ -252,7 +252,7 @@ object CreatorAttributionGuard {
 object SelfProjectDetector {
 
     private val HIGH_CONFIDENCE_PROJECT_ANCHORS = listOf(
-        "jarvis-chat-bot-",
+        "rupam-khan-",
         "unifiedjarvissoulprovider",
         "nativevocalmicroexpressiondirector",
         "jarvisautonomousdatabase",

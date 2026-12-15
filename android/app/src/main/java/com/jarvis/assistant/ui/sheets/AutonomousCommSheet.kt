@@ -1731,33 +1731,47 @@ fun AutonomousCommSheet(
                             statusBgColor = palette.insetTop
                         }
                     }
-                    val sourceBadge: Triple<String, Color, Color>? = when (chat.replySource.lowercase(Locale.ROOT)) {
-                        "gemini" -> Triple(
-                            "Gemini AI",
-                            palette.tealAccentText,
-                            palette.tealMid.copy(alpha = 0.14f)
-                        )
-                        "cloud" -> Triple(
-                            "Cloud AI",
-                            palette.tealAccentText,
-                            palette.tealMid.copy(alpha = 0.12f)
-                        )
-                        "local_fallback" -> Triple(
-                            "Local Fallback",
-                            palette.terracottaAccentText,
-                            palette.terracottaMid.copy(alpha = 0.18f)
-                        )
-                        "deterministic_boundary" -> Triple(
-                            "Boundary Guard",
-                            palette.terracottaAccentText,
-                            palette.terracottaMid.copy(alpha = 0.16f)
-                        )
-                        "deterministic_emergency_ack" -> Triple(
-                            "Emergency Ack",
-                            palette.terracottaAccentText,
-                            palette.terracottaMid.copy(alpha = 0.22f)
-                        )
-                        else -> null
+                    val normalizedSource = chat.replySource.trim().lowercase(Locale.ROOT)
+                    val formattedSourceLabel = com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                        .formatAutoReplySourceBadge(chat.replySource)
+                    val sourceBadge: Triple<String, Color, Color>? = if (formattedSourceLabel != null) {
+                        when {
+                            normalizedSource == "gemini" ||
+                                normalizedSource == "jarvis" ||
+                                normalizedSource == "jarvis_ai" ||
+                                normalizedSource.contains("gemini") -> Triple(
+                                formattedSourceLabel,
+                                palette.tealAccentText,
+                                palette.tealMid.copy(alpha = 0.14f)
+                            )
+                            normalizedSource == "cloud" || normalizedSource == "jarvis_cloud" -> Triple(
+                                formattedSourceLabel,
+                                palette.tealAccentText,
+                                palette.tealMid.copy(alpha = 0.12f)
+                            )
+                            normalizedSource == "local_fallback" || normalizedSource == "local" -> Triple(
+                                formattedSourceLabel,
+                                palette.terracottaAccentText,
+                                palette.terracottaMid.copy(alpha = 0.18f)
+                            )
+                            normalizedSource == "deterministic_boundary" -> Triple(
+                                formattedSourceLabel,
+                                palette.terracottaAccentText,
+                                palette.terracottaMid.copy(alpha = 0.16f)
+                            )
+                            normalizedSource == "deterministic_emergency_ack" -> Triple(
+                                formattedSourceLabel,
+                                palette.terracottaAccentText,
+                                palette.terracottaMid.copy(alpha = 0.22f)
+                            )
+                            else -> Triple(
+                                formattedSourceLabel,
+                                palette.inkSecondary,
+                                palette.insetTop
+                            )
+                        }
+                    } else {
+                        null
                     }
                     val linkedFollowUp = pendingFollowUps.firstOrNull { fu ->
                         fu.isActive && fu.sourceMessageId.isNotBlank() && fu.sourceMessageId == chat.id
@@ -1867,9 +1881,11 @@ fun AutonomousCommSheet(
                                 color = palette.tealAccentText
                             )
                         }
-                        if (chat.fallbackReason.isNotBlank()) {
+                        val displayFallbackReason = com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                            .sanitizeAutoReplyFallbackReason(chat.fallbackReason)
+                        if (displayFallbackReason.isNotBlank()) {
                             Text(
-                                text = "Fallback: ${chat.fallbackReason}",
+                                text = "Fallback: $displayFallbackReason",
                                 modifier = Modifier.testTag("comm_hist_fallback_reason_${chat.id}"),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.5.sp,
@@ -1878,8 +1894,10 @@ fun AutonomousCommSheet(
                                 color = palette.terracottaAccentText
                             )
                         }
-                        val effectiveReason = chat.auditReason.takeIf { reason ->
-                            reason.isNotBlank() && reason != chat.fallbackReason.trim()
+                        val sanitizedAuditReason = com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                            .sanitizeAutoReplyAuditReason(chat.auditReason)
+                        val effectiveReason = sanitizedAuditReason.takeIf { reason ->
+                            reason.isNotBlank() && reason != displayFallbackReason
                         }
                         val meta = listOfNotNull(
                             timeFormatter.format(Date(chat.timestampMs)),

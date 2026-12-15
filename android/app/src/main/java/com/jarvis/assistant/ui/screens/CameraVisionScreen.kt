@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Icon
@@ -161,7 +163,10 @@ fun CameraVisionScreen(
             }
 
             // Top-Center: Clean crisp white status label
+            val isPrivacyPaused by com.jarvis.assistant.privacy.PrivacyShieldFirewall
+                .isManuallyPaused.collectAsStateWithLifecycle()
             val statusLabel = when {
+                isPrivacyPaused -> "Privacy Shield · Paused"
                 !hasCameraPermission -> "Camera permission needed"
                 liveState.connectionState.isTerminalError -> "Connection error"
                 liveState.connectionState == LiveConnectionState.CONNECTING -> "Connecting camera..."
@@ -190,11 +195,27 @@ fun CameraVisionScreen(
                     .padding(horizontal = 6.dp)
             )
 
-            // Top-Right: Adaptive 48dp Incognito + Torch + Flip Buttons
+            // Top-Right: Adaptive 48dp Privacy Shield Pause + Incognito + Torch + Flip Buttons
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("camera_privacy_shield_button"),
+                    tone = if (isPrivacyPaused) ClayTone.DANGER else ClayTone.SOFT,
+                    cornerRadius = 24.dp,
+                    enforceMinTouchTarget = true,
+                    onClick = { com.jarvis.assistant.privacy.PrivacyShieldFirewall.toggleManualPause() }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = if (isPrivacyPaused) "Resume Vision Privacy Shield" else "Pause Vision Privacy Shield",
+                        tint = if (isPrivacyPaused) Color.White else palette.ink,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
                 AnimatedContent(
                     targetState = liveState.isIncognitoLive,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },

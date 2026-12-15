@@ -691,7 +691,7 @@ fun Phase4DeviceV45SentientSummaryCard(
                     color = palette.ink
                 )
                 Text(
-                    text = "Prompt budget: ${summary.lastPromptEstimatedTokens}/1350 tok · SQLite v18 WAL",
+                    text = "Prompt budget: ${summary.lastPromptEstimatedTokens}/${com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider.MAX_SOUL_SLOT_TOKENS} tok · SQLite v${com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.DB_VERSION} WAL",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = palette.inkMuted
                 )

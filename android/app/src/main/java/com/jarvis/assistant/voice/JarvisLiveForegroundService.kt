@@ -171,7 +171,7 @@ class JarvisLiveForegroundService : Service() {
                 "JARVIS Live Voice & Vision",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps JARVIS real-time Gemini Live voice and vision active"
+                description = "Keeps JARVIS real-time Live voice and vision active"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)

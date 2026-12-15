@@ -44,7 +44,7 @@ import java.time.Duration
  *    - Renders full-screen inside the Activity window with zero clipped bottom shutter/dock controls.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class LiveHangupAndCameraLayoutComposeTest {
 
     @get:Rule

@@ -108,12 +108,27 @@ object JarvisFreshStartWiper {
             IdentityRenameBridge.clearForTesting()
             com.jarvis.assistant.voice.GeminiModelResolver.clearAllOverridesAndCache(appCtx)
             com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.clearRuntimeStateForWipe(appCtx, nowMs)
+            LanguageSoulEngine.resetToDay0()
+            CuriosityEngine.resetToDay0()
+            AntiRepetitionLedger.resetToDay0(appCtx)
+            LivingVaultsSoulBridge.resetToDay0()
+            runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
             JarvisPipelineDiagnostics.clearAll()
 
             // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows
             val cleanBond = BondEscalationEngine.resetBondToStage1(appCtx, nowMs)
             val cleanAffective = AffectiveNeuroEngine.resetToDay0FreshStartSync(appCtx, nowMs)
             SelfIdentityManifestRepository.loadOrInitialize(appCtx, nowMs = nowMs)
+            ReactiveTimeMoodEngine.updateSignals(
+                userName = "",
+                languageMode = LanguageSoulEngine.currentMode,
+                register = LanguageSoulEngine.activeRegister,
+                pcConnected = false,
+                isIncognito = false,
+                pendingAutoReplies = 0,
+                openLoopHint = "",
+                nowMs = nowMs
+            )
 
             FreshStartWipeReport(
                 success = true,

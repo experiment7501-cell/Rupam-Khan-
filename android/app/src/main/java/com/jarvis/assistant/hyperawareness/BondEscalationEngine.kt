@@ -78,6 +78,13 @@ object BondEscalationEngine {
         return loaded
     }
 
+    /**
+     * Single authoritative Bond -> Stage derivation function across all UI, prompts, and sync.
+     * Guarantees impossible states like Bond=100 / Stage 1 can never occur.
+     */
+    fun deriveBondStageFromScore(bondScore: Int): BondStage =
+        BondStage.fromScore(bondScore.coerceIn(0, 100))
+
     fun getCurrentState(context: Context): CompanionBondStateRecord {
         return refreshFromDb(context)
     }
@@ -328,7 +335,14 @@ object BondEscalationEngine {
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
         synchronized(stateLock) {
             val current = db.getCompanionBondState()
-            val updated = transform(current).copy(updatedAtMs = nowMs)
+            val rawUpdated = transform(current)
+            val clampedBond = rawUpdated.bondScore.coerceIn(0, 100)
+            val derivedStageNum = deriveBondStageFromScore(clampedBond).stageNumber
+            val updated = rawUpdated.copy(
+                bondScore = clampedBond,
+                highestUnlockedStage = maxOf(rawUpdated.highestUnlockedStage, derivedStageNum),
+                updatedAtMs = nowMs
+            )
             val saved = db.upsertCompanionBondState(updated)
             _bondState.value = saved
             return saved

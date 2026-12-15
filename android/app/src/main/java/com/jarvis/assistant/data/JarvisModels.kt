@@ -26,6 +26,47 @@ enum class AssistantLanguage(
     }
 }
 
+/**
+ * JARVIS V6 Ultimate — Hybrid 3-Language Control Mode (`Auto` + `Strict Lock`).
+ * - `AUTO`: Dynamically switches across Hinglish, Banglish, and English per turn (default Hinglish),
+ *   ignoring 2–3 borrowed English technical terms so mid-sentence mixing never triggers false flips.
+ * - `HINGLISH_LOCK` / `BANGLISH_LOCK` / `ENGLISH_LOCK`: Stays 100% locked to that register unless
+ *   Settings changes or the user explicitly asks JARVIS to switch.
+ */
+enum class LanguageMode(
+    val wireValue: String,
+    val displayLabel: String,
+    val subtitle: String,
+    val lockedLanguage: AssistantLanguage?
+) {
+    AUTO("auto", "Auto", "Adapts to Hinglish, Banglish & English (Hinglish default)", null),
+    HINGLISH_LOCK("hinglish_lock", "Hinglish", "Strict Lock · Hinglish unless you ask to switch", AssistantLanguage.HINGLISH),
+    BANGLISH_LOCK("banglish_lock", "Banglish", "Strict Lock · Banglish unless you ask to switch", AssistantLanguage.BENGLISH),
+    ENGLISH_LOCK("english_lock", "English", "Strict Lock · English unless you ask to switch", AssistantLanguage.ENGLISH);
+
+    val isStrictLock: Boolean
+        get() = lockedLanguage != null
+
+    companion object {
+        fun fromWire(raw: String?): LanguageMode {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return when (clean) {
+                "auto" -> AUTO
+                "hinglish_lock", "hinglish" -> HINGLISH_LOCK
+                "banglish_lock", "benglish_lock", "banglish", "benglish" -> BANGLISH_LOCK
+                "english_lock", "english" -> ENGLISH_LOCK
+                else -> AUTO
+            }
+        }
+
+        fun fromLegacyLanguage(language: AssistantLanguage): LanguageMode = when (language) {
+            AssistantLanguage.HINGLISH -> HINGLISH_LOCK
+            AssistantLanguage.BENGLISH -> BANGLISH_LOCK
+            AssistantLanguage.ENGLISH -> ENGLISH_LOCK
+        }
+    }
+}
+
 enum class JarvisThemeMode(val wireValue: String, val label: String) {
     SYSTEM("system", "System"),
     LIGHT("light", "Warm Cotton"),
@@ -43,7 +84,7 @@ enum class JarvisThemeMode(val wireValue: String, val label: String) {
 }
 
 enum class VoiceEnginePreference(val wireValue: String, val label: String, val subtitle: String) {
-    GEMINI_AI("gemini", "JARVIS Original (Gemini AI)", "Authentic Gemini studio voice · Default"),
+    GEMINI_AI("gemini", "JARVIS Original", "Authentic JARVIS studio voice · Default"),
     OFFLINE_NEURAL("offline_neural", "Offline Neural", "Runs on device · No API usage"),
     DEVICE_TTS("device", "System Voice", "Built-in speech · Instant");
 
@@ -102,6 +143,7 @@ enum class MainTab(val route: String, val label: String) {
 @Immutable
 data class JarvisSettings(
     val language: AssistantLanguage = AssistantLanguage.HINGLISH,
+    val languageMode: LanguageMode = LanguageMode.AUTO,
     val themeMode: JarvisThemeMode = JarvisThemeMode.LIGHT,
     val geminiApiKey: String = "",
     val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_AI,
@@ -115,6 +157,7 @@ data class JarvisSettings(
     val hapticsEnabled: Boolean = true,
     val hapticsIntensity: Float = 0.70f,
     val pcDaemonInstallerBaseUrl: String = DEFAULT_PC_DAEMON_INSTALLER_BASE_URL,
+    val pcWakeOnLanMac: String = "",
     val contactsSyncedAtMs: Long = 0L,
     val lastAutoBackupAtMs: Long = 0L,
     val firstLaunchMigrationCompleted: Boolean = false
@@ -123,8 +166,45 @@ data class JarvisSettings(
         get() = isValidGeminiApiKeyFormat(geminiApiKey)
 
     companion object {
+        /**
+         * Single authoritative canonical GitHub Raw root for V6 PC Daemon setup & offline exports.
+         */
         const val DEFAULT_PC_DAEMON_INSTALLER_BASE_URL: String =
-            "https://raw.githubusercontent.com/experiment7501-cell/Jarvis-chat-bot-/main/pc_daemon"
+            "https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon"
+
+        private val RETIRED_REPO_SEGMENT = "experiment7501-cell/" + "jarvis-" + "chat-bot-"
+        private val RETIRED_VERCEL_HOST = "vercel" + ".app"
+
+        /**
+         * Silently migrates retired legacy repository URLs, retired serverless hosts, blank, or
+         * non-HTTPS placeholders to the canonical `Rupam-Khan-` URL while preserving intentional custom URLs.
+         */
+        fun migrateLegacyPcDaemonBaseUrl(raw: String?): String {
+            val clean = raw.orEmpty().trim().trimEnd('/')
+            if (clean.isBlank()) return DEFAULT_PC_DAEMON_INSTALLER_BASE_URL
+            if (!clean.startsWith("https://", ignoreCase = true)) {
+                return DEFAULT_PC_DAEMON_INSTALLER_BASE_URL
+            }
+            val lower = clean.lowercase()
+            if (lower.contains(RETIRED_REPO_SEGMENT.lowercase()) ||
+                lower.contains(RETIRED_VERCEL_HOST) ||
+                lower.contains("example.com") ||
+                lower.contains("<your")
+            ) {
+                return DEFAULT_PC_DAEMON_INSTALLER_BASE_URL
+            }
+            return clean
+        }
+
+        fun isLegacyPcDaemonBaseUrl(raw: String?): Boolean {
+            val clean = raw.orEmpty().trim().trimEnd('/')
+            if (clean.isBlank()) return true
+            val lower = clean.lowercase()
+            return !lower.startsWith("https://") ||
+                lower.contains(RETIRED_REPO_SEGMENT.lowercase()) ||
+                lower.contains(RETIRED_VERCEL_HOST) ||
+                lower.contains("example.com")
+        }
 
         fun sanitizeGeminiApiKey(raw: String): String {
             var clean = raw.trim()

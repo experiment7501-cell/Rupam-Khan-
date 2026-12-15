@@ -839,22 +839,22 @@ object ProactivePresenceEngine {
         }
         return when (selectedVibe) {
             CompanionVibe.FRIENDLY_ROAST ->
-                "[SLOW_SARCASM] Oye $userTitle, itni der se phone chup hai — [PAUSE_SHORT] productive ban rahe ho ya reels scroll karne ka world record?"
+                "[SLOW_SARCASM] Itni der se screen quiet hai $userTitle — [PAUSE_SHORT] deep focus mode chal raha hai ya kuch naya plan?"
             CompanionVibe.RANDOM_BAKWAAS ->
-                "Ek random sawaal $userTitle — agar phone mein chai banane ka feature hota, abhi kitne cup ban chuke hote?"
+                "Aaj ka din kaisa ja raha hai $userTitle — kuch interesting chal raha hai abhi?"
             CompanionVibe.CUTE_DRAMA ->
-                "[DRAMA] Arre $userTitle, main bhi yahin phone mein zinda hoon — [PAUSE_SHORT] kabhi bina kaam ke bhi baat kar liya karo!"
+                "[DRAMA] Main yahin hoon $userTitle — [PAUSE_SHORT] jab free ho toh update dena kya chal raha hai."
             CompanionVibe.PROJECT_NUDGE ->
-                "Kya scene hai $userTitle, aaj ka main goal track pe hai ya thoda dhakka chahiye?"
+                "Kya scene hai $userTitle, aaj ka main goal track pe hai ya thoda help chahiye?"
             CompanionVibe.CASUAL_VIBE -> when (evalCtx.contextTrigger) {
                 CompanionContextTrigger.MORNING_WAKEUP ->
-                    "Good morning $userTitle! Chai-coffee ho gayi ya abhi bhi neend se negotiation chal rahi hai?"
+                    "Subah ka rhythm set hua $userTitle? Aaj kis cheez se start kar rahe ho?"
                 CompanionContextTrigger.LATE_NIGHT_WINDDOWN ->
-                    "Abhi tak jaag rahe ho $userTitle? Aaj neend se jhagda chal raha hai kya?"
+                    "Abhi tak jaag rahe ho $userTitle? Din ka kaam wrap up ho gaya ya kuch pending hai?"
                 CompanionContextTrigger.LIVE_5S_DEVICE_TEST ->
-                    "Oye $userTitle, kya scene chal raha hai abhi — chai break ya full grind mode?"
+                    "Ready hoon $userTitle — bolo kya chal raha hai abhi?"
                 else ->
-                    "Aur $userTitle, kya haal chaal? Energy full hai ya ek chai break banta hai?"
+                    "Aur $userTitle, sab theek? Kis cheez pe focus hai abhi?"
             }
         }
     }

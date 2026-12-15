@@ -20,29 +20,25 @@ data class ExportedPcDaemonBundle(
 )
 
 /**
- * JARVIS V5.6 — 1-Command Windows PowerShell Setup Generator & Complete Offline Multi-File Bundle Exporter.
+ * JARVIS V6 Ultimate — 1-Command Windows PowerShell Setup Generator & Complete Offline Multi-File Bundle Exporter.
  *
- * - Online 1-Command PowerShell One-Liner defaults to:
- *   `https://raw.githubusercontent.com/experiment7501-cell/Jarvis-chat-bot-/main/pc_daemon`
- *   (editable inside the 5-Tap Hidden Developer Vault).
- * - Offline Export zips ALL modular files from `assets/pc_daemon/` (`install_jarvis_pc.ps1`,
- *   `uninstall_jarvis_pc.ps1`, `jarvis_pc_daemon.py`, `kill_switch.py`, `requirements.txt`,
- *   and all Python modules under `handlers/`) into `cacheDir/pc_daemon_exports/` (registered in `file_paths.xml`)
- *   so Windows NEVER hits `ModuleNotFoundError`.
+ * - Online 1-Command PowerShell One-Liner defaults strictly to:
+ *   `https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon`
+ *   (editable inside the 5-Tap Hidden Developer Vault; legacy URLs auto-migrate silently).
+ * - Offline Export zips ALL modular V5.6 + V6 files from `assets/pc_daemon/` (`install_jarvis_pc.ps1`,
+ *   `uninstall_jarvis_pc.ps1`, `jarvis_pc_daemon.py`, `kill_switch.py`, `ptt_overlay.py`,
+ *   `display_mapper.py`, `audio_shield.py`, `context_sensor.py`, `smart_clipboard.py`,
+ *   `health_guardian.py`, `requirements.txt`, and all Python modules under `handlers/`) into
+ *   `cacheDir/pc_daemon_exports/` (registered in `file_paths.xml`) so Windows NEVER hits `ModuleNotFoundError`.
  */
 object PcDaemonBundleExporter {
 
     const val ASSET_DIR: String = "pc_daemon"
     const val EXPORT_SUBDIR: String = "pc_daemon_exports"
-    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V56_OfflineBundle.zip"
+    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V6_OfflineBundle.zip"
 
     fun normalizeInstallerBaseUrl(raw: String): String {
-        val clean = raw.trim().trimEnd('/')
-        if (clean.isBlank()) return JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL
-        if (!clean.startsWith("https://", ignoreCase = true)) {
-            return JarvisSettings.DEFAULT_PC_DAEMON_INSTALLER_BASE_URL
-        }
-        return clean
+        return JarvisSettings.migrateLegacyPcDaemonBaseUrl(raw)
     }
 
     /**

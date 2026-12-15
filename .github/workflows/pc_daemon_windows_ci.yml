@@ -1,4 +1,4 @@
-name: PC Daemon V5.6 Windows CI
+name: PC Daemon V6 Ultimate Windows CI
 
 on:
   push:
@@ -44,8 +44,8 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File pc_daemon/install_jarvis_pc.ps1 -DryRun
           pwsh -NoProfile -ExecutionPolicy Bypass -File pc_daemon/uninstall_jarvis_pc.ps1 -DryRun
 
-      - name: Verify Daemon Dry-Run CLI & 108 Capabilities
+      - name: Verify Daemon Dry-Run CLI & 108+7 Capabilities
         run: python pc_daemon/jarvis_pc_daemon.py --dry-run-check
 
-      - name: Run Full PC Daemon E2E Pytest Suite (8 Suites + 108/108 Non-Stub AST Audit)
-        run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py
+      - name: Run Full PC Daemon V5.6 + V6 E2E Pytest Suites (108+7 Non-Stub AST Audit)
+        run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py pc_daemon/tests/test_pc_daemon_v6_e2e.py

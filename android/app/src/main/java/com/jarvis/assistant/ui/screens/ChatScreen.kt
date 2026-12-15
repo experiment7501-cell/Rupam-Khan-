@@ -27,10 +27,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -180,7 +183,10 @@ fun ChatScreen(
     sessionSegments: List<LiveSessionSegmentRecord> = emptyList(),
     chatErrorState: com.jarvis.assistant.ui.ChatErrorBannerState? = null,
     onRetryChatError: () -> Unit = {},
-    onDismissChatError: () -> Unit = {}
+    onDismissChatError: () -> Unit = {},
+    thinkDeeperMode: com.jarvis.assistant.ui.ThinkDeeperMode = com.jarvis.assistant.ui.ThinkDeeperMode.OFF,
+    onTapThinkDeeper: () -> Unit = {},
+    onLongPressThinkDeeper: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -732,23 +738,19 @@ fun ChatScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = chatErrorState.message,
+                            text = com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingError(
+                                rawError = chatErrorState.message,
+                                httpStatus = chatErrorState.httpStatus
+                            ),
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = palette.ink,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("chat_error_banner_message")
                         )
-                        if (chatErrorState.modelId.isNotBlank() || chatErrorState.httpStatus > 0) {
-                            val meta = buildString {
-                                if (chatErrorState.modelId.isNotBlank()) append(chatErrorState.modelId)
-                                if (chatErrorState.httpStatus > 0) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("HTTP ${chatErrorState.httpStatus}")
-                                }
-                            }
+                        if (chatErrorState.retryable) {
                             Text(
-                                text = meta,
+                                text = "JARVIS Engine · Tap Retry to try again",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp
@@ -949,6 +951,59 @@ fun ChatScreen(
                 }
             }
 
+            // V6 1-Tap Glowing "Think Deeper" Pill (Tap = 1-turn auto-revert · Long-Press = Sticky)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val thinkActive = thinkDeeperMode != com.jarvis.assistant.ui.ThinkDeeperMode.OFF
+                val thinkLabel = when (thinkDeeperMode) {
+                    com.jarvis.assistant.ui.ThinkDeeperMode.OFF -> "Think Deeper"
+                    com.jarvis.assistant.ui.ThinkDeeperMode.ONE_TURN -> "Think Deeper · 1 turn"
+                    com.jarvis.assistant.ui.ThinkDeeperMode.STICKY -> "Think Deeper · Sticky"
+                }
+                @OptIn(ExperimentalFoundationApi::class)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (thinkActive) palette.tealMid.copy(alpha = 0.18f) else palette.insetTop
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (thinkActive) palette.tealAccentText else palette.divider,
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                        .combinedClickable(
+                            onClick = onTapThinkDeeper,
+                            onLongClick = onLongPressThinkDeeper
+                        )
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                        .testTag("chat_think_deeper_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = "Toggle Think Deeper reasoning",
+                        tint = if (thinkActive) palette.tealAccentText else palette.inkMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = thinkLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (thinkActive) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 11.sp
+                        ),
+                        color = if (thinkActive) palette.tealAccentText else palette.inkSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+
             // Sculpted Recessed Clay Composer Bar matching v87
             Box(
                 modifier = Modifier
@@ -956,7 +1011,7 @@ fun ChatScreen(
                     .padding(
                         start = 14.dp,
                         end = 14.dp,
-                        top = 12.dp,
+                        top = 6.dp,
                         bottom = dockClearanceDp
                     ),
                 contentAlignment = Alignment.Center
@@ -1566,6 +1621,16 @@ private fun ChatBubbleRow(
                             onCopy()
                         }
                     )
+
+                    val workbenchPayload = remember(message.text) {
+                        com.jarvis.assistant.ui.components.VisualWorkbenchSanitizer
+                            .extractFromAssistantText(message.text)
+                    }
+                    if (workbenchPayload != null) {
+                        com.jarvis.assistant.ui.components.VisualWorkbenchCard(
+                            payload = workbenchPayload
+                        )
+                    }
 
                     // Web Search Grounding Queries & Citation Chips (groundingMetadata)
                     if (message.webSearchQueries.isNotEmpty() || message.groundingSources.isNotEmpty()) {

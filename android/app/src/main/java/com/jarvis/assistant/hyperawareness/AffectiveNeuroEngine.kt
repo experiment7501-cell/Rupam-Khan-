@@ -32,6 +32,29 @@ object AffectiveNeuroEngine {
     const val QUIET_CARE_AFTERGLOW_MS = 2L * 3600_000L
     const val PLAYFUL_BUZZ_AFTERGLOW_MS = 2L * 3600_000L
 
+    // V6 Neuro Homeostasis Guards (eliminates Day-0 Attachment=96 / V=99 runaway spikes)
+    const val MAX_VALENCE_DELTA_PER_TURN = 10f
+    const val MAX_AROUSAL_DELTA_PER_TURN = 10f
+    const val MAX_ATTACHMENT_DELTA_PER_TURN = 3.5f
+
+    private val SUB_TURN_FRAGMENT_REGEX = Regex(
+        "^(?:uh+|um+|hm+|hmm+|ah+|oh+|er+|a|an|the|ok|k)$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isSubTurnAudioFragment(text: String): Boolean {
+        val clean = DirectedSpeechGate.stripControlTags(text).trim()
+        return clean.length < 3 || SUB_TURN_FRAGMENT_REGEX.matches(clean)
+    }
+
+    fun stageAttachmentSoftCap(stageNumber: Int): Float = when (stageNumber.coerceIn(1, 5)) {
+        1 -> 48f
+        2 -> 64f
+        3 -> 78f
+        4 -> 90f
+        else -> 100f
+    }
+
     @Volatile
     var clockOverrideForTesting: Clock? = null
 
@@ -242,13 +265,40 @@ object AffectiveNeuroEngine {
         nowMillis: Long = nowMs()
     ): JarvisAffectiveStateRecord {
         val clean = DirectedSpeechGate.stripControlTags(userText).trim()
-        if (clean.isEmpty()) return getDecayedStateSync(context, nowMillis)
+        // V6 guard: ignore sub-turn STT fragments ("uh", "hmm", 1-2 char noise) so neuro never runaway-spikes
+        if (clean.isEmpty() || isSubTurnAudioFragment(clean)) {
+            return getDecayedStateSync(context, nowMillis)
+        }
 
         return synchronized(syncLock) {
             val db = JarvisAutonomousDatabase.getInstance(context)
-            val stage = runCatching { db.getCompanionBondState().highestUnlockedStage }.getOrDefault(1)
-            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, stage)
-            val attachmentFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(stage)
+            val bondRecord = runCatching { db.getCompanionBondState() }.getOrNull()
+            val stage = BondEscalationEngine.deriveBondStageFromScore(bondRecord?.bondScore ?: 0).stageNumber
+            val effectiveStage = maxOf(stage, bondRecord?.highestUnlockedStage ?: 1)
+            val base = applyHomeostasisDecayPure(db.getAffectiveState(), nowMillis, effectiveStage)
+            val stageFloor = JarvisAffectiveStateRecord.attachmentFloorForStage(effectiveStage)
+            // Never teleport Day-0 attachment (15 -> 45) on turn 1; enforce stageFloor only once naturally earned
+            val attachmentFloor = if (effectiveStage <= 1 && base.attachment < stageFloor) {
+                JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT
+            } else {
+                stageFloor
+            }
+            val attachmentCeiling = maxOf(base.attachment, stageAttachmentSoftCap(effectiveStage))
+
+            fun boundAttachment(delta: Float): Float {
+                val cappedDelta = delta.coerceIn(-MAX_ATTACHMENT_DELTA_PER_TURN, MAX_ATTACHMENT_DELTA_PER_TURN)
+                return (base.attachment + cappedDelta).coerceIn(attachmentFloor, attachmentCeiling)
+            }
+
+            fun boundValence(rawDelta: Float, inertia: Float = 0.72f): Float {
+                val capped = rawDelta.coerceIn(-MAX_VALENCE_DELTA_PER_TURN, MAX_VALENCE_DELTA_PER_TURN)
+                return applyWithInertia(base.valence, capped, inertiaFactor = inertia)
+            }
+
+            fun boundArousal(rawDelta: Float, inertia: Float = 0.72f): Float {
+                val capped = rawDelta.coerceIn(-MAX_AROUSAL_DELTA_PER_TURN, MAX_AROUSAL_DELTA_PER_TURN)
+                return applyWithInertia(base.arousal, capped, inertiaFactor = inertia)
+            }
 
             val prevHurt = base.hurtScore
             val prevAfterglow = base.activeAfterglowAt(nowMillis)
@@ -261,11 +311,11 @@ object AffectiveNeuroEngine {
 
             val next = when {
                 isHarsh -> {
-                    val newHurt = (base.hurtScore + 28f).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE)
+                    val newHurt = (base.hurtScore + 30f).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE)
                     base.copy(
-                        valence = applyWithInertia(base.valence, -16f),
-                        arousal = applyWithInertia(base.arousal, -8f),
-                        attachment = (base.attachment - 2f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(-10f),
+                        arousal = boundArousal(-8f),
+                        attachment = boundAttachment(-2f),
                         hurtScore = newHurt,
                         afterglowTag = AfterglowTag.NONE,
                         afterglowExpiresAtMillis = 0L,
@@ -278,7 +328,8 @@ object AffectiveNeuroEngine {
                 }
 
                 isApology -> {
-                    val droppedHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
+                    // Warm genuine repair heals hurt faster than passive neutral turns
+                    val droppedHurt = (base.hurtScore - 42f).coerceAtLeast(0f)
                     val clearedAt = if (base.hurtScore > 0f && droppedHurt == 0f) nowMillis else base.hurtClearedAtMillis
                     val momentum = if (base.hurtScore >= 15f || base.valence < 55f) {
                         EmotionalMomentumState.MOOD_RECOVERY_ARC
@@ -286,9 +337,9 @@ object AffectiveNeuroEngine {
                         EmotionalMomentumState.STEADY
                     }
                     base.copy(
-                        valence = applyWithInertia(base.valence, +14f, inertiaFactor = 0.85f),
-                        arousal = applyWithInertia(base.arousal, +4f),
-                        attachment = (base.attachment + 4f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(+10f, inertia = 0.85f),
+                        arousal = boundArousal(+4f),
+                        attachment = boundAttachment(+2.5f),
                         hurtScore = droppedHurt,
                         afterglowTag = AfterglowTag.QUIET_CARE,
                         afterglowExpiresAtMillis = nowMillis + QUIET_CARE_AFTERGLOW_MS,
@@ -301,11 +352,11 @@ object AffectiveNeuroEngine {
                 }
 
                 isDeepPersonal -> {
-                    val droppedHurt = (base.hurtScore - 35f).coerceAtLeast(0f)
+                    val droppedHurt = (base.hurtScore - 20f).coerceAtLeast(0f)
                     base.copy(
-                        valence = applyWithInertia(base.valence, -4f),
-                        arousal = applyWithInertia(base.arousal, -10f),
-                        attachment = (base.attachment + 8f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(-4f),
+                        arousal = boundArousal(-9f),
+                        attachment = boundAttachment(+3.5f),
                         hurtScore = droppedHurt,
                         afterglowTag = AfterglowTag.DEEP_BOND,
                         afterglowExpiresAtMillis = nowMillis + DEEP_BOND_AFTERGLOW_MS,
@@ -318,17 +369,19 @@ object AffectiveNeuroEngine {
                 }
 
                 isWinOrPraise -> {
-                    val droppedHurt = (base.hurtScore - 50f).coerceAtLeast(0f)
-                    val nextCombo = if (isPlayful) base.banterComboCount + 1 else (base.banterComboCount + 1).coerceAtMost(5)
+                    // Multi-turn Hurt Inertia: praise softens hurt gradually unless explicit apology occurs
+                    val hurtDrop = if (base.hurtScore >= 25f) 14f else 25f
+                    val droppedHurt = (base.hurtScore - hurtDrop).coerceAtLeast(0f)
+                    val nextCombo = (base.banterComboCount + 1).coerceAtMost(5)
                     val momentum = when {
                         base.valence < 48f -> EmotionalMomentumState.MOOD_RECOVERY_ARC
                         nextCombo >= 2 -> EmotionalMomentumState.BANTER_COMBO
                         else -> EmotionalMomentumState.STEADY
                     }
                     base.copy(
-                        valence = applyWithInertia(base.valence, +18f, inertiaFactor = 0.85f),
-                        arousal = applyWithInertia(base.arousal, +14f, inertiaFactor = 0.85f),
-                        attachment = (base.attachment + 5f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(+10f, inertia = 0.85f),
+                        arousal = boundArousal(+9f, inertia = 0.85f),
+                        attachment = boundAttachment(+3.0f),
                         hurtScore = droppedHurt,
                         afterglowTag = AfterglowTag.PRIDE_WARMTH,
                         afterglowExpiresAtMillis = nowMillis + PRIDE_AFTERGLOW_MS,
@@ -341,7 +394,9 @@ object AffectiveNeuroEngine {
                 }
 
                 isPlayful -> {
-                    val droppedHurt = (base.hurtScore - 25f).coerceAtLeast(0f)
+                    // Multi-turn Hurt Inertia: playful banter heals hurt slowly (3-5 turns)
+                    val hurtDrop = if (base.hurtScore >= 25f) 10f else 18f
+                    val droppedHurt = (base.hurtScore - hurtDrop).coerceAtLeast(0f)
                     val nextCombo = (base.banterComboCount + 1).coerceAtMost(6)
                     val momentum = if (nextCombo >= 2 && droppedHurt < 20f) {
                         EmotionalMomentumState.BANTER_COMBO
@@ -362,9 +417,9 @@ object AffectiveNeuroEngine {
                         base.afterglowExpiresAtMillis
                     }
                     base.copy(
-                        valence = applyWithInertia(base.valence, +8f),
-                        arousal = applyWithInertia(base.arousal, +9f),
-                        attachment = (base.attachment + 2.5f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(+7f),
+                        arousal = boundArousal(+7f),
+                        attachment = boundAttachment(+2.0f),
                         hurtScore = droppedHurt,
                         afterglowTag = afterglow,
                         afterglowExpiresAtMillis = afterglowExp,
@@ -377,14 +432,13 @@ object AffectiveNeuroEngine {
                 }
 
                 else -> {
-                    // Normal warm interaction gently heals residual hurt & lifts valence
-                    val wordCount = clean.split(Regex("\\s+")).count { it.isNotBlank() }
-                    val hurtDrop = if (wordCount >= 4) 18f else 8f
+                    // Normal neutral turn: hurt lingers realistically over 3-5 turns (-8 per turn)
+                    val hurtDrop = if (base.hurtScore >= 25f) 8f else 10f
                     val droppedHurt = (base.hurtScore - hurtDrop).coerceAtLeast(0f)
                     base.copy(
-                        valence = applyWithInertia(base.valence, +3.5f),
-                        arousal = applyWithInertia(base.arousal, +2.0f),
-                        attachment = (base.attachment + 1.0f).coerceIn(attachmentFloor, 100f),
+                        valence = boundValence(+3.0f),
+                        arousal = boundArousal(+2.0f),
+                        attachment = boundAttachment(+1.0f),
                         hurtScore = droppedHurt,
                         lastInteractionAtMillis = nowMillis,
                         lastDecayAtMillis = nowMillis,

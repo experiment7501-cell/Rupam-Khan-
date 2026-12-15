@@ -307,11 +307,11 @@ object OfflineCommandRouter {
         }
         return when (language) {
             AssistantLanguage.HINGLISH ->
-                "Internet offline hai. Main abhi torch, call, app open, volume, battery aur reminders offline chala sakta hoon. Network aate hi Gemini Live wapas chalu ho jayega."
+                "Internet offline hai. Main abhi torch, call, app open, volume, battery aur reminders offline chala sakta hoon. Network aate hi JARVIS Live wapas chalu ho jayega."
             AssistantLanguage.BENGLISH ->
-                "Internet offline ache. Ami ekhon torch, call, app open, volume, battery ar reminder offline-e korte parbo. Network firlei Gemini Live abar chalu hobe."
+                "Internet offline ache. Ami ekhon torch, call, app open, volume, battery ar reminder offline-e korte parbo. Network firlei JARVIS Live abar chalu hobe."
             AssistantLanguage.ENGLISH ->
-                "Internet is currently offline. I can still run flashlight, calls, apps, volume, battery status, and reminders locally, and will resume Gemini Live automatically when online."
+                "Internet is currently offline. I can still run flashlight, calls, apps, volume, battery status, and reminders locally, and will resume JARVIS Live automatically when online."
         }
     }
 

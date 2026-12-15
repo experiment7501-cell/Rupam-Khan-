@@ -377,7 +377,7 @@ fun SettingsSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = "Locked strictly to ${settings.language.displayLabel}",
+                            text = settings.languageMode.subtitle,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                             color = palette.inkMuted
                         )
@@ -385,27 +385,43 @@ fun SettingsSheet(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val langButtons = listOf(
-                        AssistantLanguage.HINGLISH to "Hindi",
-                        AssistantLanguage.BENGLISH to "Bengali",
-                        AssistantLanguage.ENGLISH to "English"
+                    val modeButtons = listOf(
+                        Triple(com.jarvis.assistant.data.LanguageMode.AUTO, "Auto", "settings_lang_mode_auto"),
+                        Triple(com.jarvis.assistant.data.LanguageMode.HINGLISH_LOCK, "Hinglish", "settings_lang_mode_hinglish"),
+                        Triple(com.jarvis.assistant.data.LanguageMode.BANGLISH_LOCK, "Banglish", "settings_lang_mode_banglish"),
+                        Triple(com.jarvis.assistant.data.LanguageMode.ENGLISH_LOCK, "English", "settings_lang_mode_english")
                     )
-                    langButtons.forEach { (lang, shortLabel) ->
-                        val selected = settings.language == lang
+                    modeButtons.forEach { (mode, shortLabel, tag) ->
+                        val selected = settings.languageMode == mode
                         ClayButtonContainer(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp),
+                                .height(42.dp)
+                                .testTag(tag),
                             tone = if (selected) ClayTone.TEAL else ClayTone.SOFT,
                             cornerRadius = 14.dp,
                             enforceMinTouchTarget = false,
-                            onClick = { onUpdateSettings { it.copy(language = lang) } }
+                            onClick = {
+                                val nextLegacyLang = mode.lockedLanguage
+                                    ?: com.jarvis.assistant.data.AssistantLanguage.HINGLISH
+                                com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
+                                    mode = mode,
+                                    legacyLanguage = nextLegacyLang
+                                )
+                                com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
+                                onUpdateSettings {
+                                    it.copy(
+                                        languageMode = mode,
+                                        language = nextLegacyLang
+                                    )
+                                }
+                            }
                         ) {
                             Text(
                                 text = shortLabel,
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                                 color = if (selected) Color.White else palette.ink,
                                 maxLines = 1
                             )

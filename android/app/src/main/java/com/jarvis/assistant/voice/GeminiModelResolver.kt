@@ -560,32 +560,34 @@ object GeminiModelResolver {
         val isNativeAudio = lower.contains("native-audio") ||
             (lower.contains("native") && lower.contains("audio")) ||
             disp.contains("native audio")
-        if (isNativeAudio) score += 10_000
-        if (lower.contains("live")) score += 2_000
-        score += extractMajorMinorScore(lower) * 100
-        if (lower.contains("flash")) score += 45
-        if (lower.contains("latest")) score += 30
+        // Highest priority: native-audio capability + strictly newer generation (4.x > 3.x > 2.5)
+        if (isNativeAudio) score += 100_000
+        score += extractMajorMinorScore(lower) * 1_000
+        if (lower.contains("live")) score += 200
+        if (lower.contains("flash")) score += 80
+        if (lower.contains("latest")) score += 45
         score += extractPreviewDateScore(lower)
-        if (lower.contains("-exp")) score -= 25
-        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 5
+        if (lower.contains("-exp")) score -= 40
+        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 10
         return score
     }
 
     private fun scoreChatModel(model: DiscoveredGeminiModel): Int {
         val lower = model.shortId.lowercase()
         var score = 0
-        if (lower.contains("hydrogen")) score += 15_000
-        if (lower.contains("flash") && !lower.contains("lite")) score += 8_000
-        else if (lower.contains("flash-lite") || lower.contains("lite")) score += 6_000
-        else if (lower.contains("pro")) score += 4_000
-        else score += 2_000
+        // Strictly guarantee newer major/minor generation outranks older generations (4.x > 3.x > 2.5)
+        score += extractMajorMinorScore(lower) * 1_000
+        if (lower.contains("hydrogen")) score += 450
+        if (lower.contains("flash") && !lower.contains("lite")) score += 320
+        else if (lower.contains("flash-lite") || lower.contains("lite")) score += 260
+        else if (lower.contains("pro")) score += 220
+        else score += 100
 
-        score += extractMajorMinorScore(lower) * 100
         if (lower.contains("latest")) score += 40
-        if (!lower.contains("preview") && !lower.contains("exp")) score += 20
+        if (!lower.contains("preview") && !lower.contains("exp")) score += 25
         score += extractPreviewDateScore(lower)
         if (lower.contains("exp") || lower.contains("thinking")) score -= 60
-        if (lower.contains("gemini-1.")) score -= 5_000
+        if (lower.contains("gemini-1.")) score -= 50_000
         return score
     }
 
@@ -627,10 +629,13 @@ object GeminiModelResolver {
         return if (addModelsPrefix) "models/$cleaned" else cleaned
     }
 
-    private fun normalizeResourceName(modelId: String): String {
-        val clean = modelId.trim()
-        return if (clean.startsWith("models/")) clean else "models/$clean"
+    fun normalizeResourceName(modelId: String): String {
+        val clean = modelId.trim().removePrefix("models/").trim()
+        return if (clean.isEmpty()) "" else "models/$clean"
     }
+
+    fun normalizeShortModelId(modelId: String): String =
+        modelId.trim().removePrefix("models/").trim()
 
     private fun keyFingerprint(cleanKey: String): String {
         if (cleanKey.isBlank()) return ""

@@ -421,11 +421,11 @@ class DailyLiveMemoryManager(
             put("last_closing_context", current.lastClosingContext)
         }
         val turnsText = recentTurns.joinToString("\n") { m ->
-            val who = if (m.role == "user") "Rupam sir" else "JARVIS"
+            val who = if (m.role == "user") "User" else "JARVIS"
             "$who: ${sanitizeForPrompt(m.text, 240)}"
         }
         return """
-            Compress today's live assistant memory state for Rupam sir (he/him).
+            Compress today's live assistant memory state for the user.
             Return STRICT JSON matching:
             {
               "summary_bullets": ["max 8 concise facts about today's discussion"],
@@ -461,15 +461,27 @@ class DailyLiveMemoryManager(
                 }
             )
         }
-        val candidates = listOf(
+        val fallbackCandidates = listOf(
             AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
             AssistantPersonality.ModelConfig.PRIMARY_MODEL,
             AssistantPersonality.PRIMARY_CHAT_MODEL,
             AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
         ).distinct()
+        val resolved = if (baseUrl == "https://generativelanguage.googleapis.com") {
+            com.jarvis.assistant.voice.GeminiModelResolver
+                .resolveChatModels(null, apiKey)
+                .ifEmpty { fallbackCandidates }
+        } else {
+            fallbackCandidates
+        }
+        val queue = ArrayDeque(resolved)
+        val attempted = mutableSetOf<String>()
+        var refreshedAfter404 = false
 
-        for (modelId in candidates) {
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst()
             val cleanModel = modelId.removePrefix("models/")
+            if (!attempted.add(cleanModel)) continue
             val url = "${baseUrl.trimEnd('/')}/v1beta/models/$cleanModel:generateContent?key=$apiKey"
             val req = Request.Builder()
                 .url(url)
@@ -483,9 +495,11 @@ class DailyLiveMemoryManager(
                 }
                 continue
             }
+            var hit404 = false
             response.use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    if (resp.code == 404) hit404 = true
                     runCatching {
                         android.util.Log.e(
                             "DailyLiveMemory",
@@ -506,6 +520,12 @@ class DailyLiveMemoryManager(
                 }.getOrDefault("")
                 val parsed = parseJsonObjectFromText(text)
                 if (parsed != null) return parsed
+            }
+            if (hit404 && !refreshedAfter404 && baseUrl == "https://generativelanguage.googleapis.com") {
+                refreshedAfter404 = true
+                com.jarvis.assistant.voice.GeminiModelResolver
+                    .refreshChatModelsAfter404(null, apiKey, cleanModel)
+                    .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
         }
         return null

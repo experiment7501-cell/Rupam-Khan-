@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
  * - Minimized Home Hub displays "Live Voice Muted" pill, companion 1-tap mute button, "Muted" orb core, and unmute subtitle
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class LiveVoiceMuteParityComposeTest {
 
     @get:Rule

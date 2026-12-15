@@ -52,7 +52,7 @@ class GeminiMacroPlannerProvider(
                 return@withContext MacroPlanningResponse(
                     providerId = providerId,
                     succeeded = false,
-                    errorMessage = "Gemini API key not configured."
+                    errorMessage = "API key not configured."
                 )
             }
 
@@ -81,16 +81,30 @@ class GeminiMacroPlannerProvider(
 
             val mediaType = "application/json; charset=utf-8".toMediaType()
             var lastError = ""
-            for (model in modelCandidates) {
+            val initialModels = if (modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                com.jarvis.assistant.voice.GeminiModelResolver
+                    .resolveChatModels(appContext, apiKey)
+                    .ifEmpty { DEFAULT_MODEL_CANDIDATES }
+            } else {
+                modelCandidates
+            }
+            val queue = ArrayDeque(initialModels)
+            val attempted = mutableSetOf<String>()
+            var refreshedAfter404 = false
+            while (queue.isNotEmpty()) {
+                val model = queue.removeFirst()
+                if (!attempted.add(model)) continue
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
                 val httpReq = Request.Builder()
                     .url(url)
                     .post(requestBodyObj.toString().toRequestBody(mediaType))
                     .build()
                 try {
+                    var hit404 = false
                     httpClient.newCall(httpReq).execute().use { resp ->
                         val rawBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || rawBody.isBlank()) {
+                            if (resp.code == 404) hit404 = true
                             lastError = "HTTP ${resp.code} from $model"
                             val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(rawBody, 550)
                             runCatching {
@@ -109,6 +123,12 @@ class GeminiMacroPlannerProvider(
                         }
                         lastError = "Empty response from $model"
                     }
+                    if (hit404 && !refreshedAfter404 && modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                        refreshedAfter404 = true
+                        com.jarvis.assistant.voice.GeminiModelResolver
+                            .refreshChatModelsAfter404(appContext, apiKey, model)
+                            .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
+                    }
                 } catch (e: Exception) {
                     lastError = e.message ?: "network error"
                     runCatching { Log.e(TAG, "Plan request error on $model: $lastError") }
@@ -118,7 +138,9 @@ class GeminiMacroPlannerProvider(
             MacroPlanningResponse(
                 providerId = providerId,
                 succeeded = false,
-                errorMessage = lastError.ifBlank { "All Gemini planner models failed." }
+                errorMessage = com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingError(
+                    rawError = lastError.ifBlank { "JARVIS planner temporarily unavailable." }
+                )
             )
         }
 
@@ -152,16 +174,30 @@ class GeminiMacroPlannerProvider(
                 )
 
             val mediaType = "application/json; charset=utf-8".toMediaType()
-            for (model in modelCandidates) {
+            val initialVisionModels = if (modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                com.jarvis.assistant.voice.GeminiModelResolver
+                    .resolveChatModels(appContext, apiKey)
+                    .ifEmpty { DEFAULT_MODEL_CANDIDATES }
+            } else {
+                modelCandidates
+            }
+            val visionQueue = ArrayDeque(initialVisionModels)
+            val visionAttempted = mutableSetOf<String>()
+            var visionRefreshedAfter404 = false
+            while (visionQueue.isNotEmpty()) {
+                val model = visionQueue.removeFirst()
+                if (!visionAttempted.add(model)) continue
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
                 val httpReq = Request.Builder()
                     .url(url)
                     .post(bodyObj.toString().toRequestBody(mediaType))
                     .build()
                 try {
+                    var hit404 = false
                     httpClient.newCall(httpReq).execute().use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || raw.isBlank()) {
+                            if (resp.code == 404) hit404 = true
                             val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(raw, 500)
                             runCatching {
                                 Log.e(TAG, "Vision fallback failed on $model: HTTP ${resp.code}, rawBody=$safeBody")
@@ -175,6 +211,12 @@ class GeminiMacroPlannerProvider(
                                 providerId = providerId
                             )
                         }
+                    }
+                    if (hit404 && !visionRefreshedAfter404 && modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                        visionRefreshedAfter404 = true
+                        com.jarvis.assistant.voice.GeminiModelResolver
+                            .refreshChatModelsAfter404(appContext, apiKey, model)
+                            .forEach { cand -> if (cand !in visionAttempted) visionQueue.addLast(cand) }
                     }
                 } catch (e: Exception) {
                     runCatching { Log.e(TAG, "Vision fallback error on $model: ${e.message}") }

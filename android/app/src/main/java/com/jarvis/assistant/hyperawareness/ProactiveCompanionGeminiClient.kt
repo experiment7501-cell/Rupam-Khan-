@@ -83,7 +83,17 @@ object ProactiveCompanionGeminiClient {
             )
         }
 
-        for (modelId in BANTER_MODEL_CANDIDATES) {
+        val queue = ArrayDeque(
+            com.jarvis.assistant.voice.GeminiModelResolver
+                .resolveChatModels(context.applicationContext, cleanKey)
+                .ifEmpty { BANTER_MODEL_CANDIDATES }
+        )
+        val attempted = mutableSetOf<String>()
+        var refreshedAfter404 = false
+
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst()
+            if (!attempted.add(modelId)) continue
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
             val req = Request.Builder()
                 .url(url)
@@ -92,6 +102,7 @@ object ProactiveCompanionGeminiClient {
                 .build()
 
             var hitRateLimit429 = false
+            var hitNotFound404 = false
             val candidateText = try {
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
@@ -99,6 +110,8 @@ object ProactiveCompanionGeminiClient {
                         if (resp.code == 429) {
                             hitRateLimit429 = true
                             ProactivePresenceEngine.recordHttp429RateLimit()
+                        } else if (resp.code == 404) {
+                            hitNotFound404 = true
                         }
                         runCatching {
                             Log.w(TAG, "Proactive banter failed on $modelId: HTTP ${resp.code}")
@@ -117,6 +130,12 @@ object ProactiveCompanionGeminiClient {
 
             if (hitRateLimit429) {
                 return@withContext null
+            }
+            if (hitNotFound404 && !refreshedAfter404) {
+                refreshedAfter404 = true
+                com.jarvis.assistant.voice.GeminiModelResolver
+                    .refreshChatModelsAfter404(context.applicationContext, cleanKey, modelId)
+                    .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
             if (!candidateText.isNullOrBlank()) {
                 return@withContext candidateText

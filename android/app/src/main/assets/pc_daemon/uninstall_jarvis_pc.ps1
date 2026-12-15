@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  JARVIS V5.6 — Clean PC Daemon Uninstaller.
+  JARVIS V6 Ultimate — Clean PC Daemon Uninstaller.
 .DESCRIPTION
   Gracefully stops any running jarvis_pc_daemon.py process, unregisters the
   JARVIS_PC_Daemon Scheduled Task, removes LocalSubnet Windows Firewall rules,
@@ -53,4 +53,4 @@ if (Test-Path $InstallRoot) {
     Remove-Item -Path $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "[OK] JARVIS V5.6 PC Daemon completely uninstalled." -ForegroundColor Green
+Write-Host "[OK] JARVIS V6 Ultimate PC Daemon completely uninstalled." -ForegroundColor Green

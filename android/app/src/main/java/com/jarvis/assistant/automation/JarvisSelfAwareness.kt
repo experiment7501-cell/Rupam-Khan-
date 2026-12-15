@@ -107,7 +107,7 @@ object JarvisSelfAwareness {
                 fixTips.forEach { tip -> appendLine("- $tip") }
             }
             appendLine(
-                "Core Capabilities: Gemini Live Voice/Camera/Screen Vision (kept internal to live HUD, never pollutes Chat), " +
+                "Core Capabilities: JARVIS Live Voice/Camera/Screen Vision (kept internal to live HUD, never pollutes Chat), " +
                     "Screen-Share Redaction-Safe Notification Registry & Direct RemoteInput Reply, " +
                     "Streaming Chat with separate History archive, Autonomous Message Auto-Reply, " +
                     "Smart Fuzzy App Discovery & Launcher, Direct Outbound Dialing, Hardware Controls (Torch/Volume/Brightness/DND/Alarms/Timers), " +
@@ -206,10 +206,10 @@ object JarvisSelfAwareness {
     ): List<String> {
         val tips = mutableListOf<String>()
         if (!hasApiKey) {
-            tips += "Gemini API Key missing: open Settings -> System & API -> paste your Gemini API key and tap Save Key."
+            tips += "API key missing: open Settings -> Gemini API Key, paste your key, and tap Save Key."
         }
         if (!online) {
-            tips += "Internet is offline: local device tools (torch, apps, volume, reminders, battery) still work offline; for online Gemini chat/live voice check Wi-Fi or mobile data."
+            tips += "Internet is offline: local device tools (torch, apps, volume, reminders, battery) still work offline; for online JARVIS chat and live voice check Wi-Fi or mobile data."
         }
         if (!perms.recordAudio) {
             tips += "Live Voice not hearing you: grant Microphone permission in Settings -> System & API -> Permissions."

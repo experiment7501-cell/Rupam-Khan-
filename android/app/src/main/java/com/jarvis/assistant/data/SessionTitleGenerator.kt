@@ -150,7 +150,17 @@ object SessionTitleGenerator {
             )
         }
 
-        for (modelId in GEMINI_TITLE_MODEL_CANDIDATES) {
+        val queue = ArrayDeque(
+            com.jarvis.assistant.voice.GeminiModelResolver
+                .resolveChatModels(null, cleanKey)
+                .ifEmpty { GEMINI_TITLE_MODEL_CANDIDATES }
+        )
+        val attempted = mutableSetOf<String>()
+        var refreshedAfter404 = false
+
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst()
+            if (!attempted.add(modelId)) continue
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
             val req = Request.Builder()
                 .url(url)
@@ -158,10 +168,12 @@ object SessionTitleGenerator {
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
 
+            var hit404 = false
             val refined = try {
                 httpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        if (resp.code == 404) hit404 = true
                         runCatching {
                             android.util.Log.w(
                                 "SessionTitleGenerator",
@@ -188,6 +200,12 @@ object SessionTitleGenerator {
                     android.util.Log.w("SessionTitleGenerator", "Title refine exception on $modelId: ${e.message}")
                 }
                 null
+            }
+            if (hit404 && !refreshedAfter404) {
+                refreshedAfter404 = true
+                com.jarvis.assistant.voice.GeminiModelResolver
+                    .refreshChatModelsAfter404(null, cleanKey, modelId)
+                    .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
             if (!refined.isNullOrBlank()) return@withContext refined
         }

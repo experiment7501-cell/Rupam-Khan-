@@ -178,6 +178,15 @@ data class ChatErrorBannerState(
 )
 
 /**
+ * JARVIS V6 — 1-tap (`ONE_TURN`) or long-press (`STICKY`) deep reasoning toggle in ChatScreen.
+ */
+enum class ThinkDeeperMode {
+    OFF,
+    ONE_TURN,
+    STICKY
+}
+
+/**
  * Central Pure-Native MVVM ViewModel coordinating Settings, Local Vault, Direct Gemini Live
  * WebSocket Voice/Vision, Streaming Chat SSE, CameraX Vision, Native Hardware Tools,
  * PC Companion MCP Bridge, and Autonomous Message Auto-Reply.
@@ -200,6 +209,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val zeroTouchPcTunnel: ZeroTouchPcTunnel = ZeroTouchPcTunnel.getInstance(appContext)
     val audioEngine = NativeAudioEngine(appContext)
     val offlineTts = OfflineTtsManager(appContext)
+
+    private val _thinkDeeperMode = MutableStateFlow(ThinkDeeperMode.OFF)
+    val thinkDeeperMode: StateFlow<ThinkDeeperMode> = _thinkDeeperMode.asStateFlow()
+
+    fun onTapThinkDeeper() {
+        _thinkDeeperMode.value = when (_thinkDeeperMode.value) {
+            ThinkDeeperMode.OFF -> ThinkDeeperMode.ONE_TURN
+            ThinkDeeperMode.ONE_TURN, ThinkDeeperMode.STICKY -> ThinkDeeperMode.OFF
+        }
+    }
+
+    fun onLongPressThinkDeeper() {
+        _thinkDeeperMode.value = when (_thinkDeeperMode.value) {
+            ThinkDeeperMode.STICKY -> ThinkDeeperMode.OFF
+            ThinkDeeperMode.OFF, ThinkDeeperMode.ONE_TURN -> ThinkDeeperMode.STICKY
+        }
+    }
 
     private val pendingLiveBriefingIds = AtomicReference<List<String>>(emptyList())
     private val pendingLiveKickoffPrompt = AtomicReference<String?>(null)
@@ -682,9 +708,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     if (state == LiveConnectionState.RECONNECTING) {
                         isReconnectCycle.set(true)
                     }
+                    if (state.isTerminalError && detail.isNotBlank()) {
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            component = "LiveVoice",
+                            message = "Live session ${state.name}: $detail"
+                        )
+                    }
+                    val safeErrorDetail = if (state.isTerminalError) {
+                        com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingError(detail)
+                    } else {
+                        ""
+                    }
                     cur.copy(
                         connectionState = state,
-                        errorMessage = if (state.isTerminalError) detail else "",
+                        errorMessage = safeErrorDetail,
                         activeToolStatus = if (state == LiveConnectionState.THINKING) detail else "",
                         reconnectAttempt = reconnectAttemptParsed,
                         sessionStartedAtMs = if (state == LiveConnectionState.LISTENING && cur.sessionStartedAtMs == 0L) {
@@ -1221,6 +1258,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.rehydrateAllAfterProcessRestart(appContext)
             VoiceHardwareResilienceManager.refreshHardwareCapabilities(appContext)
+            com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
+                mode = settingsStore.current.languageMode,
+                fallbackLanguage = settingsStore.current.language
+            )
+            com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.startObserving(appContext)
             unifiedMemoryRepo.refresh()
             refreshV5Diagnostics()
             val initialKey = settingsStore.current.geminiApiKey
@@ -1514,7 +1556,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     connectionState = LiveConnectionState.RECONNECTING
                 )
             }
-            showToast("Internet restored — resuming Gemini Live...")
+            showToast("Internet restored — resuming JARVIS Live...")
             startLiveSession(
                 withCamera = voiceSessionWithCamera.get(),
                 isConnectivityResume = true
@@ -1663,7 +1705,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (settings.value.hasGeminiApiKey) {
                 startLiveSession(withCamera = false)
             } else {
-                showToast("Add your Gemini API Key in Settings, or tap Call to start offline.")
+                showToast("Add your API key in Settings, or tap Call to start offline.")
             }
         }
     }
@@ -1931,13 +1973,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             _liveState.update {
                 it.copy(
                     connectionState = LiveConnectionState.AUTH_ERROR,
-                    errorMessage = "Gemini API key required. Tap to configure in Settings.",
+                    errorMessage = "API key required. Tap to configure in Settings.",
                     activeSegmentId = "",
                     activeDayKey = ""
                 )
             }
             openSheet(ActiveModalSheet.SETTINGS)
-            showToast("Gemini API key required. Tap to configure in Settings.")
+            showToast("API key required. Tap to configure in Settings.")
             return
         }
 
@@ -2464,7 +2506,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (_liveState.value.isConnected && !_liveState.value.isOfflineFallback) {
                     liveClient.sendVisionJpegFrame(b64)
                     liveClient.sendUserTextTurn("Please inspect the photo I just captured and tell me what you see.")
-                    showToast("Photo sent to active Gemini Live session.")
+                    showToast("Photo sent to active JARVIS Live session.")
                 } else {
                     attachImageBase64(b64)
                     _selectedTab.value = MainTab.CHAT
@@ -2524,22 +2566,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun formatUserFriendlyChatError(result: com.jarvis.assistant.voice.ChatStreamResult): String {
-        val raw = result.error.orEmpty().trim()
-        val lower = raw.lowercase()
-        return when {
-            result.httpStatus in listOf(401, 403) || lower.contains("api key") ->
-                "Gemini API key was rejected (HTTP ${result.httpStatus.takeIf { it > 0 } ?: 401}). Check your key in Settings."
-            result.httpStatus == 429 || lower.contains("rate limit") || lower.contains("resource_exhausted") ->
-                "Gemini rate limit hit (HTTP 429). Tap Retry in a couple of seconds."
-            result.httpStatus == 404 ->
-                "Active Gemini chat model unavailable (HTTP 404). Tap Retry to auto-select an available model."
-            lower.contains("timeout") || lower.contains("timed out") ->
-                "Request timed out before Gemini finished replying. Tap Retry to try again."
-            lower.contains("unable to resolve host") || lower.contains("failed to connect") || lower.contains("network") ->
-                "Network connection interrupted. Check your connection and tap Retry."
-            raw.isNotBlank() -> raw
-            else -> "Couldn't reach Gemini right now. Tap Retry to try again."
-        }
+        return com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingError(
+            rawError = result.error,
+            httpStatus = result.httpStatus
+        )
     }
 
     fun sendChatMessage(rawPrompt: String) {
@@ -2849,8 +2879,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }.getOrNull()
                 val v5VocalCue = v5VocalDecision?.voiceOnlyCue.orEmpty()
 
+                val v6LangResolution = com.jarvis.assistant.hyperawareness.LanguageSoulEngine.resolveForTurn(
+                    userText = effectivePrompt,
+                    configuredMode = currentSettings.languageMode,
+                    currentRegister = currentSettings.language
+                )
+                val v6ActiveRegister = v6LangResolution.activeRegister
+                if (v6LangResolution.switchedExplicitly) {
+                    val targetMode = if (currentSettings.languageMode.isStrictLock) {
+                        com.jarvis.assistant.data.LanguageMode.fromLegacyLanguage(v6ActiveRegister)
+                    } else {
+                        currentSettings.languageMode
+                    }
+                    settingsStore.update {
+                        it.copy(language = v6ActiveRegister, languageMode = targetMode)
+                    }
+                    com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
+                }
+                val activeThinkMode = _thinkDeeperMode.value
+
                 val systemPrompt = AssistantPersonality.buildSystemInstruction(
-                    language = currentSettings.language,
+                    language = v6ActiveRegister,
                     userName = autoCfg.userName,
                     userHonorific = autoCfg.userHonorific,
                     assistantName = v5Manifest.companionName.ifBlank { autoCfg.assistantName },
@@ -2946,9 +2995,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     consumeToolScreenshotBase64 = {
                         pendingPcScreenshotForChat.getAndSet(null)
                     },
-                    activeLanguage = currentSettings.language,
-                    attachment = attachedObj
+                    activeLanguage = v6ActiveRegister,
+                    attachment = attachedObj,
+                    thinkDeeperEnabled = activeThinkMode != ThinkDeeperMode.OFF
                 )
+                if (activeThinkMode == ThinkDeeperMode.ONE_TURN) {
+                    _thinkDeeperMode.value = ThinkDeeperMode.OFF
+                }
 
                 val hasEmptyError = result.error != null && result.finalText.isBlank()
                 if (hasEmptyError) {
@@ -3059,6 +3112,40 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     chatBriefingPayload.itemIds
                                 )
                                 latestChatBriefingIds.set(emptyList())
+                            }
+                        }
+                        runCatching {
+                            val timelineRepo = com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appContext)
+                            timelineRepo.appendEvent(
+                                com.jarvis.assistant.memory.TimelineEventRecord(
+                                    surface = "CHAT",
+                                    role = "user",
+                                    content = effectivePrompt,
+                                    languageRegister = v6ActiveRegister.name
+                                )
+                            )
+                            timelineRepo.appendEvent(
+                                com.jarvis.assistant.memory.TimelineEventRecord(
+                                    surface = "CHAT",
+                                    role = "assistant",
+                                    content = replyText,
+                                    languageRegister = v6ActiveRegister.name
+                                )
+                            )
+                            com.jarvis.assistant.hyperawareness.CuriosityEngine.evaluateTurn(
+                                context = appContext,
+                                userText = effectivePrompt,
+                                register = v6ActiveRegister,
+                                isCommandOrPcExecution = toolLogs.isNotEmpty(),
+                                isQuietModeActive = false,
+                                isWingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(v5NowMs),
+                                nowMs = v5NowMs
+                            )
+                            if (zeroTouchPcTunnel.snapshot.value.isConnected) {
+                                val soulPayload = com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
+                                    .exportOneSoulSyncJson(appContext)
+                                    .toString()
+                                zeroTouchPcTunnel.sendOneSoulSync(soulPayload)
                             }
                         }
                         refreshV5Diagnostics()
@@ -3435,11 +3522,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         if (engine != VoiceEnginePreference.GEMINI_AI) {
-            showToast("Pure Single-Voice Lock: ${engine.label} is disabled so JARVIS keeps its Gemini Native Voice.")
+            showToast("Pure Single-Voice Lock: ${engine.label} is disabled so JARVIS keeps its Studio Voice.")
             return
         }
         if (!settings.value.hasGeminiApiKey) {
-            showToast("Add your Gemini API key in Settings to preview Gemini Native Voice.")
+            showToast("Add your API key in Settings to preview JARVIS Voice.")
             return
         }
         speakJob = viewModelScope.launch(Dispatchers.IO) {
@@ -3453,7 +3540,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (err: Exception) {
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     component = "VoicePreview",
-                    message = "Gemini Native Voice preview failed",
+                    message = "JARVIS Native Voice preview failed",
                     throwable = err
                 )
                 false
@@ -3462,7 +3549,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (spoke) {
                     showToast("Playing ${engine.label} preview.")
                 } else {
-                    showToast("Gemini Native Voice needs an active internet connection.")
+                    showToast("JARVIS Voice needs an active internet connection.")
                 }
             }
         }
@@ -3494,8 +3581,47 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     // ── Settings, Memory, Guides, Contacts, Reminders & Backup ──────────────
 
     fun setLanguage(language: AssistantLanguage) {
-        settingsStore.update { it.copy(language = language) }
+        val nextMode = com.jarvis.assistant.data.LanguageMode.fromLegacyLanguage(language)
+        settingsStore.update { it.copy(language = language, languageMode = nextMode) }
+        com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(nextMode, language)
+        com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
+        syncOneSoulToPc()
         showToast("Language switched to ${language.displayLabel}")
+    }
+
+    fun setLanguageMode(mode: com.jarvis.assistant.data.LanguageMode) {
+        val effectiveLang = mode.lockedLanguage ?: settings.value.language
+        settingsStore.update { it.copy(languageMode = mode, language = effectiveLang) }
+        com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(mode, effectiveLang)
+        com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
+        syncOneSoulToPc()
+        showToast("Language mode set to ${mode.displayLabel}")
+    }
+
+    fun syncOneSoulToPc() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!zeroTouchPcTunnel.snapshot.value.isConnected) return@launch
+            runCatching {
+                val payload = com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
+                    .exportOneSoulSyncJson(appContext)
+                    .toString()
+                zeroTouchPcTunnel.sendOneSoulSync(payload)
+            }
+        }
+    }
+
+    fun sendWakeOnLanToPc(macOverride: String? = null) {
+        val targetMac = (macOverride ?: settingsStore.current.pcWakeOnLanMac).trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = com.jarvis.assistant.pcautomation.WakeOnLanSender.sendMagicPacket(targetMac)
+            withContext(Dispatchers.Main) {
+                if (result.ok) {
+                    showToast("Wake-on-LAN packet sent to ${result.macNormalized}.")
+                } else {
+                    showToast(result.message.ifBlank { "Could not send Wake-on-LAN packet." })
+                }
+            }
+        }
     }
 
     fun setThemeMode(mode: JarvisThemeMode) {
@@ -3511,7 +3637,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun setVoiceEngine(engine: VoiceEnginePreference) {
         settingsStore.update { it.copy(voiceEngine = VoiceEnginePreference.GEMINI_AI) }
         if (engine != VoiceEnginePreference.GEMINI_AI) {
-            showToast("Pure Single-Voice Lock: JARVIS uses Gemini Native Voice only.")
+            showToast("Pure Single-Voice Lock: JARVIS uses Studio Voice only.")
         }
     }
 
@@ -3524,13 +3650,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             com.jarvis.assistant.voice.GeminiModelResolver.clearModelCacheOnly()
             CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
-            showToast("Gemini API key cleared.")
+            showToast("API key cleared.")
             return
         }
         if (!JarvisSettings.isValidGeminiApiKeyFormat(clean)) {
             _isValidatingApiKey.value = false
             _apiKeyValidationStatus.value = "Invalid key format (at least 10 chars, no spaces)."
-            showToast("Enter a valid Gemini API key (at least 10 chars, no spaces).")
+            showToast("Enter a valid API key (at least 10 chars, no spaces).")
             return
         }
         settingsStore.update { it.copy(geminiApiKey = clean) }
@@ -3539,7 +3665,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, clean, "Puck")
         _isValidatingApiKey.value = true
         _apiKeyValidationStatus.value = "Validating key..."
-        showToast("Gemini API key saved locally.")
+        showToast("API key saved locally.")
         apiKeyValidationJob = viewModelScope.launch {
             val (ok, msg) = GeminiLiveClient.validateApiKey(clean)
             if (settings.value.geminiApiKey != clean) return@launch
@@ -5035,6 +5161,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         live5sTestJob?.cancel()
+        com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.stopObserving()
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(null, null)
         flushPendingDeleteImmediately()
         stopBackgroundVoiceStandby(keepAlive = false)

@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-  JARVIS V5.6 — Zero-Touch Direct Local E2EE PC Daemon 1-Command Windows Auto-Installer.
+  JARVIS V6 Ultimate — Zero-Touch Direct Local E2EE PC Daemon 1-Command Windows Auto-Installer.
 .DESCRIPTION
   Installs Python 3.11+ (if missing), provisions an isolated .venv under %LOCALAPPDATA%\JarvisPcDaemon,
-  downloads or copies ALL modular daemon files (jarvis_pc_daemon.py, kill_switch.py, requirements.txt,
-  and handlers/*.py), generates an ephemeral-once ECDSA P-256 TLS 1.3 cert + SHA-256 SPKI certPin +
-  256-bit token, opens LocalSubnet-only Windows Firewall rules (Private & Public profiles for Home Wi-Fi
-  and Mobile Hotspot), registers a silent pythonw.exe Scheduled Task (AtLogOn + Wake-from-Sleep Event ID 1
-  + crash auto-restart), starts the daemon silently, and prints the ASCII QR + full certPin + 1-line
-  jarvis-pair://v1?... manual pairing string.
+  downloads or copies ALL modular V5.6 + V6 daemon files (jarvis_pc_daemon.py, kill_switch.py,
+  ptt_overlay.py, display_mapper.py, audio_shield.py, context_sensor.py, smart_clipboard.py,
+  health_guardian.py, requirements.txt, and handlers/*.py), generates an ephemeral-once ECDSA P-256
+  TLS 1.3 cert + SHA-256 SPKI certPin + 256-bit token, opens LocalSubnet-only Windows Firewall rules
+  (Private & Public profiles for Home Wi-Fi and Mobile Hotspot), registers a silent pythonw.exe
+  Scheduled Task (AtLogOn + Wake-from-Sleep Event ID 1 + crash auto-restart), starts the daemon
+  silently, and prints the ASCII QR + full certPin + 1-line jarvis-pair://v1?... manual pairing string.
 #>
 [CmdletBinding()]
 param(
-    [string]$SourceBaseUrl = "https://raw.githubusercontent.com/experiment7501-cell/Jarvis-chat-bot-/main/pc_daemon",
+    [string]$SourceBaseUrl = "https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon",
     [string]$OfflineDir = "",
     [int]$WssPort = 47822,
     [int]$UdpPort = 47821,
@@ -33,6 +34,12 @@ $TaskName    = "JARVIS_PC_Daemon"
 $DaemonFiles = @(
     "jarvis_pc_daemon.py",
     "kill_switch.py",
+    "ptt_overlay.py",
+    "display_mapper.py",
+    "audio_shield.py",
+    "context_sensor.py",
+    "smart_clipboard.py",
+    "health_guardian.py",
     "requirements.txt",
     "handlers/__init__.py",
     "handlers/base.py",
@@ -51,7 +58,7 @@ $DaemonFiles = @(
 function Write-Banner {
     Write-Host ""
     Write-Host "========================================================================" -ForegroundColor Cyan
-    Write-Host "  JARVIS V5.6 — Zero-Touch Local E2EE PC Tunnel Installer (108-Cap)    " -ForegroundColor Cyan
+    Write-Host "  JARVIS V6 Ultimate — Zero-Touch Local E2EE PC Tunnel (108+7 Cap)     " -ForegroundColor Cyan
     Write-Host "  100% Direct Local LAN (Wi-Fi / Hotspot) · TLS 1.3 SPKI Pinned WSS    " -ForegroundColor DarkCyan
     Write-Host "========================================================================" -ForegroundColor Cyan
 }
@@ -189,7 +196,7 @@ function Register-SilentBackgroundTask {
         -Action $action `
         -Trigger @($triggerLogon, $triggerWake) `
         -Settings $settings `
-        -Description "JARVIS V5.6 Zero-Touch Local E2EE PC Automation Daemon (Silent Background)" `
+        -Description "JARVIS V6 Ultimate Zero-Touch Local E2EE PC Automation Daemon (Silent Background)" `
         -Force | Out-Null
 
     Start-ScheduledTask -TaskName $TaskName
@@ -199,7 +206,7 @@ function Register-SilentBackgroundTask {
 Write-Banner
 
 if ($DryRun) {
-    Write-Host "[DRY-RUN] Validating V5.6 installer manifest & configuration..." -ForegroundColor Green
+    Write-Host "[DRY-RUN] Validating V6 Ultimate installer manifest & configuration..." -ForegroundColor Green
     Write-Host "[DRY-RUN] InstallRoot    : $InstallRoot"
     Write-Host "[DRY-RUN] SourceBaseUrl  : $SourceBaseUrl"
     Write-Host "[DRY-RUN] OfflineDir     : $(if ($OfflineDir) { $OfflineDir } else { '<online>' })"

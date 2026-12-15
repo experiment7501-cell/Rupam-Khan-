@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,9 +26,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -358,7 +361,7 @@ fun HomeHubScreen(
                                 tint = palette.terracottaAccentText
                             )
                             Text(
-                                text = "Add Gemini API key in Settings",
+                                text = "Add API key in Settings",
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -418,26 +421,29 @@ fun HomeHubScreen(
             }
         }
 
-        // 2. Decoupled Situational Greeting Banner + Status Dot & Crossfading Copy (No re-entry churn on tab switches)
+        // 2. Reactive Real-Time Clock & Mood Presence Banner (Hinglish / Banglish / English)
         item(key = "greeting_header") {
-            val ambientSignals = remember(context, liveState.isActive, settings.language) {
-                SituationalGreetingEngine.readAmbientSignals(context)
-            }
-            val homeBanner = remember(
-                settings.language,
+            val homePresence by com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
+                .homePresence.collectAsStateWithLifecycle()
+            LaunchedEffect(
                 displayUserName,
+                settings.languageMode,
+                settings.language,
+                companionStatus.connected,
                 liveState.isIncognitoLive,
                 unbriefedAutoReplySummary.totalCount,
-                nextReminderLabel,
-                ambientSignals
+                nextReminderLabel
             ) {
-                SituationalGreetingEngine.buildHomeBanner(
-                    language = settings.language,
-                    displayUserName = displayUserName,
+                com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
+                    mode = settings.languageMode,
+                    legacyLanguage = settings.language
+                )
+                com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.updateSignals(
+                    userName = displayUserName,
+                    pcConnected = companionStatus.connected,
                     isIncognito = liveState.isIncognitoLive,
-                    pendingAutoRepliesCount = unbriefedAutoReplySummary.totalCount,
-                    openLoopHint = nextReminderLabel.orEmpty(),
-                    ambientSignals = ambientSignals
+                    pendingAutoReplies = unbriefedAutoReplySummary.totalCount,
+                    openLoopHint = nextReminderLabel.orEmpty()
                 )
             }
 
@@ -453,7 +459,7 @@ fun HomeHubScreen(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = homeBanner.headline,
+                    text = homePresence.headline,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
@@ -466,9 +472,11 @@ fun HomeHubScreen(
 
                 val subtitleText = when {
                     isIntroBoot -> "Calibrating voice & memory..."
-                    isIntroActive -> homeBanner.subtitle
+                    isIntroActive -> homePresence.subtitle
                     liveState.connectionState.isTerminalError -> {
-                        liveState.errorMessage.ifBlank { "Tap Settings to configure API key" }
+                        com.jarvis.assistant.data.JarvisWhiteLabelFormatter
+                            .sanitizeUserFacingError(liveState.errorMessage)
+                            .ifBlank { "Tap Settings to configure API key" }
                     }
                     liveState.connectionState == LiveConnectionState.CONNECTING -> "Connecting background Live Voice..."
                     liveState.connectionState == LiveConnectionState.RECONNECTING -> {
@@ -480,8 +488,8 @@ fun HomeHubScreen(
                     liveState.connectionState == LiveConnectionState.THINKING -> {
                         liveState.activeToolStatus.ifBlank { "Thinking..." }
                     }
-                    liveState.isOfflineFallback -> "Offline voice ready (${settings.language.nativeLabel})"
-                    else -> homeBanner.subtitle
+                    liveState.isOfflineFallback -> "Offline voice ready (${homePresence.activeRegister.nativeLabel})"
+                    else -> homePresence.subtitle
                 }
 
                 val subtitleColor = when {
@@ -577,17 +585,7 @@ fun HomeHubScreen(
             }
         }
 
-        // 3a. Phase 4 Companion Whisper Card & Proactive Catch-Up Briefing Digest Card
-        if (showSecondaryUi && activeWhisperCard != null) {
-            item(key = "home_companion_whisper_card_item") {
-                CompanionWhisperClayCard(
-                    card = activeWhisperCard,
-                    onReply = onReplyWhisperCard,
-                    onDismiss = onDismissWhisperCard,
-                    onMuteToday = onMuteCompanionToday
-                )
-            }
-        }
+        // 3a. Proactive Catch-Up Briefing Digest Card (V6: canned Companion Whisper check-in card purged from Home)
         if (showSecondaryUi && activeBriefingDigest != null) {
             item(key = "home_proactive_briefing_digest_item") {
                 ProactiveBriefingDigestClayCard(
@@ -1074,6 +1072,11 @@ fun HomeHubScreen(
                         modifier = Modifier.size(15.dp)
                     )
                 }
+                Spacer(
+                    modifier = Modifier
+                        .height(104.dp)
+                        .navigationBarsPadding()
+                )
             }
         }
     }

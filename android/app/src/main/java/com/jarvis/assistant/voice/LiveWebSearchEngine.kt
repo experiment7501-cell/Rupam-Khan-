@@ -62,7 +62,7 @@ sealed class SearchResult(val diagnosticCode: String) {
     ) : SearchResult("NETWORK_OFFLINE")
 
     data class InvalidApiKey(
-        val message: String = "Gemini API key is missing or invalid."
+        val message: String = "API key is missing or invalid."
     ) : SearchResult("INVALID_API_KEY")
 
     data class BadRequestOrModel(
@@ -71,7 +71,7 @@ sealed class SearchResult(val diagnosticCode: String) {
     ) : SearchResult("BAD_REQUEST_HTTP_$httpCode")
 
     data class QuotaExceeded(
-        val message: String = "Gemini Web Search quota temporarily exceeded (HTTP 429)."
+        val message: String = "JARVIS Web Search quota temporarily exceeded (HTTP 429)."
     ) : SearchResult("QUOTA_EXCEEDED")
 
     data class NetworkTimeout(
@@ -237,7 +237,7 @@ class LiveWebSearchEngine(
 
         val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            return record(SearchResult.InvalidApiKey("Gemini API key is not configured or has invalid format."))
+            return record(SearchResult.InvalidApiKey("API key is not configured or has invalid format."))
         }
 
         val cleanLocation = locationHint.trim()
@@ -283,11 +283,21 @@ class LiveWebSearchEngine(
                 zoneId = zoneIdProvider()
             )
             val bodyString = requestBody.toString()
-            val candidateModels = models.distinct().ifEmpty { DEFAULT_SEARCH_MODELS }
+            val useDynamicResolver = baseUrl == DEFAULT_BASE_URL && models == DEFAULT_SEARCH_MODELS
+            val initialCandidates = if (useDynamicResolver) {
+                GeminiModelResolver.resolveChatModels(appContext, cleanKey).ifEmpty { DEFAULT_SEARCH_MODELS }
+            } else {
+                models.distinct().ifEmpty { DEFAULT_SEARCH_MODELS }
+            }
+            val queue = ArrayDeque(initialCandidates)
+            val attempted = mutableSetOf<String>()
+            var refreshedAfter404 = false
 
             var lastFailure: SearchResult = SearchResult.EmptyResults()
 
-            for (model in candidateModels) {
+            while (queue.isNotEmpty()) {
+                val model = queue.removeFirst()
+                if (!attempted.add(model)) continue
                 val attemptResult = executeModelWithSingleRetry(
                     model = model,
                     apiKey = cleanKey,
@@ -314,7 +324,12 @@ class LiveWebSearchEngine(
 
                     is SearchResult.BadRequestOrModel -> {
                         lastFailure = attemptResult
-                        // Fallback to next grounding-capable model on 404/400 model errors
+                        if (attemptResult.httpCode == 404 && useDynamicResolver && !refreshedAfter404) {
+                            refreshedAfter404 = true
+                            GeminiModelResolver
+                                .refreshChatModelsAfter404(appContext, cleanKey, model)
+                                .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
+                        }
                     }
 
                     is SearchResult.QuotaExceeded,
@@ -434,9 +449,9 @@ class LiveWebSearchEngine(
     private fun classifyHttpError(code: Int, sanitizedErr: String): SearchResult {
         val lower = sanitizedErr.lowercase(Locale.ROOT)
         return when {
-            code == 401 || code == 403 -> SearchResult.InvalidApiKey("Gemini API key rejected (HTTP $code).")
+            code == 401 || code == 403 -> SearchResult.InvalidApiKey("API key rejected (HTTP $code).")
             code == 400 && (lower.contains("api_key_invalid") || lower.contains("api key not valid") || lower.contains("invalid api key")) ->
-                SearchResult.InvalidApiKey("Invalid Gemini API key (HTTP 400).")
+                SearchResult.InvalidApiKey("Invalid API key (HTTP 400).")
             code == 429 -> SearchResult.QuotaExceeded()
             code == 503 -> SearchResult.BadRequestOrModel(503, "Search service temporarily busy (HTTP 503).")
             code == 400 || code == 404 -> SearchResult.BadRequestOrModel(

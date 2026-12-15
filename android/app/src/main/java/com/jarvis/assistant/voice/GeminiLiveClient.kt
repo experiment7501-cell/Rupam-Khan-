@@ -108,6 +108,11 @@ class GeminiLiveClient(
     private val affectiveDialogEnabledForSession = AtomicBoolean(true)
     private val triedCompatOnCurrentCandidate = AtomicBoolean(false)
     private val didForceRefreshOnReject = AtomicBoolean(false)
+    // V6 Override #2: Track individual stripped optional fields on 1007/1008 without crash-looping
+    private val strippedOptionalSetupFields = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pendingTurnBoundaryWhispers = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    @Volatile
+    private var lastLiveSessionEndedAtMs: Long = 0L
     private val resolvedLiveCandidates = AtomicReference<List<LiveModelCandidate>>(
         AssistantPersonality.LIVE_MODEL_CANDIDATES.map { modelId ->
             LiveModelCandidate(
@@ -120,7 +125,12 @@ class GeminiLiveClient(
     )
 
     val isAffectiveDialogEnabled: Boolean
-        get() = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
+        get() = affectiveDialogEnabledForSession.get() &&
+            !triedCompatOnCurrentCandidate.get() &&
+            !strippedOptionalSetupFields.contains(OPT_FIELD_AFFECTIVE)
+
+    val isModelSpeaking: Boolean
+        get() = currentlyInSpeakingState.get()
 
     init {
         startPriorityWriterLoop()
@@ -230,6 +240,8 @@ class GeminiLiveClient(
         affectiveDialogEnabledForSession.set(enableAffectiveDialog)
         triedCompatOnCurrentCandidate.set(false)
         didForceRefreshOnReject.set(false)
+        strippedOptionalSetupFields.clear()
+        pendingTurnBoundaryWhispers.clear()
         intentionallyClosed.set(false)
         setupComplete.set(false)
         reconnectAttempts.set(0)
@@ -377,6 +389,45 @@ class GeminiLiveClient(
         return queued
     }
 
+    /**
+     * Strict `!isModelSpeaking` turn-boundary whisper gate:
+     * Never injects context notes mid-utterance while Gemini is speaking; queues safely
+     * and dispatches immediately on `turnComplete`.
+     */
+    fun sendTurnBoundaryWhisper(statusNote: String): Boolean {
+        val clean = statusNote.trim()
+        if (clean.isEmpty() || !setupComplete.get() || intentionallyClosed.get()) return false
+        if (currentlyInSpeakingState.get()) {
+            if (pendingTurnBoundaryWhispers.size < 4) {
+                pendingTurnBoundaryWhispers.offer(clean)
+            }
+            return true
+        }
+        return sendSystemStatusUpdate(clean)
+    }
+
+    /**
+     * Explicit `realtimeInput.audioStreamEnd` dispatch so Gemini Live never hangs 10-40s
+     * waiting on silence after mic pause or VAP SHIFT.
+     */
+    fun sendAudioStreamEnd(): Boolean {
+        if (!setupComplete.get() || intentionallyClosed.get() || webSocket == null) return false
+        val payload = buildAudioStreamEndPayload()
+        val queued = prioritySendChannel.trySend(payload.toString()).isSuccess
+        if (queued) {
+            writerWakeSignal.trySend(Unit)
+        }
+        return queued
+    }
+
+    private fun flushPendingTurnBoundaryWhispers() {
+        if (currentlyInSpeakingState.get() || !setupComplete.get() || intentionallyClosed.get()) return
+        while (true) {
+            val note = pendingTurnBoundaryWhispers.poll() ?: break
+            sendSystemStatusUpdate(note)
+        }
+    }
+
     private fun openSocketInternal() {
         try {
             webSocket?.cancel()
@@ -438,8 +489,12 @@ class GeminiLiveClient(
                         webSearchEnabled = activeWebSearchEnabled,
                         modelId = selectedModel,
                         voiceName = activeVoiceName,
-                        enableAffectiveDialog = useAffective,
-                        temperature = DEFAULT_LIVE_TEMPERATURE
+                        enableAffectiveDialog = useAffective && !strippedOptionalSetupFields.contains(OPT_FIELD_AFFECTIVE),
+                        temperature = DEFAULT_LIVE_TEMPERATURE,
+                        enableProactiveAudio = !strippedOptionalSetupFields.contains(OPT_FIELD_PROACTIVE_AUDIO),
+                        enableSessionResumption = !strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION),
+                        prefixPaddingMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_PREFIX_PADDING)) null else DEFAULT_PREFIX_PADDING_MS,
+                        silenceDurationMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_SILENCE_DURATION)) null else DEFAULT_SILENCE_DURATION_MS
                     )
                     ws.send(setupPayload.toString())
                 }
@@ -479,6 +534,14 @@ class GeminiLiveClient(
                         )
                         return
                     }
+                    if (!wasSetup && tryStripUnsupportedOptionalFieldOnReject(code, lowerReason)) {
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Setup rejected optional field on $selectedModel (code=$code: $reason) — stripped field and retrying seamlessly"
+                        )
+                        openSocketInternal()
+                        return
+                    }
                     if (!wasSetup && shouldRetrySameCandidateWithoutAffective(code, lowerReason, candidate, useAffective)) {
                         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                             "GeminiLiveClient",
@@ -488,6 +551,7 @@ class GeminiLiveClient(
                         return
                     }
                     if (!wasSetup && isModelRejectedReason(code, lowerReason)) {
+                        strippedOptionalSetupFields.clear()
                         advanceCandidateOrRefreshAndRetry(
                             failureDetail = "Gemini Live model unavailable for this API key ($selectedModel: $reason)."
                         )
@@ -619,6 +683,17 @@ class GeminiLiveClient(
         callbacks.onStateChanged(LiveConnectionState.ERROR, failureDetail)
     }
 
+    /**
+     * Override #2: Graceful 1007/1008 single-field setup-payload downgrade.
+     * Strips ONLY the specific unsupported optional field and triggers a single seamless reconnect
+     * instead of failing or crash-looping.
+     */
+    internal fun tryStripUnsupportedOptionalFieldOnReject(code: Int, lowerReason: String): Boolean {
+        if (code != 1007 && code != 1008 && code != 400) return false
+        val fieldToStrip = detectUnsupportedOptionalField(lowerReason) ?: return false
+        return strippedOptionalSetupFields.add(fieldToStrip)
+    }
+
     private fun isAffectiveSchemaRejectionReason(code: Int, lowerText: String): Boolean {
         if (lowerText.contains("enableaffectivedialog") ||
             lowerText.contains("enable_affective_dialog") ||
@@ -691,7 +766,7 @@ class GeminiLiveClient(
         val errObj = msg.optJSONObject("error")
         if (errObj != null) {
             val code = errObj.optInt("code", 0)
-            val errMessage = errObj.optString("message", "Gemini Live error")
+            val errMessage = errObj.optString("message", "JARVIS Live error")
             val lower = errMessage.lowercase()
             if (isAuthFailureReason(code, lower)) {
                 intentionallyClosed.set(true)
@@ -713,6 +788,15 @@ class GeminiLiveClient(
                 fromListModels = false
             )
             val currentlyAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
+            if (!setupComplete.get() && tryStripUnsupportedOptionalFieldOnReject(code, lower)) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Server rejected optional setup field ($code: $errMessage) — stripped field and retrying seamlessly"
+                )
+                runCatching { ws.close(1000, "Optional field downgrade") }
+                openSocketInternal()
+                return
+            }
             if (!setupComplete.get() && shouldRetrySameCandidateWithoutAffective(code, lower, curCandidate, currentlyAffective)) {
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "GeminiLiveClient",
@@ -723,8 +807,9 @@ class GeminiLiveClient(
                 return
             }
             if (!setupComplete.get() && isModelRejectedReason(code, lower)) {
+                strippedOptionalSetupFields.clear()
                 runCatching { ws.close(1000, "Trying fallback model") }
-                advanceCandidateOrRefreshAndRetry("Gemini Live model unavailable: $errMessage")
+                advanceCandidateOrRefreshAndRetry("JARVIS Live connection unavailable: $errMessage")
                 return
             }
             intentionallyClosed.set(true)
@@ -802,6 +887,7 @@ class GeminiLiveClient(
                 currentlyInSpeakingState.set(false)
                 callbacks.onAssistantTranscript("", true)
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
+                flushPendingTurnBoundaryWhispers()
             }
         }
 
@@ -926,6 +1012,32 @@ class GeminiLiveClient(
             }
         }
 
+        const val OPT_FIELD_PROACTIVE_AUDIO = "proactiveAudio"
+        const val OPT_FIELD_SESSION_RESUMPTION = "sessionResumption"
+        const val OPT_FIELD_PREFIX_PADDING = "prefixPaddingMs"
+        const val OPT_FIELD_SILENCE_DURATION = "silenceDurationMs"
+        const val OPT_FIELD_AFFECTIVE = "enableAffectiveDialog"
+        const val DEFAULT_PREFIX_PADDING_MS = 200
+        const val DEFAULT_SILENCE_DURATION_MS = 550
+        const val QUICK_RESUME_GAP_MS = 3L * 60_000L
+
+        fun detectUnsupportedOptionalField(reasonText: String): String? {
+            val lower = reasonText.lowercase()
+            return when {
+                lower.contains("proactiveaudio") || lower.contains("proactive_audio") || lower.contains("proactivity") ->
+                    OPT_FIELD_PROACTIVE_AUDIO
+                lower.contains("sessionresumption") || lower.contains("session_resumption") ->
+                    OPT_FIELD_SESSION_RESUMPTION
+                lower.contains("prefixpaddingms") || lower.contains("prefix_padding_ms") ->
+                    OPT_FIELD_PREFIX_PADDING
+                lower.contains("silencedurationms") || lower.contains("silence_duration_ms") ->
+                    OPT_FIELD_SILENCE_DURATION
+                lower.contains("enableaffectivedialog") || lower.contains("enable_affective_dialog") ->
+                    OPT_FIELD_AFFECTIVE
+                else -> null
+            }
+        }
+
         fun buildSetupPayload(
             systemInstruction: String,
             functionDeclarations: JSONArray = JSONArray(),
@@ -934,7 +1046,11 @@ class GeminiLiveClient(
             modelId: String = AssistantPersonality.LIVE_MODEL_ID,
             voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
             enableAffectiveDialog: Boolean = true,
-            temperature: Double = DEFAULT_LIVE_TEMPERATURE
+            temperature: Double = DEFAULT_LIVE_TEMPERATURE,
+            enableProactiveAudio: Boolean = true,
+            enableSessionResumption: Boolean = true,
+            prefixPaddingMs: Int? = DEFAULT_PREFIX_PADDING_MS,
+            silenceDurationMs: Int? = DEFAULT_SILENCE_DURATION_MS
         ): JSONObject {
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
@@ -948,6 +1064,16 @@ class GeminiLiveClient(
                 if (it.startsWith("models/")) it else "models/$it"
             }
             val safeTemp = temperature.coerceIn(0.1, 1.4)
+
+            val aadObj = JSONObject().apply {
+                put("disabled", false)
+                if (prefixPaddingMs != null) {
+                    put("prefixPaddingMs", prefixPaddingMs.coerceIn(50, 500))
+                }
+                if (silenceDurationMs != null) {
+                    put("silenceDurationMs", silenceDurationMs.coerceIn(250, 1_500))
+                }
+            }
 
             return JSONObject().apply {
                 put(
@@ -974,14 +1100,17 @@ class GeminiLiveClient(
                                 )
                             }
                         )
+                        if (enableProactiveAudio) {
+                            put("proactivity", JSONObject().put("proactiveAudio", true))
+                        }
+                        if (enableSessionResumption) {
+                            put("sessionResumption", JSONObject())
+                        }
                         put("inputAudioTranscription", JSONObject())
                         put("outputAudioTranscription", JSONObject())
                         put(
                             "realtimeInputConfig",
-                            JSONObject().put(
-                                "automaticActivityDetection",
-                                JSONObject().put("disabled", false)
-                            )
+                            JSONObject().put("automaticActivityDetection", aadObj)
                         )
                         put(
                             "systemInstruction",
@@ -995,6 +1124,47 @@ class GeminiLiveClient(
                         }
                     }
                 )
+            }
+        }
+
+        fun buildAudioStreamEndPayload(): JSONObject {
+            return JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("audioStreamEnd", true)
+            )
+        }
+
+        /**
+         * Gap-aware spontaneous opener selector for `setupComplete`:
+         * - `< 3 min` gap -> ultra-brief natural pickup (zero re-introduction)
+         * - `>= 3 min` gap -> fresh natural opener matching active 3-language register
+         * - Wingman active -> calm, dignified brief cue
+         */
+        fun buildGapAwareSessionOpener(
+            gapSinceLastSessionMs: Long,
+            isWingmanActive: Boolean,
+            register: com.jarvis.assistant.data.AssistantLanguage
+        ): String {
+            if (isWingmanActive) {
+                return when (register) {
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan, sun raha hoon."
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan, shunchi."
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Listening."
+                }
+            }
+            val quickPickup = gapSinceLastSessionMs in 1L until QUICK_RESUME_GAP_MS
+            return if (quickPickup) {
+                when (register) {
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan bol?"
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan bolo?"
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Yeah, go ahead?"
+                }
+            } else {
+                when (register) {
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan sun, kya scene chal raha hai?"
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan shono, ki khobor?"
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Hey, what's on your mind?"
+                }
             }
         }
 

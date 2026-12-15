@@ -21,7 +21,7 @@ Production Architecture:
 
 from __future__ import annotations
 
-DAEMON_VERSION = "5.6.0"
+DAEMON_VERSION = "6.0.0"
 
 import argparse
 import asyncio
@@ -46,14 +46,30 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-# Ensure sibling modules (`handlers`, `kill_switch`) resolve regardless of working directory
+# Ensure sibling modules (`handlers`, `kill_switch`, and V6 modules) resolve regardless of working directory
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from audio_shield import PcAudioShieldVad
+from context_sensor import PcContextSensor
+from display_mapper import MultiMonitorDisplayMapper
 from handlers import CAPABILITY_SPECS, ExecutionContext, dispatch_capability
 from handlers.base import get_local_lan_ips
+from health_guardian import PcHealthGuardian
 from kill_switch import KillSwitchController, KillSwitchEvent
+from ptt_overlay import PttOverlayController
+from smart_clipboard import SmartClipboardGuard
+
+V6_SUPERPOWER_MODULES = (
+    "ptt_overlay",
+    "display_mapper",
+    "audio_shield",
+    "context_sensor",
+    "smart_clipboard",
+    "health_guardian",
+    "dead_man_switch",
+)
 
 try:
     import websockets  # type: ignore
@@ -579,10 +595,68 @@ async def perform_rfc6455_server_handshake(
 # 5. Unified Zero-Touch PC Tunnel Daemon Server
 # ==============================================================================
 
+class DeadManSwitchMonitor:
+    """
+    JARVIS V6 Feature 15 — 25-Second Automation Dead-Man's Switch.
+
+    If the paired Android phone heartbeat drops for >= `timeout_sec` (default 25.0s)
+    while PC automation is actively running, immediately aborts execution, force-releases
+    all held modifiers/mouse buttons, and terminates active child PID trees via `KillSwitchController`.
+    """
+
+    def __init__(
+        self,
+        kill_switch: KillSwitchController,
+        timeout_sec: float = 25.0,
+    ) -> None:
+        self._kill_switch = kill_switch
+        self.timeout_sec = max(0.05, float(timeout_sec))
+        self._lock = threading.RLock()
+        self._automation_active = False
+        self._last_heartbeat_mono = time.monotonic()
+        self._trip_count = 0
+        self._last_trip_reason = ""
+
+    def record_heartbeat(self, now_monotonic: Optional[float] = None) -> None:
+        with self._lock:
+            self._last_heartbeat_mono = time.monotonic() if now_monotonic is None else float(now_monotonic)
+
+    def set_automation_active(self, active: bool, now_monotonic: Optional[float] = None) -> None:
+        with self._lock:
+            self._automation_active = bool(active)
+            if active:
+                self._last_heartbeat_mono = time.monotonic() if now_monotonic is None else float(now_monotonic)
+
+    def check_timeout(self, now_monotonic: Optional[float] = None) -> Optional[KillSwitchEvent]:
+        now = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._lock:
+            if not self._automation_active:
+                return None
+            elapsed = now - self._last_heartbeat_mono
+            if elapsed < self.timeout_sec:
+                return None
+            self._automation_active = False
+            self._trip_count += 1
+            self._last_trip_reason = f"DEAD_MAN_SWITCH_HEARTBEAT_LOST ({elapsed:.1f}s)"
+        return self._kill_switch.trigger_remote_kill(reason="DEAD_MAN_SWITCH_HEARTBEAT_LOST")
+
+    def status(self, now_monotonic: Optional[float] = None) -> Dict[str, Any]:
+        now = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._lock:
+            return {
+                "timeoutSec": self.timeout_sec,
+                "automationActive": self._automation_active,
+                "secondsSinceHeartbeat": round(max(0.0, now - self._last_heartbeat_mono), 2),
+                "tripCount": self._trip_count,
+                "lastTripReason": self._last_trip_reason,
+            }
+
+
 class JarvisPcDaemonServer:
     """
-    Hosts the E2EE TLS 1.3 WSS tunnel, 108-capability RPC dispatcher, idempotent delta sync,
-    independent OS kill-switch push bridge, and 4-layer discovery responder (UDP + mDNS).
+    Hosts the E2EE TLS 1.3 WSS tunnel, 108-capability RPC dispatcher, 7 V6 superpowers,
+    One-Soul Android<->PC sync, idempotent delta sync, independent OS kill-switch push bridge,
+    and 4-layer discovery responder (UDP + mDNS).
     """
 
     def __init__(
@@ -597,6 +671,7 @@ class JarvisPcDaemonServer:
         enable_udp_discovery: bool = True,
         enable_mdns: bool = True,
         kill_switch: Optional[KillSwitchController] = None,
+        dead_man_timeout_sec: float = 25.0,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -614,6 +689,25 @@ class JarvisPcDaemonServer:
             dry_run_os_effects=dry_run_os_effects,
             kill_switch=self.kill_switch,
         )
+
+        # V6 Ultimate 7 Modular PC Superpowers + One-Soul State
+        self.ptt_overlay = PttOverlayController()
+        self.display_mapper = MultiMonitorDisplayMapper()
+        self.audio_shield = PcAudioShieldVad()
+        self.context_sensor = PcContextSensor()
+        self.smart_clipboard = SmartClipboardGuard()
+        self.health_guardian = PcHealthGuardian()
+        self.dead_man_switch = DeadManSwitchMonitor(
+            kill_switch=self.kill_switch,
+            timeout_sec=dead_man_timeout_sec,
+        )
+        self.one_soul_state: Dict[str, Any] = {
+            "languageMode": "auto",
+            "activeRegister": "HINGLISH",
+            "moodLabel": "Steady",
+            "bondStage": "COMPANION",
+            "syncedAtMs": 0,
+        }
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._active_clients: Set[Any] = set()
@@ -891,8 +985,13 @@ class JarvisPcDaemonServer:
         except Exception:
             return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_PAYLOAD_JSON"}
 
+        # Any authenticated signed envelope refreshes the Dead-Man's Switch heartbeat
+        self.dead_man_switch.record_heartbeat()
+
         if msg_type == "sync_request":
             return self._handle_delta_sync(req_id, payload)
+        if msg_type == "one_soul_sync":
+            return self._handle_one_soul_sync(req_id, payload)
         if msg_type == "rpc_request":
             return await self._handle_rpc_request(req_id, payload)
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_TYPE:{msg_type}"}
@@ -974,13 +1073,113 @@ class JarvisPcDaemonServer:
         if method == "tools/call":
             cap_key = str(payload.get("capabilityId") or payload.get("codeName") or "")
             args = payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {}
-            res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_key, args)
+            self.dead_man_switch.set_automation_active(True)
+            try:
+                res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_key, args)
+            finally:
+                self.dead_man_switch.set_automation_active(False)
             out = res.to_dict()
             out["type"] = "rpc_response"
             out["requestId"] = req_id
             return out
 
+        if method == "v6/status":
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "daemonVersion": DAEMON_VERSION,
+                "capabilitiesCount": len(CAPABILITY_SPECS),
+                "v6ModulesCount": len(V6_SUPERPOWER_MODULES),
+                "pttOverlay": self.ptt_overlay.snapshot.to_dict(),
+                "displayTopology": self.display_mapper.describe_topology(),
+                "audioShield": self.audio_shield.stats(),
+                "contextSensor": self.context_sensor.inspect().to_dict(),
+                "smartClipboard": self.smart_clipboard.stats(),
+                "healthGuardian": self.health_guardian.evaluate(),
+                "deadManSwitch": self.dead_man_switch.status(),
+                "oneSoulState": dict(self.one_soul_state),
+            }
+
+        if method == "v6/heartbeat":
+            self.dead_man_switch.record_heartbeat()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "deadManSwitch": self.dead_man_switch.status(),
+            }
+
+        if method == "v6/clipboard_sync":
+            raw_text = str(payload.get("text") or "")
+            outcome = self.smart_clipboard.accept_inbound(raw_text, source="android")
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": outcome.allowed,
+                "clipboard": outcome.to_wire_dict(),
+            }
+
+        if method == "v6/health_mitigate":
+            pid = int(payload.get("pid") or 0)
+            proc_name = str(payload.get("processName") or "")
+            token_arg = payload.get("confirmationToken")
+            res = self.health_guardian.confirm_and_mitigate_process(
+                pid=pid,
+                process_name=proc_name,
+                confirmation_token=str(token_arg) if token_arg else None,
+            )
+            res["type"] = "rpc_response"
+            res["requestId"] = req_id
+            return res
+
+        if method == "v6/display_map":
+            nx = float(payload.get("normX") or 0.0)
+            ny = float(payload.get("normY") or 0.0)
+            mon_id = payload.get("monitorId")
+            px, py = self.display_mapper.normalized_to_physical(nx, ny, str(mon_id) if mon_id else None)
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "physicalX": px,
+                "physicalY": py,
+                "topology": self.display_mapper.describe_topology(),
+            }
+
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_METHOD:{method}"}
+
+    def _handle_one_soul_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Stores Android-pushed One-Soul state (3-language mode/register, mood, bond, vaults) and updates PTT pill."""
+        lang_mode = str(payload.get("languageMode") or self.one_soul_state.get("languageMode") or "auto")
+        active_reg = str(payload.get("activeRegister") or self.one_soul_state.get("activeRegister") or "HINGLISH")
+        mood_label = str(payload.get("moodLabel") or self.one_soul_state.get("moodLabel") or "Steady")
+        bond_stage = str(payload.get("bondStage") or self.one_soul_state.get("bondStage") or "COMPANION")
+        self.one_soul_state = {
+            **self.one_soul_state,
+            **payload,
+            "languageMode": lang_mode,
+            "activeRegister": active_reg,
+            "moodLabel": mood_label,
+            "bondStage": bond_stage,
+            "syncedAtMs": int(time.time() * 1000),
+        }
+        self.ptt_overlay.apply_one_soul_state(
+            language_mode=lang_mode,
+            active_register=active_reg,
+            mood_label=mood_label,
+        )
+        return {
+            "type": "one_soul_sync_ack",
+            "requestId": req_id,
+            "ok": True,
+            "oneSoulState": {
+                "languageMode": lang_mode,
+                "activeRegister": active_reg,
+                "moodLabel": mood_label,
+                "bondStage": bond_stage,
+            },
+        }
 
     def _handle_delta_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Idempotent UUID-based delta sync (re-sending the same eventIds never duplicates records)."""
@@ -1177,7 +1376,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_daemon_logging(data_dir, verbose=args.verbose)
 
     if args.dry_run_check:
-        print(json.dumps({"ok": True, "capabilitiesCount": len(CAPABILITY_SPECS), "protocol": "v5.6-e2ee"}))
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "version": DAEMON_VERSION,
+                    "capabilitiesCount": len(CAPABILITY_SPECS),
+                    "v6ModulesCount": len(V6_SUPERPOWER_MODULES),
+                    "protocol": "v6-e2ee",
+                }
+            )
+        )
         return 0
 
     cfg = ensure_pairing_state(data_dir, wss_port=args.port, reset=args.reset_pair)

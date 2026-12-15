@@ -41,7 +41,7 @@ import org.robolectric.annotation.Config
  * - Msgs tab Compose UI filter pills, pagination Load more button, and fallback Rebuild History Index card
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class AutoReplyDatabaseIndexingAndRecoveryTest {
 
     @get:Rule
