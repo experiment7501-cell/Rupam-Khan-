@@ -436,7 +436,7 @@ fun HomeHubScreen(
             ) {
                 com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
                     mode = settings.languageMode,
-                    legacyLanguage = settings.language
+                    fallbackLanguage = settings.language
                 )
                 com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.updateSignals(
                     userName = displayUserName,

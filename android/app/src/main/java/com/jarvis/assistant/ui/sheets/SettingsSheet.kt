@@ -408,7 +408,7 @@ fun SettingsSheet(
                                     ?: com.jarvis.assistant.data.AssistantLanguage.HINGLISH
                                 com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
                                     mode = mode,
-                                    legacyLanguage = nextLegacyLang
+                                    fallbackLanguage = nextLegacyLang
                                 )
                                 com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
                                 onUpdateSettings {

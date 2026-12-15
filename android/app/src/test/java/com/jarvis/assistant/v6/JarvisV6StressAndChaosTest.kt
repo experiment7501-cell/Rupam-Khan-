@@ -160,9 +160,8 @@ class JarvisV6StressAndChaosTest {
     }
 
     @Test
-    fun composeUi_v6SettingsFourLanguageModesAndChatThinkDeeperPill() {
+    fun composeUi_v6SettingsFourLanguageModes() {
         var capturedMode = LanguageMode.AUTO
-        var thinkTaps = 0
         composeRule.setContent {
             JarvisClayTheme(themeMode = "light") {
                 SettingsSheet(
@@ -183,27 +182,29 @@ class JarvisV6StressAndChaosTest {
                     onToggleAllTimeBgVoice = {},
                     onSaveApiKey = {},
                     onTestVoice = {},
+                    onExportBackupFile = {},
+                    onImportBackupFile = {},
+                    onCopyBackupJson = { "{}" },
+                    onImportBackupJson = {},
                     onRequestRuntimePermissions = {},
-                    onOpenAccessibilitySettings = {},
-                    onOpenNotificationListenerSettings = {},
-                    onOpenBatterySettings = {},
-                    onOpenExactAlarmSettings = {},
-                    onToggleScreenShare = {},
-                    onLaunchBackupExport = {},
-                    onLaunchBackupImport = {}
+                    onOpenSystemSettings = {}
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_sheet_list")
-            .performScrollToNode(hasTestTag("settings_lang_mode_banglish_lock"))
+        composeRule.onNodeWithTag("settings_lazy_list")
+            .performScrollToNode(hasTestTag("settings_lang_mode_banglish"))
         composeRule.onNodeWithTag("settings_lang_mode_auto").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_lang_mode_hinglish_lock").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_lang_mode_banglish_lock").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("settings_lang_mode_english_lock").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_lang_mode_hinglish").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_lang_mode_banglish").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_lang_mode_english").assertIsDisplayed()
         composeRule.waitForIdle()
         assertEquals(LanguageMode.BANGLISH_LOCK, capturedMode)
+    }
 
+    @Test
+    fun composeUi_chatThinkDeeperPillAndVisualWorkbenchCard() {
+        var thinkTaps = 0
         composeRule.setContent {
             JarvisClayTheme(themeMode = "light") {
                 ChatScreen(

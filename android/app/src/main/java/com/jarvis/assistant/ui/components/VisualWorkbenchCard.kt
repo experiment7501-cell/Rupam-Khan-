@@ -102,7 +102,7 @@ object VisualWorkbenchSanitizer {
             <html>
             <head>
               <meta charset="utf-8" />
-              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;" />
+              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:;" />
               <style>
                 body { margin: 0; padding: 12px; background: #FAF6F1; color: #241C16; font-family: sans-serif; }
                 svg { max-width: 100%; height: auto; display: block; }
@@ -223,37 +223,43 @@ fun VisualWorkbenchCard(
             }
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.apply {
-                            javaScriptEnabled = false
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            blockNetworkLoads = true
-                            cacheMode = WebSettings.LOAD_NO_CACHE
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): WebResourceResponse? {
-                                val url = request?.url?.toString().orEmpty()
-                                if (url.startsWith("about:") || url.startsWith("data:")) {
-                                    return null
-                                }
-                                // Strictly block all external network fetches
-                                return WebResourceResponse(
-                                    "text/plain",
-                                    "utf-8",
-                                    ByteArrayInputStream(ByteArray(0))
-                                )
+                    runCatching {
+                        WebView(ctx).apply {
+                            settings.apply {
+                                javaScriptEnabled = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                blockNetworkLoads = true
+                                cacheMode = WebSettings.LOAD_NO_CACHE
                             }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val url = request?.url?.toString().orEmpty()
+                                    if (url.startsWith("about:") || url.startsWith("data:")) {
+                                        return null
+                                    }
+                                    // Strictly block all external network fetches
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "utf-8",
+                                        ByteArrayInputStream(ByteArray(0))
+                                    )
+                                }
+                            }
+                            loadDataWithBaseURL("about:blank", wrappedHtml, "text/html", "utf-8", null)
+                            webViewRef = this
                         }
-                        loadDataWithBaseURL("about:blank", wrappedHtml, "text/html", "utf-8", null)
-                        webViewRef = this
+                    }.getOrElse {
+                        android.widget.Space(ctx)
                     }
                 },
-                update = { wv ->
-                    webViewRef = wv
+                update = { view ->
+                    if (view is WebView) {
+                        webViewRef = view
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -267,7 +273,7 @@ fun VisualWorkbenchCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surfaceBase)
+                    .background(palette.softBottom)
                     .padding(12.dp)
                     .testTag("visual_workbench_native_fallback")
             ) {

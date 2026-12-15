@@ -86,6 +86,7 @@ class JarvisWhiteLabelBrandingGuardTest {
     fun autoReplyHistoryUi_rendersLegacyGeminiRowsAsJarvisAiWithCleanFallbacks() {
         val now = System.currentTimeMillis()
         val legacyAiRow = IncomingChatNotification(
+            key = "notif_legacy_ai_row",
             id = "legacy_ai_row",
             packageName = "com.whatsapp",
             appLabel = "WhatsApp",
@@ -103,6 +104,7 @@ class JarvisWhiteLabelBrandingGuardTest {
             fallbackReason = ""
         )
         val legacyFallbackRow = IncomingChatNotification(
+            key = "notif_legacy_fb_row",
             id = "legacy_fb_row",
             packageName = "com.whatsapp",
             appLabel = "WhatsApp",

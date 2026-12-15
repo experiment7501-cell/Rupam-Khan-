@@ -295,10 +295,15 @@ object LanguageSoulEngine {
         isVoiceSurface: Boolean = false
     ): String {
         val fillers = naturalMicroFillersFor(register).joinToString(" / ")
+        val registerLabel = when (register) {
+            AssistantLanguage.HINGLISH -> "Hinglish"
+            AssistantLanguage.BENGLISH -> "Banglish"
+            AssistantLanguage.ENGLISH -> "English"
+        }
         val modeNote = if (mode.isStrictLock) {
-            "STRICT LANGUAGE LOCK (${register.displayName}): stay 100% in ${register.displayName} unless the user explicitly asks to switch languages."
+            "STRICT LANGUAGE LOCK ($registerLabel): stay 100% in $registerLabel unless the user explicitly asks to switch languages."
         } else {
-            "AUTO 3-LANGUAGE REGISTER (Active: ${register.displayName}): match the user's dominant register seamlessly; ignore 2-3 borrowed English tech words."
+            "AUTO 3-LANGUAGE REGISTER (Active: $registerLabel): match the user's dominant register seamlessly; ignore 2-3 borrowed English tech words."
         }
         val styleRule = when (register) {
             AssistantLanguage.HINGLISH ->
