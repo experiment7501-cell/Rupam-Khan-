@@ -133,7 +133,22 @@ fun DeveloperVaultSheet(
     resolvedModelsState: com.jarvis.assistant.voice.ResolvedModelsSnapshot =
         com.jarvis.assistant.voice.ResolvedModelsSnapshot(),
     onSaveModelOverrides: (liveModel: String, chatModel: String) -> Unit = { _, _ -> },
-    onRefreshResolvedModels: () -> Unit = {}
+    onRefreshResolvedModels: () -> Unit = {},
+    pcAutomationLabSnapshot: com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot =
+        com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot(
+            totalCapabilities = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.allCapabilities.size,
+            tierACount = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.countByTier(
+                com.jarvis.assistant.pcautomation.PcRiskTier.TIER_A_AUTO
+            ),
+            tierBCount = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.countByTier(
+                com.jarvis.assistant.pcautomation.PcRiskTier.TIER_B_VOICE_CONFIRM
+            ),
+            tierCCount = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.countByTier(
+                com.jarvis.assistant.pcautomation.PcRiskTier.TIER_C_BLOCK
+            )
+        ),
+    onTogglePcKillSwitch: (engage: Boolean) -> Unit = {},
+    onClearPcAutomationAudits: () -> Unit = {}
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -429,6 +444,154 @@ fun DeveloperVaultSheet(
                 onRunScenario = onRunPhase4DryRunScenario,
                 onTriggerLive5sCompanionTest = onTriggerLive5sCompanionTest
             )
+        }
+
+        // =====================================================================
+        // V5.5 PC AUTOMATION AUDIT TRAIL & KILL-SWITCH LAB
+        // =====================================================================
+        item(key = "dev_vault_pc_automation_lab_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                    .padding(14.dp)
+                    .testTag("dev_vault_pc_automation_lab_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = null,
+                            tint = if (pcAutomationLabSnapshot.killSwitchEngaged) {
+                                palette.terracottaAccentText
+                            } else {
+                                palette.tealAccentText
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "V5.5 PC Automation Audit & Kill-Switch Lab",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = "${pcAutomationLabSnapshot.totalCapabilities} Capabilities · AES-256-GCM + HMAC-SHA256 · Tier A/B/C Guard",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DevTelemetryLine(
+                        "Kill-Switch",
+                        if (pcAutomationLabSnapshot.killSwitchEngaged) "ENGAGED (ALL PC RUNS HALTED)" else "ARMED (READY)"
+                    )
+                    DevTelemetryLine(
+                        "Registry Tiers",
+                        "A=${pcAutomationLabSnapshot.tierACount} · B=${pcAutomationLabSnapshot.tierBCount} · C=${pcAutomationLabSnapshot.tierCCount}"
+                    )
+                    DevTelemetryLine(
+                        "Desktop Lease",
+                        pcAutomationLabSnapshot.activeLeaseHolder ?: "Idle (no active owner)"
+                    )
+                    DevTelemetryLine(
+                        "Learned Skills",
+                        "${pcAutomationLabSnapshot.learnedSkillsCount} encrypted macros · ${pcAutomationLabSnapshot.recentAuditLogs.size} audit rows"
+                    )
+                    pcAutomationLabSnapshot.pendingConfirmation?.let { pending ->
+                        DevTelemetryLine(
+                            "Pending Tier-B",
+                            "${pending.capabilityId} (${pending.codeName}) · 45s token active"
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("dev_vault_pc_kill_switch_button"),
+                        tone = if (pcAutomationLabSnapshot.killSwitchEngaged) ClayTone.TEAL else ClayTone.PRIMARY,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = { onTogglePcKillSwitch(!pcAutomationLabSnapshot.killSwitchEngaged) }
+                    ) {
+                        Text(
+                            text = if (pcAutomationLabSnapshot.killSwitchEngaged) {
+                                "Release Kill-Switch"
+                            } else {
+                                "Engage Kill-Switch"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("dev_vault_pc_clear_audit_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = onClearPcAutomationAudits
+                    ) {
+                        Text(
+                            text = "Clear PC Audits",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                    }
+                }
+
+                if (pcAutomationLabSnapshot.recentAuditLogs.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Recent PC Automation Audit Trail",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = palette.tealAccentText
+                        )
+                        pcAutomationLabSnapshot.recentAuditLogs.take(5).forEach { row ->
+                            Text(
+                                text = "[${row.capabilityId}] ${row.outcomeStatus} · ${row.goalSummary.take(54)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = palette.ink
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // =====================================================================

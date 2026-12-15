@@ -834,6 +834,68 @@ class NativeToolExecutor(
                 }
             }
 
+            "pc_automation_goal" -> {
+                val s = settingsStore.current
+                val goal = args.optString("goal", args.optString("command", "")).trim()
+                val capCode = args.optString("capability", "").trim().ifBlank { null }
+                val screenCtx = args.optString("screen_context", "").trim()
+                val argMap = linkedMapOf<String, String>()
+                val keys = args.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k !in setOf("goal", "command", "capability", "screen_context")) {
+                        argMap[k] = args.optString(k, "")
+                    }
+                }
+                val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
+                    legacyFallbackClient = pcCompanionClient
+                )
+                val outcome = com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.executeGoal(
+                    context = appContext,
+                    goalText = goal.ifBlank { capCode.orEmpty() },
+                    baseUrl = s.pcBridgeUrl,
+                    secret = s.pcBridgeToken,
+                    explicitCapabilityIdOrCode = capCode,
+                    explicitArguments = argMap,
+                    observedScreenContext = screenCtx,
+                    transport = bridgeClient
+                )
+                outcome.toToolResponseJson()
+            }
+
+            "pc_confirm_tier_b" -> {
+                val utterance = args.optString("utterance", "yes").trim()
+                val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
+                    legacyFallbackClient = pcCompanionClient
+                )
+                val outcome = com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.confirmPendingTierBByVoice(
+                    context = appContext,
+                    utterance = utterance,
+                    transport = bridgeClient
+                )
+                outcome?.toToolResponseJson()
+                    ?: JSONObject()
+                        .put("ok", false)
+                        .put("error", "No active unexpired Tier-B PC confirmation token.")
+            }
+
+            "pc_kill_switch" -> {
+                val s = settingsStore.current
+                val engage = args.optBoolean("engage", true)
+                if (engage) {
+                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.engageKillSwitch(
+                        context = appContext,
+                        baseUrl = s.pcBridgeUrl,
+                        secret = s.pcBridgeToken,
+                        sendRemoteKill = s.pcBridgeUrl.isNotBlank()
+                    )
+                    JSONObject().put("ok", true).put("message", "V5.5 PC Automation Emergency Kill-Switch engaged.")
+                } else {
+                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.releaseKillSwitch(appContext)
+                    JSONObject().put("ok", true).put("message", "V5.5 PC Automation Kill-Switch released.")
+                }
+            }
+
             "pc_companion_execute" -> {
                 val s = settingsStore.current
                 val pcTool = args.optString("tool_name", "")
@@ -843,7 +905,30 @@ class NativeToolExecutor(
                 } catch (_: Exception) {
                     JSONObject()
                 }
-                pcCompanionClient.executeTool(s.pcBridgeUrl, s.pcBridgeToken, pcTool, parsedArgs)
+                val matchedV55 = com.jarvis.assistant.pcautomation.PcCapabilityRegistry.findByCodeName(pcTool)
+                    ?: com.jarvis.assistant.pcautomation.PcCapabilityRegistry.findById(pcTool)
+                if (matchedV55 != null) {
+                    val argMap = linkedMapOf<String, String>()
+                    val keys = parsedArgs.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        argMap[k] = parsedArgs.optString(k, "")
+                    }
+                    val bridgeClient = com.jarvis.assistant.pcautomation.PcBridgeClient(
+                        legacyFallbackClient = pcCompanionClient
+                    )
+                    com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.executeGoal(
+                        context = appContext,
+                        goalText = matchedV55.title,
+                        baseUrl = s.pcBridgeUrl,
+                        secret = s.pcBridgeToken,
+                        explicitCapabilityIdOrCode = matchedV55.id,
+                        explicitArguments = argMap,
+                        transport = bridgeClient
+                    ).toToolResponseJson()
+                } else {
+                    pcCompanionClient.executeTool(s.pcBridgeUrl, s.pcBridgeToken, pcTool, parsedArgs)
+                }
             }
 
             else -> JSONObject().put("ok", false).put("error", "Unknown tool: $cleanName")

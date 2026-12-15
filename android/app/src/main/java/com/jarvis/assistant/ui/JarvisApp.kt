@@ -173,6 +173,7 @@ fun JarvisApp(
     val v5DiagnosticsSummary by viewModel.v5DiagnosticsSummary.collectAsStateWithLifecycle()
     val lastTurnDiagnostics by viewModel.lastTurnDiagnostics.collectAsStateWithLifecycle()
     val pipelineDiagnosticErrors by viewModel.pipelineDiagnosticErrors.collectAsStateWithLifecycle()
+    val pcAutomationLabSnapshot by viewModel.pcAutomationLabSnapshot.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -804,6 +805,7 @@ fun JarvisApp(
                             onSavePcBridgeOrigin = viewModel::savePcBridgeInstallerOrigin,
                             onExportPcBridgePs1 = viewModel::exportPcBridgePowerShellInstaller,
                             onExportPcBridgePy = viewModel::exportPcBridgePythonScript,
+                            onExportPcDaemonPy = viewModel::exportPcDaemonPythonScript,
                             onShareExportedBridgeFile = viewModel::shareExportedBridgeFile,
                             onTogglePcAutoConnect = viewModel::setPcBridgeAutoConnect,
                             onTestPcBridge = viewModel::checkPcCompanion,
@@ -979,7 +981,10 @@ fun JarvisApp(
                             onExecuteFreshStartWipe = viewModel::executeCompleteFreshStartWipe,
                             resolvedModelsState = resolvedModelsState,
                             onSaveModelOverrides = viewModel::saveDeveloperModelOverrides,
-                            onRefreshResolvedModels = viewModel::refreshResolvedModelsNow
+                            onRefreshResolvedModels = viewModel::refreshResolvedModelsNow,
+                            pcAutomationLabSnapshot = pcAutomationLabSnapshot,
+                            onTogglePcKillSwitch = viewModel::togglePcAutomationKillSwitch,
+                            onClearPcAutomationAudits = viewModel::clearPcAutomationAudits
                         )
 
                         ActiveModalSheet.HISTORY,

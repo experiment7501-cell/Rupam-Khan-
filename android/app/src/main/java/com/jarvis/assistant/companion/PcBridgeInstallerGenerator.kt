@@ -40,10 +40,11 @@ object PcBridgeInstallerGenerator {
     const val DEFAULT_BRIDGE_PORT: Int = 8765
     const val DEFAULT_INSTALLER_ORIGIN: String = JarvisSettings.DEFAULT_PC_BRIDGE_INSTALLER_ORIGIN
     const val ASSET_BRIDGE_PYTHON: String = "jarvis_os_bridge.py"
+    const val ASSET_PC_DAEMON_PYTHON: String = "jarvis_pc_daemon.py"
     const val ASSET_INSTALLER_TEMPLATE: String = "install-jarvis-pc.ps1"
 
     private val PRIVATE_IPV4_REGEX = Regex(
-        "^(192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[0-1])\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3})$"
+        "^(192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[0-1])\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3}|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3})$"
     )
     private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
     private val INVALID_COLON_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -138,7 +139,9 @@ object PcBridgeInstallerGenerator {
             }
             val host = if (rawHost == "localhost") "127.0.0.1" else rawHost
             val isLoopback = host == "127.0.0.1" || host == "::1" || host == "[::1]"
-            val isPrivateLan = PRIVATE_IPV4_REGEX.matches(host) || host.endsWith(".local")
+            val isPrivateLan = PRIVATE_IPV4_REGEX.matches(host) ||
+                host.endsWith(".local") ||
+                host.endsWith(".ts.net")
 
             val effectivePort = when {
                 uri.port > 0 -> uri.port
@@ -226,6 +229,23 @@ object PcBridgeInstallerGenerator {
         }.getOrDefault("")
     }
 
+    fun readBundledPcDaemonPython(context: Context): String {
+        return runCatching {
+            context.assets.open(ASSET_PC_DAEMON_PYTHON).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+    }
+
+    fun exportPcDaemonForSaveAndShare(context: Context): ExportedBridgeFile? {
+        val daemonPy = readBundledPcDaemonPython(context)
+        if (daemonPy.isBlank()) return null
+        return exportBridgeScriptForSaveAndShare(
+            context = context,
+            fileName = ASSET_PC_DAEMON_PYTHON,
+            mimeType = "text/x-python",
+            content = daemonPy
+        )
+    }
+
     fun readBundledInstallerTemplate(context: Context): String {
         return runCatching {
             context.assets.open(ASSET_INSTALLER_TEMPLATE).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -275,7 +295,7 @@ object PcBridgeInstallerGenerator {
             putExtra(Intent.EXTRA_SUBJECT, "JARVIS PC Bridge: ${exported.fileName}")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "JARVIS PC Automation Bridge script (${exported.fileName}). Run on your Windows PC to connect both PC Website & Android APK."
+                "JARVIS V5.5 Local PC Automation Daemon (${exported.fileName}). Run locally on your Windows/macOS/Linux PC over encrypted LAN or Tailscale to pair with your JARVIS Android app."
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

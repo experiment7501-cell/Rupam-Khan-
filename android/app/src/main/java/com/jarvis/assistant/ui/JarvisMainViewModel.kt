@@ -378,6 +378,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot
     val pipelineDiagnosticErrors: StateFlow<List<com.jarvis.assistant.hyperawareness.PipelineDiagnosticError>> =
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recentErrors
+    val pcAutomationLabSnapshot: StateFlow<com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot> =
+        com.jarvis.assistant.pcautomation.LearnedPcSkillRepository.getInstance(appContext).labSnapshot
     private val homeLogoTapTimestamps = ArrayDeque<Long>(6)
     @Volatile
     private var developerVaultUnlockedAtMs: Long = 0L
@@ -3582,6 +3584,51 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     showToast("Failed to export jarvis_os_bridge.py.")
                 }
+            }
+        }
+    }
+
+    fun exportPcDaemonPythonScript() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exported = PcBridgeInstallerGenerator.exportPcDaemonForSaveAndShare(appContext)
+            _lastExportedBridgeFile.value = exported
+            withContext(Dispatchers.Main) {
+                if (exported != null) {
+                    showToast("Saved ${exported.savedLocationLabel} — tap Share to PC.")
+                } else {
+                    showToast("Failed to export jarvis_pc_daemon.py.")
+                }
+            }
+        }
+    }
+
+    fun togglePcAutomationKillSwitch(engage: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (engage) {
+                val s = settingsStore.current
+                com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.engageKillSwitch(
+                    context = appContext,
+                    baseUrl = s.pcBridgeUrl,
+                    secret = s.pcBridgeToken,
+                    sendRemoteKill = s.pcBridgeUrl.isNotBlank()
+                )
+                withContext(Dispatchers.Main) {
+                    showToast("PC Automation Kill-Switch ENGAGED.")
+                }
+            } else {
+                com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.releaseKillSwitch(appContext)
+                withContext(Dispatchers.Main) {
+                    showToast("PC Automation Kill-Switch released.")
+                }
+            }
+        }
+    }
+
+    fun clearPcAutomationAudits() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.jarvis.assistant.pcautomation.LearnedPcSkillRepository.getInstance(appContext).clearAll()
+            withContext(Dispatchers.Main) {
+                showToast("Cleared PC automation skills & audit trail.")
             }
         }
     }

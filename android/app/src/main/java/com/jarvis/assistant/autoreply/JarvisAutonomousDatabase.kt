@@ -44,6 +44,8 @@ import com.jarvis.assistant.hyperawareness.PersonalityCalibrationWeightRecord
 import com.jarvis.assistant.hyperawareness.SelfEvolutionLogRecord
 import com.jarvis.assistant.hyperawareness.SelfEvolutionMilestoneType
 import com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord
+import com.jarvis.assistant.pcautomation.PcActionAuditRecord
+import com.jarvis.assistant.pcautomation.PcLearnedSkillRecord
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -735,6 +737,41 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V5.5 Additive Encrypted PC Automation Tables (DB_VERSION = 19 preserved)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PC_LEARNED_SKILLS (
+                skill_id TEXT PRIMARY KEY,
+                trigger_phrase_enc TEXT NOT NULL,
+                normalized_key TEXT NOT NULL UNIQUE,
+                steps_json_enc TEXT NOT NULL,
+                capability_ids_csv TEXT NOT NULL DEFAULT '',
+                success_count INTEGER NOT NULL DEFAULT 1,
+                failure_count INTEGER NOT NULL DEFAULT 0,
+                last_used_at_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PC_ACTION_AUDIT_LOG (
+                audit_id TEXT PRIMARY KEY,
+                goal_summary_enc TEXT NOT NULL,
+                capability_id TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                risk_tier TEXT NOT NULL,
+                execution_channel TEXT NOT NULL,
+                outcome_status TEXT NOT NULL,
+                safety_reason_enc TEXT NOT NULL DEFAULT '',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                killed_by_user INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -862,6 +899,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
         }
         supplementalSchemaEnsured = true
     }
@@ -963,6 +1003,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
     }
 
     @Synchronized
@@ -1161,6 +1204,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
             writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
             writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
+            writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
+            writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -4815,6 +4860,224 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return total
     }
 
+    // =========================================================================
+    // V5.5 EXTREME PC AUTOMATION: pc_learned_skills & pc_action_audit_log (v19 additive)
+    // =========================================================================
+
+    @Synchronized
+    fun upsertPcLearnedSkill(record: PcLearnedSkillRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("skill_id", record.skillId.trim().ifEmpty { "skill_${UUID.randomUUID().toString().take(10)}" })
+            put("trigger_phrase_enc", encryptField(record.triggerPhrase.trim().take(240)))
+            put("normalized_key", record.normalizedKey.trim().lowercase(Locale.ROOT).take(160))
+            put("steps_json_enc", encryptField(record.stepsJson.take(12_000)))
+            put("capability_ids_csv", record.capabilityIdsCsv.trim().take(320))
+            put("success_count", record.successCount.coerceAtLeast(0))
+            put("failure_count", record.failureCount.coerceAtLeast(0))
+            put("last_used_at_ms", record.lastUsedAtMs)
+            put("created_at_ms", record.createdAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PC_LEARNED_SKILLS,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    @Synchronized
+    fun getAllPcLearnedSkills(limit: Int = 100): List<PcLearnedSkillRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<PcLearnedSkillRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT skill_id, trigger_phrase_enc, normalized_key, steps_json_enc, capability_ids_csv,
+                   success_count, failure_count, last_used_at_ms, created_at_ms
+            FROM $TABLE_PC_LEARNED_SKILLS
+            ORDER BY success_count DESC, last_used_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.coerceIn(1, 250).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    PcLearnedSkillRecord(
+                        skillId = c.getString(0).orEmpty(),
+                        triggerPhrase = decryptField(c.getString(1).orEmpty()),
+                        normalizedKey = c.getString(2).orEmpty(),
+                        stepsJson = decryptField(c.getString(3).orEmpty()),
+                        capabilityIdsCsv = c.getString(4).orEmpty(),
+                        successCount = c.getInt(5),
+                        failureCount = c.getInt(6),
+                        lastUsedAtMs = c.getLong(7),
+                        createdAtMs = c.getLong(8)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun deletePcLearnedSkill(skillId: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, "skill_id = ?", arrayOf(skillId))
+    }
+
+    @Synchronized
+    fun deletePcAutomationEntriesForMemory(memoryId: String, fact: String): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val normFact = MemoryTopicHasher.normalizeFactKey(fact)
+        val snippet = if (normFact.length >= 6) normFact.take(28) else ""
+        if (snippet.isEmpty() && memoryId.isBlank()) return 0
+
+        val factKeywords = normFact.split(" ")
+            .filter { it.length >= 4 && it !in setOf("with", "from", "that", "this", "into", "when", "then") }
+            .toSet()
+
+        fun matches(candidateText: String): Boolean {
+            if (snippet.isEmpty()) return false
+            val normRow = MemoryTopicHasher.normalizeFactKey(candidateText)
+            if (normRow == normFact ||
+                normRow.contains(snippet) ||
+                (normRow.length >= 6 && normFact.contains(normRow.take(28)))
+            ) {
+                return true
+            }
+            if (factKeywords.size >= 2) {
+                val rowWords = normRow.split(" ").filter { it.length >= 4 }.toSet()
+                if (factKeywords.intersect(rowWords).size >= 2) return true
+            }
+            return false
+        }
+
+        var deleted = 0
+        val matchingSkillIds = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT skill_id, trigger_phrase_enc, normalized_key FROM $TABLE_PC_LEARNED_SKILLS",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val trigger = decryptField(c.getString(1).orEmpty())
+                val normKey = c.getString(2).orEmpty()
+                if ((memoryId.isNotBlank() && id == memoryId) || matches(trigger) || matches(normKey.replace("_", " "))) {
+                    matchingSkillIds.add(id)
+                }
+            }
+        }
+        matchingSkillIds.forEach {
+            deleted += writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, "skill_id = ?", arrayOf(it))
+        }
+
+        val matchingAuditIds = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT audit_id, goal_summary_enc FROM $TABLE_PC_ACTION_AUDIT_LOG",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
+                val summary = decryptField(c.getString(1).orEmpty())
+                if ((memoryId.isNotBlank() && id == memoryId) || matches(summary)) {
+                    matchingAuditIds.add(id)
+                }
+            }
+        }
+        matchingAuditIds.forEach {
+            deleted += writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, "audit_id = ?", arrayOf(it))
+        }
+        return deleted
+    }
+
+    @Synchronized
+    fun insertPcActionAudit(record: PcActionAuditRecord) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("audit_id", record.auditId.trim().ifEmpty { "pca_${UUID.randomUUID().toString().take(12)}" })
+            put("goal_summary_enc", encryptField(record.goalSummary.trim().take(280)))
+            put("capability_id", record.capabilityId.trim().take(16))
+            put("domain", record.domain.trim().take(48))
+            put("risk_tier", record.riskTier.trim().take(32))
+            put("execution_channel", record.executionChannel.trim().take(32))
+            put("outcome_status", record.outcomeStatus.trim().take(32))
+            put("safety_reason_enc", encryptField(record.safetyReason.trim().take(240)))
+            put("duration_ms", record.durationMs.coerceAtLeast(0L))
+            put("killed_by_user", if (record.killedByUser) 1 else 0)
+            put("created_at_ms", record.createdAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PC_ACTION_AUDIT_LOG,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        // Trim oldest rows beyond 300 to keep storage bounded
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_PC_ACTION_AUDIT_LOG
+                WHERE audit_id NOT IN (
+                    SELECT audit_id FROM $TABLE_PC_ACTION_AUDIT_LOG
+                    ORDER BY created_at_ms DESC
+                    LIMIT $MAX_PC_AUDIT_ROWS
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun getRecentPcActionAudits(limit: Int = 50): List<PcActionAuditRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<PcActionAuditRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT audit_id, goal_summary_enc, capability_id, domain, risk_tier,
+                   execution_channel, outcome_status, safety_reason_enc, duration_ms,
+                   killed_by_user, created_at_ms
+            FROM $TABLE_PC_ACTION_AUDIT_LOG
+            ORDER BY created_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.coerceIn(1, MAX_PC_AUDIT_ROWS).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    PcActionAuditRecord(
+                        auditId = c.getString(0).orEmpty(),
+                        goalSummary = decryptField(c.getString(1).orEmpty()),
+                        capabilityId = c.getString(2).orEmpty(),
+                        domain = c.getString(3).orEmpty(),
+                        riskTier = c.getString(4).orEmpty(),
+                        executionChannel = c.getString(5).orEmpty(),
+                        outcomeStatus = c.getString(6).orEmpty(),
+                        safetyReason = decryptField(c.getString(7).orEmpty()),
+                        durationMs = c.getLong(8),
+                        killedByUser = c.getInt(9) != 0,
+                        createdAtMs = c.getLong(10)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun clearAllPcAutomationTables(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        var total = 0
+        writableDatabase.beginTransaction()
+        try {
+            total += writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
+            total += writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+        return total
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -4896,6 +5159,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_PARKED_CONVERSATION_THREADS = "parked_conversation_threads"
         const val TABLE_PERSONALITY_CALIBRATION_WEIGHTS = "personality_calibration_weights"
         const val TABLE_FRIENDSHIP_CHAPTERS = "friendship_chapters"
+        const val TABLE_PC_LEARNED_SKILLS = "pc_learned_skills"
+        const val TABLE_PC_ACTION_AUDIT_LOG = "pc_action_audit_log"
+        private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
         private const val AFFECTIVE_STATE_PRIMARY_ID = "primary"
 
@@ -4925,6 +5191,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_OPINIONS_CONVICTION = "idx_companion_opinions_conviction"
         const val IDX_PARKED_THREADS_ACTIVE = "idx_parked_threads_active"
         const val IDX_FRIENDSHIP_CHAPTERS_TS = "idx_friendship_chapters_ts"
+        const val IDX_PC_SKILLS_KEY = "idx_pc_learned_skills_key"
+        const val IDX_PC_AUDIT_TS = "idx_pc_action_audit_ts"
+        const val IDX_PC_AUDIT_CAP = "idx_pc_action_audit_cap"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

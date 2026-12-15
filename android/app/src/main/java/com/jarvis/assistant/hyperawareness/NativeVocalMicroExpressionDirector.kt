@@ -59,13 +59,15 @@ object NativeVocalMicroExpressionDirector {
     )
 
     private val BACKCHANNEL_PHRASES = listOf("hmm...", "accha?", "haan phir?")
-    private val STAGE_TAG_SCRUB_REGEX = Regex("(\\[[A-Z0-9_:\\-\\s]{2,40}]|\\*[a-zA-Z\\s]{2,28}\\*)")
+    private val STAGE_TAG_SCRUB_REGEX = Regex(
+        "(\\[[A-Z0-9_:\\-\\s]{2,40}]|(?<!\\*)\\*(?!\\*)[a-zA-Z][a-zA-Z\\s]{0,26}[a-zA-Z]\\*(?!\\*))"
+    )
     private val LOWERCASE_VOCAL_BRACKET_REGEX = Regex(
         "\\[(?:laughs?|chuckles?|sighs?|gasps?|yawns?|whispers?|scoffs?|pause|clears?\\s+throat|smiles?)\\]",
         RegexOption.IGNORE_CASE
     )
     private val UNCLOSED_TRAILING_BRACKET_TAG_REGEX = Regex("(?:^|(?<=\\s))\\[[A-Za-z0-9_:\\-\\s]{0,44}$")
-    private val UNCLOSED_TRAILING_ASTERISK_TAG_REGEX = Regex("(?<!\\*)\\*(?!\\*)[a-zA-Z\\s'\\-]{0,30}$")
+    private val UNCLOSED_TRAILING_ASTERISK_TAG_REGEX = Regex("(?<!\\*)\\*(?!\\*)[a-zA-Z][a-zA-Z\\s'\\-]{0,29}$")
 
     private val lock = Any()
     private val recentRingBuffer = ArrayDeque<NativeVocalMicroExpression>(ANTI_REPEAT_RING_CAPACITY + 1)
@@ -400,8 +402,12 @@ object NativeVocalMicroExpressionDirector {
 
     fun scrubStageTagsFromUiText(rawText: String): String {
         val noControl = DirectedSpeechGate.stripControlTags(rawText)
-        return STAGE_TAG_SCRUB_REGEX.replace(noControl, "")
-            .replace(Regex("\\s{2,}"), " ")
+        val noClosed = LOWERCASE_VOCAL_BRACKET_REGEX.replace(
+            STAGE_TAG_SCRUB_REGEX.replace(noControl, ""),
+            ""
+        )
+        return noClosed
+            .replace(Regex("[ \\t]{2,}"), " ")
             .trim()
     }
 

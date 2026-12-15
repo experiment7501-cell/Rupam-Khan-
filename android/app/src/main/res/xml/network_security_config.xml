@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Local LAN / Tailscale IPv4 endpoints (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 100.64-127.x.x)
+        cannot be enumerated via CIDR masks in Android XML, so base-config permits local HTTP transport
+        while PcBridgeClient strictly enforces private-LAN/Tailscale-only cleartext + AES-256-GCM E2EE
+        payload encryption, and all Google/Gemini cloud API domains are locked to HTTPS-only below.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="true">ts.net</domain>
+    </domain-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">generativelanguage.googleapis.com</domain>
+    </domain-config>
+</network-security-config>

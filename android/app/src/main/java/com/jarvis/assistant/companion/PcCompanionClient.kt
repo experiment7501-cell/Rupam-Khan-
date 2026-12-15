@@ -2,6 +2,7 @@ package com.jarvis.assistant.companion
 
 import com.jarvis.assistant.data.CompanionStatus
 import com.jarvis.assistant.data.CompanionToolSchema
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,7 +238,8 @@ class PcCompanionClient {
                             .put("error", "PC Companion rejected X-Bridge-Token (HTTP 401).")
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                JarvisPipelineDiagnostics.recordError("PcCompanionClient", "MCP tools/call failed; falling back to /execute", e)
             }
 
             // 2. Fallback to `/execute` for legacy companion actions
@@ -300,7 +302,8 @@ class PcCompanionClient {
                 if (resp.isSuccessful) parseMcpToolsListJson(resp.body?.string().orEmpty())
                 else emptyList()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            JarvisPipelineDiagnostics.recordError("PcCompanionClient", "POST /mcp tools/list failed", e)
             emptyList()
         }
         if (postTools.isNotEmpty()) return postTools
@@ -320,7 +323,8 @@ class PcCompanionClient {
                 if (resp.isSuccessful) parseMcpToolsListJson(resp.body?.string().orEmpty())
                 else emptyList()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            JarvisPipelineDiagnostics.recordError("PcCompanionClient", "GET /mcp tools/list failed", e)
             emptyList()
         }
     }

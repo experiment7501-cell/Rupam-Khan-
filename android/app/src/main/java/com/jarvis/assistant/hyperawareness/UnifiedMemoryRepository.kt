@@ -360,6 +360,7 @@ class UnifiedMemoryRepository(
         autonomousDb.deleteEmotionalImprintsMatchingFact(entry.fact)
         autonomousDb.deleteV45EntriesForMemory(entry.id, entry.fact)
         autonomousDb.deleteV5EntriesForMemory(entry.id, entry.fact)
+        autonomousDb.deletePcAutomationEntriesForMemory(entry.id, entry.fact)
         UnifiedConversationMemory.purgeTurnsMatchingFact(entry.fact)
         runCatching { onMemoryDeletedListener?.invoke(entry.id, entry.topicHash, entry.fact) }
         ProactivePresenceEngine.purgeActiveReferenceForMemory(entry.id, entry.topicHash, entry.fact)

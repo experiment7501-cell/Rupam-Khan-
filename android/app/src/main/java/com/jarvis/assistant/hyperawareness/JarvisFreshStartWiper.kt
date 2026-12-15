@@ -107,6 +107,7 @@ object JarvisFreshStartWiper {
             SelfIdentityManifestRepository.clearForTesting()
             IdentityRenameBridge.clearForTesting()
             com.jarvis.assistant.voice.GeminiModelResolver.clearAllOverridesAndCache(appCtx)
+            com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.clearRuntimeStateForWipe(appCtx, nowMs)
             JarvisPipelineDiagnostics.clearAll()
 
             // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows

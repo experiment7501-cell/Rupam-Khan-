@@ -192,6 +192,7 @@ fun SettingsSheet(
     onSavePcBridgeOrigin: (String) -> Unit = {},
     onExportPcBridgePs1: (Boolean) -> Unit = {},
     onExportPcBridgePy: () -> Unit = {},
+    onExportPcDaemonPy: () -> Unit = {},
     onShareExportedBridgeFile: (ExportedBridgeFile) -> Unit = {},
     onRequestRuntimePermissions: () -> Unit,
     onOpenSystemSettings: (String) -> Unit,
@@ -2712,6 +2713,35 @@ fun SettingsSheet(
                                         color = palette.ink
                                     )
                                 }
+                            }
+                        }
+
+                        // V5.5 Hardened Local PC Daemon export (`jarvis_pc_daemon.py` — AES-256-GCM + 108 Capabilities)
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .testTag("pc_daemon_download_py_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 13.dp,
+                            enforceMinTouchTarget = false,
+                            onClick = onExportPcDaemonPy
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    tint = palette.tealAccentText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Export V5.5 PC Daemon (jarvis_pc_daemon.py)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
                             }
                         }
 
