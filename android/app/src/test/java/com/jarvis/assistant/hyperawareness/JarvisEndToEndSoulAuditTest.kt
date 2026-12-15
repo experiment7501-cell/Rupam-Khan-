@@ -460,9 +460,19 @@ class JarvisEndToEndSoulAuditTest {
         val speaker = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
         assertEquals(AudioAttributes.USAGE_ASSISTANT, speaker.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speaker.playbackContentType)
-        assertEquals("SPEAKER_AEC_24K", speaker.routeLabel)
-        assertEquals(350L, speaker.postSpeechEchoLockoutMs)
+        assertEquals("SPEAKER_AEC_HW_24K", speaker.routeLabel)
+        assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speaker.postSpeechEchoLockoutMs)
+        assertTrue(speaker.postSpeechEchoLockoutMs <= 180L)
 
+        val speakerSw = NativeAudioEngine.resolvePlaybackRouteProfile(
+            isHeadsetConnected = false,
+            hardwareAecAttached = false
+        )
+        assertEquals("SPEAKER_AEC_SW_24K", speakerSw.routeLabel)
+        assertEquals(350L, speakerSw.postSpeechEchoLockoutMs)
+
+        assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_100L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
+        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
         assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false))
         assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_400L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false))
         assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = true))
@@ -837,17 +847,19 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(0, wipeReport.bondScoreAfterWipe)
         assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, autoDb.getCompanionBondState().roastTolerance)
 
-        // 5. Bundled V5.6 multi-file Python daemon & PowerShell assets are complete & zero-bloat (17 files)
+        // 5. Bundled V6 multi-file Python daemon & PowerShell assets are complete & zero-bloat (23 files)
         val bundledFiles = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals(17, bundledFiles.size)
+        assertEquals(23, bundledFiles.size)
         assertTrue(bundledFiles.contains("jarvis_pc_daemon.py"))
         assertTrue(bundledFiles.contains("kill_switch.py"))
         assertTrue(bundledFiles.contains("install_jarvis_pc.ps1"))
         assertTrue(bundledFiles.contains("uninstall_jarvis_pc.ps1"))
+        assertTrue(bundledFiles.contains("audio_shield.py"))
+        assertTrue(bundledFiles.contains("ptt_overlay.py"))
         assertTrue(bundledFiles.contains("handlers/__init__.py"))
 
         val daemonSource = PcDaemonBundleExporter.readBundledAssetText(context, "jarvis_pc_daemon.py")
-        assertTrue(daemonSource.contains("DAEMON_VERSION = \"5.6.0\""))
+        assertTrue(daemonSource.contains("DAEMON_VERSION = \"6.0.0\""))
         assertTrue(daemonSource.contains("jarvis-wss-v56"))
         assertTrue(daemonSource.contains("KILL_SWITCH_TRIGGERED"))
         assertFalse(daemonSource.contains("shell=True"))

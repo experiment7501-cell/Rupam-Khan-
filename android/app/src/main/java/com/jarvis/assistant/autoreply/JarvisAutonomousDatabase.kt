@@ -273,19 +273,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         runCatching { setWriteAheadLoggingEnabled(true) }
     }
 
-    private fun configureConnectionPragmas(
+    private fun ensureBusyTimeoutPragma(
         db: SQLiteDatabase,
-        allowTransactionForPrimary: Boolean
+        includePrimaryTransaction: Boolean
     ) {
-        // V4.5 Safeguard #1: Enable WAL FIRST so pool reconfiguration never drops per-connection PRAGMAs
-        if (!db.isWriteAheadLoggingEnabled) {
-            runCatching { db.enableWriteAheadLogging() }
-        }
-        runCatching { db.rawQuery("PRAGMA journal_mode = WAL", null).use { it.moveToFirst() } }
         // Apply busy_timeout = 5000 via rawQuery (never execSQL for row-returning PRAGMAs)
         runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
         // Also pin to primary writable connection when safe so writers & WAL readers both enforce >= 5000ms
-        if (allowTransactionForPrimary && !db.isReadOnly && !db.inTransaction()) {
+        if (includePrimaryTransaction && !db.isReadOnly && !db.inTransaction()) {
             runCatching {
                 db.beginTransactionNonExclusive()
                 try {
@@ -296,6 +291,33 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 }
             }
         }
+    }
+
+    private fun configureConnectionPragmas(
+        db: SQLiteDatabase,
+        allowTransactionForPrimary: Boolean
+    ) {
+        // V4.5 Safeguard #1: Enable WAL FIRST so pool reconfiguration never drops per-connection PRAGMAs
+        if (!db.isWriteAheadLoggingEnabled) {
+            runCatching { db.enableWriteAheadLogging() }
+        }
+        ensureBusyTimeoutPragma(db, includePrimaryTransaction = allowTransactionForPrimary)
+    }
+
+    override fun getWritableDatabase(): SQLiteDatabase {
+        val db = super.getWritableDatabase()
+        if (db.isOpen && !db.inTransaction()) {
+            ensureBusyTimeoutPragma(db, includePrimaryTransaction = false)
+        }
+        return db
+    }
+
+    override fun getReadableDatabase(): SQLiteDatabase {
+        val db = super.getReadableDatabase()
+        if (db.isOpen && !db.inTransaction()) {
+            ensureBusyTimeoutPragma(db, includePrimaryTransaction = false)
+        }
+        return db
     }
 
     override fun onConfigure(db: SQLiteDatabase) {

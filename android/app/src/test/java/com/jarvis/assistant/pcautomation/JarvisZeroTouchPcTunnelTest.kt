@@ -405,12 +405,18 @@ class JarvisZeroTouchPcTunnelTest {
         assertFalse(cmd.contains("vercel", ignoreCase = true))
 
         val assets = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals("All 17 modular PC daemon files must be bundled in Android assets", 17, assets.size)
+        assertEquals("All 23 modular PC daemon files must be bundled in Android assets", 23, assets.size)
         assertTrue(assets.contains("install_jarvis_pc.ps1"))
         assertTrue(assets.contains("uninstall_jarvis_pc.ps1"))
         assertTrue(assets.contains("jarvis_pc_daemon.py"))
         assertTrue(assets.contains("kill_switch.py"))
         assertTrue(assets.contains("requirements.txt"))
+        assertTrue(assets.contains("audio_shield.py"))
+        assertTrue(assets.contains("context_sensor.py"))
+        assertTrue(assets.contains("display_mapper.py"))
+        assertTrue(assets.contains("health_guardian.py"))
+        assertTrue(assets.contains("ptt_overlay.py"))
+        assertTrue(assets.contains("smart_clipboard.py"))
         assertTrue(assets.contains("handlers/__init__.py"))
         assertTrue(assets.contains("handlers/hybrid_uia_vision.py"))
 
@@ -418,7 +424,7 @@ class JarvisZeroTouchPcTunnelTest {
         assertNotNull(bundle)
         assertTrue(bundle!!.file.exists())
         assertTrue(bundle.file.length() > 10_000L)
-        assertEquals(17, bundle.includedFiles.size)
+        assertEquals(23, bundle.includedFiles.size)
     }
 
     // -------------------------------------------------------------------------

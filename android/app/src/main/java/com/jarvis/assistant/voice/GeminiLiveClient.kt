@@ -691,7 +691,12 @@ class GeminiLiveClient(
     internal fun tryStripUnsupportedOptionalFieldOnReject(code: Int, lowerReason: String): Boolean {
         if (code != 1007 && code != 1008 && code != 400) return false
         val fieldToStrip = detectUnsupportedOptionalField(lowerReason) ?: return false
-        return strippedOptionalSetupFields.add(fieldToStrip)
+        val newlyStripped = strippedOptionalSetupFields.add(fieldToStrip)
+        if (fieldToStrip == OPT_FIELD_AFFECTIVE) {
+            val switchedToCompat = triedCompatOnCurrentCandidate.compareAndSet(false, true)
+            return newlyStripped || switchedToCompat
+        }
+        return newlyStripped
     }
 
     private fun isAffectiveSchemaRejectionReason(code: Int, lowerText: String): Boolean {

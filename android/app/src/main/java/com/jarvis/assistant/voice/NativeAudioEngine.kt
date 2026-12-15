@@ -623,7 +623,7 @@ class NativeAudioEngine(private val appContext: Context) {
                 val lo = out[byteIdx].toInt() and 0xFF
                 val hi = out[byteIdx + 1].toInt() shl 8
                 val sample = (hi or lo).toShort().toInt()
-                val gain = (s + 1).toFloat() / rampSamples.toFloat()
+                val gain = s.toFloat() / rampSamples.toFloat()
                 val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 out[byteIdx] = (scaled and 0xFF).toByte()
                 out[byteIdx + 1] = ((scaled shr 8) and 0xFF).toByte()

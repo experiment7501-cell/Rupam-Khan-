@@ -603,8 +603,18 @@ class UnifiedTimelineRepository private constructor(private val appContext: Cont
         private var INSTANCE: UnifiedTimelineRepository? = null
 
         fun getInstance(context: Context): UnifiedTimelineRepository {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: UnifiedTimelineRepository(context.applicationContext).also { INSTANCE = it }
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    UnifiedTimelineRepository(appCtx).also { INSTANCE = it }
+                }
             }
         }
 

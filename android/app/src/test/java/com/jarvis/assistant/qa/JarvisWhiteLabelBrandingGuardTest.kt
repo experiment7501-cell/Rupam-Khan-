@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -256,7 +257,12 @@ class JarvisWhiteLabelBrandingGuardTest {
         composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("dev_vault_model_resolver_card"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(rawModelId, substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText(rawChatModelId, substring = true).assertIsDisplayed()
+        val liveModelNodes = composeRule.onAllNodesWithText(rawModelId, substring = true)
+        assertTrue(liveModelNodes.fetchSemanticsNodes().isNotEmpty())
+        liveModelNodes.onFirst().assertIsDisplayed()
+
+        val chatModelNodes = composeRule.onAllNodesWithText(rawChatModelId, substring = true)
+        assertTrue(chatModelNodes.fetchSemanticsNodes().isNotEmpty())
+        chatModelNodes.onFirst().assertIsDisplayed()
     }
 }

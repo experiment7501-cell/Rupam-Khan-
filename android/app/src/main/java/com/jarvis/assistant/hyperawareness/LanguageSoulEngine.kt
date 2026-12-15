@@ -82,7 +82,7 @@ object LanguageSoulEngine {
         "chalo", "chal", "abhi", "kal", "aaj", "raat", "subah", "shaam", "bahut", "bohot", "thoda",
         "zyada", "jyada", "kaise", "kaisa", "kaisi", "kahan", "kab", "kyun", "kyu", "kyunki",
         "lekin", "magar", "phir", "fir", "waise", "matlab", "samajh", "samjha", "pata", "lagta",
-        "laga", "ho", "gaya", "gayi", "gaye", "raha", "rahi", "rahe", "tha", "thi", "the", "hoga",
+        "laga", "ho", "gaya", "gayi", "gaye", "raha", "rahi", "rahe", "tha", "thi", "hoga",
         "chahiye", "sakta", "sakti", "wala", "wali", "wale", "bhi", "toh", "hi", "ek", "do", "teen",
         "sab", "kuch", "koi", "yahan", "wahan", "idhar", "udhar", "paas", "baad", "pehle", "kaam",
         "din", "neend", "thak", "khush", "gussa", "dukhi", "mast", "sahi", "galat", "bilkul", "pakka"
@@ -108,14 +108,19 @@ object LanguageSoulEngine {
     private val ENGLISH_MARKERS = setOf(
         "the", "is", "are", "was", "were", "have", "has", "had", "will", "would", "should",
         "could", "can", "cant", "cannot", "dont", "doesnt", "didnt", "wont", "im", "youre",
-        "theyre", "weve", "ive", "that", "this", "these", "those", "with", "from", "about",
-        "into", "through", "during", "before", "after", "above", "below", "between", "because",
-        "although", "though", "while", "where", "when", "what", "which", "who", "whom", "whose",
-        "why", "how", "there", "their", "they", "them", "your", "yours", "mine", "ours", "myself",
-        "yourself", "something", "nothing", "everything", "anything", "actually", "honestly",
-        "basically", "probably", "definitely", "really", "think", "thought", "feel", "feeling",
-        "want", "need", "know", "understand", "explain", "working", "trying", "going", "doing",
-        "today", "tomorrow", "yesterday", "morning", "evening", "tonight", "please", "thanks"
+        "theyre", "weve", "ive", "you", "and", "for", "of", "to", "in", "on", "at", "by",
+        "as", "but", "not", "it", "its", "we", "us", "our", "he", "she", "him", "her", "my",
+        "be", "been", "being", "does", "did", "if", "then", "than", "just", "very", "more",
+        "most", "some", "any", "all", "both", "each", "that", "this", "these", "those", "with",
+        "from", "about", "into", "through", "during", "before", "after", "above", "below",
+        "between", "because", "although", "though", "while", "where", "when", "what", "which",
+        "who", "whom", "whose", "why", "how", "there", "their", "they", "them", "your", "yours",
+        "mine", "ours", "myself", "yourself", "something", "nothing", "everything", "anything",
+        "actually", "honestly", "basically", "probably", "definitely", "really", "think",
+        "thought", "feel", "feeling", "want", "need", "know", "understand", "explain", "compare",
+        "versus", "help", "tell", "show", "give", "make", "let", "life", "better", "best",
+        "walk", "works", "working", "trying", "going", "doing", "today", "tomorrow", "yesterday",
+        "morning", "evening", "tonight"
     )
 
     // Explicit language switch requests (honored in BOTH Auto and Strict Lock modes)

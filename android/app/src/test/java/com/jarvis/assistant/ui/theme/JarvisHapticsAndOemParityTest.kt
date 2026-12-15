@@ -132,7 +132,7 @@ class JarvisHapticsAndOemParityTest {
 
     @Test
     fun voiceEnginePreferences_matchV87Copy() {
-        assertEquals("Authentic Gemini studio voice · Default", VoiceEnginePreference.GEMINI_AI.subtitle)
+        assertEquals("Authentic JARVIS studio voice · Default", VoiceEnginePreference.GEMINI_AI.subtitle)
         assertEquals("Runs on device · No API usage", VoiceEnginePreference.OFFLINE_NEURAL.subtitle)
         assertEquals("Built-in speech · Instant", VoiceEnginePreference.DEVICE_TTS.subtitle)
     }

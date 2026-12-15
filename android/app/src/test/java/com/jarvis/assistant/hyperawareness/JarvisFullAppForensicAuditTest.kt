@@ -374,7 +374,14 @@ class JarvisFullAppForensicAuditTest {
         val speakerProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
         assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerProfile.playbackContentType)
-        assertEquals(350L, speakerProfile.postSpeechEchoLockoutMs)
+        assertEquals("SPEAKER_AEC_HW_24K", speakerProfile.routeLabel)
+        assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speakerProfile.postSpeechEchoLockoutMs)
+        assertTrue(speakerProfile.postSpeechEchoLockoutMs <= 180L)
+        val speakerSwProfile = NativeAudioEngine.resolvePlaybackRouteProfile(
+            isHeadsetConnected = false,
+            hardwareAecAttached = false
+        )
+        assertEquals(350L, speakerSwProfile.postSpeechEchoLockoutMs)
         assertTrue(NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS >= 350L)
 
         // Gemini Live v1alpha + enableAffectiveDialog + safe 1007/1008 fallback
