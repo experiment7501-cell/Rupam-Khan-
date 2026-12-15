@@ -7,11 +7,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -47,7 +49,7 @@ import org.robolectric.annotation.Config
  * without requiring a physical Android device or emulator.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class FullUiNavigationComposeTest {
 
     @get:Rule
@@ -247,7 +249,9 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_toggle_manual_pair_button").clickInModalSheet()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasTestTag("pc_pair_secure_tunnel_button"))
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasText("JARVIS AI Assistant"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pc_pair_secure_tunnel_button").performScrollTo()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_pair_secure_tunnel_button").assertIsDisplayed()
     }

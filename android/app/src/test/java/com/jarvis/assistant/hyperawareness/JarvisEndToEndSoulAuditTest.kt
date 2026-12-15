@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
@@ -75,7 +76,7 @@ import org.robolectric.annotation.Config
  * Proves every real-device failure fixed during the deep audit stays permanently locked down under @Config(sdk = [35]).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class JarvisEndToEndSoulAuditTest {
 
     @get:Rule
@@ -899,7 +900,9 @@ class JarvisEndToEndSoulAuditTest {
             .performScrollToNode(hasTestTag("dev_vault_pc_automation_lab_card"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("developer_vault_sheet")
-            .performScrollToNode(hasTestTag("dev_vault_pc_kill_switch_button"))
+            .performScrollToNode(hasTestTag("dev_vault_v5_telemetry_card"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dev_vault_pc_kill_switch_button").performScrollTo()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dev_vault_pc_kill_switch_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
