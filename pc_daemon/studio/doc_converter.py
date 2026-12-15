@@ -1,7 +1,7 @@
 """
 JARVIS V6.5 Pillar 4 — Universal Document & Batch Converter (`doc_converter.py`).
 
-Supported offline conversions (ZERO `shell=True` calls):
+Supported offline conversions (strictly `shell=False`, zero shell invocation):
 - `CSV -> XLSX` (boardroom-styled via `excel_engine`) and `XLSX -> CSV`
 - `Images (PNG/JPG/WEBP) -> PDF` (via `Pillow` + `reportlab`)
 - `Markdown / TXT / JSON -> styled PDF` (via `reportlab`)
