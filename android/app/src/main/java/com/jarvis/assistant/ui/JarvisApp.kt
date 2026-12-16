@@ -178,6 +178,8 @@ fun JarvisApp(
     val pipelineDiagnosticErrors by viewModel.pipelineDiagnosticErrors.collectAsStateWithLifecycle()
     val pcAutomationLabSnapshot by viewModel.pcAutomationLabSnapshot.collectAsStateWithLifecycle()
     val thinkDeeperMode by viewModel.thinkDeeperMode.collectAsStateWithLifecycle()
+    val silentHoldState by viewModel.silentHoldState.collectAsStateWithLifecycle()
+    val proactiveFollowUpState by viewModel.proactiveFollowUpState.collectAsStateWithLifecycle()
     val latestStudioCard by ExecutiveStudioController.latestCard.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
@@ -551,7 +553,9 @@ fun JarvisApp(
                         bondStage = bondState.effectiveStageAt(
                             nowMs = System.currentTimeMillis(),
                             socialReceptivityScore = autoReplyConfig.socialReceptivityScore
-                        )
+                        ),
+                        silentHoldState = silentHoldState,
+                        proactiveFollowUpState = proactiveFollowUpState
                     )
                 } else {
                     CameraVisionScreen(

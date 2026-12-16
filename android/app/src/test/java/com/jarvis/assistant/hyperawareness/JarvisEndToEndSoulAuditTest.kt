@@ -2,6 +2,7 @@ package com.jarvis.assistant.hyperawareness
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
@@ -450,17 +451,19 @@ class JarvisEndToEndSoulAuditTest {
     // Scenario 11: High-Fidelity Audio & Hardware AEC Route Profiles
     // -------------------------------------------------------------------------
     @Test
-    fun scenario11_audioRoutes_earbudsMedia24kVsSpeakerAec24kAnd350msLockout() {
+    fun scenario11_audioRoutes_earbudsMedia24kVsSpeakerAec24kAnd180msLockout() {
         val earbuds = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = true)
         assertEquals(AudioAttributes.USAGE_MEDIA, earbuds.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, earbuds.playbackContentType)
         assertEquals("EARBUDS_MEDIA_24K", earbuds.routeLabel)
         assertEquals(0L, earbuds.postSpeechEchoLockoutMs)
+        assertEquals(AudioManager.MODE_NORMAL, earbuds.desiredAudioMode)
 
         val speaker = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speaker.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speaker.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speaker.playbackContentType)
         assertEquals("SPEAKER_AEC_HW_24K", speaker.routeLabel)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speaker.desiredAudioMode)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speaker.postSpeechEchoLockoutMs)
         assertTrue(speaker.postSpeechEchoLockoutMs <= 180L)
 
@@ -469,13 +472,13 @@ class JarvisEndToEndSoulAuditTest {
             hardwareAecAttached = false
         )
         assertEquals("SPEAKER_AEC_SW_24K", speakerSw.routeLabel)
-        assertEquals(350L, speakerSw.postSpeechEchoLockoutMs)
+        assertEquals(180L, speakerSw.postSpeechEchoLockoutMs)
 
-        assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_100L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
-        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
-        assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false))
-        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_400L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false))
-        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_200L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = true))
+        assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_080L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
+        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_150L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))
+        assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_150L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speakerSw.postSpeechEchoLockoutMs))
+        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_220L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speakerSw.postSpeechEchoLockoutMs))
+        assertFalse(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_080L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = true))
     }
 
     // -------------------------------------------------------------------------

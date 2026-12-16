@@ -434,6 +434,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recentErrors
     val pcAutomationLabSnapshot: StateFlow<com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot> =
         com.jarvis.assistant.pcautomation.LearnedPcSkillRepository.getInstance(appContext).labSnapshot
+    val silentHoldState: StateFlow<com.jarvis.assistant.voice.SilentHoldMuteSnapshot> =
+        com.jarvis.assistant.voice.SilentHoldMuteController.snapshot
+    val proactiveFollowUpState: StateFlow<com.jarvis.assistant.voice.ProactiveFollowUpSnapshot> =
+        com.jarvis.assistant.voice.ProactiveFollowUpMicController.snapshot
     private val homeLogoTapTimestamps = ArrayDeque<Long>(6)
     @Volatile
     private var developerVaultUnlockedAtMs: Long = 0L
@@ -532,14 +536,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun appendStreamingTranscriptChunk(chunk: String) {
         if (chunk.isEmpty()) return
-        if (assistantTurnBuffer.isNotEmpty()) {
-            val prev = assistantTurnBuffer[assistantTurnBuffer.length - 1]
-            val next = chunk[0]
-            if (!prev.isWhitespace() && !next.isWhitespace() && prev != '[' && prev != '_' && next != ']' && next != '_' && next != ',' && next != '.') {
-                assistantTurnBuffer.append(' ')
-            }
-        }
-        assistantTurnBuffer.append(chunk)
+        com.jarvis.assistant.voice.LiveCaptionSanitizer.appendCleanAssistantChunk(
+            buffer = assistantTurnBuffer,
+            incomingRaw = chunk
+        )
     }
 
     private data class InternalLiveTurn(
@@ -675,14 +675,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     } else {
                         ""
                     }
+                    val resolvedConnectionState = if (
+                        state == LiveConnectionState.LISTENING &&
+                        detail.isEmpty() &&
+                        audioEngine.isAiSpeaking()
+                    ) {
+                        LiveConnectionState.SPEAKING
+                    } else {
+                        state
+                    }
                     cur.copy(
-                        connectionState = state,
+                        connectionState = resolvedConnectionState,
                         errorMessage = safeErrorDetail,
-                        activeToolStatus = if (state == LiveConnectionState.THINKING) detail else "",
+                        activeToolStatus = if (resolvedConnectionState == LiveConnectionState.THINKING) detail else "",
                         reconnectAttempt = reconnectAttemptParsed,
-                        sessionStartedAtMs = if (state == LiveConnectionState.LISTENING && cur.sessionStartedAtMs == 0L) {
+                        sessionStartedAtMs = if (resolvedConnectionState == LiveConnectionState.LISTENING && cur.sessionStartedAtMs == 0L) {
                             System.currentTimeMillis()
-                        } else if (state == LiveConnectionState.IDLE || state.isTerminalError) {
+                        } else if (resolvedConnectionState == LiveConnectionState.IDLE || resolvedConnectionState.isTerminalError) {
                             0L
                         } else {
                             cur.sessionStartedAtMs
@@ -760,23 +769,51 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             override fun onUserTranscript(text: String) {
-                if (text.isNotBlank()) {
+                val cleanIncoming = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeCaptionChunk(text)
+                if (cleanIncoming.isEmpty()) {
+                    return
+                }
+                if (com.jarvis.assistant.voice.SilentHoldMuteController.snapshot.value.isPaused) {
+                    val woke = com.jarvis.assistant.voice.SilentHoldMuteController.maybeWakeFromPhrase(
+                        phrase = cleanIncoming,
+                        audioEngine = audioEngine
+                    ) {
+                        resumeLiveFromHoldOrAmbient()
+                    }
+                    if (!woke) return
+                }
+                if (audioEngine.isAiSpeaking() &&
+                    com.jarvis.assistant.voice.AdaptiveBargeInDetector.isIgnorableShortBackchannel(
+                        transcript = cleanIncoming,
+                        durationMs = 0L
+                    )
+                ) {
+                    return
+                }
+                if (cleanIncoming.isNotBlank()) {
                     ProactivePresenceEngine.recordUserDirectInteraction()
                     val cfg = autoReplyConfig.value
                     val contactFirstNames = contacts.value
                         .mapNotNull { it.name.trim().split(" ").firstOrNull()?.lowercase()?.takeIf { n -> n.length >= 2 } }
                         .toSet()
                     val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
-                        transcript = text,
+                        transcript = cleanIncoming,
                         inputRms = _combinedAudioLevel.value.coerceAtLeast(0.35f),
                         savedContactFirstNames = contactFirstNames,
                         hyperAwarenessEnabled = cfg.liveVoiceHyperAwarenessEnabled
                     )
                     if (decision.shouldFlushTtsAndCancelJobImmediately) {
+                        com.jarvis.assistant.voice.SilentHoldMuteController.triggerVerbalMute(
+                            context = appContext,
+                            triggerPhrase = cleanIncoming,
+                            audioEngine = audioEngine,
+                            liveClient = liveClient
+                        )
                         hardStopAllAudioAndJobs()
                         _liveState.update { cur ->
                             cur.copy(
-                                liveUserTranscript = text,
+                                liveUserTranscript = com.jarvis.assistant.voice.LiveCaptionSanitizer
+                                    .mergeUserCaptionUpdate(cur.liveUserTranscript, cleanIncoming),
                                 liveAssistantTranscript = if (DirectedSpeechGate.isSpokenHoldNoiseOnly(cur.liveAssistantTranscript)) "" else cur.liveAssistantTranscript
                             )
                         }
@@ -785,7 +822,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
                     }
                     if (decision.shouldFlushTtsAndCancelJobImmediately || !decision.shouldForwardToLlm) {
-                        _liveState.update { it.copy(liveUserTranscript = text) }
+                        _liveState.update { cur ->
+                            cur.copy(
+                                liveUserTranscript = com.jarvis.assistant.voice.LiveCaptionSanitizer
+                                    .mergeUserCaptionUpdate(cur.liveUserTranscript, cleanIncoming)
+                            )
+                        }
                         return
                     }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
@@ -1046,10 +1088,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                 }
-                _liveState.update { it.copy(liveUserTranscript = text) }
+                _liveState.update { cur ->
+                    cur.copy(
+                        liveUserTranscript = com.jarvis.assistant.voice.LiveCaptionSanitizer
+                            .mergeUserCaptionUpdate(cur.liveUserTranscript, cleanIncoming)
+                    )
+                }
             }
 
             override fun onAssistantTranscript(text: String, turnComplete: Boolean) {
+                if (turnComplete) {
+                    audioEngine.markPlaybackTurnComplete()
+                }
                 if (text.isNotBlank()) {
                     appendStreamingTranscriptChunk(text)
                     val parsedSoFar = ConversationalHyperAwarenessEngine.applyLlmSilentContract(assistantTurnBuffer.toString())
@@ -1234,9 +1284,94 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         onlineConnectivityMonitor.startMonitoring()
+        audioEngine.onLocalBargeInCallback = { latencyMs, playedFraction ->
+            liveClient.notifyLocalBargeInInterrupt()
+            runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
+            greetingSegmentGuard.markBargeInInterrupt()
+            if (pendingReturnGreetingTurn.get()) {
+                greetingInterruptedByBargeIn.set(true)
+            }
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordBargeInEvent(latencyMs)
+            com.jarvis.assistant.voice.ProactiveFollowUpMicController.onBargeInDuringProactiveSpeaking()
+
+            val partialRaw = assistantTurnBuffer.toString().trim()
+            val cleanedSoFar = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeCaptionChunk(
+                ConversationalHyperAwarenessEngine.applyLlmSilentContract(partialRaw).cleanedText
+            )
+            if (cleanedSoFar.isNotEmpty()) {
+                val progress = com.jarvis.assistant.voice.AdaptiveBargeInDetector.buildInterruptedProgress(
+                    fullTranscript = cleanedSoFar,
+                    playedFraction = playedFraction
+                )
+                _liveState.update { cur ->
+                    cur.copy(
+                        connectionState = if (cur.connectionState == LiveConnectionState.SPEAKING) {
+                            LiveConnectionState.LISTENING
+                        } else {
+                            cur.connectionState
+                        },
+                        liveAssistantTranscript = progress.spokenPrefix
+                    )
+                }
+                if (!_liveState.value.isIncognitoLive) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        UnifiedConversationMemory.recordInterruptedAssistantTurn(
+                            surface = UnifiedDialogueSurface.LIVE_VOICE,
+                            fullGeneratedText = cleanedSoFar,
+                            playedFraction = playedFraction,
+                            contextForBondEvolution = appContext
+                        )
+                    }
+                }
+            } else {
+                _liveState.update { cur ->
+                    cur.copy(
+                        connectionState = if (cur.connectionState == LiveConnectionState.SPEAKING) {
+                            LiveConnectionState.LISTENING
+                        } else {
+                            cur.connectionState
+                        }
+                    )
+                }
+            }
+            assistantTurnBuffer.clear()
+        }
+        audioEngine.onPlaybackDrainedCallback = { _ ->
+            _liveState.update { cur ->
+                if (cur.connectionState == LiveConnectionState.SPEAKING) {
+                    cur.copy(connectionState = LiveConnectionState.LISTENING)
+                } else {
+                    cur
+                }
+            }
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordAudioUnderrunCount(
+                audioEngine.currentUnderrunCount()
+            )
+        }
+        audioEngine.onAdaptiveSpeechActivityCallback = { rms, flatness, _ ->
+            com.jarvis.assistant.voice.ProactiveFollowUpMicController.evaluateFollowUpSpeechFrame(
+                rms = rms,
+                spectralFlatness = flatness,
+                adaptiveNoiseFloorRms = audioEngine.bargeInDetector.currentNoiseFloorRms(),
+                frameDurationMs = 20L
+            )
+        }
         viewModelScope.launch {
             audioEngine.audioLevelFlow.collect { level ->
                 _combinedAudioLevel.value = level
+            }
+        }
+        viewModelScope.launch {
+            audioEngine.isAiSpeakingFlow.collect { speakingNow ->
+                if (!speakingNow) {
+                    _liveState.update { cur ->
+                        if (cur.connectionState == LiveConnectionState.SPEAKING) {
+                            cur.copy(connectionState = LiveConnectionState.LISTENING)
+                        } else {
+                            cur
+                        }
+                    }
+                }
             }
         }
 
@@ -1883,6 +2018,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         val audioStarted = audioEngine.start { pcmChunk ->
+            if (com.jarvis.assistant.voice.SilentHoldMuteController.shouldBlockAudioUplink()) {
+                return@start
+            }
             val isBtSco = VoiceHardwareResilienceManager.hardwareStatus.value.isBluetoothScoActive
             if (activeSessionEntryModeRef.get() == SessionEntryMode.PROACTIVE_CONTINUATION &&
                 VoiceHardwareResilienceManager.isWithinTtsOrEchoTail(isBluetoothSco = isBtSco)
@@ -2172,7 +2310,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         lastLiveSessionStoppedAtMs = stoppedAtMs
         stopScreenVision()
         liveClient.disconnect()
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordAudioUnderrunCount(
+            audioEngine.currentUnderrunCount()
+        )
         audioEngine.stop()
+        com.jarvis.assistant.voice.SilentHoldMuteController.wakeFromTapOrPhrase("session_stopped")
+        com.jarvis.assistant.voice.ProactiveFollowUpMicController.cancelAndReturnToStandby(
+            context = appContext,
+            reason = "live_session_stopped"
+        )
         JarvisLiveForegroundService.stop(appContext)
         JarvisGlobalArbitrator.release(ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT, "live_voice_session")
         ConversationalHyperAwarenessEngine.enterStandbyIdle("session_stopped")
@@ -2323,6 +2469,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleLiveMute() {
         val current = _liveState.value
         val next = !current.isMuted
+        if (!next && com.jarvis.assistant.voice.SilentHoldMuteController.snapshot.value.isPaused) {
+            com.jarvis.assistant.voice.SilentHoldMuteController.wakeFromTapOrPhrase(
+                wakeSource = "mute_toggle",
+                audioEngine = audioEngine
+            )
+        }
         audioEngine.setMuted(next)
         _liveState.update { it.copy(isMuted = next) }
         if (current.isActive) {
@@ -4610,9 +4762,44 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     // ── Phase 4: Hyper-Awareness, Unified Memory, Companion Brain & Simulator ──
 
     fun resumeLiveFromHoldOrAmbient() {
+        com.jarvis.assistant.voice.SilentHoldMuteController.wakeFromTapOrPhrase(
+            wakeSource = "quiet_pill_or_orb_tap",
+            audioEngine = audioEngine
+        )
         ConversationalHyperAwarenessEngine.onManualOrbTapResume("manual_orb_tap")
         VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
         showToast("JARVIS is listening again.")
+    }
+
+    /**
+     * Notification / floating-overlay deep link handler (`Reply to JARVIS` / `Continue`):
+     * Opens directly into active Live Listening Microphone cleanly under Android 15–17 rules.
+     */
+    fun openDirectLiveListeningFromNotification(openerContext: String = "") {
+        com.jarvis.assistant.voice.ProactiveFollowUpMicController.clearReplyNotification(appContext)
+        com.jarvis.assistant.voice.ProactivePulseOverlayManager.dismiss()
+        if (openerContext.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                UnifiedConversationMemory.recordProactiveHandoffTurn(
+                    checkInId = "notif_${System.currentTimeMillis()}",
+                    spokenText = openerContext
+                )
+            }
+        }
+        ProactivePresenceEngine.onUserEngaged(appContext, isPlayfulReply = true)
+        selectTab(MainTab.CALL)
+        if (!_liveState.value.isActive) {
+            if (permissionsHealth.value.recordAudio) {
+                startLiveSession(
+                    withCamera = false,
+                    entryMode = SessionEntryMode.PROACTIVE_CONTINUATION
+                )
+            } else {
+                showToast("Grant Microphone permission to reply to JARVIS.")
+            }
+        } else {
+            resumeLiveFromHoldOrAmbient()
+        }
     }
 
     fun deleteUnifiedMemoryAtomically(entry: UnifiedMemoryEntry) {
@@ -5094,6 +5281,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopBackgroundVoiceStandby(keepAlive = false)
         screenVisionController.detach()
         onlineConnectivityMonitor.release()
+        PcTunnelBackgroundGuardian.unregisterNetworkCallback(appContext)
         stopLiveSession()
         cameraVisionController.unbind()
         super.onCleared()

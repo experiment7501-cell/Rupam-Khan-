@@ -49,7 +49,10 @@ data class LastTurnPipelineSnapshot(
     val voiceName: String = "Puck",
     val audioOutputRoute: String = "IDLE",
     val hardwareAecAttached: Boolean = false,
-    val postSpeechEchoLockoutMs: Long = 350L,
+    val postSpeechEchoLockoutMs: Long = 120L,
+    val underrunCount: Int = 0,
+    val bargeInCount: Int = 0,
+    val lastBargeInLatencyMs: Long = 0L,
     val soulPromptTokens: Int = 0
 )
 
@@ -148,13 +151,31 @@ object JarvisPipelineDiagnostics {
     fun recordAudioRouteStatus(
         outputRoute: String,
         hardwareAecAttached: Boolean,
-        postSpeechEchoLockoutMs: Long = 350L
+        postSpeechEchoLockoutMs: Long = 120L,
+        underrunCount: Int? = null
     ) {
         updateLastTurn { cur ->
             cur.copy(
                 audioOutputRoute = outputRoute,
                 hardwareAecAttached = hardwareAecAttached,
-                postSpeechEchoLockoutMs = postSpeechEchoLockoutMs
+                postSpeechEchoLockoutMs = postSpeechEchoLockoutMs,
+                underrunCount = underrunCount ?: cur.underrunCount
+            )
+        }
+    }
+
+    fun recordAudioUnderrunCount(underrunCount: Int) {
+        val safeCount = underrunCount.coerceAtLeast(0)
+        updateLastTurn { cur ->
+            if (cur.underrunCount == safeCount) cur else cur.copy(underrunCount = safeCount)
+        }
+    }
+
+    fun recordBargeInEvent(latencyMs: Long) {
+        updateLastTurn { cur ->
+            cur.copy(
+                bargeInCount = cur.bargeInCount + 1,
+                lastBargeInLatencyMs = latencyMs.coerceAtLeast(0L)
             )
         }
     }

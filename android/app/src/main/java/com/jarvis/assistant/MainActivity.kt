@@ -184,6 +184,18 @@ class MainActivity : FragmentActivity() {
             targetIntent.removeExtra(com.jarvis.assistant.sentinel.SentinelGuardService.EXTRA_OPEN_SECURITY_SHEET)
             viewModel.openSheet(com.jarvis.assistant.ui.ActiveModalSheet.SECURITY_SENTINEL)
         }
+        if (targetIntent?.getBooleanExtra(
+                com.jarvis.assistant.voice.ProactiveFollowUpMicController.EXTRA_OPEN_DIRECT_LIVE_MIC,
+                false
+            ) == true
+        ) {
+            targetIntent.removeExtra(com.jarvis.assistant.voice.ProactiveFollowUpMicController.EXTRA_OPEN_DIRECT_LIVE_MIC)
+            val openerContext = targetIntent.getStringExtra(
+                com.jarvis.assistant.voice.ProactiveFollowUpMicController.EXTRA_PROACTIVE_OPENER_CONTEXT
+            ).orEmpty()
+            targetIntent.removeExtra(com.jarvis.assistant.voice.ProactiveFollowUpMicController.EXTRA_PROACTIVE_OPENER_CONTEXT)
+            viewModel.openDirectLiveListeningFromNotification(openerContext)
+        }
     }
 
     override fun onStart() {

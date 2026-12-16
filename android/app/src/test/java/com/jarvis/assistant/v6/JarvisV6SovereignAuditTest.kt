@@ -210,8 +210,11 @@ class JarvisV6SovereignAuditTest {
 
     @Test
     fun gate06_nativeAudioDspAlignmentFadeAndEchoLockout() {
-        assertEquals(160L, NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS)
-        assertEquals(8, NativeAudioEngine.FADE_RAMP_MS)
+        assertEquals(120L, NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS)
+        assertEquals(180L, NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS)
+        assertEquals(4, NativeAudioEngine.FADE_IN_MS)
+        assertEquals(6, NativeAudioEngine.FADE_OUT_MS)
+        assertEquals(6, NativeAudioEngine.FADE_RAMP_MS)
 
         // Odd-byte chunk alignment preserves exact byte order across split frames
         val (aligned1, carry1) = NativeAudioEngine.alignPcm16EvenBytes(byteArrayOf(0x10, 0x20, 0x30), null)
@@ -223,7 +226,7 @@ class JarvisV6SovereignAuditTest {
         assertEquals(0x30.toByte(), aligned2[0])
         assertEquals(0x40.toByte(), aligned2[1])
 
-        // 8ms micro fade-in ramps start from zero amplitude to avoid speaker click
+        // 4ms micro fade-in ramps start from zero amplitude to avoid speaker click
         val loudPcm = ByteArray(1024) { idx -> if (idx % 2 == 0) 0x00 else 0x40 }
         val faded = NativeAudioEngine.applyMicroFadeIn(loudPcm)
         assertEquals(0, faded[0].toInt())

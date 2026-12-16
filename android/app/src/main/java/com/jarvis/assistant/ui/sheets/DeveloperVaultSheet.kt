@@ -859,7 +859,11 @@ fun DeveloperVaultSheet(
                     )
                     DevTelemetryLine(
                         "Audio / AEC",
-                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms"
+                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms · Underruns=${lastTurnDiagnostics.underrunCount}"
+                    )
+                    DevTelemetryLine(
+                        "Barge-In",
+                        "Count=${lastTurnDiagnostics.bargeInCount} · Flush=${lastTurnDiagnostics.lastBargeInLatencyMs}ms"
                     )
                     DevTelemetryLine(
                         "Guards",

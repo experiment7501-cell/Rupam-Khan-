@@ -3,6 +3,7 @@ package com.jarvis.assistant.hyperawareness
 import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -326,24 +327,26 @@ class JarvisFullAppForensicAuditTest {
 
     @Test
     fun audit06_liveVoiceAudioAecAndEndpointFallbackContract_verified() {
-        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_ASSISTANT + hardware AEC
+        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_VOICE_COMMUNICATION + hardware AEC
         val earbudsProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = true)
         assertEquals(AudioAttributes.USAGE_MEDIA, earbudsProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, earbudsProfile.playbackContentType)
         assertEquals(0L, earbudsProfile.postSpeechEchoLockoutMs)
+        assertEquals(AudioManager.MODE_NORMAL, earbudsProfile.desiredAudioMode)
 
         val speakerProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerProfile.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speakerProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerProfile.playbackContentType)
         assertEquals("SPEAKER_AEC_HW_24K", speakerProfile.routeLabel)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speakerProfile.desiredAudioMode)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speakerProfile.postSpeechEchoLockoutMs)
         assertTrue(speakerProfile.postSpeechEchoLockoutMs <= 180L)
         val speakerSwProfile = NativeAudioEngine.resolvePlaybackRouteProfile(
             isHeadsetConnected = false,
             hardwareAecAttached = false
         )
-        assertEquals(350L, speakerSwProfile.postSpeechEchoLockoutMs)
-        assertTrue(NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS >= 350L)
+        assertEquals(180L, speakerSwProfile.postSpeechEchoLockoutMs)
+        assertTrue(NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS in 120L..180L)
 
         // Gemini Live v1alpha + enableAffectiveDialog + safe 1007/1008 fallback
         val v1AlphaUrl = GeminiLiveClient.buildWebSocketUrl("test_key", enableAffectiveDialog = true)

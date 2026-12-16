@@ -1,0 +1,557 @@
+package com.jarvis.assistant.voice
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.jarvis.assistant.MainActivity
+import com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class ProactiveFollowUpState {
+    STANDBY,
+    PROACTIVE_SPEAKING,
+    PROACTIVE_FOLLOWUP_LISTENING,
+    ACTIVE_CONVERSATION
+}
+
+enum class ProactiveMicLaunchPath {
+    PATH_A_ARMED_STANDBY,
+    PATH_B_FLOATING_OVERLAY,
+    PATH_C_NOTIFICATION_TAP
+}
+
+data class ProactiveFollowUpSnapshot(
+    val state: ProactiveFollowUpState = ProactiveFollowUpState.STANDBY,
+    val activePath: ProactiveMicLaunchPath? = null,
+    val remainingSeconds: Int = 0,
+    val windowEndsAtMs: Long = 0L,
+    val lastStopReason: String = "",
+    val overlayShown: Boolean = false,
+    val notificationPosted: Boolean = false
+)
+
+/**
+ * Android 15–17 Legal 3-Path 10-Second Proactive Auto-Mic Controller (Wave 2):
+ *
+ * - **Path A (Armed Standby / Foreground / Active Live FGS):** After proactive TTS drains + `120ms`
+ *   HW echo tail (`0ms` on earbuds), opens the 10-second listening window automatically. If user
+ *   interrupts during `PROACTIVE_SPEAKING`, `<120ms` adaptive barge-in jumps straight to
+ *   `ACTIVE_CONVERSATION`.
+ * - **Path B (Floating Overlay `SYSTEM_ALERT_WINDOW`):** Shows Warm Cotton & Terracotta floating
+ *   pulse ring with 1-tap `Continue` (opens active live listening mic) and `Stop`.
+ * - **Path C (Cold Background Notification Fallback):** ZERO illegal background
+ *   `startForeground(MICROPHONE)` calls. Posts `"Reply to JARVIS"` notification launching
+ *   [MainActivity] directly into the live listening microphone.
+ * - **Acoustic Noise Shield:** Steady room/fan noise (`spectralFlatness >= 0.65f`) NEVER refreshes
+ *   or promotes the 10-second window; expires cleanly at `10.0s` (`audioStreamEnd` + mic release).
+ */
+object ProactiveFollowUpMicController {
+
+    const val PROACTIVE_WINDOW_MS = 10_000L
+    const val CHANNEL_ID = "jarvis_proactive_reply_v2"
+    const val NOTIFICATION_ID = 4720
+    const val EXTRA_OPEN_DIRECT_LIVE_MIC = "jarvis_open_direct_live_mic_v7"
+    const val EXTRA_PROACTIVE_OPENER_CONTEXT = "jarvis_proactive_opener_context_v7"
+
+    @Volatile
+    var clockOverrideForTesting: Clock? = null
+
+    private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Any()
+
+    private val _snapshot = MutableStateFlow(ProactiveFollowUpSnapshot())
+    val snapshot: StateFlow<ProactiveFollowUpSnapshot> = _snapshot.asStateFlow()
+
+    @Volatile
+    private var preemptionMonitor: CallAndFocusPreemptionMonitor? = null
+
+    @Volatile
+    private var watchdogJob: Job? = null
+
+    @Volatile
+    private var onExpireOrCancelCallback: ((reason: String) -> Unit)? = null
+
+    @Volatile
+    private var onPromoteToActiveCallback: (() -> Unit)? = null
+
+    @Volatile
+    private var windowOpenedAtMs: Long = 0L
+
+    @Volatile
+    private var windowDurationMs: Long = PROACTIVE_WINDOW_MS
+
+    private var sustainedFollowUpSpeechMs: Long = 0L
+    private val speechPromoted = AtomicBoolean(false)
+
+    /**
+     * Marks entry into `PROACTIVE_SPEAKING` as JARVIS starts speaking a proactive check-in.
+     */
+    fun onProactiveSpeechStarted() {
+        synchronized(lock) {
+            watchdogJob?.cancel()
+            watchdogJob = null
+            speechPromoted.set(false)
+            sustainedFollowUpSpeechMs = 0L
+            _snapshot.value = ProactiveFollowUpSnapshot(
+                state = ProactiveFollowUpState.PROACTIVE_SPEAKING,
+                activePath = null,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                lastStopReason = ""
+            )
+        }
+    }
+
+    /**
+     * If user interrupts while JARVIS is speaking in `PROACTIVE_SPEAKING`, jumps immediately
+     * to `ACTIVE_CONVERSATION` (`<120ms` barge-in handoff) without waiting for the 10s window.
+     */
+    fun onBargeInDuringProactiveSpeaking(
+        onPromotedToActive: (() -> Unit)? = null
+    ): Boolean {
+        synchronized(lock) {
+            if (_snapshot.value.state != ProactiveFollowUpState.PROACTIVE_SPEAKING) {
+                return false
+            }
+            watchdogJob?.cancel()
+            watchdogJob = null
+            speechPromoted.set(true)
+            ProactivePulseOverlayManager.dismiss()
+            _snapshot.value = _snapshot.value.copy(
+                state = ProactiveFollowUpState.ACTIVE_CONVERSATION,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                overlayShown = false,
+                lastStopReason = "proactive_barge_in_promoted"
+            )
+        }
+        onPromotedToActive?.invoke()
+        onPromoteToActiveCallback?.invoke()
+        return true
+    }
+
+    /**
+     * Executes Android 15–17 legal 3-Path routing after proactive audio has drained and settled
+     * (`120ms` HW echo tail on speaker / `0ms` on earbuds).
+     */
+    fun handleProactiveCheckInCompleted(
+        context: Context,
+        spokenText: String,
+        isAppInForeground: Boolean,
+        isDeviceLocked: Boolean,
+        isLiveFgsAlreadyRunning: Boolean = JarvisLiveForegroundService.liveVoiceSessionActive,
+        canDrawOverlaysOverride: Boolean? = null,
+        windowMs: Long = PROACTIVE_WINDOW_MS,
+        openMicSession: (() -> Unit)? = null,
+        onPromoteToActive: (() -> Unit)? = null,
+        onExpireOrCancel: ((reason: String) -> Unit)? = null
+    ): ProactiveFollowUpSnapshot {
+        val appCtx = context.applicationContext
+        val canOverlay = canDrawOverlaysOverride ?: ProactivePulseOverlayManager.canShowOverlay(appCtx)
+        val preemption = ensurePreemptionMonitor(appCtx)
+
+        if (preemption.isPreemptedNow()) {
+            cancelAndReturnToStandby(appCtx, reason = "preempted_by_active_call_or_focus")
+            return _snapshot.value
+        }
+
+        // If user already barged in while PROACTIVE_SPEAKING was running, stay in ACTIVE_CONVERSATION
+        synchronized(lock) {
+            if (_snapshot.value.state == ProactiveFollowUpState.ACTIVE_CONVERSATION) {
+                return _snapshot.value
+            }
+        }
+
+        val canAutoOpenLegalMic = BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
+            isAppInForeground = isAppInForeground,
+            isDeviceLocked = isDeviceLocked
+        ) || (isLiveFgsAlreadyRunning && !isDeviceLocked)
+
+        return when {
+            canAutoOpenLegalMic -> {
+                // Path A: App foreground & unlocked OR active Live FGS -> legal auto-open + 10s watchdog
+                start10sListeningWindowInternal(
+                    appCtx = appCtx,
+                    path = ProactiveMicLaunchPath.PATH_A_ARMED_STANDBY,
+                    spokenText = spokenText,
+                    showOverlay = canOverlay && !isAppInForeground,
+                    postReplyNotification = false,
+                    windowMs = windowMs,
+                    openMicSession = openMicSession,
+                    onPromoteToActive = onPromoteToActive,
+                    onExpireOrCancel = onExpireOrCancel
+                )
+            }
+            canOverlay && !isDeviceLocked -> {
+                // Path B: Backgrounded with SYSTEM_ALERT_WINDOW -> subtle Warm Cotton/Terracotta pulse ring
+                // with Continue (launches MainActivity directly into active mic) + Stop. Zero illegal BG FGS!
+                val notifPosted = postReplyToJarvisNotification(appCtx, spokenText)
+                start10sListeningWindowInternal(
+                    appCtx = appCtx,
+                    path = ProactiveMicLaunchPath.PATH_B_FLOATING_OVERLAY,
+                    spokenText = spokenText,
+                    showOverlay = true,
+                    postReplyNotification = notifPosted,
+                    windowMs = windowMs,
+                    openMicSession = null,
+                    onPromoteToActive = onPromoteToActive,
+                    onExpireOrCancel = onExpireOrCancel
+                )
+            }
+            else -> {
+                // Path C: Android stopped BG service & no overlay -> ZERO illegal startForeground(MICROPHONE);
+                // post high-priority "Reply to JARVIS" notification launching MainActivity directly into live mic.
+                val posted = postReplyToJarvisNotification(appCtx, spokenText)
+                ProactivePulseOverlayManager.dismiss()
+                synchronized(lock) {
+                    watchdogJob?.cancel()
+                    watchdogJob = null
+                    val next = ProactiveFollowUpSnapshot(
+                        state = ProactiveFollowUpState.STANDBY,
+                        activePath = ProactiveMicLaunchPath.PATH_C_NOTIFICATION_TAP,
+                        remainingSeconds = 0,
+                        windowEndsAtMs = 0L,
+                        lastStopReason = "path_c_notification_posted",
+                        overlayShown = false,
+                        notificationPosted = posted
+                    )
+                    _snapshot.value = next
+                    next
+                }
+            }
+        }
+    }
+
+    private fun start10sListeningWindowInternal(
+        appCtx: Context,
+        path: ProactiveMicLaunchPath,
+        spokenText: String,
+        showOverlay: Boolean,
+        postReplyNotification: Boolean,
+        windowMs: Long,
+        openMicSession: (() -> Unit)?,
+        onPromoteToActive: (() -> Unit)?,
+        onExpireOrCancel: ((reason: String) -> Unit)?
+    ): ProactiveFollowUpSnapshot {
+        val now = nowMs()
+        val safeWindow = windowMs.coerceIn(1_000L, 15_000L)
+        windowOpenedAtMs = now
+        windowDurationMs = safeWindow
+        speechPromoted.set(false)
+        sustainedFollowUpSpeechMs = 0L
+        onPromoteToActiveCallback = onPromoteToActive
+        onExpireOrCancelCallback = onExpireOrCancel
+
+        val preemption = ensurePreemptionMonitor(appCtx)
+        preemption.start { reason ->
+            cancelAndReturnToStandby(appCtx, reason = "preempted:$reason")
+        }
+
+        val overlayVisible = if (showOverlay) {
+            ProactivePulseOverlayManager.show(
+                context = appCtx,
+                remainingSeconds = ((safeWindow + 999L) / 1000L).toInt().coerceIn(1, 10),
+                onContinue = {
+                    promoteToActiveConversation(appCtx, spokenText = spokenText)
+                },
+                onStop = {
+                    cancelAndReturnToStandby(appCtx, reason = "overlay_stop_tapped")
+                }
+            )
+        } else {
+            ProactivePulseOverlayManager.dismiss()
+            false
+        }
+
+        val next = ProactiveFollowUpSnapshot(
+            state = ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING,
+            activePath = path,
+            remainingSeconds = ((safeWindow + 999L) / 1000L).toInt().coerceIn(1, 10),
+            windowEndsAtMs = now + safeWindow,
+            lastStopReason = "",
+            overlayShown = overlayVisible,
+            notificationPosted = postReplyNotification
+        )
+        _snapshot.value = next
+
+        openMicSession?.invoke()
+        startWatchdogJob(appCtx, safeWindow)
+        return next
+    }
+
+    private fun startWatchdogJob(appCtx: Context, totalWindowMs: Long) {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            while (isActive) {
+                val curState = _snapshot.value.state
+                if (curState != ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING || speechPromoted.get()) {
+                    return@launch
+                }
+                val elapsed = nowMs() - windowOpenedAtMs
+                val remainingMs = totalWindowMs - elapsed
+                if (remainingMs <= 0L) {
+                    expireFollowUpWindowInternal(appCtx, reason = "proactive_10s_silence_timeout")
+                    return@launch
+                }
+                val remSec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 10)
+                if (_snapshot.value.remainingSeconds != remSec) {
+                    _snapshot.value = _snapshot.value.copy(remainingSeconds = remSec)
+                    if (_snapshot.value.overlayShown) {
+                        ProactivePulseOverlayManager.updateCountdown(remSec)
+                    }
+                }
+                delay(minOf(250L, remainingMs.coerceAtLeast(25L)))
+            }
+        }
+    }
+
+    /**
+     * Acoustic Noise Shield evaluated per 20ms frame during [ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING]:
+     * - Steady fan / ambient room noise (`spectralFlatness >= 0.65f` or weak RMS) NEVER refreshes or
+     *   promotes the 10s window.
+     * - Sustained real tonal human speech (`>= 130ms`) promotes straight to `ACTIVE_CONVERSATION`.
+     */
+    fun evaluateFollowUpSpeechFrame(
+        rms: Float,
+        spectralFlatness: Float,
+        adaptiveNoiseFloorRms: Float,
+        frameDurationMs: Long = 20L
+    ): Boolean {
+        val current = _snapshot.value
+        if (current.state != ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING) {
+            return false
+        }
+        val speechConfidence = (1f - spectralFlatness.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        val threshold = maxOf(adaptiveNoiseFloorRms * 1.55f, adaptiveNoiseFloorRms + 0.045f)
+        val isRealVoice = speechConfidence >= AdaptiveBargeInDetector.MIN_TONAL_SPEECH_CONFIDENCE &&
+            rms >= threshold
+
+        synchronized(lock) {
+            if (isRealVoice) {
+                sustainedFollowUpSpeechMs += frameDurationMs.coerceAtLeast(10L)
+                if (sustainedFollowUpSpeechMs >= AdaptiveBargeInDetector.BARGE_IN_MIN_SUSTAINED_SPEECH_MS &&
+                    speechPromoted.compareAndSet(false, true)
+                ) {
+                    watchdogJob?.cancel()
+                    watchdogJob = null
+                    ProactivePulseOverlayManager.dismiss()
+                    _snapshot.value = _snapshot.value.copy(
+                        state = ProactiveFollowUpState.ACTIVE_CONVERSATION,
+                        remainingSeconds = 0,
+                        windowEndsAtMs = 0L,
+                        overlayShown = false,
+                        lastStopReason = "user_speech_promoted"
+                    )
+                    onPromoteToActiveCallback?.invoke()
+                    return true
+                }
+            } else {
+                // Steady fan/traffic/noise MUST NOT extend or promote the 10s window
+                sustainedFollowUpSpeechMs = 0L
+            }
+        }
+        return false
+    }
+
+    /**
+     * Deterministic clock/watchdog tick check usable both in production and in Robolectric tests.
+     */
+    fun checkWatchdogTick(context: Context): Boolean {
+        val snap = _snapshot.value
+        if (snap.state != ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING || speechPromoted.get()) {
+            return false
+        }
+        if ((nowMs() - windowOpenedAtMs) >= windowDurationMs) {
+            expireFollowUpWindowInternal(context.applicationContext, reason = "proactive_10s_silence_timeout")
+            return true
+        }
+        return false
+    }
+
+    fun promoteToActiveConversation(context: Context, spokenText: String = "") {
+        val appCtx = context.applicationContext
+        val pathBefore = _snapshot.value.activePath
+        synchronized(lock) {
+            watchdogJob?.cancel()
+            watchdogJob = null
+            speechPromoted.set(true)
+            ProactivePulseOverlayManager.dismiss()
+            clearReplyNotification(appCtx)
+            _snapshot.value = _snapshot.value.copy(
+                state = ProactiveFollowUpState.ACTIVE_CONVERSATION,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                overlayShown = false,
+                notificationPosted = false,
+                lastStopReason = "user_continued_conversation"
+            )
+        }
+        if (pathBefore == ProactiveMicLaunchPath.PATH_B_FLOATING_OVERLAY ||
+            pathBefore == ProactiveMicLaunchPath.PATH_C_NOTIFICATION_TAP
+        ) {
+            val intent = buildDirectMicLaunchIntent(appCtx, spokenText)
+            runCatching { appCtx.startActivity(intent) }
+        }
+        onPromoteToActiveCallback?.invoke()
+    }
+
+    fun cancelAndReturnToStandby(context: Context? = null, reason: String = "manual_stop") {
+        val appCtx = context?.applicationContext
+        val expiryCb = onExpireOrCancelCallback
+        synchronized(lock) {
+            watchdogJob?.cancel()
+            watchdogJob = null
+            speechPromoted.set(false)
+            sustainedFollowUpSpeechMs = 0L
+            ProactivePulseOverlayManager.dismiss()
+            preemptionMonitor?.stop()
+            if (appCtx != null) {
+                clearReplyNotification(appCtx)
+            }
+            _snapshot.value = ProactiveFollowUpSnapshot(
+                state = ProactiveFollowUpState.STANDBY,
+                activePath = null,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                lastStopReason = reason,
+                overlayShown = false,
+                notificationPosted = false
+            )
+        }
+        expiryCb?.invoke(reason)
+    }
+
+    private fun expireFollowUpWindowInternal(appCtx: Context, reason: String) {
+        val expiryCb: ((String) -> Unit)?
+        synchronized(lock) {
+            if (_snapshot.value.state != ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING) return
+            watchdogJob?.cancel()
+            watchdogJob = null
+            speechPromoted.set(false)
+            sustainedFollowUpSpeechMs = 0L
+            ProactivePulseOverlayManager.dismiss()
+            preemptionMonitor?.stop()
+            _snapshot.value = ProactiveFollowUpSnapshot(
+                state = ProactiveFollowUpState.STANDBY,
+                activePath = null,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                lastStopReason = reason,
+                overlayShown = false,
+                notificationPosted = false
+            )
+            expiryCb = onExpireOrCancelCallback
+        }
+        expiryCb?.invoke(reason)
+    }
+
+    fun buildDirectMicLaunchIntent(context: Context, spokenText: String = ""): Intent {
+        return Intent(context.applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_DIRECT_LIVE_MIC, true)
+            if (spokenText.isNotBlank()) {
+                putExtra(EXTRA_PROACTIVE_OPENER_CONTEXT, spokenText.take(240))
+            }
+        }
+    }
+
+    fun postReplyToJarvisNotification(context: Context, spokenText: String): Boolean {
+        val appCtx = context.applicationContext
+        val nm = runCatching {
+            appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        }.getOrNull() ?: return false
+
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "JARVIS Proactive Reply",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Tap Reply to JARVIS to open the live listening microphone"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val launchIntent = buildDirectMicLaunchIntent(appCtx, spokenText)
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pending = PendingIntent.getActivity(appCtx, NOTIFICATION_ID, launchIntent, pendingFlags)
+
+            val preview = spokenText.trim().ifBlank { "Tap to speak with JARVIS" }.take(140)
+            val notification = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("J.A.R.V.I.S.")
+                .setContentText(preview)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .addAction(
+                    android.R.drawable.ic_btn_speak_now,
+                    "Reply to JARVIS",
+                    pending
+                )
+                .build()
+
+            nm.notify(NOTIFICATION_ID, notification)
+            true
+        }.onFailure { err ->
+            JarvisPipelineDiagnostics.recordError("ProactiveFollowUpMic", "Notification post failed", err)
+        }.getOrDefault(false)
+    }
+
+    fun clearReplyNotification(context: Context) {
+        runCatching {
+            val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+        }
+    }
+
+    fun simulateCallPreemptionForTesting(context: Context, reason: String = "incoming_call") {
+        ensurePreemptionMonitor(context.applicationContext).simulatePreemptionForTesting(reason)
+    }
+
+    private fun ensurePreemptionMonitor(appCtx: Context): CallAndFocusPreemptionMonitor {
+        val existing = preemptionMonitor
+        if (existing != null) return existing
+        return synchronized(lock) {
+            preemptionMonitor ?: CallAndFocusPreemptionMonitor(appCtx).also { preemptionMonitor = it }
+        }
+    }
+
+    fun clearForTesting(context: Context? = null) {
+        clockOverrideForTesting = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        onExpireOrCancelCallback = null
+        onPromoteToActiveCallback = null
+        speechPromoted.set(false)
+        sustainedFollowUpSpeechMs = 0L
+        windowOpenedAtMs = 0L
+        windowDurationMs = PROACTIVE_WINDOW_MS
+        preemptionMonitor?.stop()
+        ProactivePulseOverlayManager.clearForTesting()
+        context?.let { clearReplyNotification(it) }
+        _snapshot.value = ProactiveFollowUpSnapshot()
+    }
+}

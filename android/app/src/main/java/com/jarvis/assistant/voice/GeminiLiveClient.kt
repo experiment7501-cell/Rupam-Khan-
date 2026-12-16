@@ -469,6 +469,12 @@ class GeminiLiveClient(
         return sendSystemStatusUpdate(clean)
     }
 
+    fun isModelSpeaking(): Boolean = currentlyInSpeakingState.get()
+
+    fun notifyLocalBargeInInterrupt() {
+        currentlyInSpeakingState.set(false)
+    }
+
     /**
      * Explicit `realtimeInput.audioStreamEnd` dispatch so Gemini Live never hangs 10-40s
      * waiting on silence after mic pause or VAP SHIFT.
@@ -1181,8 +1187,8 @@ class GeminiLiveClient(
         const val OPT_FIELD_SILENCE_DURATION = "silenceDurationMs"
         const val OPT_FIELD_AFFECTIVE = "enableAffectiveDialog"
         const val MAX_REPLAY_QUEUE_SIZE = 16
-        const val DEFAULT_PREFIX_PADDING_MS = 200
-        const val DEFAULT_SILENCE_DURATION_MS = 550
+        const val DEFAULT_PREFIX_PADDING_MS = 240
+        const val DEFAULT_SILENCE_DURATION_MS = 560
         const val QUICK_RESUME_GAP_MS = 3L * 60_000L
 
         fun detectUnsupportedOptionalField(reasonText: String): String? {

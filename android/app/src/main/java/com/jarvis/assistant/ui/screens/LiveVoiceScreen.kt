@@ -71,8 +71,12 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
 import com.jarvis.assistant.ui.theme.claySoftSurface
 import com.jarvis.assistant.ui.theme.claySurface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.jarvis.assistant.vision.ScreenVisionGateState
 import com.jarvis.assistant.vision.ScreenVisionState
+import com.jarvis.assistant.voice.ProactiveFollowUpSnapshot
+import com.jarvis.assistant.voice.ProactiveFollowUpState
+import com.jarvis.assistant.voice.SilentHoldMuteSnapshot
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -102,7 +106,9 @@ fun LiveVoiceScreen(
     voiceAwareness: LiveVoiceAwarenessSnapshot = LiveVoiceAwarenessSnapshot(),
     onResumeFromHold: () -> Unit = {},
     affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord? = null,
-    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST
+    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST,
+    silentHoldState: SilentHoldMuteSnapshot = SilentHoldMuteSnapshot(),
+    proactiveFollowUpState: ProactiveFollowUpSnapshot = ProactiveFollowUpSnapshot()
 ) {
     val palette = JarvisTheme.clay
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -412,6 +418,61 @@ fun LiveVoiceScreen(
                             ),
                             color = if (pillTone == ClayTone.SOFT) palette.tealAccentText else Color.White,
                             modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                }
+
+                val isQuietPaused = silentHoldState.isPaused
+                AnimatedVisibility(
+                    visible = isQuietPaused,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("live_quiet_paused_pill"),
+                        tone = ClayTone.PRIMARY,
+                        cornerRadius = 999.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = onResumeFromHold
+                    ) {
+                        Text(
+                            text = silentHoldState.quietPillText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !isQuietPaused && proactiveFollowUpState.state == ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("live_proactive_countdown_pill"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 999.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = {}
+                    ) {
+                        Text(
+                            text = "Listening · ${proactiveFollowUpState.remainingSeconds}s",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.terracottaAccentText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }

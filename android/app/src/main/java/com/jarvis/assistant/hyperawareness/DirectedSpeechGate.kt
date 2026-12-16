@@ -53,17 +53,17 @@ object DirectedSpeechGate {
     const val AMBIENT_DURATION_GUARD_MS = 4_000L
 
     private val HOLD_SILENCE_REGEX = Regex(
-        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+kar|chup\\s+koro|chup|ruk\\s+ja|ruko|ruk|shant\\s+ho\\s+ja|shant|bas\\s+kar|ek\\s+second|ek\\s+minute|hold\\s+on|wait\\s+a\\s+sec|wait|stop\\s+talking|stop\\s+speaking|stop\\s+it|stop|be\\s+quiet|quiet|shut\\s+up|thamo|ekto\\s+dara|ektu\\s+dara|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|চুপ|থামো|একটু\\s*দাঁড়া)(?=$|\\s|[,.!?।]|\\b)",
+        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+karo|chup\\s+kar|chup\\s+koro|ek\\s+minute\\s+chup|thodi\\s+der\\s+shaa?nt\\s+raho|shaa?nt\\s+raho|shaa?nt\\s+ho\\s+ja|ektu\\s+chup\\s+koro|chup|ruk\\s+ja|ruko|ruk|shaa?nt|bas\\s+kar|ek\\s+second|ek\\s+minute|hold\\s+on|wait\\s+a\\s+sec|wait|stop\\s+talking|stop\\s+speaking|stop\\s+it|stop|be\\s+quiet\\s+for\\s+a\\s+bit|be\\s+quiet|quiet|shut\\s+up|mute|thamo|ekto\\s+dara|ektu\\s+dara|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*करो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|একটু\\s*চুপ\\s*করো|চুপ|থামো|একটু\\s*দাঁড়া)(?=$|\\s|[,.!?।]|\\b)",
         RegexOption.IGNORE_CASE
     )
 
     private val UNAMBIGUOUS_HOLD_REGEX = Regex(
-        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+kar|chup\\s+koro|chup|ruk\\s+ja|ruko|shant\\s+ho\\s+ja|shant|bas\\s+kar|hold\\s+on|stop\\s+talking|stop\\s+speaking|be\\s+quiet|quiet|shut\\s+up|thamo|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|চুপ|থামো)(?=$|\\s|[,.!?।]|\\b)",
+        "(?:^|\\s|\\b)(chup\\s+ho\\s+ja|chup\\s+raho|chup\\s+karo|chup\\s+kar|chup\\s+koro|ek\\s+minute\\s+chup|thodi\\s+der\\s+shaa?nt\\s+raho|shaa?nt\\s+raho|shaa?nt\\s+ho\\s+ja|ektu\\s+chup\\s+koro|chup|ruk\\s+ja|ruko|shaa?nt|bas\\s+kar|hold\\s+on|stop\\s+talking|stop\\s+speaking|be\\s+quiet\\s+for\\s+a\\s+bit|be\\s+quiet|quiet|shut\\s+up|thamo|चुप\\s*हो\\s*जा|चुप\\s*रहो|चुप\\s*करो|चुप\\s*कर|चुप|रुक\\s*जा|रुको|शांत|बस\\s*कर|थामो|চুপ\\s*করো|একটু\\s*চুপ\\s*করো|চুপ|থামো)(?=$|\\s|[,.!?।]|\\b)",
         RegexOption.IGNORE_CASE
     )
 
     private val ACTION_STOP_TARGET_REGEX = Regex(
-        "(?:music|song|songs|alarm|alarms|timer|timers|track|playback|video|youtube|spotify|recording|stopwatch|macro|whatsapp|instagram|facebook|telegram|chrome|app)\\b",
+        "(?:music|song|songs|alarm|alarms|timer|timers|track|playback|video|youtube|spotify|recording|stopwatch|macro|whatsapp|instagram|facebook|telegram|chrome|app|notifications|volume|sound|tv|pc|laptop)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -126,12 +126,21 @@ object DirectedSpeechGate {
             if (ACTION_STOP_TARGET_REGEX.containsMatchIn(lower)) {
                 return false
             }
-            if (Regex("^stop\\s+(?:the\\s+)?(?!talking\\b|speaking\\b|it\\b|now\\b|please\\b|jarvis\\b)[a-z0-9]{2,}", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
+            if (Regex("^(?:stop|mute)\\s+(?:the\\s+)?(?!talking\\b|speaking\\b|it\\b|now\\b|please\\b|yourself\\b|jarvis\\b)[a-z0-9]{2,}", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
                 return false
             }
             return true
         }
         return false
+    }
+
+    /**
+     * Strict verbal-mute command matcher for Wave 2 Zero-Talk Silent Mute across Hinglish,
+     * Benglish/Bengali, and English (`"chup karo"`, `"ek minute chup"`, `"thodi der shaant raho"`,
+     * `"ektu chup koro"`, `"be quiet for a bit"`, `"mute"`, etc.).
+     */
+    fun isExplicitSilentMuteCommand(transcript: String): Boolean {
+        return isHoldOrSilenceCue(transcript)
     }
 
     fun isSpokenHoldNoiseOnly(raw: String): Boolean {

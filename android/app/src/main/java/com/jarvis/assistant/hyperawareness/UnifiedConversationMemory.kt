@@ -219,6 +219,40 @@ object UnifiedConversationMemory {
         )
     }
 
+    /**
+     * Records JARVIS's word-boundary truncated spoken prefix with `[interrupted]` marker when
+     * adaptive barge-in stops playback mid-reply, keeping conversation memory accurate.
+     */
+    suspend fun recordInterruptedAssistantTurn(
+        surface: UnifiedDialogueSurface,
+        fullGeneratedText: String,
+        playedFraction: Float,
+        turnId: String = "interrupted_${UUID.randomUUID().toString().take(10)}",
+        timestampMs: Long = nowMs(),
+        contextForBondEvolution: Context? = null
+    ): UnifiedDialogueTurn? {
+        val progress = com.jarvis.assistant.voice.AdaptiveBargeInDetector.buildInterruptedProgress(
+            fullTranscript = fullGeneratedText,
+            playedFraction = playedFraction
+        )
+        val cleanPrefix = progress.spokenPrefix.trim()
+        if (cleanPrefix.isEmpty()) return null
+        val tagged = if (progress.wasTruncatedMidReply) {
+            "$cleanPrefix [interrupted]"
+        } else {
+            cleanPrefix
+        }
+        return recordTurn(
+            surface = surface,
+            role = UnifiedDialogueRole.JARVIS,
+            rawText = tagged,
+            turnId = turnId,
+            timestampMs = timestampMs,
+            vibeTag = if (progress.wasTruncatedMidReply) "interrupted" else null,
+            contextForBondEvolution = contextForBondEvolution
+        )
+    }
+
     fun getRecentTurns(limit: Int = MAX_TURNS): List<UnifiedDialogueTurn> {
         synchronized(syncLock) {
             val safeLimit = limit.coerceIn(1, MAX_TURNS)

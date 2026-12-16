@@ -56,6 +56,7 @@ object PcTunnelBackgroundGuardian {
         }
         val creds = tunnel.currentCredentials()
         val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
+        registerNetworkCallbackIfNeeded(appCtx)
 
         if (creds == null) {
             tunnel.updateGuardianStatus(
@@ -66,7 +67,6 @@ object PcTunnelBackgroundGuardian {
             return
         }
 
-        registerNetworkCallbackIfNeeded(appCtx)
         if (!skipWorkManagerForTesting) {
             schedulePeriodicHealthSync(appCtx)
         }
@@ -218,18 +218,27 @@ object PcTunnelBackgroundGuardian {
 
     /**
      * Builds a `lintRelease`-safe Intent for "Set Unrestricted Battery" in the Developer Vault.
-     * Uses `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` (no privileged BatteryOptimization lint error)
-     * with fallback to `ACTION_APPLICATION_DETAILS_SETTINGS`.
+     * Targets `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` for our package (with `@SuppressLint("BatteryLife")`)
+     * and falls back cleanly to `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` / app details.
      */
     @SuppressLint("BatteryLife")
     fun buildUnrestrictedBatteryIntent(context: Context): Intent {
-        val primary = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        val directRequest = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val canResolve = runCatching {
-            context.packageManager?.resolveActivity(primary, 0) != null
+        val canResolveDirect = runCatching {
+            context.packageManager?.resolveActivity(directRequest, 0) != null
         }.getOrDefault(false)
-        if (canResolve) return primary
+        if (canResolveDirect) return directRequest
+
+        val settingsOverview = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val canResolveOverview = runCatching {
+            context.packageManager?.resolveActivity(settingsOverview, 0) != null
+        }.getOrDefault(false)
+        if (canResolveOverview) return settingsOverview
 
         return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
@@ -240,7 +249,6 @@ object PcTunnelBackgroundGuardian {
     internal fun handleGuardianBroadcast(context: Context, action: String?, skipWorkManager: Boolean = false) {
         val appCtx = context.applicationContext
         val tunnel = ZeroTouchPcTunnel.getInstance(appCtx)
-        if (tunnel.currentCredentials() == null) return
         when (action) {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
@@ -248,7 +256,9 @@ object PcTunnelBackgroundGuardian {
             Intent.ACTION_USER_PRESENT,
             ACTION_WIFI_AP_STATE_CHANGED -> {
                 armGuardian(appCtx, skipWorkManagerForTesting = skipWorkManager)
-                tunnel.triggerZeroTouchReconnect("broadcast_${action.substringAfterLast('.')}")
+                if (tunnel.currentCredentials() != null) {
+                    tunnel.triggerZeroTouchReconnect("broadcast_${action.substringAfterLast('.')}")
+                }
             }
         }
     }

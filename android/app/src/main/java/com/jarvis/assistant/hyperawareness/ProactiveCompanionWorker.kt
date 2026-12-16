@@ -505,6 +505,7 @@ class ProactiveCompanionWorker(
                 val hasSpeakerCallback = speakProsodyOpener != null || speakOpener != null
 
                 if (card.deliveryMode == CompanionDeliveryMode.SPEAK_AND_WHISPER_CARD && hasSpeakerCallback) {
+                    com.jarvis.assistant.voice.ProactiveFollowUpMicController.onProactiveSpeechStarted()
                     AudioSessionCoordinator.withAudioSession("companion_proactive_tts") {
                         VoiceHardwareResilienceManager.onTtsStarted(card.openerText)
                         try {
@@ -518,21 +519,34 @@ class ProactiveCompanionWorker(
                         }
                     }
 
-                    // Safeguard #1 Background Mic FGS Crash Guard:
-                    // Only auto-open 10s gentle listen window when app is foregrounded & unlocked.
-                    val allowMicAutoOpen = BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
-                        isAppInForeground = isLive5sTest || BackgroundSurvivalLocks.isAppInForegroundProvider(),
-                        isDeviceLocked = evalCtx.isDeviceLocked
-                    )
-                    if (card.shouldAutoOpen10sListenWindow && allowMicAutoOpen && open10sGentleListenWindow != null) {
-                        AudioSessionCoordinator.settleRouteBeforeGentleListen(
-                            context = appCtx,
-                            isBluetoothOrHeadsetRouted = isHeadsetOrBt,
-                            emitTickHaptic = true
+                    if (card.shouldAutoOpen10sListenWindow) {
+                        val isFg = isLive5sTest || BackgroundSurvivalLocks.isAppInForegroundProvider()
+                        val allowMicAutoOpen = BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
+                            isAppInForeground = isFg,
+                            isDeviceLocked = evalCtx.isDeviceLocked
                         )
-                        settledWithBtDelay = isHeadsetOrBt
-                        open10sGentleListenWindow.invoke()
-                        openedListenWindow = true
+                        if (allowMicAutoOpen && open10sGentleListenWindow != null) {
+                            AudioSessionCoordinator.settleRouteBeforeGentleListen(
+                                context = appCtx,
+                                isBluetoothOrHeadsetRouted = isHeadsetOrBt,
+                                emitTickHaptic = true
+                            )
+                            settledWithBtDelay = isHeadsetOrBt
+                        }
+                        val followUpSnap = com.jarvis.assistant.voice.ProactiveFollowUpMicController
+                            .handleProactiveCheckInCompleted(
+                                context = appCtx,
+                                spokenText = card.openerText,
+                                isAppInForeground = isFg,
+                                isDeviceLocked = evalCtx.isDeviceLocked,
+                                openMicSession = {
+                                    open10sGentleListenWindow?.invoke()
+                                }
+                            )
+                        openedListenWindow = followUpSnap.state ==
+                            com.jarvis.assistant.voice.ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING &&
+                            followUpSnap.activePath == com.jarvis.assistant.voice.ProactiveMicLaunchPath.PATH_A_ARMED_STANDBY &&
+                            open10sGentleListenWindow != null
                     }
                 }
 
