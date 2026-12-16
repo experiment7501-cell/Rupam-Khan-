@@ -452,9 +452,20 @@ class JarvisV65SentinelStudioAuditTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("security_sentinel_sheet").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Smart Phone Guards").assertCountEquals(2)
+        composeRule.onNodeWithText("Smart Phone Guards").assertIsDisplayed()
+        composeRule.onNodeWithText("SMART PHONE GUARDS").assertIsDisplayed()
         composeRule.onNodeWithText("Voice-first charger target", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sentinel_arm_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("security_sentinel_sheet")
+            .performScrollToNode(hasTestTag("sentinel_mode_toggle_intruder_selfie"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Charger Guard").assertIsDisplayed()
+        composeRule.onNodeWithTag("sentinel_mode_toggle_charger_guard").assertIsDisplayed()
+        composeRule.onNodeWithText("Table Lift Guard").assertIsDisplayed()
+        composeRule.onNodeWithTag("sentinel_mode_toggle_table_motion_guard").assertIsDisplayed()
+        composeRule.onNodeWithText("Local Intruder Selfie").assertIsDisplayed()
+        composeRule.onNodeWithTag("sentinel_mode_toggle_intruder_selfie").assertIsDisplayed()
 
         composeRule.onNodeWithTag("security_sentinel_sheet")
             .performScrollToNode(hasTestTag("charger_target_85"))

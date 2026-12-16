@@ -247,7 +247,8 @@ class Phase4HyperAwarenessMasterTest {
                 minutesSinceLastUserTalk = 120L,
                 contextTrigger = CompanionContextTrigger.EXTENDED_SILENCE
             ),
-            memoryRepo = repoBeforeRestart
+            memoryRepo = repoBeforeRestart,
+            llmRawOutput = "[PROACTIVE_SPEAK] Stoney voice awareness pe kaam kaisa chal raha hai?"
         )
         assertNotNull("Whisper card should be published at T=0", publishedCard)
 
@@ -397,7 +398,14 @@ class Phase4HyperAwarenessMasterTest {
         )
         val gate = ProactivePresenceEngine.evaluate8Gates(config, evalCtx, repo)
         assertTrue(gate.passedAll8Gates)
-        val card = ProactivePresenceEngine.commitProactiveOpener(context, config, gate, evalCtx, repo)
+        val card = ProactivePresenceEngine.commitProactiveOpener(
+            context = context,
+            config = config,
+            gateResult = gate,
+            evalCtx = evalCtx,
+            memoryRepo = repo,
+            llmRawOutput = "[PROACTIVE_SPEAK] Gym shoe order check karne ka time ho gaya kya?"
+        )
         assertNotNull(card)
         assertNotNull(ProactivePresenceEngine.activeWhisperCard.value)
 

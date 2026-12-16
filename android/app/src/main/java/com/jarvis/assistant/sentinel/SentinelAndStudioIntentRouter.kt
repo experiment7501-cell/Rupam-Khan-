@@ -75,7 +75,12 @@ object SentinelAndStudioIntentRouter {
             )
         }
 
-        // 3. Studio Create Presentation
+        // 3. Studio Convert / Export to PDF (must precede broader PPT/Excel creation matchers)
+        if ((norm.contains("convert") || norm.contains("export")) && norm.contains("pdf")) {
+            return V65ParsedIntent(action = V65IntentAction.STUDIO_CONVERT_PDF)
+        }
+
+        // 4. Studio Create Presentation
         if (norm.contains("ppt") || norm.contains("powerpoint") || norm.contains("presentation") ||
             norm.contains("pitch deck") || norm.contains("slides banao") || norm.contains("slide baniye")
         ) {
@@ -85,7 +90,7 @@ object SentinelAndStudioIntentRouter {
             )
         }
 
-        // 4. Studio Create Excel
+        // 5. Studio Create Excel
         if (norm.contains("excel") || norm.contains("spreadsheet") || norm.contains("xlsx") ||
             norm.contains("budget sheet") || norm.contains("expense sheet")
         ) {
@@ -93,11 +98,6 @@ object SentinelAndStudioIntentRouter {
                 action = V65IntentAction.STUDIO_CREATE_EXCEL,
                 requestedChartType = chartType ?: "bar"
             )
-        }
-
-        // 5. Studio Convert to PDF
-        if ((norm.contains("convert") || norm.contains("export")) && norm.contains("pdf")) {
-            return V65ParsedIntent(action = V65IntentAction.STUDIO_CONVERT_PDF)
         }
 
         return V65ParsedIntent()
