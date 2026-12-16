@@ -60,11 +60,13 @@ object ProactivePulseOverlayManager {
     fun show(
         context: Context,
         remainingSeconds: Int = 10,
+        permissionOverride: Boolean? = null,
         onContinue: () -> Unit,
         onStop: () -> Unit
     ): Boolean {
         val appCtx = context.applicationContext
-        if (!canShowOverlay(appCtx)) {
+        val allowed = permissionOverride ?: canShowOverlay(appCtx)
+        if (!allowed) {
             return false
         }
         if (_isOverlayVisible.value) {

@@ -263,19 +263,19 @@ class JarvisV7BargeInAndProactiveMicTest {
             adaptiveNoiseFloorRms = 0.05f,
             frameDurationMs = 20L
         )
-        assertFalse(promotedByFan)
+        assertFalse("Steady fan noise must not promote 10s proactive follow-up window", promotedByFan)
         assertEquals(ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING, ProactiveFollowUpMicController.snapshot.value.state)
 
         // At 10.0s deadline, watchdog expires cleanly back to STANDBY
         fakeClockMs = 20_000L
-        assertTrue(ProactiveFollowUpMicController.checkWatchdogTick(context))
+        assertTrue("Watchdog tick at 10.0s must expire listening window", ProactiveFollowUpMicController.checkWatchdogTick(context))
         assertEquals(ProactiveFollowUpState.STANDBY, ProactiveFollowUpMicController.snapshot.value.state)
-        assertTrue(expiredReasons.contains("proactive_10s_silence_timeout"))
+        assertTrue("Expected timeout reason proactive_10s_silence_timeout, got $expiredReasons", expiredReasons.contains("proactive_10s_silence_timeout"))
 
         // Speaking-time barge-in during PROACTIVE_SPEAKING jumps straight to ACTIVE_CONVERSATION
         ProactiveFollowUpMicController.onProactiveSpeechStarted()
         assertEquals(ProactiveFollowUpState.PROACTIVE_SPEAKING, ProactiveFollowUpMicController.snapshot.value.state)
-        assertTrue(ProactiveFollowUpMicController.onBargeInDuringProactiveSpeaking { promotedCount.incrementAndGet() })
+        assertTrue("Barge-in during PROACTIVE_SPEAKING must promote immediately", ProactiveFollowUpMicController.onBargeInDuringProactiveSpeaking { promotedCount.incrementAndGet() })
         assertEquals(ProactiveFollowUpState.ACTIVE_CONVERSATION, ProactiveFollowUpMicController.snapshot.value.state)
 
         // Path B: Backgrounded + overlay permission -> shows floating overlay without illegal FGS
@@ -289,12 +289,12 @@ class JarvisV7BargeInAndProactiveMicTest {
             canDrawOverlaysOverride = true
         )
         assertEquals(ProactiveMicLaunchPath.PATH_B_FLOATING_OVERLAY, pathBSnap.activePath)
-        assertTrue(pathBSnap.overlayShown)
+        assertTrue("Path B floating overlay must be marked shown when overlay permission is granted (snap=$pathBSnap)", pathBSnap.overlayShown)
 
         // Call preemption immediately returns active follow-up to STANDBY
         ProactiveFollowUpMicController.simulateCallPreemptionForTesting(context, reason = "phone_call_active")
         assertEquals(ProactiveFollowUpState.STANDBY, ProactiveFollowUpMicController.snapshot.value.state)
-        assertFalse(ProactivePulseOverlayManager.isOverlayVisible.value)
+        assertFalse("Floating overlay must dismiss immediately upon call preemption", ProactivePulseOverlayManager.isOverlayVisible.value)
 
         // Path C: Backgrounded + no overlay -> ZERO illegal FGS crash; notification launches direct live mic
         ProactiveFollowUpMicController.clearForTesting(context)
@@ -307,9 +307,9 @@ class JarvisV7BargeInAndProactiveMicTest {
             canDrawOverlaysOverride = false
         )
         assertEquals(ProactiveMicLaunchPath.PATH_C_NOTIFICATION_TAP, pathCSnap.activePath)
-        assertTrue(pathCSnap.notificationPosted)
+        assertTrue("Path C Reply to JARVIS notification must be posted cleanly", pathCSnap.notificationPosted)
         val launchIntent = ProactiveFollowUpMicController.buildDirectMicLaunchIntent(context, "Evening check-in")
-        assertTrue(launchIntent.getBooleanExtra(ProactiveFollowUpMicController.EXTRA_OPEN_DIRECT_LIVE_MIC, false))
+        assertTrue("Direct live mic extra must be set on Path C notification intent", launchIntent.getBooleanExtra(ProactiveFollowUpMicController.EXTRA_OPEN_DIRECT_LIVE_MIC, false))
     }
 
     @Test

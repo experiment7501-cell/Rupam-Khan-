@@ -193,6 +193,7 @@ object ProactiveFollowUpMicController {
                     path = ProactiveMicLaunchPath.PATH_A_ARMED_STANDBY,
                     spokenText = spokenText,
                     showOverlay = canOverlay && !isAppInForeground,
+                    canDrawOverlaysOverride = canDrawOverlaysOverride,
                     postReplyNotification = false,
                     windowMs = windowMs,
                     openMicSession = openMicSession,
@@ -209,6 +210,7 @@ object ProactiveFollowUpMicController {
                     path = ProactiveMicLaunchPath.PATH_B_FLOATING_OVERLAY,
                     spokenText = spokenText,
                     showOverlay = true,
+                    canDrawOverlaysOverride = canDrawOverlaysOverride,
                     postReplyNotification = notifPosted,
                     windowMs = windowMs,
                     openMicSession = null,
@@ -245,6 +247,7 @@ object ProactiveFollowUpMicController {
         path: ProactiveMicLaunchPath,
         spokenText: String,
         showOverlay: Boolean,
+        canDrawOverlaysOverride: Boolean?,
         postReplyNotification: Boolean,
         windowMs: Long,
         openMicSession: (() -> Unit)?,
@@ -269,6 +272,7 @@ object ProactiveFollowUpMicController {
             ProactivePulseOverlayManager.show(
                 context = appCtx,
                 remainingSeconds = ((safeWindow + 999L) / 1000L).toInt().coerceIn(1, 10),
+                permissionOverride = canDrawOverlaysOverride,
                 onContinue = {
                     promoteToActiveConversation(appCtx, spokenText = spokenText)
                 },
