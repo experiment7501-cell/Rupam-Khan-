@@ -469,8 +469,6 @@ class GeminiLiveClient(
         return sendSystemStatusUpdate(clean)
     }
 
-    fun isModelSpeaking(): Boolean = currentlyInSpeakingState.get()
-
     fun notifyLocalBargeInInterrupt() {
         currentlyInSpeakingState.set(false)
     }
