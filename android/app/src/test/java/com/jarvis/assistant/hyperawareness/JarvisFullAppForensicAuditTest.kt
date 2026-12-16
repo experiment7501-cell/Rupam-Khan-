@@ -57,8 +57,8 @@ import org.robolectric.annotation.Config
  * JARVIS V1–V5 Pre-V5.5 Master Gate — Full-App Forensic Audit Regression Suite.
  *
  * Permanently locks down every root-cause bug fixed during the V1–V5 deep forensic audit:
- * 1. 100% Pure Single Gemini Native Voice Lock (zero robotic Android TTS across CallerIntelligencePipeline,
- *    ReminderPlaybackService, and OfflineSpeechFallbackManager).
+ * 1. 100% Pure Single Gemini Native Voice Lock (zero robotic Android TTS across CallerIntelligencePipeline
+ *    and ReminderPlaybackService).
  * 2. Persistent HTTP 429 cooldown across process restarts via BackgroundSurvivalLocks + CallerIntelligencePipeline.
  * 3. SQLite v19 Day-0 DDL defaults (Bond 0, Roast 0, Valence 60, Attachment 15) + WAL/busy_timeout +
  *    Complete Fresh-Start Wipe clearing all 4 verified SharedPreferences stores and all v19 tables/singletons.
@@ -111,13 +111,13 @@ class JarvisFullAppForensicAuditTest {
         connectivityMonitor.startMonitoring()
         connectivityMonitor.release()
 
+        assertEquals(listOf(VoiceEnginePreference.GEMINI_AI), VoiceEnginePreference.entries)
+        assertEquals(VoiceEnginePreference.GEMINI_AI, VoiceEnginePreference.fromWire("device_tts"))
+        assertEquals(VoiceEnginePreference.GEMINI_AI, VoiceEnginePreference.fromWire("offline_neural"))
+
         val vm = JarvisMainViewModel(context.applicationContext as Application)
-        vm.setVoiceEngine(VoiceEnginePreference.DEVICE_TTS)
+        vm.setVoiceEngine(VoiceEnginePreference.GEMINI_AI)
         assertEquals(VoiceEnginePreference.GEMINI_AI, vm.settings.value.voiceEngine)
-        assertTrue(
-            "ViewModel must show Pure Single-Voice Lock feedback when legacy engine is selected",
-            vm.statusToast.value.orEmpty().contains("Pure Single-Voice Lock")
-        )
 
         // Verify ReminderPlaybackService class loads cleanly with zero robotic emergency TTS
         assertNotNull(ReminderPlaybackService::class.java)
