@@ -186,7 +186,7 @@ fun SecuritySentinelSheet(
                                 .clayIconTile(
                                     palette = palette,
                                     tone = when {
-                                        isAlerted -> ClayTone.TERRACOTTA
+                                        isAlerted -> ClayTone.PRIMARY
                                         isArmedOrAlerted -> ClayTone.PRIMARY
                                         else -> ClayTone.SOFT
                                     },

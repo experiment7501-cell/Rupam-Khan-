@@ -537,7 +537,7 @@ class SentinelGuardService : Service(), SensorEventListener {
         }
 
         private fun readLanguageSafely(context: Context): String = runCatching {
-            JarvisSettingsStore.getInstance(context.applicationContext).current.language
+            JarvisSettingsStore.getInstance(context.applicationContext).current.language.wireValue
         }.getOrDefault("english")
 
         private fun buildChargerTargetVoicePrompt(lang: String, batteryPercent: Int, targetPercent: Int): String =
