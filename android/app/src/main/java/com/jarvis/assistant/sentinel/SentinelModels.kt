@@ -5,26 +5,24 @@ import androidx.annotation.Keep
 @Keep
 enum class SentinelGuardMode(val wireValue: String, val displayLabel: String) {
     CHARGER_GUARD("CHARGER_GUARD", "Charger Guard"),
-    POCKET_GUARD("POCKET_GUARD", "Pocket Guard"),
-    TABLE_MOTION_GUARD("TABLE_MOTION_GUARD", "Table / Motion Guard")
+    TABLE_MOTION_GUARD("TABLE_MOTION_GUARD", "Table Lift Guard"),
+    INTRUDER_SELFIE("INTRUDER_SELFIE", "Local Intruder Selfie")
 }
 
 @Keep
 enum class SentinelLifecycleState(val wireValue: String) {
     DISARMED("DISARMED"),
     ARMED("ARMED"),
-    GRACE_COUNTDOWN("GRACE_COUNTDOWN"),
-    ALARM_TRIGGERED("ALARM_TRIGGERED")
+    ALERTED("ALERTED")
 }
 
 @Keep
 data class SensorFusionSample(
     val timestampMs: Long,
-    val proximityNear: Boolean,
-    val lightLux: Float,
     val linearAccelMagnitude: Float,
     val tiltDegrees: Float = 0f,
-    val isCharging: Boolean = false
+    val isCharging: Boolean = false,
+    val batteryPercent: Int = -1
 )
 
 @Keep
@@ -52,9 +50,6 @@ data class IntruderEvidenceRecord(
     val capturedAtUtcIso: String,
     val capturedAtIstIso: String,
     val triggerMode: String,
-    val latitude: Double? = null,
-    val longitude: Double? = null,
-    val locationAccuracyMeters: Float? = null,
     val batteryPercent: Int = -1,
     val sharpnessVariance: Double = 0.0,
     val faceDetected: Boolean = false,
@@ -62,27 +57,9 @@ data class IntruderEvidenceRecord(
 )
 
 @Keep
-enum class DisarmAuthStatus {
-    DISARMED_PRE_TRIGGER,
-    DISARMED_BIOMETRIC_STRONG,
-    DISARMED_MASTER_PIN,
-    REJECTED_WEAK_BIOMETRIC,
-    REJECTED_INVALID_PIN,
-    BIOMETRIC_OR_MASTER_PIN_REQUIRED
-}
-
-@Keep
-data class DisarmAuthResult(
-    val allowed: Boolean,
-    val status: DisarmAuthStatus,
-    val message: String
-)
-
-@Keep
-data class TrustedEmergencyContact(
-    val id: String,
-    val name: String,
-    val phoneNumber: String
+data class SmartGuardDisarmResult(
+    val allowed: Boolean = true,
+    val message: String = "Smart Phone Guards disarmed"
 )
 
 @Keep
@@ -90,15 +67,15 @@ data class SentinelRuntimeSnapshot(
     val lifecycleState: SentinelLifecycleState = SentinelLifecycleState.DISARMED,
     val enabledModes: Set<SentinelGuardMode> = setOf(
         SentinelGuardMode.CHARGER_GUARD,
-        SentinelGuardMode.POCKET_GUARD,
-        SentinelGuardMode.TABLE_MOTION_GUARD
+        SentinelGuardMode.TABLE_MOTION_GUARD,
+        SentinelGuardMode.INTRUDER_SELFIE
     ),
     val activeTriggerMode: SentinelGuardMode? = null,
-    val graceRemainingMs: Long = 0L,
-    val alarmActive: Boolean = false,
-    val sirenVolumeWatchdogCount: Int = 0,
-    val lastGaspSent: Boolean = false,
+    val chargerTargetPercent: Int = 85,
+    val failedUnlockAttempts: Int = 0,
+    val tableGuardAutoDisarmed: Boolean = false,
+    val chargerTargetNotifiedThisCycle: Boolean = false,
     val evidenceCount: Int = 0,
-    val pcAlertDispatched: Boolean = false,
-    val lastEventMessage: String = "Sentinel standing by"
+    val lastVoiceAlertText: String = "",
+    val lastEventMessage: String = "Smart Phone Guards standing by"
 )

@@ -48,12 +48,7 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
-    <!-- V6.5 Anti-Theft Sentinel, Stealth SOS, Live GPS Pings & Strong Biometrics -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- V7 Smart Phone Guards: camera + specialUse foreground service only (no SMS, location, or biometric lock) -->
 
     <!-- Optional Hardware Features (Allow install on tablets & phones without flash/telephony) -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -334,21 +329,21 @@
             </intent-filter>
         </receiver>
 
-        <!-- V6.5 Android 15-17 Anti-Theft Sentinel & Stealth SOS Foreground Service -->
+        <!-- V7 Voice-First Smart Phone Guards Foreground Service -->
         <service
             android:name=".sentinel.SentinelGuardService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="camera|location|specialUse">
+            android:foregroundServiceType="camera|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-armed anti-theft sensor guard, mute-proof alarm siren, and emergency SOS safety watchdog." />
+                android:value="User-armed Smart Phone Guards: charger target alert, table lift guard, and local intruder selfie capture." />
         </service>
 
-        <!-- V6.5 Quick Settings Tile: 1-Tap Anti-Theft Sentinel Guard -->
+        <!-- V7 Single Quick Settings Tile: 1-Tap Smart Phone Guards -->
         <service
             android:name=".sentinel.SentinelTileService"
-            android:label="JARVIS Guard"
+            android:label="Smart Guards"
             android:icon="@mipmap/ic_launcher"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
@@ -357,17 +352,20 @@
             </intent-filter>
         </service>
 
-        <!-- V6.5 Quick Settings Tile: 1-Tap Stealth Emergency SOS -->
-        <service
-            android:name=".sos.SosTileService"
-            android:label="JARVIS SOS"
-            android:icon="@mipmap/ic_launcher"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+        <!-- V7 Local Intruder Selfie Device Admin Receiver (watches failed unlock attempts >= 2) -->
+        <receiver
+            android:name=".sentinel.SmartGuardDeviceAdminReceiver"
+            android:label="JARVIS Smart Guards Intruder Watch"
+            android:description="@string/smart_guard_device_admin_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/smart_guard_device_admin" />
             <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
-        </service>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

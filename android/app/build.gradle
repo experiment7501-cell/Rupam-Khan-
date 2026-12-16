@@ -162,8 +162,8 @@ dependencies {
     // WorkManager (Self-Healing Background Watchdog & Auto-Backup)
     implementation "androidx.work:work-runtime-ktx:2.9.1"
 
-    // Class-3 BiometricPrompt for Anti-Theft Sentinel Disarm & PC Vault 2FA
-    implementation "androidx.biometric:biometric:1.1.0"
+    // Removed V6.5 BiometricPrompt lock bloat (Smart Phone Guards disarm freely via 1-tap / voice)
+    // implementation "androidx.biometric:biometric:1.1.0"
 
     // JVM Unit, Integration & Robolectric Compose UI Tests (Layer 1)
     testImplementation "junit:junit:$junitVersion"

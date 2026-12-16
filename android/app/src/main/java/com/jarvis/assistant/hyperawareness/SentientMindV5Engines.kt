@@ -50,26 +50,6 @@ object ZeroGreetingEngine {
         RegexOption.IGNORE_CASE
     )
 
-    private val NATURAL_FRIEND_OPENINGS = listOf(
-        "Haan sun,",
-        "Acha bata,",
-        "Arre haan,",
-        "Bol yaar,",
-        "Sunn,",
-        "Batao,",
-        "Dekh,",
-        "Waise,",
-        "Ek sec —",
-        "Chalo,",
-        "Sahi hai,",
-        "Hmm,",
-        "Arey,",
-        "Seedha bol,",
-        "Haan ji,",
-        "Oye sun,",
-        "Theek hai,"
-    )
-
     fun extractNormalizedOpening(text: String): String {
         val clean = DirectedSpeechGate.stripControlTags(text)
             .replace(Regex("[^\\p{L}\\p{N}\\s']"), " ")
@@ -129,11 +109,10 @@ object ZeroGreetingEngine {
 
         if (isRoboticGreeting(working)) {
             val stripped = ROBOTIC_GREETING_PREFIX_REGEX.replaceFirst(working, "").trim()
-            val freshLead = pickFreshNaturalOpening(recent)
-            working = if (stripped.length >= 6 && !UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(stripped)) {
-                "$freshLead ${stripped.replaceFirstChar { it.lowercase(Locale.ROOT) }}"
+            working = if (stripped.length >= 4 && !UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(stripped)) {
+                stripped.replaceFirstChar { it.uppercase(Locale.ROOT) }
             } else {
-                "$freshLead kya scene hai?"
+                ""
             }
             rewritten = true
             reason = "blocked_robotic_corporate_greeting"
@@ -143,24 +122,17 @@ object ZeroGreetingEngine {
                 val words = working.split(Regex("\\s+"))
                 if (words.size >= 5) {
                     val tail = words.drop(2).joinToString(" ")
-                    val freshLead = pickFreshNaturalOpening(recent)
-                    working = "$freshLead $tail"
+                    working = tail.replaceFirstChar { it.uppercase(Locale.ROOT) }
                     rewritten = true
                     reason = "deduplicated_15_opening_ring"
                 }
             }
         }
 
-        recordOpening(context, working)
+        if (working.isNotEmpty()) {
+            recordOpening(context, working)
+        }
         OpeningGuardResult(rewritten = rewritten, finalText = working, reason = reason)
-    }
-
-    fun pickFreshNaturalOpening(recentNormalized: List<String>): String {
-        val recentSet = recentNormalized.toSet()
-        return NATURAL_FRIEND_OPENINGS.firstOrNull { candidate ->
-            val norm = extractNormalizedOpening(candidate)
-            recentSet.none { it.startsWith(norm) }
-        } ?: NATURAL_FRIEND_OPENINGS[recentNormalized.size % NATURAL_FRIEND_OPENINGS.size]
     }
 
     fun clearForTesting(context: Context) = synchronized(lock) {
@@ -543,13 +515,13 @@ object DeepPatternReflectionEngine {
 
         val insight = when {
             prideCount >= 2 ->
-                "Pichle kuch hafton mein tumne quietly kaafi solid wins stack ki hain — kabhi ruk ke khud pe thoda proud bhi feel kar liya karo."
+                "Cross-week pattern signal: user has logged $prideCount proud milestones recently without celebrating them."
             worryCount >= 2 && lateNightPatterns.isNotEmpty() ->
-                "Notice kiya hai ki late-night stretches ke baad agle din ka load thoda heavy lagta hai — jab bhi thakaan aaye, thoda pace halka rakhna."
+                "Cross-week pattern signal: late-night sessions coincide with $worryCount fatigue or worry signals."
             lateNightPatterns.isNotEmpty() ->
-                "Tumhari creative spark aksar raat ko peak karti hai — mast rhythm hai, bas sleep buffer bacha ke rakhna."
+                "Cross-week pattern signal: user activity frequently peaks late at night (${lateNightPatterns.size} windows)."
             else ->
-                "Pichle do hafton ka flow dekh ke lagta hai tum apna rhythm kaafi steady pakad rahe ho."
+                "Cross-week pattern signal: steady session rhythm across ${rhythms.size} observed windows."
         }
 
         if (UnifiedMemoryRepository.containsBlockedPrivateSecret(insight)) return null

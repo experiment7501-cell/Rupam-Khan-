@@ -1,9 +1,9 @@
 """
-JARVIS V5.6 — Unified 108-Capability Handler Registry Aggregator (#001..#108).
+JARVIS V7 — Unified 113-Capability Handler Registry Aggregator (#001..#108 + Executive Studio #115..#119).
 
 Guarantees 1-to-1 parity with Android `PcCapabilityRegistry.kt`:
-- Exactly 108 unique capability IDs (`#001` through `#108`)
-- Exactly 108 unique codeNames across all 10 desktop domains
+- Exactly 113 unique capability IDs (`#001..#108`, `#115..#119`)
+- Exactly 113 unique codeNames across all 11 domains
 - Zero stubs, zero placeholders, fail-closed Tier-C enforcement, and kill-switch arming wrapper.
 """
 
@@ -69,8 +69,8 @@ for _mod in _ALL_MODULES:
         HANDLERS_BY_ID[_spec.id] = _fn
         HANDLERS_BY_CODE[_spec.code_name] = _fn
 
-if len(CAPABILITY_SPECS) != 120:
-    raise RuntimeError(f"Expected exactly 120 capabilities, found {len(CAPABILITY_SPECS)}")
+if len(CAPABILITY_SPECS) != 113:
+    raise RuntimeError(f"Expected exactly 113 capabilities, found {len(CAPABILITY_SPECS)}")
 
 
 def resolve_capability(id_or_code: str) -> Optional[Tuple[CapabilitySpec, HandlerFn]]:

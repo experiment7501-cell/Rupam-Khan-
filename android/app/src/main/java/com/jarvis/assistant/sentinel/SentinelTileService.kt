@@ -10,11 +10,10 @@ import androidx.core.service.quicksettings.TileServiceCompat
 import com.jarvis.assistant.MainActivity
 
 /**
- * JARVIS V6.5 Pillar 1 — Android Quick Settings Tile for Anti-Theft Sentinel Guard.
+ * JARVIS V7 — Single Android Quick Settings Tile for Smart Phone Guards.
  *
- * - Pre-trigger: instant 1-tap toggle (Arm <-> Disarm) directly from Quick Settings.
- * - Post-trigger (`ALARM_TRIGGERED`): collapses Quick Settings via Android 14+ safe
- *   `startActivityAndCollapse(PendingIntent)` to present the strong biometric / Master PIN disarm screen.
+ * - 1-tap toggles Arm <-> Disarm directly from Quick Settings without any PIN or biometric gate.
+ * - Keeps PendingIntentActivityWrapper + TileServiceCompat pattern clean for API 26–36.
  */
 class SentinelTileService : TileService() {
 
@@ -33,20 +32,16 @@ class SentinelTileService : TileService() {
                 SentinelGuardService.startServiceAction(this, SentinelGuardService.ACTION_ARM_SENTINEL)
             }
             SentinelLifecycleState.ARMED,
-            SentinelLifecycleState.GRACE_COUNTDOWN -> {
-                // Pre-trigger instant 1-tap disarm
+            SentinelLifecycleState.ALERTED -> {
                 SentinelGuardService.attemptDisarm(this)
                 SentinelGuardService.startServiceAction(this, SentinelGuardService.ACTION_STOP_ALL_IF_IDLE)
-            }
-            SentinelLifecycleState.ALARM_TRIGGERED -> {
-                // Post-trigger requires BIOMETRIC_STRONG or Master PIN inside app
-                launchSecuritySheetSafely()
             }
         }
         refreshTileState()
     }
 
-    private fun launchSecuritySheetSafely() {
+    @Suppress("unused")
+    private fun launchSmartGuardsSheetSafely() {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(SentinelGuardService.EXTRA_OPEN_SECURITY_SHEET, true)
@@ -64,13 +59,12 @@ class SentinelTileService : TileService() {
     private fun refreshTileState() {
         val tile = qsTile ?: return
         val snap = SentinelGuardService.snapshot.value
-        tile.label = "JARVIS Guard"
+        tile.label = "Smart Guards"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when (snap.lifecycleState) {
                 SentinelLifecycleState.DISARMED -> "Tap to Arm"
-                SentinelLifecycleState.ARMED -> "Armed"
-                SentinelLifecycleState.GRACE_COUNTDOWN -> "Disarm Now"
-                SentinelLifecycleState.ALARM_TRIGGERED -> "ALARM ACTIVE"
+                SentinelLifecycleState.ARMED -> "Armed · ${snap.chargerTargetPercent}%"
+                SentinelLifecycleState.ALERTED -> "Alerted · Tap Disarm"
             }
         }
         tile.state = when (snap.lifecycleState) {

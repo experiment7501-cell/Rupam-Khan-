@@ -593,34 +593,33 @@ object ProactivePresenceEngine {
                 UnifiedJarvisSoulProvider.containsBannedCorporateGreeting(parsed.cleanedText) ||
                 AmbientWorldAnchorEngine.containsPhysicalBodyHallucination(parsed.cleanedText)
             if (contaminated) {
-                val fallback = buildGroundedLocalOpener(userTitle, evalCtx, selectedMemory, selectedVibe)
-                rawProsodyOpener = fallback
-                openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(fallback)
-            } else {
-                // Preserve prosody tags in rawProsodyOpener for PlayfulTtsModulator, while stripping ALL tags for UI/Whisper Card!
-                val creatorChecked = CreatorAttributionGuard.guardOutgoingReply(
-                    userText = "",
-                    candidateReply = parsed.cleanedText,
-                    companionName = SelfIdentityManifestRepository.currentManifest.companionName,
-                    creatorName = config.userName.ifBlank { SelfIdentityManifestRepository.currentManifest.creatorName }
-                )
-                val greetingChecked = ZeroGreetingEngine.guardAndRecordOutgoingReply(
-                    context = context,
-                    candidateReply = creatorChecked.finalText
-                )
-                rawProsodyOpener = if (creatorChecked.rewritten || greetingChecked.rewritten) {
-                    greetingChecked.finalText
-                } else {
-                    llmRawOutput
-                        .replace(Regex("\\[\\s*(?:PROACTIVE_SPEAK|PROACTIVE_WHISPER|SPEAK)\\s*\\]", RegexOption.IGNORE_CASE), "")
-                        .trim()
-                }
-                openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(greetingChecked.finalText)
+                return null
             }
+            // Preserve prosody tags in rawProsodyOpener for PlayfulTtsModulator, while stripping ALL tags for UI/Whisper Card!
+            val creatorChecked = CreatorAttributionGuard.guardOutgoingReply(
+                userText = "",
+                candidateReply = parsed.cleanedText,
+                companionName = SelfIdentityManifestRepository.currentManifest.companionName,
+                creatorName = config.userName.ifBlank { SelfIdentityManifestRepository.currentManifest.creatorName }
+            )
+            val greetingChecked = ZeroGreetingEngine.guardAndRecordOutgoingReply(
+                context = context,
+                candidateReply = creatorChecked.finalText
+            )
+            val finalCleaned = greetingChecked.finalText.trim()
+            if (finalCleaned.isEmpty()) {
+                return null
+            }
+            rawProsodyOpener = if (creatorChecked.rewritten || greetingChecked.rewritten) {
+                finalCleaned
+            } else {
+                llmRawOutput
+                    .replace(Regex("\\[\\s*(?:PROACTIVE_SPEAK|PROACTIVE_WHISPER|SPEAK)\\s*\\]", RegexOption.IGNORE_CASE), "")
+                    .trim()
+            }
+            openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(finalCleaned)
         } else {
-            val fallback = buildGroundedLocalOpener(userTitle, evalCtx, selectedMemory, selectedVibe)
-            rawProsodyOpener = fallback
-            openerText = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(fallback)
+            return null
         }
 
         val baseTopicHash = selectedMemory?.topicHash
@@ -809,54 +808,6 @@ object ProactivePresenceEngine {
             zone
         )
         return nextDayMorning.toInstant().toEpochMilli()
-    }
-
-    private fun buildGroundedLocalOpener(
-        userTitle: String,
-        evalCtx: ProactiveEvaluationContext,
-        selectedMemory: UnifiedMemoryEntry?,
-        selectedVibe: CompanionVibe = CompanionVibe.CASUAL_VIBE
-    ): String {
-        if (evalCtx.contextTrigger == CompanionContextTrigger.LOW_BATTERY_CARE) {
-            return "[DRAMA] Oye $userTitle, phone literally behosh hone wala hai — [PAUSE_SHORT] charger laga de warna main bhi off ho jaunga!"
-        }
-        if (selectedVibe == CompanionVibe.PROJECT_NUDGE && selectedMemory != null) {
-            val shortFact = selectedMemory.fact.trim().trimEnd('.').take(85)
-            return "Waise $userTitle, \"$shortFact\" ka kya scene chal raha hai — aage badha ya abhi break mode ON hai?"
-        }
-        if (selectedMemory != null && evalCtx.contextTrigger != CompanionContextTrigger.LIVE_5S_DEVICE_TEST) {
-            val shortFact = selectedMemory.fact.trim().trimEnd('.').take(85)
-            return when (selectedVibe) {
-                CompanionVibe.FRIENDLY_ROAST ->
-                    "[SLOW_SARCASM] Itni shanti kyun hai $userTitle? [PAUSE_SHORT] \"$shortFact\" pe kaam chal raha hai ya phir procrastination champion ban rahe ho?"
-                CompanionVibe.CUTE_DRAMA ->
-                    "[DRAMA] Wah $userTitle, mujhe bhool gaye kya? [PAUSE_SHORT] Chalo batao \"$shortFact\" kahan tak pahuncha!"
-                CompanionVibe.RANDOM_BAKWAAS ->
-                    "Random thought $userTitle — \"$shortFact\" complete hone ke baad treat milegi ya sirf high-five?"
-                else ->
-                    "Aur $userTitle, sab chill? \"$shortFact\" kaisa chal raha hai aaj?"
-            }
-        }
-        return when (selectedVibe) {
-            CompanionVibe.FRIENDLY_ROAST ->
-                "[SLOW_SARCASM] Itni der se screen quiet hai $userTitle — [PAUSE_SHORT] deep focus mode chal raha hai ya kuch naya plan?"
-            CompanionVibe.RANDOM_BAKWAAS ->
-                "Aaj ka din kaisa ja raha hai $userTitle — kuch interesting chal raha hai abhi?"
-            CompanionVibe.CUTE_DRAMA ->
-                "[DRAMA] Main yahin hoon $userTitle — [PAUSE_SHORT] jab free ho toh update dena kya chal raha hai."
-            CompanionVibe.PROJECT_NUDGE ->
-                "Kya scene hai $userTitle, aaj ka main goal track pe hai ya thoda help chahiye?"
-            CompanionVibe.CASUAL_VIBE -> when (evalCtx.contextTrigger) {
-                CompanionContextTrigger.MORNING_WAKEUP ->
-                    "Subah ka rhythm set hua $userTitle? Aaj kis cheez se start kar rahe ho?"
-                CompanionContextTrigger.LATE_NIGHT_WINDDOWN ->
-                    "Abhi tak jaag rahe ho $userTitle? Din ka kaam wrap up ho gaya ya kuch pending hai?"
-                CompanionContextTrigger.LIVE_5S_DEVICE_TEST ->
-                    "Ready hoon $userTitle — bolo kya chal raha hai abhi?"
-                else ->
-                    "Aur $userTitle, sab theek? Kis cheez pe focus hai abhi?"
-            }
-        }
     }
 
     private fun formatDateKey(epochMs: Long): String {

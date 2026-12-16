@@ -5,7 +5,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.autoreply.IncomingChatNotification
-import com.jarvis.assistant.speech.OfflineCommandRouter
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.ReturnContextBuilder
 import kotlinx.coroutines.CompletableDeferred
@@ -477,14 +476,10 @@ class DailyLiveMemoryAndAwarenessTest {
         assertEquals(TimeOfDayBucket.MORNING, firstPayload.timeOfDay)
         assertTrue(firstPayload.shouldTriggerGreeting)
         assertTrue(firstPayload.isLowBatteryWarning)
-        assertTrue(firstPayload.sessionResumedInstruction.contains("Rupam sir"))
+        assertTrue(firstPayload.sessionResumedInstruction.contains("friend"))
+        assertFalse(firstPayload.sessionResumedInstruction.contains("Rupam sir"))
         assertTrue(firstPayload.sessionResumedInstruction.contains("he/him NEVER they/them"))
         assertTrue(firstPayload.sessionResumedInstruction.contains("12%"))
-
-        // Offline localized greeting mentions low battery and Rupam sir
-        val offlineGreet = ReturnContextBuilder.buildOfflineLocalizedGreeting(firstPayload)
-        assertTrue(offlineGreet.contains("Good morning, Rupam sir"))
-        assertTrue(offlineGreet.contains("12%"))
 
         // 2. Seed an orphan crash segment with future timestamp (clock skew test) + Benglish language + Auto-Reply delta
         val (_, orphanSeg) = vault.startLiveSegment(
@@ -612,11 +607,6 @@ class DailyLiveMemoryAndAwarenessTest {
         )
         val searchHits = vault.searchSessions("quantum telemetry")
         assertEquals(listOf(hub.hubSessionId), searchHits.map { it.id })
-
-        // Offline command router recognizes voice forget phrases
-        val forgetIntent = OfflineCommandRouter.parse("Jarvis forget that", AssistantLanguage.HINGLISH)
-        assertNotNull(forgetIntent)
-        assertEquals("forget_recent_live_memory", forgetIntent!!.toolName)
 
         // AssistantPersonality declares non-empty OBJECT parameters on forget_recent_live_memory
         val declarations = AssistantPersonality.buildFunctionDeclarations(

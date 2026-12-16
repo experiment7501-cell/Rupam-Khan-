@@ -785,8 +785,7 @@ class ZeroTouchPcTunnel private constructor(
     }
 
     /**
-     * JARVIS V6.5 — Direct signed E2EE WSS invocation for Vault (#109..#114),
-     * Executive Studio (#115..#119), and Sentinel PC Alerts (#120).
+     * JARVIS V7 — Direct signed E2EE WSS invocation for Executive Studio (#115..#119) and core capabilities.
      */
     suspend fun invokeCapabilityAction(
         action: String,

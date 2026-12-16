@@ -1,24 +1,21 @@
 package com.jarvis.assistant.v65
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.media.AudioManager
-import androidx.biometric.BiometricManager
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
 import com.jarvis.assistant.BuildConfig
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
-import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
 import com.jarvis.assistant.hyperawareness.AcousticMoodSnapshot
 import com.jarvis.assistant.hyperawareness.ArbitratorState
@@ -34,24 +31,17 @@ import com.jarvis.assistant.hyperawareness.UnifiedSoulSnapshotRepository
 import com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary
 import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
 import com.jarvis.assistant.pcautomation.PcDaemonBundleExporter
-import com.jarvis.assistant.sentinel.DisarmAuthStatus
 import com.jarvis.assistant.sentinel.IntruderFrameCandidate
 import com.jarvis.assistant.sentinel.IntruderSelfieCaptureEngine
 import com.jarvis.assistant.sentinel.SensorFusionSample
 import com.jarvis.assistant.sentinel.SentinelAndStudioIntentRouter
-import com.jarvis.assistant.sentinel.SentinelDisarmAuthenticator
 import com.jarvis.assistant.sentinel.SentinelGuardMode
 import com.jarvis.assistant.sentinel.SentinelGuardService
 import com.jarvis.assistant.sentinel.SentinelLifecycleState
 import com.jarvis.assistant.sentinel.SentinelSecurityStore
 import com.jarvis.assistant.sentinel.SentinelSensorFusionEngine
-import com.jarvis.assistant.sentinel.TrustedEmergencyContact
+import com.jarvis.assistant.sentinel.SmartGuardDeviceAdminReceiver
 import com.jarvis.assistant.sentinel.V65IntentAction
-import com.jarvis.assistant.sos.SafetyCheckInWorker
-import com.jarvis.assistant.sos.SosAlertMode
-import com.jarvis.assistant.sos.SosCancelResultStatus
-import com.jarvis.assistant.sos.SosTriggerSource
-import com.jarvis.assistant.sos.StealthSosEngine
 import com.jarvis.assistant.studio.ExecutiveStudioController
 import com.jarvis.assistant.studio.StudioArtifactPreviewCard
 import com.jarvis.assistant.studio.StudioSlidePreview
@@ -59,12 +49,10 @@ import com.jarvis.assistant.ui.components.StudioPreviewCard
 import com.jarvis.assistant.ui.sheets.DeveloperVaultSheet
 import com.jarvis.assistant.ui.sheets.SecuritySentinelSheet
 import com.jarvis.assistant.ui.theme.JarvisClayTheme
-import com.jarvis.assistant.vault.PcVaultController
 import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.ModelResolverStatus
 import com.jarvis.assistant.voice.ResolvedModelsSnapshot
 import kotlinx.coroutines.runBlocking
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,9 +71,9 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * JARVIS V6.5 "Sentinel & Studio Pack" + Deep Dynamic Zero-Ghost Audit Suite.
+ * JARVIS V7 Wave 1 — Smart Phone Guards + Executive Studio + Deep Dynamic Zero-Ghost Audit Suite.
  *
- * Strictly covers ALL Pillar 0..5 gates under Robolectric `@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")`.
+ * Strictly covers Pillar 0..5 gates under Robolectric `@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -99,12 +87,10 @@ class JarvisV65SentinelStudioAuditTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        WorkManagerTestInitHelper.initializeTestWorkManager(context)
         JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         SentinelSecurityStore.clearAllForTesting(context)
         SentinelGuardService.resetForTesting()
-        StealthSosEngine.resetForTesting(context)
-        PcVaultController.clearForTesting(context)
+        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = null
         ExecutiveStudioController.resetForTesting()
         GeminiModelResolver.clearAllOverridesAndCache(context)
         GeminiModelResolver.clearCacheForTesting()
@@ -113,10 +99,9 @@ class JarvisV65SentinelStudioAuditTest {
 
     @After
     fun tearDown() {
-        StealthSosEngine.resetForTesting(context)
         SentinelGuardService.resetForTesting()
         SentinelSecurityStore.clearAllForTesting(context)
-        PcVaultController.clearForTesting(context)
+        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = null
         ExecutiveStudioController.resetForTesting()
         GeminiModelResolver.clearAllOverridesAndCache(context)
         GeminiModelResolver.clearCacheForTesting()
@@ -155,7 +140,7 @@ class JarvisV65SentinelStudioAuditTest {
             JarvisPipelineDiagnostics.lastTurnSnapshot.value.bioClockPhase
         )
 
-        // 4. Developer Vault renders dynamic BuildConfig.VERSION_NAME ("6.5.0"), 120 caps, and Unconfigured 0 Live · 0 Chat
+        // 4. Developer Vault renders dynamic BuildConfig.VERSION_NAME ("6.5.0"), 113 caps, and Unconfigured 0 Live · 0 Chat
         composeRule.setContent {
             JarvisClayTheme {
                 DeveloperVaultSheet(
@@ -183,125 +168,105 @@ class JarvisV65SentinelStudioAuditTest {
         composeRule.onNodeWithText("0 Live · 0 Chat", substring = true).assertIsDisplayed()
         assertEquals("6.5.0", BuildConfig.VERSION_NAME)
         assertEquals("6.5.0", PcCapabilityRegistry.TARGET_DAEMON_VERSION)
-        assertEquals(120, PcCapabilityRegistry.allCapabilities.size)
+        assertEquals(113, PcCapabilityRegistry.allCapabilities.size)
     }
 
     // -------------------------------------------------------------------------
-    // Pillar 1: Anti-Theft Sensor Fusion, Class-3 Strong Biometric + PIN Fallback,
-    // 3-Frame Sharpest Intruder Selfie + AES-256-GCM .nomedia Vault
+    // Pillar 1: Voice-First Smart Phone Guards (Charger Target %, Table Lift Speak-Once,
+    //           Free 1-Tap Disarm, 3-Frame Sharpest Intruder Selfie + AES-256-GCM .nomedia)
     // -------------------------------------------------------------------------
     @Test
-    fun pillar1_sentinelSensorFusion_strongBiometricPlusPinFallback_andIntruderSelfieEncryption() {
+    fun pillar1_smartPhoneGuards_chargerTarget_tableLiftSpeakOnce_andIntruderSelfieEncryption() {
+        val spokenAlerts = CopyOnWriteArrayList<String>()
+        SentinelGuardService.voiceAlertDispatcherOverrideForTesting = { _, text, _ ->
+            spokenAlerts.add(text)
+            true
+        }
+
+        // 1. Charger Guard defaults to 85%, accepts 80/85/90/95%, notifies ONCE per charge cycle
+        assertEquals(85, SentinelSecurityStore.getChargerTargetPercent(context))
+        assertEquals(90, SentinelGuardService.updateChargerTargetPercent(context, 90))
+
+        SentinelGuardService.armSentinel(context, setOf(SentinelGuardMode.CHARGER_GUARD))
+        assertFalse(SentinelGuardService.evaluateBatteryUpdate(context, isCharging = true, batteryPercent = 84))
+        assertTrue(SentinelGuardService.evaluateBatteryUpdate(context, isCharging = true, batteryPercent = 90))
+        assertEquals(1, spokenAlerts.size)
+        assertTrue(spokenAlerts.first().contains("90"))
+        // Does NOT repeat in same charge cycle
+        assertFalse(SentinelGuardService.evaluateBatteryUpdate(context, isCharging = true, batteryPercent = 91))
+        // Unplugging resets cycle notification flag safely
+        assertFalse(SentinelGuardService.evaluateBatteryUpdate(context, isCharging = false, batteryPercent = 91))
+        assertFalse(SentinelGuardService.snapshot.value.chargerTargetNotifiedThisCycle)
+
+        // 2. Table Lift Guard: requires >= 2000ms stationary baseline, rejects <150ms bump,
+        // triggers on sustained lift >300ms, speaks ONCE calmly, and auto-disarms until re-armed
         val fusion = SentinelSensorFusionEngine()
-        val pocketModes = setOf(SentinelGuardMode.POCKET_GUARD)
-
-        // 1. Pocket Guard requires all 3 sensors (proximity NEAR->FAR + light delta >= 15 lux + accel >= 3.2 m/s^2) within 1.2s
-        val nearBaseline = fusion.evaluateSample(
-            SensorFusionSample(timestampMs = 1_000L, proximityNear = true, lightLux = 2f, linearAccelMagnitude = 0.1f),
-            pocketModes
-        )
-        assertFalse(nearBaseline.triggered)
-
-        // Missing accel spike (only 2/3 sensors) must NOT trigger
-        val partialPull = fusion.evaluateSample(
-            SensorFusionSample(timestampMs = 1_400L, proximityNear = false, lightLux = 180f, linearAccelMagnitude = 0.5f),
-            pocketModes
-        )
-        assertFalse("Missing any single sensor must reject Pocket Guard trigger", partialPull.triggered)
-
-        // Completing 3-sensor consensus within 1200ms fires Pocket Guard
-        val fullConsensusPull = fusion.evaluateSample(
-            SensorFusionSample(timestampMs = 1_900L, proximityNear = false, lightLux = 210f, linearAccelMagnitude = 4.2f),
-            pocketModes
-        )
-        assertTrue(fullConsensusPull.triggered)
-        assertEquals(SentinelGuardMode.POCKET_GUARD, fullConsensusPull.mode)
-
-        // 2. Table Guard requires >= 2000ms stationary baseline, rejects brief <150ms bump, triggers on sustained lift >300ms
         val tableModes = setOf(SentinelGuardMode.TABLE_MOTION_GUARD)
         assertFalse(
             fusion.evaluateSample(
-                SensorFusionSample(timestampMs = 5_000L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 0.1f, tiltDegrees = 2f),
+                SensorFusionSample(timestampMs = 5_000L, linearAccelMagnitude = 0.1f, tiltDegrees = 2f),
                 tableModes
             ).triggered
         )
         assertFalse(
             fusion.evaluateSample(
-                SensorFusionSample(timestampMs = 7_100L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 0.2f, tiltDegrees = 2f),
+                SensorFusionSample(timestampMs = 7_100L, linearAccelMagnitude = 0.2f, tiltDegrees = 2f),
                 tableModes
             ).triggered
         )
         assertFalse(
             fusion.evaluateSample(
-                SensorFusionSample(timestampMs = 7_200L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 2.6f, tiltDegrees = 25f),
+                SensorFusionSample(timestampMs = 7_200L, linearAccelMagnitude = 2.6f, tiltDegrees = 25f),
                 tableModes
             ).triggered
         )
         val bumpGone = fusion.evaluateSample(
-            SensorFusionSample(timestampMs = 7_300L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 0.1f, tiltDegrees = 2f),
+            SensorFusionSample(timestampMs = 7_300L, linearAccelMagnitude = 0.1f, tiltDegrees = 2f),
             tableModes
         )
         assertFalse("Brief <150ms table bump must NOT false alarm", bumpGone.triggered)
 
+        // End-to-end service check for Table Lift speak-once + auto-disarm
+        spokenAlerts.clear()
+        SentinelGuardService.armSentinel(context, tableModes)
         assertFalse(
-            fusion.evaluateSample(
-                SensorFusionSample(timestampMs = 10_000L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 2.9f, tiltDegrees = 28f),
-                tableModes
-            ).triggered
+            SentinelGuardService.onTableLiftSample(
+                context,
+                SensorFusionSample(timestampMs = 10_000L, linearAccelMagnitude = 0.1f, tiltDegrees = 2f)
+            )
         )
-        val sustainedLift = fusion.evaluateSample(
-            SensorFusionSample(timestampMs = 10_400L, proximityNear = false, lightLux = 250f, linearAccelMagnitude = 3.2f, tiltDegrees = 32f),
-            tableModes
+        assertFalse(
+            SentinelGuardService.onTableLiftSample(
+                context,
+                SensorFusionSample(timestampMs = 12_100L, linearAccelMagnitude = 0.1f, tiltDegrees = 2f)
+            )
         )
-        assertTrue(sustainedLift.triggered)
-        assertEquals(SentinelGuardMode.TABLE_MOTION_GUARD, sustainedLift.mode)
+        assertFalse(
+            SentinelGuardService.onTableLiftSample(
+                context,
+                SensorFusionSample(timestampMs = 12_200L, linearAccelMagnitude = 2.9f, tiltDegrees = 28f)
+            )
+        )
+        val liftTriggered = SentinelGuardService.onTableLiftSample(
+            context,
+            SensorFusionSample(timestampMs = 12_600L, linearAccelMagnitude = 3.2f, tiltDegrees = 32f)
+        )
+        assertTrue(liftTriggered)
+        assertEquals(1, spokenAlerts.size)
+        assertTrue(SentinelGuardService.snapshot.value.tableGuardAutoDisarmed)
+        assertEquals(
+            "When only Table Lift Guard was armed, speaking once auto-disarms until re-armed",
+            SentinelLifecycleState.DISARMED,
+            SentinelGuardService.snapshot.value.lifecycleState
+        )
 
-        // 3. Biometric Strong vs Weak + Master PIN fallback
-        assertTrue(SentinelSecurityStore.setMasterPin(context, "948271"))
+        // 1-tap free disarm (zero PIN/biometric gate)
         SentinelGuardService.armSentinel(context, setOf(SentinelGuardMode.CHARGER_GUARD))
-        // Pre-trigger disarm is 1-tap instant
-        val preTriggerDisarm = SentinelGuardService.attemptDisarm(context)
-        assertTrue(preTriggerDisarm.allowed)
-        assertEquals(DisarmAuthStatus.DISARMED_PRE_TRIGGER, preTriggerDisarm.status)
+        val freeDisarm = SentinelGuardService.attemptDisarm(context)
+        assertTrue(freeDisarm.allowed)
+        assertEquals(SentinelLifecycleState.DISARMED, SentinelGuardService.snapshot.value.lifecycleState)
 
-        // Trigger alarm
-        SentinelGuardService.armSentinel(context)
-        SentinelGuardService.triggerAlarmNow(context, SentinelGuardMode.CHARGER_GUARD, batteryPercent = 64)
-        assertTrue(SentinelGuardService.snapshot.value.alarmActive)
-
-        // Weak 2D face biometric MUST be rejected
-        val weakAttempt = SentinelGuardService.attemptDisarm(
-            context = context,
-            biometricClassUsed = BiometricManager.Authenticators.BIOMETRIC_WEAK
-        )
-        assertFalse(weakAttempt.allowed)
-        assertEquals(DisarmAuthStatus.REJECTED_WEAK_BIOMETRIC, weakAttempt.status)
-        assertTrue(SentinelGuardService.snapshot.value.alarmActive)
-
-        // Master PIN fallback MUST succeed (Zero Owner Lockout)
-        val pinDisarm = SentinelGuardService.attemptDisarm(context = context, masterPinInput = "948271")
-        assertTrue(pinDisarm.allowed)
-        assertEquals(DisarmAuthStatus.DISARMED_MASTER_PIN, pinDisarm.status)
-        assertFalse(SentinelGuardService.snapshot.value.alarmActive)
-
-        // Strong biometric also succeeds cleanly
-        SentinelGuardService.armSentinel(context)
-        SentinelGuardService.triggerAlarmNow(context, SentinelGuardMode.POCKET_GUARD)
-        val strongAttempt = SentinelGuardService.attemptDisarm(
-            context = context,
-            biometricClassUsed = BiometricManager.Authenticators.BIOMETRIC_STRONG
-        )
-        assertTrue(strongAttempt.allowed)
-        assertEquals(DisarmAuthStatus.DISARMED_BIOMETRIC_STRONG, strongAttempt.status)
-
-        // Mute-proof alarm watchdog clamps STREAM_ALARM back to max
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val maxAlarm = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
-        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, 0, 0)
-        SentinelGuardService.enforceMuteProofAlarmVolume(audioManager)
-        assertEquals(maxAlarm, audioManager.getStreamVolume(AudioManager.STREAM_ALARM))
-
-        // 4. 3-Frame Sharpest Intruder Selfie + AES-256-GCM .nomedia encryption
+        // 3. 3-Frame Sharpest Intruder Selfie + AES-256-GCM .nomedia encryption
         val blurryBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
         val sharpBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         for (y in 0 until 64) {
@@ -338,9 +303,7 @@ class JarvisV65SentinelStudioAuditTest {
         val saved = IntruderSelfieCaptureEngine.captureAndEncryptEvidence(
             context = context,
             candidates = listOf(blurryFrame, sharpFrame, blurryFrame),
-            triggerMode = SentinelGuardMode.CHARGER_GUARD,
-            latitude = 22.5726,
-            longitude = 88.3639,
+            triggerMode = SentinelGuardMode.INTRUDER_SELFIE,
             batteryPercent = 41
         )
         assertNotNull(saved)
@@ -355,95 +318,71 @@ class JarvisV65SentinelStudioAuditTest {
     }
 
     // -------------------------------------------------------------------------
-    // Pillar 2: Stealth SOS Voice Codeword + True 5-Min Ping + Duress Fake-Cancel
-    //           + Dead-Man Check-In + <= 5% Last-Gasp SMS
+    // Pillar 2: DeviceAdminReceiver >= 2 Wrong Unlocks + Reset on Unlock + Safe Capture Guards
     // -------------------------------------------------------------------------
     @Test
-    fun pillar2_stealthSos_trueFiveMinPings_duressFakeCancel_deadManCheckIn_andLastGasp() {
-        assertTrue(SentinelSecurityStore.setMasterPin(context, "112233"))
-        assertTrue(SentinelSecurityStore.setDuressPin(context, "998877"))
-        assertTrue(SentinelSecurityStore.setStealthVoiceCodeword(context, "lal chhata aaj"))
-        assertTrue(
-            SentinelSecurityStore.saveTrustedContacts(
-                context,
-                listOf(TrustedEmergencyContact("c1", "Maa", "+919830011223"))
+    fun pillar2_deviceAdminIntruderTrigger_twoFailuresTriggerAndUnlockResetsToZero() {
+        val sharpBmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        val jpeg = ByteArrayOutputStream().apply { sharpBmp.compress(Bitmap.CompressFormat.JPEG, 85, this) }.toByteArray()
+        sharpBmp.recycle()
+        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = {
+            listOf(
+                IntruderFrameCandidate(
+                    jpegBytes = jpeg,
+                    lumaPixels = ByteArray(16 * 16) { idx -> if (idx % 2 == 0) 200.toByte() else 20.toByte() },
+                    width = 16,
+                    height = 16
+                )
             )
-        )
-
-        val sentSmsLog = CopyOnWriteArrayList<Pair<String, String>>()
-        StealthSosEngine.smsDispatcherOverrideForTesting = { phone, body ->
-            sentSmsLog.add(phone to body)
-            true
         }
 
-        // 1. Tile & Dead-Man default Silent Stealth
-        assertEquals(SosAlertMode.SILENT_STEALTH, StealthSosEngine.resolveDefaultAlertMode(context, SosTriggerSource.QUICK_SETTINGS_TILE))
-        assertEquals(SosAlertMode.SILENT_STEALTH, StealthSosEngine.resolveDefaultAlertMode(context, SosTriggerSource.DEAD_MAN_CHECK_IN))
+        val receiver = SmartGuardDeviceAdminReceiver()
+        val failIntent = Intent("android.app.action.ACTION_PASSWORD_FAILED")
+        val successIntent = Intent("android.app.action.ACTION_PASSWORD_SUCCEEDED")
 
-        // 2. Voice Duress Codeword triggers silently & records 5-min OneTimeWorkRequest (never Periodic 15-min clamp)
-        val matched = StealthSosEngine.checkStealthVoiceCodewordAndTrigger(
-            context = context,
-            utterance = "Bhai lagta hai lal chhata aaj lena padega",
-            latitude = 22.5726,
-            longitude = 88.3639,
-            batteryPercent = 72
-        )
-        assertTrue(matched)
-        assertTrue(StealthSosEngine.state.value.active)
-        assertEquals(SosAlertMode.SILENT_STEALTH, StealthSosEngine.state.value.alertMode)
-        assertEquals(300_000L, StealthSosEngine.state.value.pingIntervalMs)
-        assertEquals(1, sentSmsLog.size)
-        assertTrue(sentSmsLog.first().second.contains("https://maps.google.com/?q=22.572600,88.363900"))
+        // 1st failed attempt: counter increments to 1, zero capture yet
+        receiver.onPasswordFailed(context, failIntent)
+        assertEquals(1, SentinelSecurityStore.getFailedUnlockAttempts(context))
+        Thread.sleep(150L)
+        assertEquals(0, SentinelSecurityStore.getIntruderEvidenceRecords(context).size)
 
-        val workInfos = WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWork(SafetyCheckInWorker.UNIQUE_FIVE_MIN_PING_WORK)
-            .get()
-        assertFalse(workInfos.isEmpty())
-        assertTrue(workInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
+        // Successful unlock resets counter strictly to 0
+        receiver.onPasswordSucceeded(context, successIntent)
+        assertEquals(0, SentinelSecurityStore.getFailedUnlockAttempts(context))
+        assertEquals(0, SentinelGuardService.snapshot.value.failedUnlockAttempts)
 
-        // 3. Covert Duress PIN shows "SOS Cancelled — All Safe" while keeping SOS ACTIVE covertly!
-        val duressOutcome = StealthSosEngine.attemptCancelSos(context, pinInput = "998877")
-        assertTrue(duressOutcome.uiShowsCancelled)
-        assertFalse(duressOutcome.trulyStopped)
-        assertEquals(SosCancelResultStatus.COVERT_DURESS_FAKE_CANCEL, duressOutcome.status)
-        assertEquals("SOS Cancelled — All Safe", duressOutcome.uiDisplayMessage)
-        assertTrue("Covert SOS must remain active under Duress PIN", StealthSosEngine.state.value.active)
-        assertTrue(StealthSosEngine.state.value.covertDuressMode)
+        // Two consecutive failures -> silent local encrypted capture
+        receiver.onPasswordFailed(context, failIntent)
+        receiver.onPasswordFailed(context, failIntent)
+        assertEquals(2, SentinelSecurityStore.getFailedUnlockAttempts(context))
 
-        // Periodic 5-min ping + <=5% Last-Gasp SMS still dispatch covertly
-        val ping2 = StealthSosEngine.dispatchPeriodicFiveMinutePing(context, 22.5730, 88.3645, batteryPercent = 65)
-        assertNotNull(ping2)
-        assertEquals(2, ping2!!.sequenceNumber)
-        val lastGasp = StealthSosEngine.onLowBatteryLastGasp(context, batteryPercent = 4, 22.5735, 88.3650)
-        assertNotNull(lastGasp)
-        assertTrue(lastGasp!!.isLastGasp)
-        assertTrue(sentSmsLog.last().second.contains("LAST-GASP"))
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < deadline &&
+            SentinelSecurityStore.getIntruderEvidenceRecords(context).isEmpty()
+        ) {
+            Thread.sleep(30L)
+        }
+        assertEquals(1, SentinelSecurityStore.getIntruderEvidenceRecords(context).size)
 
-        // 4. Genuine Master PIN truly stops SOS & cancels 5-min ping ticker
-        val realCancel = StealthSosEngine.attemptCancelSos(context, pinInput = "112233")
-        assertTrue(realCancel.trulyStopped)
-        assertFalse(StealthSosEngine.state.value.active)
-        assertEquals(SosCancelResultStatus.CANCELLED_GENUINE_MASTER_PIN, realCancel.status)
+        // Safe error guard: missing permission / camera exception returns null cleanly without throwing
+        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = null
+        val safeMissingCam = IntruderSelfieCaptureEngine.captureFrontCameraBurstsAndEncryptSafely(context)
+        assertNull(safeMissingCam)
 
-        // 5. Dead-Man Check-In missed timer fires SOS
-        val checkIn = StealthSosEngine.startSafetyCheckIn(context, durationMinutes = 30)
-        assertTrue(StealthSosEngine.onDeadManCheckInMissed(context, checkIn.checkInId, 22.5, 88.3, batteryPercent = 55))
-        assertTrue(StealthSosEngine.state.value.active)
-        assertEquals(SosTriggerSource.DEAD_MAN_CHECK_IN, StealthSosEngine.state.value.triggerSource)
+        // Subsequent valid unlock still resets counter cleanly to 0
+        receiver.onPasswordSucceeded(context, successIntent)
+        assertEquals(0, SentinelSecurityStore.getFailedUnlockAttempts(context))
     }
 
     // -------------------------------------------------------------------------
-    // Pillar 3, 4 & 5: Intent Router, Asset Parity, Vault 2FA State, StudioPreviewCard & SecuritySentinelSheet
+    // Pillar 3, 4 & 5: Intent Router (Smart Guards + Studio #115..#119),
+    //                 29-File Asset Parity (No Vault), StudioPreviewCard & Smart Guards UI
     // -------------------------------------------------------------------------
     @Test
-    fun pillar3to5_intentRouter_registry120_bundledAssetsParity_andV65UiComponents() {
+    fun pillar3to5_intentRouter_registry113_bundledAssetsParity_andStudioPreviewCard() {
         // 1. 3-language intent routing (Hinglish, Banglish, English)
-        assertEquals(V65IntentAction.ARM_SENTINEL, SentinelAndStudioIntentRouter.parse("pocket guard chalu koro").action)
-        val ci = SentinelAndStudioIntentRouter.parse("25 min mein check in karna")
-        assertEquals(V65IntentAction.START_SAFETY_CHECK_IN, ci.action)
-        assertEquals(25, ci.checkInMinutes)
-        assertEquals(V65IntentAction.CONFIRM_IM_SAFE, SentinelAndStudioIntentRouter.parse("ami safe achi").action)
-        assertEquals(V65IntentAction.LOCK_PC_VAULT, SentinelAndStudioIntentRouter.parse("vault bondho koro").action)
+        assertEquals(V65IntentAction.ARM_SENTINEL, SentinelAndStudioIntentRouter.parse("table guard chalu koro").action)
+        assertEquals(V65IntentAction.DISARM_SENTINEL, SentinelAndStudioIntentRouter.parse("charger guard band karo").action)
         assertEquals(V65IntentAction.STUDIO_CREATE_PPT, SentinelAndStudioIntentRouter.parse("Q4 strategy ppt baniye dao").action)
         val edit = SentinelAndStudioIntentRouter.parse("slide 3 ko bar chart bana do and midnight navy theme")
         assertEquals(V65IntentAction.STUDIO_EDIT_PPT, edit.action)
@@ -451,28 +390,21 @@ class JarvisV65SentinelStudioAuditTest {
         assertEquals("bar", edit.requestedChartType)
         assertEquals("midnight_navy", edit.requestedTheme)
 
-        // 2. Weak biometric rejected on Phone Share B release; store/ack BIP-39 one-time memory clear
-        PcVaultController.storePhoneShareB(context, "dummyShareBBase64Value==")
-        assertTrue(PcVaultController.hasPhoneShareB(context))
-        runBlocking {
-            val (allowed, msg) = PcVaultController.unlockPcVaultWithPhone2Fa(
-                context = context,
-                pin = "123456",
-                biometricClassUsed = BiometricManager.Authenticators.BIOMETRIC_WEAK
-            )
-            assertFalse(allowed)
-            assertTrue(msg.contains("Strong biometric", ignoreCase = true))
-        }
+        // 2. Purged SOS / Pocket / Vault terms must NOT trigger old sentinel actions
+        assertEquals(V65IntentAction.NONE, SentinelAndStudioIntentRouter.parse("vault bondho koro").action)
+        assertEquals(V65IntentAction.NONE, SentinelAndStudioIntentRouter.parse("ami safe achi").action)
 
-        // 3. Asset count & canonical Rupam-Khan- installer check
+        // 3. Asset count (29 files, zero vault/) & canonical Rupam-Khan- installer check
         val assets = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals(33, assets.size)
+        assertEquals(29, assets.size)
+        assertFalse(assets.any { it.startsWith("vault/") })
         val ps1 = PcDaemonBundleExporter.readBundledAssetText(context, "install_jarvis_pc.ps1")
         assertTrue(ps1.contains("https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon"))
         assertFalse(ps1.contains("Jarvis-chat-bot-"))
         assertFalse(ps1.contains("vercel.app"))
+        assertFalse(ps1.contains("crypto_vault.py"))
 
-        // 4. StudioPreviewCard inline PNG render + SecuritySentinelSheet render
+        // 4. StudioPreviewCard inline PNG render
         val pngBmp = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         val pngB64 = ByteArrayOutputStream().apply { pngBmp.compress(Bitmap.CompressFormat.PNG, 100, this) }
             .toByteArray()
@@ -508,7 +440,7 @@ class JarvisV65SentinelStudioAuditTest {
     }
 
     @Test
-    fun securitySentinelSheet_rendersAllFourSecuritySectionsCleanly() {
+    fun smartPhoneGuardsSheet_rendersAllWave1ControlsAndTargetChipsCleanly() {
         composeRule.setContent {
             JarvisClayTheme {
                 SecuritySentinelSheet(
@@ -520,16 +452,21 @@ class JarvisV65SentinelStudioAuditTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("security_sentinel_sheet").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Smart Phone Guards").assertCountEquals(2)
+        composeRule.onNodeWithText("Voice-first charger target", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sentinel_arm_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("security_sentinel_sheet")
-            .performScrollToNode(hasTestTag("sos_manual_trigger_button"))
+            .performScrollToNode(hasTestTag("charger_target_85"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sos_manual_trigger_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("charger_target_80").assertIsDisplayed()
+        composeRule.onNodeWithTag("charger_target_85").assertIsDisplayed()
+        composeRule.onNodeWithTag("charger_target_90").assertIsDisplayed()
+        composeRule.onNodeWithTag("charger_target_95").assertIsDisplayed()
 
         composeRule.onNodeWithTag("security_sentinel_sheet")
-            .performScrollToNode(hasTestTag("pc_vault_panic_lock_button"))
+            .performScrollToNode(hasTestTag("intruder_enable_device_admin_button"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pc_vault_panic_lock_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("intruder_enable_device_admin_button").assertIsDisplayed()
     }
 }

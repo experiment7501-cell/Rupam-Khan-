@@ -28,7 +28,6 @@ $ErrorActionPreference = "Stop"
 $InstallRoot = Join-Path $env:LOCALAPPDATA "JarvisPcDaemon"
 $AppDir      = Join-Path $InstallRoot "app"
 $HandlersDir = Join-Path $AppDir "handlers"
-$VaultDir    = Join-Path $AppDir "vault"
 $StudioDir   = Join-Path $AppDir "studio"
 $VenvDir     = Join-Path $InstallRoot ".venv"
 $TaskName    = "JARVIS_PC_Daemon"
@@ -56,10 +55,6 @@ $DaemonFiles = @(
     "handlers/system_health_power.py",
     "handlers/hybrid_uia_vision.py",
     "handlers/vault_studio_sentinel.py",
-    "vault/__init__.py",
-    "vault/bip39_recovery.py",
-    "vault/crypto_vault.py",
-    "vault/workspace_guard.py",
     "studio/__init__.py",
     "studio/pptx_engine.py",
     "studio/excel_engine.py",
@@ -70,7 +65,7 @@ $DaemonFiles = @(
 function Write-Banner {
     Write-Host ""
     Write-Host "========================================================================" -ForegroundColor Cyan
-    Write-Host "  JARVIS V6.5 Sentinel & Studio — Zero-Touch Local E2EE PC Tunnel (120) " -ForegroundColor Cyan
+    Write-Host "  JARVIS V7 Studio — Zero-Touch Local E2EE PC Tunnel (113 Capabilities) " -ForegroundColor Cyan
     Write-Host "  100% Direct Local LAN (Wi-Fi / Hotspot) · TLS 1.3 SPKI Pinned WSS    " -ForegroundColor DarkCyan
     Write-Host "========================================================================" -ForegroundColor Cyan
 }
@@ -128,7 +123,6 @@ function Ensure-Python311 {
 
 function Copy-OrDownloadDaemonFiles {
     New-Item -ItemType Directory -Path $HandlersDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $VaultDir -Force | Out-Null
     New-Item -ItemType Directory -Path $StudioDir -Force | Out-Null
     $baseTrim = $SourceBaseUrl.TrimEnd("/")
 

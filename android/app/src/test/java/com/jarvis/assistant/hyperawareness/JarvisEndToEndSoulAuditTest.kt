@@ -649,20 +649,20 @@ class JarvisEndToEndSoulAuditTest {
     // -------------------------------------------------------------------------
     @Test
     fun scenario15_v55Pc108RegistrySafetyFirewallOtavBatchElectionAndE2eeHmac_verified(): Unit = runBlocking {
-        // 1. Exactly 120 unique capabilities (#001..#120) spanning all 11 domains
+        // 1. Exactly 113 unique capabilities (#001..#108, #115..#119) spanning all 11 domains
         val all = PcCapabilityRegistry.allCapabilities
-        assertEquals(120, all.size)
-        assertEquals(120, all.map { it.id }.toSet().size)
-        assertEquals(120, all.map { it.codeName }.toSet().size)
+        assertEquals(113, all.size)
+        assertEquals(113, all.map { it.id }.toSet().size)
+        assertEquals(113, all.map { it.codeName }.toSet().size)
         assertEquals(PcCapabilityDomain.entries.toSet(), all.map { it.domain }.toSet())
         assertEquals("#001", all.first().id)
-        assertEquals("#120", all.last().id)
+        assertEquals("#119", all.last().id)
         val tierACount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_A_AUTO)
         val tierBCount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_B_VOICE_CONFIRM)
         val tierCCount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_C_BLOCK)
-        assertEquals(120, tierACount + tierBCount + tierCCount)
-        assertEquals(88, tierACount)
-        assertEquals(25, tierBCount)
+        assertEquals(113, tierACount + tierBCount + tierCCount)
+        assertEquals(85, tierACount)
+        assertEquals(21, tierBCount)
         assertEquals(7, tierCCount)
 
         // 2. Tier-C Hard Block cannot be bypassed even with voice approval
@@ -847,9 +847,9 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(0, wipeReport.bondScoreAfterWipe)
         assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, autoDb.getCompanionBondState().roastTolerance)
 
-        // 5. Bundled V6.5 multi-file Python daemon & PowerShell assets are complete & zero-bloat (33 files)
+        // 5. Bundled V7 multi-file Python daemon & PowerShell assets are complete & zero-bloat (29 files)
         val bundledFiles = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals(33, bundledFiles.size)
+        assertEquals(29, bundledFiles.size)
         assertTrue(bundledFiles.contains("jarvis_pc_daemon.py"))
         assertTrue(bundledFiles.contains("kill_switch.py"))
         assertTrue(bundledFiles.contains("install_jarvis_pc.ps1"))
@@ -858,7 +858,7 @@ class JarvisEndToEndSoulAuditTest {
         assertTrue(bundledFiles.contains("ptt_overlay.py"))
         assertTrue(bundledFiles.contains("handlers/__init__.py"))
         assertTrue(bundledFiles.contains("handlers/vault_studio_sentinel.py"))
-        assertTrue(bundledFiles.contains("vault/crypto_vault.py"))
+        assertFalse(bundledFiles.any { it.startsWith("vault/") })
         assertTrue(bundledFiles.contains("studio/pptx_engine.py"))
 
         val daemonSource = PcDaemonBundleExporter.readBundledAssetText(context, "jarvis_pc_daemon.py")
@@ -872,7 +872,7 @@ class JarvisEndToEndSoulAuditTest {
         val sampleLab = PcAutomationLabSnapshot(
             killSwitchEngaged = false,
             activeLeaseHolder = null,
-            totalCapabilities = 120,
+            totalCapabilities = 113,
             tierACount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_A_AUTO),
             tierBCount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_B_VOICE_CONFIRM),
             tierCCount = PcCapabilityRegistry.countByTier(PcRiskTier.TIER_C_BLOCK),

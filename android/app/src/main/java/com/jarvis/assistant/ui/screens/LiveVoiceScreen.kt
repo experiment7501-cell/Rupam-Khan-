@@ -134,7 +134,6 @@ fun LiveVoiceScreen(
         LiveConnectionState.SPEAKING,
         LiveConnectionState.CONNECTED -> timerLabel
         LiveConnectionState.THINKING -> "Thinking"
-        LiveConnectionState.OFFLINE_FALLBACK -> "Offline"
         LiveConnectionState.AUTH_ERROR -> "API key"
         LiveConnectionState.QUOTA_ERROR -> "Rate limit"
         LiveConnectionState.NETWORK_ERROR,
@@ -149,14 +148,9 @@ fun LiveVoiceScreen(
         LiveConnectionState.SPEAKING -> "JARVIS is speaking..."
         LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Thinking..." }
         LiveConnectionState.CONNECTED -> if (liveState.isMuted) "Microphone muted" else "Connected · Speak anytime"
-        LiveConnectionState.OFFLINE_FALLBACK -> if (liveState.isMuted) {
-            "Microphone muted"
-        } else {
-            "Offline voice (${liveState.offlineLocaleTag.ifBlank { language.bcp47 }})"
-        }
         LiveConnectionState.AUTH_ERROR -> "API key required"
         LiveConnectionState.QUOTA_ERROR -> "Rate limit reached"
-        LiveConnectionState.NETWORK_ERROR -> "Connection lost"
+        LiveConnectionState.NETWORK_ERROR -> "Connection lost · Auto-resumes when online"
         LiveConnectionState.ERROR -> com.jarvis.assistant.data.JarvisWhiteLabelFormatter
             .sanitizeUserFacingError(liveState.errorMessage)
             .ifBlank { "Disconnected" }

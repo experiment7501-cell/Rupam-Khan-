@@ -330,7 +330,7 @@ class DailyLiveMemoryManager(
         // Priority 4 is Daily Summary Bullets + Top Long-Term Facts.
         // We compute Priority 3 first, keeping at least newest turns, and only leave room for Priority 4 if space permits.
         val formattedTurns = recentTurns.map { msg ->
-            val speaker = if (msg.role == "user") "Rupam sir" else "JARVIS"
+            val speaker = if (msg.role == "user") "User" else "JARVIS"
             val snippet = sanitizeForPrompt(msg.text, 220)
             "- $speaker: $snippet\n"
         }.filter { it.length > 6 }

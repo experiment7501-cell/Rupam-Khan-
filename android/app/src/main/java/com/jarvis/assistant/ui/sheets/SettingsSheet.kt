@@ -344,8 +344,8 @@ fun SettingsSheet(
                     SettingsNavRow(
                         icon = Icons.Filled.Shield,
                         iconTint = palette.terracottaAccentText,
-                        title = "Security & Sentinel",
-                        subtitle = "Anti-theft guard, stealth SOS, PC vault & intruder log",
+                        title = "Smart Phone Guards",
+                        subtitle = "Charger guard, table lift guard & intruder selfie",
                         onClick = { onOpenSubSheet(ActiveModalSheet.SECURITY_SENTINEL) }
                     )
                 }
@@ -717,14 +717,7 @@ fun SettingsSheet(
                 }
 
                 VoiceEnginePreference.entries.forEach { engine ->
-                    val isPureGemini = engine == VoiceEnginePreference.GEMINI_AI
-                    val selected = settings.voiceEngine == engine && isPureGemini
-                    val engineIcon = when (engine) {
-                        VoiceEnginePreference.GEMINI_AI -> Icons.Filled.AutoAwesome
-                        VoiceEnginePreference.OFFLINE_NEURAL -> Icons.Filled.GraphicEq
-                        VoiceEnginePreference.DEVICE_TTS -> Icons.Filled.RecordVoiceOver
-                    }
-                    // Pure Single-Voice Lock: GEMINI_AI stays active; legacy robotic cards give honest feedback
+                    val selected = settings.voiceEngine == engine
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -759,7 +752,7 @@ fun SettingsSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = engineIcon,
+                                imageVector = Icons.Filled.AutoAwesome,
                                 contentDescription = null,
                                 tint = if (selected) Color.White else palette.inkSecondary,
                                 modifier = Modifier.size(18.dp)
@@ -769,16 +762,12 @@ fun SettingsSheet(
                             Text(
                                 text = engine.label,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
-                                color = if (isPureGemini) palette.ink else palette.inkMuted,
+                                color = palette.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isPureGemini) {
-                                    engine.subtitle
-                                } else {
-                                    "${engine.subtitle} · Locked OFF (Pure Single-Voice)"
-                                },
+                                text = engine.subtitle,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                 color = palette.inkMuted,
                                 maxLines = 2,
@@ -791,13 +780,6 @@ fun SettingsSheet(
                                 contentDescription = "Selected",
                                 tint = palette.tealAccentText,
                                 modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = "Locked off by Pure Single-Voice Lock",
-                                tint = palette.inkMuted,
-                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }

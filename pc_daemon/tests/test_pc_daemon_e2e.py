@@ -339,7 +339,7 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
                 await client.connect()
                 self.assertEqual(client.negotiated_tls_version, "TLSv1.3")
                 auth_ok = await client.authenticate(self.cfg["deviceId"], self.cfg["token"])
-                self.assertEqual(auth_ok["capabilitiesCount"], 120)
+                self.assertEqual(auth_ok["capabilitiesCount"], 113)
                 self.assertEqual(auth_ok["protocolVersion"], "v5.6")
 
                 # 2. Stale timestamp (> 30s skew) MUST be rejected
@@ -413,12 +413,12 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
         asyncio.run(_run())
 
     # ------------------------------------------------------------------
-    # Suite (b): 120/120 Exact Cross-Parity with Android + Zero-Stub AST Audit
+    # Suite (b): 113/113 Exact Cross-Parity with Android + Zero-Stub AST Audit
     # ------------------------------------------------------------------
-    def test_suite_b_120_capability_exact_parity_and_zero_stub_ast_audit(self) -> None:
-        self.assertEqual(len(CAPABILITY_SPECS), 120)
-        self.assertEqual(len(handlers.HANDLERS_BY_ID), 120)
-        self.assertEqual(len(handlers.HANDLERS_BY_CODE), 120)
+    def test_suite_b_113_capability_exact_parity_and_zero_stub_ast_audit(self) -> None:
+        self.assertEqual(len(CAPABILITY_SPECS), 113)
+        self.assertEqual(len(handlers.HANDLERS_BY_ID), 113)
+        self.assertEqual(len(handlers.HANDLERS_BY_CODE), 113)
 
         # Verify 1-to-1 exact (id, codeName, domain, riskTier, reversible) match with Android PcCapabilityRegistry.kt
         self.assertTrue(ANDROID_REGISTRY_KT.exists(), f"Missing {ANDROID_REGISTRY_KT}")
@@ -431,7 +431,7 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
             cap_id = f"#{int(m.group(1)):03d}"
             android_caps[cap_id] = (m.group(2), m.group(3), m.group(4), m.group(5) == "true")
 
-        self.assertEqual(len(android_caps), 120, "Android registry must declare exactly 120 capabilities")
+        self.assertEqual(len(android_caps), 113, "Android registry must declare exactly 113 capabilities")
         for spec in CAPABILITY_SPECS:
             self.assertIn(spec.id, android_caps, f"Missing {spec.id} in Android registry")
             a_code, a_domain, a_tier, a_rev = android_caps[spec.id]
@@ -440,14 +440,14 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
             self.assertEqual(spec.risk_tier, a_tier, f"riskTier mismatch at {spec.id}")
             self.assertEqual(spec.reversible, a_rev, f"reversible mismatch at {spec.id}")
 
-        # Verify Tier breakdown: 88 Tier A, 25 Tier B, 7 Tier C
+        # Verify Tier breakdown: 85 Tier A, 21 Tier B, 7 Tier C
         tier_counts = {
             TIER_A_AUTO: sum(1 for s in CAPABILITY_SPECS if s.risk_tier == TIER_A_AUTO),
             TIER_B_VOICE_CONFIRM: sum(1 for s in CAPABILITY_SPECS if s.risk_tier == TIER_B_VOICE_CONFIRM),
             TIER_C_BLOCK: sum(1 for s in CAPABILITY_SPECS if s.risk_tier == TIER_C_BLOCK),
         }
-        self.assertEqual(tier_counts[TIER_A_AUTO], 88)
-        self.assertEqual(tier_counts[TIER_B_VOICE_CONFIRM], 25)
+        self.assertEqual(tier_counts[TIER_A_AUTO], 85)
+        self.assertEqual(tier_counts[TIER_B_VOICE_CONFIRM], 21)
         self.assertEqual(tier_counts[TIER_C_BLOCK], 7)
 
         # AST Audit across ALL handler modules: ZERO `pass`, `NotImplementedError`, `TODO`, or `shell=True`
@@ -475,7 +475,7 @@ class TestJarvisPcDaemonV56E2E(unittest.TestCase):
                         len(body_stmts) == 1 and isinstance(body_stmts[0], ast.Pass),
                         f"Stub `pass` handler detected: {node.name}",
                     )
-        self.assertEqual(inspected_handle_fns, 120, "Must inspect exactly 120 non-stub handle_* functions")
+        self.assertEqual(inspected_handle_fns, 113, "Must inspect exactly 113 non-stub handle_* functions")
 
     # ------------------------------------------------------------------
     # Suite (c): Real Functional Execution, Prompt-Injection Firewall, Secret Guard & Tier-C Blocks

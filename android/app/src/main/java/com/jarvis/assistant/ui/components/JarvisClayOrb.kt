@@ -236,8 +236,7 @@ fun JarvisClayOrb(
 
     val isListening = !isIntroActive && (
         connectionState == LiveConnectionState.LISTENING ||
-            connectionState == LiveConnectionState.CONNECTED ||
-            connectionState == LiveConnectionState.OFFLINE_FALLBACK
+            connectionState == LiveConnectionState.CONNECTED
         )
     val isSpeaking = !isIntroActive && connectionState == LiveConnectionState.SPEAKING
     val isThinking = !isIntroActive && (

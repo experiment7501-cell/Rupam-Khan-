@@ -22,7 +22,7 @@ enum class PcCapabilityDomain(val wireValue: String, val displayLabel: String) {
     PRODUCTIVITY_OFFICE("PRODUCTIVITY_OFFICE", "Productivity & Clipboard"),
     SYSTEM_HEALTH_POWER("SYSTEM_HEALTH_POWER", "System, Network & Power"),
     HYBRID_UIA_VISION_SKILL("HYBRID_UIA_VISION_SKILL", "Hybrid UIA, Vision & Skills"),
-    VAULT_STUDIO_SENTINEL("VAULT_STUDIO_SENTINEL", "PC Vault, Studio & Sentinel");
+    VAULT_STUDIO_SENTINEL("VAULT_STUDIO_SENTINEL", "Executive Studio");
 
     companion object {
         fun fromWire(raw: String?): PcCapabilityDomain =
@@ -255,7 +255,7 @@ data class PcDaemonHealthInfo(
     val platform: String = "",
     val e2eeEnabled: Boolean = false,
     val hmacVerified: Boolean = false,
-    val capabilitiesCount: Int = 108,
+    val capabilitiesCount: Int = 113,
     val optionalModules: Map<String, Boolean> = emptyMap(),
     val latencyMs: Long = 0L,
     val error: String = ""
@@ -266,7 +266,7 @@ data class PcAutomationLabSnapshot(
     val killSwitchEngaged: Boolean = false,
     val activeLeaseHolder: String? = null,
     val pendingConfirmation: PendingTierBConfirmation? = null,
-    val totalCapabilities: Int = 108,
+    val totalCapabilities: Int = 113,
     val tierACount: Int = 0,
     val tierBCount: Int = 0,
     val tierCCount: Int = 0,

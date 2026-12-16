@@ -15,8 +15,6 @@ import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.VoiceEnginePreference
 import com.jarvis.assistant.reminders.ReminderPlaybackService
 import com.jarvis.assistant.reminders.ReminderVoiceCacheManager
-import com.jarvis.assistant.speech.OfflineSpeechCallbacks
-import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import com.jarvis.assistant.ui.screens.ChatScreen
@@ -28,7 +26,7 @@ import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.NativeAudioEngine
-import com.jarvis.assistant.voice.OfflineTtsManager
+import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -109,54 +107,17 @@ class JarvisFullAppForensicAuditTest {
             offlineSpoken
         )
 
-        val statuses = mutableListOf<String>()
-        val offlineTts = OfflineTtsManager(context)
-        val fallbackManager = OfflineSpeechFallbackManager(
-            appContext = context,
-            offlineTts = offlineTts,
-            callbacks = object : OfflineSpeechCallbacks {
-                override fun onConnectivityChanged(isOnline: Boolean) = Unit
-                override fun onPartialTranscript(text: String) = Unit
-                override fun onFinalUtterance(text: String) = Unit
-                override fun onAudioRms(normalizedLevel: Float) = Unit
-                override fun onOfflineStatus(status: String) {
-                    statuses.add(status)
-                }
-            }
+        val connectivityMonitor = OnlineConnectivityMonitor(context) {}
+        connectivityMonitor.startMonitoring()
+        connectivityMonitor.release()
+
+        val vm = JarvisMainViewModel(context.applicationContext as Application)
+        vm.setVoiceEngine(VoiceEnginePreference.DEVICE_TTS)
+        assertEquals(VoiceEnginePreference.GEMINI_AI, vm.settings.value.voiceEngine)
+        assertTrue(
+            "ViewModel must show Pure Single-Voice Lock feedback when legacy engine is selected",
+            vm.statusToast.value.orEmpty().contains("Pure Single-Voice Lock")
         )
-        try {
-            assertFalse(
-                "OfflineTtsManager must never bind Android TextToSpeech",
-                offlineTts.isSystemTtsEngineBound()
-            )
-            var ttsCallbackFired = false
-            offlineTts.speak("Suppressed test phrase", AssistantLanguage.ENGLISH) {
-                ttsCallbackFired = true
-            }
-            offlineTts.stop()
-            assertTrue("OfflineTtsManager must still drain callbacks cleanly", ttsCallbackFired)
-
-            fallbackManager.speakAndContinueListening("Offline caption only", AssistantLanguage.HINGLISH)
-            assertTrue(statuses.contains("Offline caption only"))
-            assertTrue(
-                "OfflineSpeechFallbackManager must log Pure Single-Voice suppression to diagnostics",
-                JarvisPipelineDiagnostics.recentErrors.value.any {
-                    it.component == "OfflineSpeechFallbackManager" &&
-                        it.message.contains("Pure Single-Voice Lock")
-                }
-            )
-
-            val vm = JarvisMainViewModel(context.applicationContext as Application)
-            vm.setVoiceEngine(VoiceEnginePreference.DEVICE_TTS)
-            assertEquals(VoiceEnginePreference.GEMINI_AI, vm.settings.value.voiceEngine)
-            assertTrue(
-                "ViewModel must show Pure Single-Voice Lock feedback when legacy engine is selected",
-                vm.statusToast.value.orEmpty().contains("Pure Single-Voice Lock")
-            )
-        } finally {
-            fallbackManager.release()
-            offlineTts.shutdown()
-        }
 
         // Verify ReminderPlaybackService class loads cleanly with zero robotic emergency TTS
         assertNotNull(ReminderPlaybackService::class.java)

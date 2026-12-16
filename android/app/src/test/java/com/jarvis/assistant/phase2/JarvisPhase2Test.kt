@@ -13,7 +13,8 @@ import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
 import com.jarvis.assistant.data.MemoryRecallEngine
-import com.jarvis.assistant.speech.OfflineCommandRouter
+import com.jarvis.assistant.sentinel.SentinelAndStudioIntentRouter
+import com.jarvis.assistant.sentinel.V65IntentAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -87,26 +88,18 @@ class JarvisPhase2Test {
     }
 
     @Test
-    fun offlineCommandRouter_parsesEnglishHinglishAndBenglishHardwareIntents() {
-        val torchOn = OfflineCommandRouter.parse("Jarvis flashlight on karo", AssistantLanguage.HINGLISH)
-        assertNotNull(torchOn)
-        assertEquals("toggle_flashlight", torchOn!!.toolName)
-        assertTrue(torchOn.args.getBoolean("enabled"))
+    fun sentinelAndStudioRouter_parsesEnglishHinglishAndBenglishGuardAndStudioIntents() {
+        val armTable = SentinelAndStudioIntentRouter.parse("table guard on karo")
+        assertEquals(V65IntentAction.ARM_SENTINEL, armTable.action)
 
-        val torchOff = OfflineCommandRouter.parse("টর্চ বন্ধ করো", AssistantLanguage.BENGLISH)
-        assertNotNull(torchOff)
-        assertEquals("toggle_flashlight", torchOff!!.toolName)
-        assertFalse(torchOff.args.getBoolean("enabled"))
+        val disarmCharger = SentinelAndStudioIntentRouter.parse("charger guard bondho koro")
+        assertEquals(V65IntentAction.DISARM_SENTINEL, disarmCharger.action)
 
-        val callMom = OfflineCommandRouter.parse("Maa ko call karo", AssistantLanguage.HINGLISH)
-        assertNotNull(callMom)
-        assertEquals("make_phone_call", callMom!!.toolName)
-        assertEquals("Maa", callMom.args.getString("recipient"))
+        val deckCreate = SentinelAndStudioIntentRouter.parse("Q4 roadmap ppt baniye dao")
+        assertEquals(V65IntentAction.STUDIO_CREATE_PPT, deckCreate.action)
 
-        val openApp = OfflineCommandRouter.parse("WhatsApp kholo", AssistantLanguage.HINGLISH)
-        assertNotNull(openApp)
-        assertEquals("open_app", openApp!!.toolName)
-        assertEquals("WhatsApp", openApp.args.getString("app_name"))
+        val excelSheet = SentinelAndStudioIntentRouter.parse("monthly budget sheet excel banao")
+        assertEquals(V65IntentAction.STUDIO_CREATE_EXCEL, excelSheet.action)
     }
 
     @Test
@@ -146,15 +139,15 @@ class JarvisPhase2Test {
     }
 
     @Test
-    fun offlineCommandRouter_parsesSelfStatusAndQuickAppIntents() {
-        val selfStatus = OfflineCommandRouter.parse("Jarvis apne bare mein settings aur permission status batao", AssistantLanguage.HINGLISH)
-        assertNotNull(selfStatus)
-        assertEquals("get_jarvis_self_status", selfStatus!!.toolName)
+    fun sentinelAndStudioRouter_parsesPdfExportAndSlideEditIntents() {
+        val slideEdit = SentinelAndStudioIntentRouter.parse("slide 2 ko pie chart badlo with clean minimal theme")
+        assertEquals(V65IntentAction.STUDIO_EDIT_PPT, slideEdit.action)
+        assertEquals(2, slideEdit.requestedSlideIndex)
+        assertEquals("pie", slideEdit.requestedChartType)
+        assertEquals("clean_minimal", slideEdit.requestedTheme)
 
-        val ytOpen = OfflineCommandRouter.parse("yt kholo", AssistantLanguage.HINGLISH)
-        assertNotNull(ytOpen)
-        assertEquals("open_app", ytOpen!!.toolName)
-        assertEquals("yt", ytOpen.args.getString("app_name"))
+        val exportPdf = SentinelAndStudioIntentRouter.parse("export presentation pdf")
+        assertEquals(V65IntentAction.STUDIO_CONVERT_PDF, exportPdf.action)
     }
 
     @Test

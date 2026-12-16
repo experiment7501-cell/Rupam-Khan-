@@ -488,7 +488,6 @@ fun HomeHubScreen(
                     liveState.connectionState == LiveConnectionState.THINKING -> {
                         liveState.activeToolStatus.ifBlank { "Thinking..." }
                     }
-                    liveState.isOfflineFallback -> "Offline voice ready (${homePresence.activeRegister.nativeLabel})"
                     else -> homePresence.subtitle
                 }
 

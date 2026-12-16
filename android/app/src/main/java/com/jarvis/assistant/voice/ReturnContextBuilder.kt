@@ -36,7 +36,7 @@ object ReturnContextBuilder {
         autonomousDb: JarvisAutonomousDatabase? = null,
         activeMode: LiveHubMode,
         fallbackLanguage: AssistantLanguage,
-        addressedUser: String = "Rupam sir",
+        addressedUser: String = "",
         nowMs: Long = System.currentTimeMillis(),
         dayKey: String = JarvisVaultDatabase.formatDayKey(nowMs),
         isReconnectRecovery: Boolean = false,
@@ -122,10 +122,10 @@ object ReturnContextBuilder {
 
         val shouldGreet = entryTrigger != EntryTrigger.NETWORK_AUTO_RECOVERY
         val cleanAddressedUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 48)
-            .ifBlank { "Rupam sir" }
+            .ifBlank { "friend" }
 
         val instruction = if (!shouldGreet) {
-            "[NETWORK_AUTO_RECOVERY | silent_resume=true] Reconnected seamlessly mid-session for $cleanAddressedUser (he/him). Do NOT re-greet or say welcome back; continue naturally from the active thread."
+            "[NETWORK_AUTO_RECOVERY | silent_resume=true] Reconnected seamlessly mid-session for $cleanAddressedUser. Do NOT re-greet or say welcome back; continue naturally from the active thread."
         } else {
             buildSessionResumedInstruction(
                 addressedUser = cleanAddressedUser,
@@ -186,87 +186,6 @@ object ReturnContextBuilder {
             parts.add("Battery low (${payload.batteryPercent}%)")
         }
         return parts.joinToString(" · ")
-    }
-
-    fun buildOfflineLocalizedGreeting(
-        payload: ReturnContextPayload,
-        addressedUser: String = "Rupam sir"
-    ): String {
-        val sirName = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 40).ifBlank { "Rupam sir" }
-        val lang = payload.resolvedLanguage
-        val awayUpdates = payload.autoReplyDelta.totalCount
-        val loopHint = payload.openLoops.lastOrNull()?.let { DailyLiveMemoryManager.sanitizeForPrompt(it, 80) }
-
-        return when (lang) {
-            AssistantLanguage.HINGLISH -> buildString {
-                val greet = when {
-                    payload.entryTrigger == EntryTrigger.FIRST_OF_DAY -> when (payload.timeOfDay) {
-                        TimeOfDayBucket.MORNING -> "Good morning $sirName!"
-                        TimeOfDayBucket.AFTERNOON -> "Good afternoon $sirName!"
-                        TimeOfDayBucket.EVENING -> "Good evening $sirName!"
-                        TimeOfDayBucket.LATE_NIGHT -> "Hello $sirName, late night kaam chal raha hai!"
-                    }
-                    payload.wasUnexpectedExit -> "Sorry $sirName, pichla session achanak band ho gaya tha."
-                    else -> "Welcome back $sirName!"
-                }
-                append(greet)
-                append(" Abhi internet offline hai, par offline commands ready hain.")
-                if (awayUpdates > 0) {
-                    append(" Aapke away time mein ${payload.autoReplyDelta.autoSentCount} auto-reply aur ${payload.autoReplyDelta.pendingDraftCount} draft aaye hain.")
-                } else if (!loopHint.isNullOrBlank()) {
-                    append(" Pichla topic tha: $loopHint.")
-                }
-                if (payload.isLowBatteryWarning && payload.batteryPercent != null) {
-                    append(" Battery ${payload.batteryPercent}% par hai, charger laga lijiye.")
-                }
-            }
-
-            AssistantLanguage.BENGLISH -> buildString {
-                val greet = when {
-                    payload.entryTrigger == EntryTrigger.FIRST_OF_DAY -> when (payload.timeOfDay) {
-                        TimeOfDayBucket.MORNING -> "Good morning $sirName!"
-                        TimeOfDayBucket.AFTERNOON -> "Good afternoon $sirName!"
-                        TimeOfDayBucket.EVENING -> "Good evening $sirName!"
-                        TimeOfDayBucket.LATE_NIGHT -> "Hello $sirName, onek raat hoyeche!"
-                    }
-                    payload.wasUnexpectedExit -> "Sorry $sirName, aager session-ta hotath bondho hoye gechilo."
-                    else -> "Welcome back $sirName!"
-                }
-                append(greet)
-                append(" Ekhon internet offline, kintu offline command-gulo ready ache.")
-                if (awayUpdates > 0) {
-                    append(" Aapni away thakay ${payload.autoReplyDelta.autoSentCount}-ti auto-reply ar ${payload.autoReplyDelta.pendingDraftCount}-ti pending draft esche.")
-                } else if (!loopHint.isNullOrBlank()) {
-                    append(" Aager topic chilo: $loopHint.")
-                }
-                if (payload.isLowBatteryWarning && payload.batteryPercent != null) {
-                    append(" Battery ${payload.batteryPercent}%-e ache, charger lagaben.")
-                }
-            }
-
-            AssistantLanguage.ENGLISH -> buildString {
-                val greet = when {
-                    payload.entryTrigger == EntryTrigger.FIRST_OF_DAY -> when (payload.timeOfDay) {
-                        TimeOfDayBucket.MORNING -> "Good morning, $sirName!"
-                        TimeOfDayBucket.AFTERNOON -> "Good afternoon, $sirName!"
-                        TimeOfDayBucket.EVENING -> "Good evening, $sirName!"
-                        TimeOfDayBucket.LATE_NIGHT -> "Good evening, $sirName!"
-                    }
-                    payload.wasUnexpectedExit -> "Welcome back, $sirName—sorry the previous session dropped unexpectedly."
-                    else -> "Welcome back, $sirName!"
-                }
-                append(greet)
-                append(" Internet is currently offline, so local voice controls are ready.")
-                if (awayUpdates > 0) {
-                    append(" While you were away, there were ${payload.autoReplyDelta.autoSentCount} auto-replies and ${payload.autoReplyDelta.pendingDraftCount} pending drafts.")
-                } else if (!loopHint.isNullOrBlank()) {
-                    append(" Last open item: $loopHint.")
-                }
-                if (payload.isLowBatteryWarning && payload.batteryPercent != null) {
-                    append(" Your battery is at ${payload.batteryPercent}%, so please plug in soon.")
-                }
-            }
-        }
     }
 
     private fun buildSessionResumedInstruction(

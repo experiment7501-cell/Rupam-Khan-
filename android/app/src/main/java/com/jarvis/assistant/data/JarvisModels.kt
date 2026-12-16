@@ -84,17 +84,11 @@ enum class JarvisThemeMode(val wireValue: String, val label: String) {
 }
 
 enum class VoiceEnginePreference(val wireValue: String, val label: String, val subtitle: String) {
-    GEMINI_AI("gemini", "JARVIS Original", "Authentic JARVIS studio voice · Default"),
-    OFFLINE_NEURAL("offline_neural", "Offline Neural", "Runs on device · No API usage"),
-    DEVICE_TTS("device", "System Voice", "Built-in speech · Instant");
+    GEMINI_AI("gemini", "JARVIS Original", "Authentic JARVIS studio voice · Default");
 
     companion object {
-        fun fromWire(raw: String?): VoiceEnginePreference {
-            return when (raw?.trim()?.lowercase()) {
-                "device", "system" -> DEVICE_TTS
-                "offline_neural", "neural" -> OFFLINE_NEURAL
-                else -> GEMINI_AI
-            }
+        fun fromWire(@Suppress("UNUSED_PARAMETER") raw: String?): VoiceEnginePreference {
+            return GEMINI_AI
         }
     }
 }
@@ -123,7 +117,6 @@ enum class LiveConnectionState {
     SPEAKING,
     THINKING,
     RECONNECTING,
-    OFFLINE_FALLBACK,
     AUTH_ERROR,
     QUOTA_ERROR,
     NETWORK_ERROR,
@@ -741,8 +734,6 @@ data class LiveSessionUiState(
     val captionsVisible: Boolean = true,
     val screenVisionActive: Boolean = false,
     val cameraVisionActive: Boolean = false,
-    val isOfflineFallback: Boolean = false,
-    val offlineLocaleTag: String = "",
     val liveUserTranscript: String = "",
     val liveAssistantTranscript: String = "",
     val activeToolStatus: String = "",

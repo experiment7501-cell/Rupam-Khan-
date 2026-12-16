@@ -26,13 +26,12 @@ import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.NavigationGuideItem
 import com.jarvis.assistant.data.PendingChatAttachment
 import com.jarvis.assistant.data.ReminderItem
-import com.jarvis.assistant.speech.OfflineCommandRouter
-import com.jarvis.assistant.speech.OfflineSpeechCallbacks
-import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
+import com.jarvis.assistant.sentinel.SentinelAndStudioIntentRouter
+import com.jarvis.assistant.sentinel.V65IntentAction
 import com.jarvis.assistant.voice.AssistantPersonality
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
-import com.jarvis.assistant.voice.OfflineTtsManager
+import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import okhttp3.Response
@@ -326,47 +325,13 @@ class PipelineAndBridgeIntegrationTest {
     }
 
     @Test
-    fun offlineFallback_switchesCleanlyOnNetworkDropAndRecoversOnReconnect() {
+    fun onlineConnectivityMonitor_initializesCleanlyAndDetectsNetworkHelper() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val tts = OfflineTtsManager(ctx)
-        val transitions = CopyOnWriteArrayList<Boolean>()
-
-        val manager = OfflineSpeechFallbackManager(
-            appContext = ctx,
-            offlineTts = tts,
-            callbacks = object : OfflineSpeechCallbacks {
-                override fun onConnectivityChanged(isOnline: Boolean) {
-                    transitions.add(isOnline)
-                }
-                override fun onPartialTranscript(text: String) = Unit
-                override fun onFinalUtterance(text: String) = Unit
-                override fun onAudioRms(normalizedLevel: Float) = Unit
-                override fun onOfflineStatus(status: String) = Unit
-            }
-        )
-
-        try {
-            // Simulate network drop while session active
-            manager.simulateConnectivityChangeForTest(false)
-            assertFalse(manager.isOnline.value)
-            manager.startOfflineLoop(AssistantLanguage.HINGLISH, announceSwitch = false)
-            assertTrue(manager.isFallbackActive.value)
-
-            // Verify offline hardware command parsing continues working
-            val parsed = OfflineCommandRouter.parse("Maa ko call karo", AssistantLanguage.HINGLISH)
-            assertNotNull(parsed)
-            assertEquals("make_phone_call", parsed!!.toolName)
-
-            // Simulate connectivity restore -> cleanly tears down offline loop
-            manager.simulateConnectivityChangeForTest(true)
-            assertTrue(manager.isOnline.value)
-            manager.stopOfflineLoop()
-            assertFalse(manager.isFallbackActive.value)
-            assertEquals(listOf(false, true), transitions.takeLast(2))
-        } finally {
-            manager.release()
-            tts.shutdown()
-        }
+        val monitor = OnlineConnectivityMonitor(ctx) {}
+        monitor.startMonitoring()
+        // Static network helper runs cleanly without throwing in Robolectric
+        OnlineConnectivityMonitor.isNetworkOnline(ctx)
+        monitor.release()
     }
 
     @Test
@@ -427,10 +392,10 @@ class PipelineAndBridgeIntegrationTest {
         assertEquals(1, searchOnly.length())
         assertTrue(searchOnly.getJSONObject(0).has("googleSearch"))
 
-        // 5. Offline command router expanded intents
-        assertEquals("clear_recent_apps", OfflineCommandRouter.parse("clear recent apps", AssistantLanguage.ENGLISH)?.toolName)
-        assertEquals("search_youtube", OfflineCommandRouter.parse("search youtube for lo-fi", AssistantLanguage.ENGLISH)?.toolName)
-        assertEquals("screen_action", OfflineCommandRouter.parse("go back", AssistantLanguage.ENGLISH)?.toolName)
+        // 5. Smart Phone Guards & Executive Studio 3-language intent router
+        assertEquals(V65IntentAction.ARM_SENTINEL, SentinelAndStudioIntentRouter.parse("arm smart guards").action)
+        assertEquals(V65IntentAction.DISARM_SENTINEL, SentinelAndStudioIntentRouter.parse("smart phone guard band karo").action)
+        assertEquals(V65IntentAction.STUDIO_CREATE_PPT, SentinelAndStudioIntentRouter.parse("pitch deck banao").action)
     }
 
     @Test

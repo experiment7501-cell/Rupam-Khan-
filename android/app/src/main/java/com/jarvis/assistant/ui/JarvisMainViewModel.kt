@@ -114,9 +114,6 @@ import com.jarvis.assistant.reminders.ReminderNotificationHelper
 import com.jarvis.assistant.reminders.ReminderPermissionHealth
 import com.jarvis.assistant.reminders.ReminderRecurrenceEngine
 import com.jarvis.assistant.reminders.ReminderVoiceCacheManager
-import com.jarvis.assistant.speech.OfflineCommandRouter
-import com.jarvis.assistant.speech.OfflineSpeechCallbacks
-import com.jarvis.assistant.speech.OfflineSpeechFallbackManager
 import com.jarvis.assistant.vision.CameraVisionController
 import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.vision.ScreenVisionController
@@ -133,7 +130,7 @@ import com.jarvis.assistant.voice.GreetingSegmentGuard
 import com.jarvis.assistant.voice.JarvisLiveForegroundService
 import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.NativeAudioEngine
-import com.jarvis.assistant.voice.OfflineTtsManager
+import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import com.jarvis.assistant.voice.ReturnContextBuilder
 import com.jarvis.assistant.voice.SituationalGreetingEngine
 import kotlinx.coroutines.Dispatchers
@@ -209,7 +206,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val screenVisionController = ScreenVisionController(appContext)
     val zeroTouchPcTunnel: ZeroTouchPcTunnel = ZeroTouchPcTunnel.getInstance(appContext)
     val audioEngine = NativeAudioEngine(appContext)
-    val offlineTts = OfflineTtsManager(appContext)
 
     private val _thinkDeeperMode = MutableStateFlow(ThinkDeeperMode.OFF)
     val thinkDeeperMode: StateFlow<ThinkDeeperMode> = _thinkDeeperMode.asStateFlow()
@@ -291,6 +287,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val voiceSessionRequested = AtomicBoolean(false)
     private val voiceSessionWithCamera = AtomicBoolean(false)
+    private val interruptedByNetworkDrop = AtomicBoolean(false)
     private val pendingPcScreenshotForChat = AtomicReference<String?>(null)
     private var activeChatJob: Job? = null
     private var speakJob: Job? = null
@@ -523,7 +520,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun hardStopAllAudioAndJobs() {
         audioEngine.interruptPlayback()
-        offlineTts.stop()
         runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
         runCatching { chatClient.cancelActiveStream() }
         speakJob?.cancel()
@@ -646,58 +642,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             dailyMemoryManager.compactDayMemory(
                 dayKey = dayKey,
                 apiKey = currentSettings.geminiApiKey,
-                isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                isOnline = onlineConnectivityMonitor.checkCurrentlyOnline(),
                 force = force
             )
         }
     }
 
-    val offlineSpeechFallback: OfflineSpeechFallbackManager = OfflineSpeechFallbackManager(
-        appContext = appContext,
-        offlineTts = offlineTts,
-        callbacks = object : OfflineSpeechCallbacks {
-            override fun onConnectivityChanged(isOnline: Boolean) {
-                handleConnectivityTransition(isOnline)
-            }
+    val onlineConnectivityMonitor: OnlineConnectivityMonitor = OnlineConnectivityMonitor(appContext) { online ->
+        handleConnectivityTransition(online)
+    }
 
-            override fun onPartialTranscript(text: String) {
-                _liveState.update { it.copy(liveUserTranscript = text) }
-                val cfg = autoReplyConfig.value
-                if (text.isNotBlank() &&
-                    cfg.liveVoiceHyperAwarenessEnabled &&
-                    DirectedSpeechGate.isHoldOrSilenceCue(text)
-                ) {
-                    val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
-                        transcript = text,
-                        inputRms = _combinedAudioLevel.value.coerceAtLeast(0.45f),
-                        hyperAwarenessEnabled = true
-                    )
-                    if (decision.shouldFlushTtsAndCancelJobImmediately) {
-                        hardStopAllAudioAndJobs()
-                        if (decision.shouldEmitSubtleTickHaptic) {
-                            VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
-                        }
-                    }
-                }
-            }
-
-            override fun onFinalUtterance(text: String) {
-                handleOfflineUtterance(text)
-            }
-
-            override fun onAudioRms(normalizedLevel: Float) {
-                if (_liveState.value.isOfflineFallback) {
-                    _combinedAudioLevel.value = normalizedLevel
-                }
-            }
-
-            override fun onOfflineStatus(status: String) {
-                _liveState.update { it.copy(liveAssistantTranscript = status) }
-            }
-        }
-    )
-
-    val isNetworkOnline: StateFlow<Boolean> = offlineSpeechFallback.isOnline
+    val isNetworkOnline: StateFlow<Boolean> = onlineConnectivityMonitor.isOnline
 
     private val liveClient: GeminiLiveClient = GeminiLiveClient(
         callbacks = object : GeminiLiveCallbacks {
@@ -752,9 +707,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 if (state.isTerminalError) {
+                    val keepForAutoResume = state == LiveConnectionState.NETWORK_ERROR &&
+                        voiceSessionRequested.get() &&
+                        !onlineConnectivityMonitor.checkCurrentlyOnline()
                     closeActiveHubSegment(closingReason = "UNEXPECTED_EXIT")
-                    voiceSessionRequested.set(false)
-                    voiceSessionWithCamera.set(false)
+                    if (keepForAutoResume) {
+                        interruptedByNetworkDrop.set(true)
+                    } else {
+                        voiceSessionRequested.set(false)
+                        voiceSessionWithCamera.set(false)
+                        interruptedByNetworkDrop.set(false)
+                    }
                     isReconnectCycle.set(false)
                     pendingReturnGreetingTurn.set(false)
                     greetingInterruptedByBargeIn.set(false)
@@ -789,7 +752,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
-                offlineTts.stop()
                 runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
                 greetingSegmentGuard.markBargeInInterrupt()
                 if (pendingReturnGreetingTurn.get()) {
@@ -1031,7 +993,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     opinionHint = if (liveOpinionEval?.gateOpen == true) liveOpinionEval.promptLine else "",
                                     parkedThreadHint = liveParkedThread?.topicSummary.orEmpty()
                                 )
-                                if (whisper.isNotBlank() && _liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+                                if (whisper.isNotBlank() && _liveState.value.isActive) {
                                     liveClient.sendSystemStatusUpdate(whisper)
                                 }
                                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
@@ -1100,7 +1062,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             DirectedSpeechGate.isSpokenHoldNoiseOnly(parsedSoFar.cleanedText))
                     ) {
                         audioEngine.interruptPlayback()
-                        offlineTts.stop()
                         runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
                         assistantTurnBuffer.clear()
                         _liveState.update { it.copy(liveAssistantTranscript = "") }
@@ -1272,11 +1233,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        onlineConnectivityMonitor.startMonitoring()
         viewModelScope.launch {
             audioEngine.audioLevelFlow.collect { level ->
-                if (!_liveState.value.isOfflineFallback) {
-                    _combinedAudioLevel.value = level
-                }
+                _combinedAudioLevel.value = level
             }
         }
 
@@ -1330,88 +1290,83 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     if (_liveState.value.isActive) {
-                        if (_liveState.value.isOfflineFallback) {
-                            _liveState.update { it.copy(offlineLocaleTag = newLang.bcp47) }
-                            offlineSpeechFallback.startOfflineLoop(newLang, announceSwitch = false)
-                        } else {
-                            // Reconnect Live WebSocket immediately with the new language's strict systemInstruction
-                            val autoCfg = autoReplyConfig.value
-                            val pc = companionStatus.value
-                            val withCamera = _liveState.value.cameraVisionActive
-                            val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
-                                appContext = appContext,
-                                settingsStore = settingsStore,
-                                vault = vault,
-                                deviceController = deviceController,
-                                isLiveActive = true,
-                                cameraVisionActive = withCamera,
-                                screenVisionActive = _liveState.value.screenVisionActive
+                        // Reconnect Live WebSocket immediately with the new language's strict systemInstruction
+                        val autoCfg = autoReplyConfig.value
+                        val pc = companionStatus.value
+                        val withCamera = _liveState.value.cameraVisionActive
+                        val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
+                            appContext = appContext,
+                            settingsStore = settingsStore,
+                            vault = vault,
+                            deviceController = deviceController,
+                            isLiveActive = true,
+                            cameraVisionActive = withCamera,
+                            screenVisionActive = _liveState.value.screenVisionActive
+                        )
+                        val unifiedLiveContext = runCatching {
+                            JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
+                                queryHint = "",
+                                includeMemories = s.memoryEnabled,
+                                maxMemories = 4,
+                                maxGuides = 3
                             )
-                            val unifiedLiveContext = runCatching {
-                                JarvisContextEngine.getInstance(appContext).buildCompactPromptBlock(
-                                    queryHint = "",
-                                    includeMemories = s.memoryEnabled,
-                                    maxMemories = 4,
-                                    maxGuides = 3
-                                )
-                            }.getOrDefault("")
-                            val currentBond = BondEscalationEngine.getCurrentState(appContext)
-                            val switchNowMs = System.currentTimeMillis()
-                            val switchManifest = runCatching {
-                                com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository
-                                    .loadOrInitialize(appContext, nowMs = switchNowMs)
-                            }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
-                            val switchAmbient = runCatching {
-                                com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine
-                                    .getCurrentAnchor(appContext, nowMs = switchNowMs, allowNetworkRefresh = false)
-                                    .promptLine
-                            }.getOrDefault("")
-                            val switchVocalCue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
-                                .buildContinuousSubtleProsodyCue(
-                                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(switchNowMs),
-                                    dominantDrive = affectiveState.value.dominantDrive,
-                                    bondStageNumber = currentBond.effectiveStageAt(switchNowMs, autoCfg.socialReceptivityScore).stageNumber
-                                )
-                            val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
-                                language = newLang,
-                                userName = autoCfg.userName,
-                                userHonorific = autoCfg.userHonorific,
-                                assistantName = switchManifest.companionName.ifBlank { autoCfg.assistantName },
-                                memories = if (s.memoryEnabled) memories.value else emptyList(),
-                                guides = navigationGuides.value,
-                                isLiveVoice = true,
-                                isCameraVision = withCamera,
-                                pcCompanionConnected = pc.connected,
-                                pcTools = pc.tools,
-                                selfAwarenessSnapshot = selfSnapshot,
-                                webSearchEnabled = s.webSearchEnabled,
-                                unifiedContextBlock = unifiedLiveContext,
-                                bondState = currentBond,
-                                socialReceptivityScore = autoCfg.socialReceptivityScore,
-                                sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
-                                recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
-                                identityManifest = switchManifest,
-                                ambientWorldAnchorLine = switchAmbient,
-                                vocalDeliveryCue = switchVocalCue
+                        }.getOrDefault("")
+                        val currentBond = BondEscalationEngine.getCurrentState(appContext)
+                        val switchNowMs = System.currentTimeMillis()
+                        val switchManifest = runCatching {
+                            com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository
+                                .loadOrInitialize(appContext, nowMs = switchNowMs)
+                        }.getOrDefault(com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest)
+                        val switchAmbient = runCatching {
+                            com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine
+                                .getCurrentAnchor(appContext, nowMs = switchNowMs, allowNetworkRefresh = false)
+                                .promptLine
+                        }.getOrDefault("")
+                        val switchVocalCue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector
+                            .buildContinuousSubtleProsodyCue(
+                                bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(switchNowMs),
+                                dominantDrive = affectiveState.value.dominantDrive,
+                                bondStageNumber = currentBond.effectiveStageAt(switchNowMs, autoCfg.socialReceptivityScore).stageNumber
                             )
-                            val declarations = AssistantPersonality.buildFunctionDeclarations(
-                                hardwareToolsEnabled = s.hardwareToolsEnabled,
-                                memoryEnabled = s.memoryEnabled,
-                                pcTools = if (pc.connected) pc.tools else emptyList(),
-                                webSearchEnabled = s.webSearchEnabled,
-                                includeWebSearchDeclarationAlways = true
-                            )
-                            val lockedVoice = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
-                                .resolveLockedNativeVoiceId(appContext)
-                            liveClient.connect(
-                                apiKey = s.geminiApiKey,
-                                systemInstruction = updatedSystemPrompt,
-                                functionDeclarations = declarations,
-                                webSearchEnabled = s.webSearchEnabled,
-                                voiceName = lockedVoice,
-                                enableAffectiveDialog = true
-                            )
-                        }
+                        val updatedSystemPrompt = AssistantPersonality.buildSystemInstruction(
+                            language = newLang,
+                            userName = autoCfg.userName,
+                            userHonorific = autoCfg.userHonorific,
+                            assistantName = switchManifest.companionName.ifBlank { autoCfg.assistantName },
+                            memories = if (s.memoryEnabled) memories.value else emptyList(),
+                            guides = navigationGuides.value,
+                            isLiveVoice = true,
+                            isCameraVision = withCamera,
+                            pcCompanionConnected = pc.connected,
+                            pcTools = pc.tools,
+                            selfAwarenessSnapshot = selfSnapshot,
+                            webSearchEnabled = s.webSearchEnabled,
+                            unifiedContextBlock = unifiedLiveContext,
+                            bondState = currentBond,
+                            socialReceptivityScore = autoCfg.socialReceptivityScore,
+                            sessionEntryMode = SessionEntryMode.NATURAL_RESUME,
+                            recentUnifiedDialogueBlock = UnifiedConversationMemory.formatRecentUnifiedDialogueBlock(),
+                            identityManifest = switchManifest,
+                            ambientWorldAnchorLine = switchAmbient,
+                            vocalDeliveryCue = switchVocalCue
+                        )
+                        val declarations = AssistantPersonality.buildFunctionDeclarations(
+                            hardwareToolsEnabled = s.hardwareToolsEnabled,
+                            memoryEnabled = s.memoryEnabled,
+                            pcTools = if (pc.connected) pc.tools else emptyList(),
+                            webSearchEnabled = s.webSearchEnabled,
+                            includeWebSearchDeclarationAlways = true
+                        )
+                        val lockedVoice = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
+                            .resolveLockedNativeVoiceId(appContext)
+                        liveClient.connect(
+                            apiKey = s.geminiApiKey,
+                            systemInstruction = updatedSystemPrompt,
+                            functionDeclarations = declarations,
+                            webSearchEnabled = s.webSearchEnabled,
+                            voiceName = lockedVoice,
+                            enableAffectiveDialog = true
+                        )
                     }
                 }
                 if (!s.spokenRepliesEnabled) {
@@ -1426,7 +1381,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             settingsStore.webSearchEnabled.collect { enabledNow ->
                 val prev = lastObservedWebSearchEnabled
                 lastObservedWebSearchEnabled = enabledNow
-                if (prev != enabledNow && _liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+                if (prev != enabledNow && _liveState.value.isActive) {
                     val statusNote = if (enabledNow) {
                         "[WEB_SEARCH_STATUS: ON] Web Search has just been turned ON in Settings. You may now call `perform_web_search` for live queries."
                     } else {
@@ -1454,7 +1409,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         screenVisionController.attachListeners(
             onScreenFrameBase64 = { base64Jpeg ->
-                if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+                if (_liveState.value.isActive) {
                     liveClient.sendVisionJpegFrame(base64Jpeg)
                 }
             },
@@ -1493,7 +1448,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 dailyMemoryManager.compactDayMemory(
                     dayKey = JarvisVaultDatabase.formatDayKey(),
                     apiKey = settingsStore.current.geminiApiKey,
-                    isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                    isOnline = onlineConnectivityMonitor.checkCurrentlyOnline(),
                     force = false
                 )
             }
@@ -1544,17 +1499,35 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun handleConnectivityTransition(isOnline: Boolean) {
         if (!voiceSessionRequested.get()) return
         if (!isOnline) {
-            if (!_liveState.value.isOfflineFallback) {
-                enterOfflineFallbackMode(announceSwitch = true)
+            if (_liveState.value.connectionState != LiveConnectionState.NETWORK_ERROR) {
+                interruptedByNetworkDrop.set(true)
+                stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
+                liveClient.disconnect()
+                audioEngine.stop()
+                stopScreenVision()
+                _liveState.update {
+                    it.copy(
+                        connectionState = LiveConnectionState.NETWORK_ERROR,
+                        errorMessage = "Internet connection lost — waiting to auto-resume.",
+                        activeToolStatus = "",
+                        cameraVisionActive = false
+                    )
+                }
+                JarvisLiveForegroundService.start(
+                    context = appContext,
+                    statusText = "Waiting for internet to resume...",
+                    withCamera = false
+                )
+                showToast("Internet lost — JARVIS Live will auto-resume when back online.")
             }
-        } else if (_liveState.value.isOfflineFallback) {
-            // Internet restored while in Offline Fallback -> cleanly stop STT & auto-resume Gemini Live
-            offlineSpeechFallback.stopOfflineLoop()
+        } else if (interruptedByNetworkDrop.compareAndSet(true, false) ||
+            _liveState.value.connectionState == LiveConnectionState.NETWORK_ERROR
+        ) {
+            interruptedByNetworkDrop.set(false)
             _liveState.update {
                 it.copy(
-                    isOfflineFallback = false,
-                    offlineLocaleTag = "",
-                    connectionState = LiveConnectionState.RECONNECTING
+                    connectionState = LiveConnectionState.RECONNECTING,
+                    errorMessage = ""
                 )
             }
             showToast("Internet restored — resuming JARVIS Live...")
@@ -1562,112 +1535,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 withCamera = voiceSessionWithCamera.get(),
                 isConnectivityResume = true
             )
-        }
-    }
-
-    private fun enterOfflineFallbackMode(
-        announceSwitch: Boolean,
-        returnContext: ReturnContextPayload? = lastActiveReturnContextRef.get()
-    ) {
-        val lang = returnContext?.resolvedLanguage ?: settings.value.language
-        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
-        liveClient.disconnect()
-        audioEngine.stop()
-        val offlineGreeting = if (returnContext != null && returnContext.shouldTriggerGreeting) {
-            ReturnContextBuilder.buildOfflineLocalizedGreeting(
-                payload = returnContext,
-                addressedUser = autoReplyConfig.value.formattedUserTitle
-            )
-        } else null
-        val curSegId = activeSegmentIdRef.get().orEmpty()
-        val shouldSpeakReturnGreeting = !offlineGreeting.isNullOrBlank() &&
-            (curSegId.isEmpty() || greetedSegmentIds.add(curSegId))
-        val watermarkTs = returnContext?.autoReplyDelta?.latestItemTs ?: 0L
-        val curDayKey = returnContext?.dayKey ?: activeDayKeyRef.get()
-
-        _liveState.update {
-            it.copy(
-                connectionState = LiveConnectionState.OFFLINE_FALLBACK,
-                isOfflineFallback = true,
-                offlineLocaleTag = lang.bcp47,
-                activeToolStatus = "",
-                errorMessage = "",
-                liveAssistantTranscript = if (shouldSpeakReturnGreeting) offlineGreeting!! else it.liveAssistantTranscript,
-                sessionStartedAtMs = if (it.sessionStartedAtMs == 0L) System.currentTimeMillis() else it.sessionStartedAtMs
-            )
-        }
-        JarvisLiveForegroundService.start(
-            context = appContext,
-            statusText = "Offline voice mode (${lang.nativeLabel})",
-            withCamera = false
-        )
-        if (shouldSpeakReturnGreeting) {
-            offlineSpeechFallback.startOfflineLoop(lang, announceSwitch = false)
-            offlineSpeechFallback.speakAndContinueListening(offlineGreeting!!, lang)
-            if (watermarkTs > 0L && !curDayKey.isNullOrBlank() && !_liveState.value.isIncognitoLive) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    vault.updateHubBriefedAutoReplyWatermark(curDayKey, watermarkTs)
-                }
-            }
-        } else {
-            offlineSpeechFallback.startOfflineLoop(lang, announceSwitch = announceSwitch)
-        }
-    }
-
-    private fun handleOfflineUtterance(utterance: String) {
-        val lang = settings.value.language
-        _liveState.update { it.copy(liveUserTranscript = utterance) }
-
-        val cfg = autoReplyConfig.value
-        val contactFirstNames = contacts.value
-            .mapNotNull { it.name.trim().split(" ").firstOrNull()?.lowercase()?.takeIf { n -> n.length >= 2 } }
-            .toSet()
-        val decision = ConversationalHyperAwarenessEngine.onIncomingSpeech(
-            transcript = utterance,
-            inputRms = _combinedAudioLevel.value.coerceAtLeast(0.45f),
-            savedContactFirstNames = contactFirstNames,
-            hyperAwarenessEnabled = cfg.liveVoiceHyperAwarenessEnabled
-        )
-        if (decision.shouldFlushTtsAndCancelJobImmediately) {
-            hardStopAllAudioAndJobs()
-            if (decision.shouldEmitSubtleTickHaptic) {
-                VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
-            }
-            _liveState.update { it.copy(liveAssistantTranscript = "") }
-            return
-        }
-        if (!decision.shouldForwardToLlm) {
-            return
-        }
-
-        if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(utterance)) {
-            macroOrchestrator.cancelActiveMacro("Cancelled by offline voice command")
-            val stopReply = "Macro stopped."
-            _liveState.update { it.copy(liveAssistantTranscript = stopReply) }
-            showToast(stopReply)
-            if (voiceSessionRequested.get() && _liveState.value.isOfflineFallback) {
-                offlineSpeechFallback.speakAndContinueListening(stopReply, lang)
-            }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val intent = OfflineCommandRouter.parse(utterance, lang)
-            val reply = if (intent != null) {
-                _liveState.update { it.copy(activeToolStatus = "Offline: ${intent.toolName}...") }
-                val res = toolExecutor.execute(intent.toolName, intent.args)
-                _liveState.update { it.copy(activeToolStatus = "") }
-                res.optString("message", res.optString("error", "Done."))
-            } else {
-                OfflineCommandRouter.buildLocalizedOfflineFallbackReply(utterance, lang)
-            }
-            if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) {
-                return@launch
-            }
-            _liveState.update { it.copy(liveAssistantTranscript = reply) }
-            recordInternalLiveTurn(mode = "offline_voice", userText = utterance, assistantText = reply)
-            if (voiceSessionRequested.get() && _liveState.value.isOfflineFallback) {
-                offlineSpeechFallback.speakAndContinueListening(reply, lang)
-            }
         }
     }
 
@@ -1706,7 +1573,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (settings.value.hasGeminiApiKey) {
                 startLiveSession(withCamera = false)
             } else {
-                showToast("Add your API key in Settings, or tap Call to start offline.")
+                showToast("Add your API key in Settings to use JARVIS Live.")
             }
         }
     }
@@ -1841,7 +1708,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     dailyMemoryManager.compactDayMemory(
                         dayKey = prevDayKey,
                         apiKey = settings.value.geminiApiKey,
-                        isOnline = offlineSpeechFallback.checkCurrentlyOnline(),
+                        isOnline = onlineConnectivityMonitor.checkCurrentlyOnline(),
                         force = true
                     )
                 }
@@ -1913,7 +1780,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         val currentSettings = settings.value
         val autoCfg = autoReplyConfig.value
-        val onlineNow = offlineSpeechFallback.checkCurrentlyOnline()
+        val onlineNow = onlineConnectivityMonitor.checkCurrentlyOnline()
 
         if (!wasIncognito && !isConnectivityResume) {
             runCatching { vault.healOrphanLiveSegments(nowMs) }
@@ -1961,14 +1828,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             segmentHeartbeatJob?.cancel()
         }
 
-        // If device is currently offline, launch multilingual offline STT+TTS fallback with localized greeting
         if (!onlineNow) {
-            enterOfflineFallbackMode(announceSwitch = true, returnContext = returnContext)
+            closeActiveHubSegment(closingReason = "NETWORK_OFFLINE")
+            voiceSessionRequested.set(true)
+            interruptedByNetworkDrop.set(true)
+            _liveState.update {
+                it.copy(
+                    connectionState = LiveConnectionState.NETWORK_ERROR,
+                    cameraVisionActive = false,
+                    screenVisionActive = false,
+                    errorMessage = "Internet connection required — will auto-resume when online.",
+                    activeSegmentId = "",
+                    activeDayKey = ""
+                )
+            }
+            showToast("Internet connection required for JARVIS Live.")
             return
         }
 
         if (!currentSettings.hasGeminiApiKey) {
             voiceSessionRequested.set(false)
+            interruptedByNetworkDrop.set(false)
             closeActiveHubSegment(closingReason = "AUTH_ERROR")
             lastLiveSessionStoppedAtMs = System.currentTimeMillis()
             _liveState.update {
@@ -1984,7 +1864,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        offlineSpeechFallback.stopOfflineLoop()
+        interruptedByNetworkDrop.set(false)
         stopAnySpokenReply()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
@@ -1993,8 +1873,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 connectionState = LiveConnectionState.CONNECTING,
                 cameraVisionActive = withCamera,
-                isOfflineFallback = false,
-                offlineLocaleTag = "",
                 liveUserTranscript = "",
                 liveAssistantTranscript = "",
                 errorMessage = "",
@@ -2283,6 +2161,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         activeDayKeyRef.set(null)
         voiceSessionRequested.set(false)
         voiceSessionWithCamera.set(false)
+        interruptedByNetworkDrop.set(false)
         isReconnectCycle.set(false)
         pendingReturnGreetingTurn.set(false)
         greetingInterruptedByBargeIn.set(false)
@@ -2291,8 +2170,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         pendingLiveKickoffPrompt.set(null)
         liveBriefingKickoffSent.set(false)
         lastLiveSessionStoppedAtMs = stoppedAtMs
-        offlineSpeechFallback.stopOfflineLoop()
-        offlineTts.stop()
         stopScreenVision()
         liveClient.disconnect()
         audioEngine.stop()
@@ -2307,8 +2184,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 isMuted = false,
                 cameraVisionActive = false,
                 screenVisionActive = false,
-                isOfflineFallback = false,
-                offlineLocaleTag = "",
                 activeToolStatus = "",
                 reconnectAttempt = 0,
                 sessionStartedAtMs = 0L,
@@ -2393,7 +2268,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (bgVoiceConsecutiveSpeechCount >= 2) {
                     bgVoiceConsecutiveSpeechCount = 0
                     val s = settingsStore.current
-                    if (!s.hasGeminiApiKey && offlineSpeechFallback.checkCurrentlyOnline()) {
+                    if (!s.hasGeminiApiKey && onlineConnectivityMonitor.checkCurrentlyOnline()) {
                         if ((now - lastLiveSessionStoppedAtMs) < 12_000L) {
                             return@setAudioStreamListener
                         }
@@ -2450,17 +2325,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val next = !current.isMuted
         audioEngine.setMuted(next)
         _liveState.update { it.copy(isMuted = next) }
-        if (current.isOfflineFallback) {
-            if (next) {
-                offlineSpeechFallback.stopOfflineLoop()
-            } else {
-                offlineSpeechFallback.startOfflineLoop(settings.value.language, announceSwitch = false)
-            }
-        }
         if (current.isActive) {
             val statusLabel = when {
                 next -> "Live Voice muted"
-                current.isOfflineFallback -> "Offline voice ready"
                 current.cameraVisionActive -> "Live Camera Vision active"
                 else -> "Listening live..."
             }
@@ -2496,7 +2363,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun _isTorchOnSafe(): Boolean = isTorchOn.value
 
     fun onCameraFrameCaptured(base64Jpeg: String) {
-        if (_liveState.value.isConnected && !_liveState.value.isOfflineFallback) {
+        if (_liveState.value.isConnected) {
             liveClient.sendVisionJpegFrame(base64Jpeg)
         }
     }
@@ -2504,7 +2371,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun captureSnapshotToChat() {
         cameraVisionController.captureSnapshotBase64 { b64 ->
             if (!b64.isNullOrBlank()) {
-                if (_liveState.value.isConnected && !_liveState.value.isOfflineFallback) {
+                if (_liveState.value.isConnected) {
                     liveClient.sendVisionJpegFrame(b64)
                     liveClient.sendUserTextTurn("Please inspect the photo I just captured and tell me what you see.")
                     showToast("Photo sent to active JARVIS Live session.")
@@ -2589,18 +2456,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val effectivePrompt = prompt.ifBlank {
             if (attachedObj?.isVideo == true) "Analyze this attached video." else "Analyze this attached image."
         }
-        // V6.5 Pillar 2: Silent Stealth Voice Duress Codeword check (never alters visible reply or alerts attacker)
         if (effectivePrompt.isNotBlank()) {
-            val stealthTriggered = com.jarvis.assistant.sos.StealthSosEngine
-                .checkStealthVoiceCodewordAndTrigger(appContext, effectivePrompt)
-            if (stealthTriggered) {
-                com.jarvis.assistant.sentinel.SentinelGuardService.startServiceAction(
-                    appContext,
-                    com.jarvis.assistant.sentinel.SentinelGuardService.ACTION_START_SOS_TICKER
-                )
-            } else {
-                handleV65ConversationalIntentAsync(effectivePrompt)
-            }
+            handleV65ConversationalIntentAsync(effectivePrompt)
         }
         val currentSettings = settings.value
         _pendingImageBase64.value = null
@@ -3169,7 +3026,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (isFirstTurnInSession &&
                     result.error == null &&
                     currentSettings.hasGeminiApiKey &&
-                    offlineSpeechFallback.checkCurrentlyOnline()
+                    onlineConnectivityMonitor.checkCurrentlyOnline()
                 ) {
                     launchAutoTitleRefinement(
                         sessionId = targetSessionId,
@@ -3461,7 +3318,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         speakJob?.cancel()
         speakJob = null
         runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
-        offlineTts.stop()
     }
 
     fun speakReply(text: String) {
@@ -4376,7 +4232,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopChatGeneration()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
         stopScreenVision()
-        offlineTts.stop()
         stopAnySpokenReply()
         com.jarvis.assistant.data.JarvisAutoBackupWorker.cancelPendingBackup()
 
@@ -4939,7 +4794,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
                 context = appContext,
-                allowNetworkRefresh = city.isNotBlank() && offlineSpeechFallback.checkCurrentlyOnline()
+                allowNetworkRefresh = city.isNotBlank() && onlineConnectivityMonitor.checkCurrentlyOnline()
             )
             refreshV5Diagnostics()
         }
@@ -4951,7 +4806,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val activeBioPhase = com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
             .setSimulatedPreset(preset, nowMs)
         _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.JarvisBioClock.activeSimulatedPreset(nowMs)
-        if (_liveState.value.isActive && !_liveState.value.isOfflineFallback) {
+        if (_liveState.value.isActive) {
             val bondStageNum = bondState.value.effectiveStageAt(
                 nowMs,
                 autoReplyConfig.value.socialReceptivityScore
@@ -5190,34 +5045,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         appContext,
                         com.jarvis.assistant.sentinel.SentinelGuardService.ACTION_ARM_SENTINEL
                     )
-                    showToast("JARVIS Sentinel armed.")
+                    showToast("Smart Phone Guards armed.")
                 }
                 com.jarvis.assistant.sentinel.V65IntentAction.DISARM_SENTINEL -> {
                     val res = com.jarvis.assistant.sentinel.SentinelGuardService.attemptDisarm(appContext)
-                    showToast(res.message)
-                    if (!res.allowed) {
-                        openSheet(ActiveModalSheet.SECURITY_SENTINEL)
-                    }
-                }
-                com.jarvis.assistant.sentinel.V65IntentAction.START_SAFETY_CHECK_IN -> {
-                    com.jarvis.assistant.sos.StealthSosEngine.startSafetyCheckIn(
-                        context = appContext,
-                        durationMinutes = parsed.checkInMinutes
+                    com.jarvis.assistant.sentinel.SentinelGuardService.startServiceAction(
+                        appContext,
+                        com.jarvis.assistant.sentinel.SentinelGuardService.ACTION_STOP_ALL_IF_IDLE
                     )
-                    showToast("Safety Check-In set for ${parsed.checkInMinutes} minutes.")
-                }
-                com.jarvis.assistant.sentinel.V65IntentAction.CONFIRM_IM_SAFE -> {
-                    if (com.jarvis.assistant.sos.StealthSosEngine.confirmImSafe(appContext)) {
-                        showToast("Safety Check-In confirmed — glad you're safe.")
-                    }
-                }
-                com.jarvis.assistant.sentinel.V65IntentAction.LOCK_PC_VAULT -> {
-                    val (_, msg) = com.jarvis.assistant.vault.PcVaultController.panicLockPcVault(appContext)
-                    showToast(msg)
-                }
-                com.jarvis.assistant.sentinel.V65IntentAction.UNLOCK_PC_VAULT -> {
-                    openSheet(ActiveModalSheet.SECURITY_SENTINEL)
-                    showToast("Verify with strong biometrics to release Phone 2FA share.")
+                    showToast(res.message)
                 }
                 com.jarvis.assistant.sentinel.V65IntentAction.STUDIO_EDIT_PPT -> {
                     val activeDeckId = com.jarvis.assistant.studio.ExecutiveStudioController.activeDeckId()
@@ -5257,10 +5093,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         flushPendingDeleteImmediately()
         stopBackgroundVoiceStandby(keepAlive = false)
         screenVisionController.detach()
-        offlineSpeechFallback.release()
+        onlineConnectivityMonitor.release()
         stopLiveSession()
         cameraVisionController.unbind()
-        offlineTts.shutdown()
         super.onCleared()
     }
 

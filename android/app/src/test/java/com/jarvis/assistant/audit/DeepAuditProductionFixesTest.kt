@@ -20,8 +20,9 @@ import com.jarvis.assistant.hyperawareness.VoiceHardwareResilienceManager
 import com.jarvis.assistant.reminders.JarvisPrimaryVoiceEngine
 import com.jarvis.assistant.reminders.ReminderVoiceCacheManager
 import com.jarvis.assistant.reminders.ReminderVoiceSynthesizer
-import com.jarvis.assistant.speech.OfflineCommandRouter
-import com.jarvis.assistant.voice.OfflineTtsManager
+import com.jarvis.assistant.sentinel.SentinelAndStudioIntentRouter
+import com.jarvis.assistant.sentinel.V65IntentAction
+import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -100,10 +101,6 @@ class DeepAuditProductionFixesTest {
         )
         for (cue in holdCues) {
             assertTrue("Expected hold cue for \"$cue\"", DirectedSpeechGate.isHoldOrSilenceCue(cue))
-            assertNull(
-                "OfflineCommandRouter must suppress hold cue \"$cue\"",
-                OfflineCommandRouter.parse(cue, AssistantLanguage.ENGLISH)
-            )
         }
 
         // Action commands containing "stop" must NOT be hijacked as silence hold
@@ -118,10 +115,10 @@ class DeepAuditProductionFixesTest {
         for (cmd in actionStops) {
             assertFalse("Action command \"$cmd\" must NOT trigger silence hold", DirectedSpeechGate.isHoldOrSilenceCue(cmd))
         }
-        val stopMusicIntent = OfflineCommandRouter.parse("stop music", AssistantLanguage.ENGLISH)
-        assertNotNull("stop music must still route to media control", stopMusicIntent)
-        assertEquals("control_device", stopMusicIntent?.toolName)
-        assertEquals("media_play_pause", stopMusicIntent?.args?.optString("action"))
+        assertEquals(
+            V65IntentAction.DISARM_SENTINEL,
+            SentinelAndStudioIntentRouter.parse("stop charger guard").action
+        )
 
         // Live FSM transition -> SILENT_HOLD suppresses audio output, then "oye jarvis" resumes
         val sandbox = ConversationalHyperAwarenessEngine.createIsolatedSandbox()
@@ -297,24 +294,13 @@ class DeepAuditProductionFixesTest {
         )
     }
 
-    // ── Fix 5: OfflineTtsManager Callback Safety & 6/6 Simulator Regression Check ──
+    // ── Fix 5: Online Connectivity Monitor & 6/6 Simulator Regression Check ──
 
     @Test
-    fun offlineTtsManager_neverDropsOverwrittenOrStoppedOnDoneCallbacks_andSimulatorPassesAll6() {
-        val tts = OfflineTtsManager(context)
-        val firstDone = AtomicInteger(0)
-        val secondDone = AtomicInteger(0)
-        tts.speak("First test phrase", AssistantLanguage.ENGLISH) {
-            firstDone.incrementAndGet()
-        }
-        tts.speak("Second test phrase", AssistantLanguage.ENGLISH) {
-            secondDone.incrementAndGet()
-        }
-        tts.stop()
-        tts.shutdown()
-
-        assertEquals("Overwritten pre-init callback must still be invoked", 1, firstDone.get())
-        assertEquals("Stopped/shutdown callback must still be invoked cleanly", 1, secondDone.get())
+    fun onlineConnectivityMonitor_andSimulatorPassesAll6() {
+        val monitor = OnlineConnectivityMonitor(context) {}
+        monitor.startMonitoring()
+        monitor.release()
 
         val simResults = Phase4DryRunSimulator.runAllScenarios(context)
         assertEquals(6, simResults.size)

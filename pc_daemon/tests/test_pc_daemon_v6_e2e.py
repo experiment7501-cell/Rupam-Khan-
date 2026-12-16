@@ -422,7 +422,7 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
             st = await srv._process_signed_envelope(env2)
             assert st is not None
             self.assertTrue(st["ok"])
-            self.assertEqual(st["capabilitiesCount"], 120)
+            self.assertEqual(st["capabilitiesCount"], 113)
             self.assertEqual(st["v6ModulesCount"], 7)
 
         asyncio.run(_exercise_envelopes())
@@ -472,8 +472,8 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
                     dst_bytes = dst_bytes.replace(b"\r\n", b"\n")
                 self.assertEqual(src_bytes, dst_bytes, f"Mirror drift in {rel}")
 
-        # 4. 120/120 Android PcCapabilityRegistry <-> Python CAPABILITY_SPECS parity (both ID & codeName)
-        self.assertEqual(len(CAPABILITY_SPECS), 120)
+        # 4. 113/113 Android PcCapabilityRegistry <-> Python CAPABILITY_SPECS parity (both ID & codeName)
+        self.assertEqual(len(CAPABILITY_SPECS), 113)
         if ANDROID_REGISTRY_KT.exists():
             kt_src = ANDROID_REGISTRY_KT.read_text(encoding="utf-8")
             kt_pairs = {
@@ -481,7 +481,7 @@ class JarvisPcDaemonV6E2ETest(unittest.TestCase):
                 for num, code_name in re.findall(r'cap\(\s*(\d+)\s*,\s*"([^"]+)"', kt_src)
             }
             py_pairs = {(s.id, s.code_name) for s in CAPABILITY_SPECS}
-            self.assertEqual(len(kt_pairs), 120)
+            self.assertEqual(len(kt_pairs), 113)
             self.assertEqual(kt_pairs, py_pairs)
 
 

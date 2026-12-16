@@ -14,7 +14,7 @@ import java.util.Locale
  */
 object PcCapabilityRegistry {
 
-    const val EXPECTED_TOTAL_CAPABILITIES = 120
+    const val EXPECTED_TOTAL_CAPABILITIES = 113
     const val TARGET_DAEMON_VERSION = "6.5.0"
 
     private fun cap(
@@ -193,20 +193,13 @@ object PcCapabilityRegistry {
         cap(108, "daemon_emergency_kill_abort", "Abort Active PC Run & Kill Children", PcCapabilityDomain.HYBRID_UIA_VISION_SKILL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 3_000L, listOf("stop pc", "ruk ja", "kill switch", "abort automation")),
 
         // =====================================================================
-        // DOMAIN 11: V6.5 PC VAULT, EXECUTIVE STUDIO & SENTINEL ALERTS (#109..#120)
+        // DOMAIN 11: EXECUTIVE STUDIO (#115..#119)
         // =====================================================================
-        cap(109, "vault_init", "Initialize 2-of-2 Split PC Vault", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_B_VOICE_CONFIRM, PcExecutionChannel.NATIVE_API, false, false, 12_000L, listOf("init vault", "create pc vault", "vault setup"), "Initialize your 2-of-2 encrypted PC Vault and generate the 24-word recovery phrase?"),
-        cap(110, "vault_unlock_split", "Unlock PC Vault with Phone 2FA Share", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_B_VOICE_CONFIRM, PcExecutionChannel.NATIVE_API, false, true, 10_000L, listOf("unlock vault", "vault kholo", "vault khulo"), "Authenticate with strong biometrics to unlock your PC Vault?"),
-        cap(111, "vault_lock", "Lock & Zero-Wipe PC Vault", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 5_000L, listOf("lock vault", "vault band", "vault lock", "panic lock")),
-        cap(112, "vault_status", "Inspect PC Vault Lock Status", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, true, true, 4_000L, listOf("vault status", "is vault locked")),
-        cap(113, "vault_decoy_unlock", "Unlock Plausible-Deniability Decoy Vault", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_B_VOICE_CONFIRM, PcExecutionChannel.NATIVE_API, false, true, 10_000L, listOf("decoy vault", "guest vault"), "Open decoy workspace?"),
-        cap(114, "vault_recover_bip39", "Recover PC Vault via 24-Word BIP-39", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_B_VOICE_CONFIRM, PcExecutionChannel.NATIVE_API, false, false, 15_000L, listOf("recover vault", "bip39 recovery"), "Recover your PC Vault using the 24-word BIP-39 phrase?"),
         cap(115, "studio_generate_pptx", "Generate Executive PowerPoint Deck", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 25_000L, listOf("make ppt", "create presentation", "slides banao", "ppt baniye dao")),
         cap(116, "studio_edit_pptx", "Edit PowerPoint Deck (Versioned v1->v2)", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 20_000L, listOf("edit ppt", "change slide", "slide badlo", "switch theme")),
         cap(117, "studio_generate_excel", "Generate Live-Formula Excel Workbook", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 20_000L, listOf("make excel", "create spreadsheet", "excel sheet banao", "budget sheet")),
         cap(118, "studio_convert_batch", "Batch Convert Office/PDF/CSV Documents", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 25_000L, listOf("convert pdf", "batch convert", "csv to excel", "export deck pdf")),
-        cap(119, "studio_render_preview", "Render Inline Chat PNG Preview Cards", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, true, true, 12_000L, listOf("preview slides", "show deck preview")),
-        cap(120, "sentinel_pc_alert", "Receive Android Sentinel / SOS Alert & Panic Lock", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, false, true, 5_000L, listOf("sentinel alert", "sos alert pc"))
+        cap(119, "studio_render_preview", "Render Inline Chat PNG Preview Cards", PcCapabilityDomain.VAULT_STUDIO_SENTINEL, PcRiskTier.TIER_A_AUTO, PcExecutionChannel.NATIVE_API, true, true, 12_000L, listOf("preview slides", "show deck preview"))
     )
 
     private val byIdMap: Map<String, PcCapabilitySpec> = allCapabilities.associateBy { it.id }

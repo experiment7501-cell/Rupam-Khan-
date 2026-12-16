@@ -803,12 +803,6 @@ class JarvisPcDaemonServer:
     # ------------------------------------------------------------------
 
     def _on_kill_switch_triggered_sync(self, event: KillSwitchEvent) -> None:
-        # V6.5 Panic Lock: immediately lock any unlocked PC Vault & zero RAM keys
-        try:
-            from handlers.vault_studio_sentinel import lock_all_active_vaults
-            lock_all_active_vaults(reason=f"KILL_SWITCH_{event.reason}")
-        except Exception:
-            pass
         loop = self._loop
         if loop is None or loop.is_closed():
             return

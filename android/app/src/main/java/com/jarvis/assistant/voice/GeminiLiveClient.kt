@@ -108,6 +108,21 @@ class GeminiLiveClient(
     private val affectiveDialogEnabledForSession = AtomicBoolean(true)
     private val triedCompatOnCurrentCandidate = AtomicBoolean(false)
     private val didForceRefreshOnReject = AtomicBoolean(false)
+    private data class TrackedClientFrame(
+        val index: Long,
+        val payload: String
+    )
+
+    private val replayQueueLock = Any()
+    private val trackedReplayQueue = ArrayDeque<TrackedClientFrame>()
+    private val nextClientMessageIndex = AtomicLong(1L)
+
+    @Volatile
+    internal var latestResumptionHandle: String? = null
+        private set
+
+    private val wasResumingWithHandleOnCurrentSocket = AtomicBoolean(false)
+
     // V6 Override #2: Track individual stripped optional fields on 1007/1008 without crash-looping
     private val strippedOptionalSetupFields = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingTurnBoundaryWhispers = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -141,40 +156,42 @@ class GeminiLiveClient(
             while (isActive) {
                 var didSend = false
 
-                // 1. Always drain control/toolResponse/clientContent turns first
-                while (true) {
-                    val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
-                    didSend = true
-                    if (!intentionallyClosed.get()) {
-                        runCatching { webSocket?.send(priorityPayload) }
-                    }
-                }
-
-                // 2. Drain live PCM audio while yielding immediately if a high-priority payload arrives
-                var audioBatchCount = 0
-                while (audioBatchCount < 6) {
-                    val preempt = prioritySendChannel.tryReceive().getOrNull()
-                    if (preempt != null) {
+                // 1. Always drain control/toolResponse/clientContent turns first (once setupComplete)
+                if (setupComplete.get() && !intentionallyClosed.get()) {
+                    while (true) {
+                        val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
                         didSend = true
-                        if (!intentionallyClosed.get()) {
-                            runCatching { webSocket?.send(preempt) }
+                        if (setupComplete.get() && !intentionallyClosed.get()) {
+                            runCatching { webSocket?.send(priorityPayload) }
                         }
-                        continue
                     }
-                    val audioPayload = audioSendChannel.tryReceive().getOrNull() ?: break
-                    didSend = true
-                    audioBatchCount++
-                    if (setupComplete.get() && !intentionallyClosed.get()) {
-                        runCatching { webSocket?.send(audioPayload) }
-                    }
-                }
 
-                // 3. Drain any newly arrived priority messages before dispatching lowest-priority video frame
-                while (true) {
-                    val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
-                    didSend = true
-                    if (!intentionallyClosed.get()) {
-                        runCatching { webSocket?.send(priorityPayload) }
+                    // 2. Drain live PCM audio while yielding immediately if a high-priority payload arrives
+                    var audioBatchCount = 0
+                    while (audioBatchCount < 6) {
+                        val preempt = prioritySendChannel.tryReceive().getOrNull()
+                        if (preempt != null) {
+                            didSend = true
+                            if (setupComplete.get() && !intentionallyClosed.get()) {
+                                runCatching { webSocket?.send(preempt) }
+                            }
+                            continue
+                        }
+                        val audioPayload = audioSendChannel.tryReceive().getOrNull() ?: break
+                        didSend = true
+                        audioBatchCount++
+                        if (setupComplete.get() && !intentionallyClosed.get()) {
+                            runCatching { webSocket?.send(audioPayload) }
+                        }
+                    }
+
+                    // 3. Drain any newly arrived priority messages before dispatching lowest-priority video frame
+                    while (true) {
+                        val priorityPayload = prioritySendChannel.tryReceive().getOrNull() ?: break
+                        didSend = true
+                        if (setupComplete.get() && !intentionallyClosed.get()) {
+                            runCatching { webSocket?.send(priorityPayload) }
+                        }
                     }
                 }
 
@@ -204,6 +221,55 @@ class GeminiLiveClient(
         while (audioSendChannel.tryReceive().isSuccess) {
         }
     }
+
+    private fun clearReplayTrackingState() {
+        synchronized(replayQueueLock) {
+            trackedReplayQueue.clear()
+        }
+        nextClientMessageIndex.set(1L)
+        latestResumptionHandle = null
+        wasResumingWithHandleOnCurrentSocket.set(false)
+    }
+
+    private fun enqueueTrackedStructuredFrame(payloadJson: String): Boolean {
+        val index = nextClientMessageIndex.getAndIncrement()
+        synchronized(replayQueueLock) {
+            trackedReplayQueue.addLast(TrackedClientFrame(index = index, payload = payloadJson))
+            while (trackedReplayQueue.size > MAX_REPLAY_QUEUE_SIZE) {
+                trackedReplayQueue.removeFirst()
+            }
+        }
+        if (!setupComplete.get() || webSocket == null) {
+            return true
+        }
+        val sent = prioritySendChannel.trySend(payloadJson).isSuccess
+        if (sent) {
+            writerWakeSignal.trySend(Unit)
+        }
+        return sent
+    }
+
+    private fun pruneReplayQueueUpTo(lastConsumedIndex: Long) {
+        if (lastConsumedIndex < 0L) return
+        synchronized(replayQueueLock) {
+            while (trackedReplayQueue.isNotEmpty() && trackedReplayQueue.first().index <= lastConsumedIndex) {
+                trackedReplayQueue.removeFirst()
+            }
+        }
+    }
+
+    private fun flushUnackedReplayQueueOnSetupComplete() {
+        val framesToReplay: List<String> = synchronized(replayQueueLock) {
+            trackedReplayQueue.map { it.payload }
+        }
+        if (framesToReplay.isEmpty()) return
+        framesToReplay.forEach { payload ->
+            prioritySendChannel.trySend(payload)
+        }
+        writerWakeSignal.trySend(Unit)
+    }
+
+    internal fun replayQueueSizeForTest(): Int = synchronized(replayQueueLock) { trackedReplayQueue.size }
 
     val isSetupComplete: Boolean
         get() = setupComplete.get()
@@ -242,6 +308,7 @@ class GeminiLiveClient(
         didForceRefreshOnReject.set(false)
         strippedOptionalSetupFields.clear()
         pendingTurnBoundaryWhispers.clear()
+        clearReplayTrackingState()
         intentionallyClosed.set(false)
         setupComplete.set(false)
         reconnectAttempts.set(0)
@@ -284,6 +351,7 @@ class GeminiLiveClient(
         reconnectJob?.cancel()
         reconnectJob = null
         clearOutboundQueues()
+        clearReplayTrackingState()
         val activeWs = webSocket
         webSocket = null
         try {
@@ -346,8 +414,7 @@ class GeminiLiveClient(
     }
 
     fun sendUserTextTurn(text: String) {
-        if (!setupComplete.get() || intentionallyClosed.get() || text.isBlank()) return
-        if (webSocket == null) return
+        if (intentionallyClosed.get() || text.isBlank()) return
         val payload = JSONObject().apply {
             put(
                 "clientContent",
@@ -365,8 +432,7 @@ class GeminiLiveClient(
                 }
             )
         }
-        prioritySendChannel.trySend(payload.toString())
-        writerWakeSignal.trySend(Unit)
+        enqueueTrackedStructuredFrame(payload.toString())
     }
 
     /**
@@ -375,13 +441,10 @@ class GeminiLiveClient(
      * without tearing down the WebSocket or sending a forbidden duplicate `setup` frame.
      */
     fun sendSystemStatusUpdate(statusNote: String): Boolean {
-        if (!setupComplete.get() || intentionallyClosed.get() || statusNote.isBlank()) return false
-        if (webSocket == null) return false
+        if (intentionallyClosed.get() || statusNote.isBlank()) return false
+        if (!setupComplete.get() && latestResumptionHandle.isNullOrBlank()) return false
         val payload = buildSystemStatusUpdatePayload(statusNote)
-        val queued = prioritySendChannel.trySend(payload.toString()).isSuccess
-        if (queued) {
-            writerWakeSignal.trySend(Unit)
-        }
+        val queued = enqueueTrackedStructuredFrame(payload.toString())
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveMidCallWhisper(
             whisperText = statusNote,
             sent = queued
@@ -428,7 +491,26 @@ class GeminiLiveClient(
         }
     }
 
-    private fun openSocketInternal() {
+    private fun triggerPreemptiveGoAwayReconnect() {
+        if (intentionallyClosed.get()) return
+        setupComplete.set(false)
+        currentlyInSpeakingState.set(false)
+        reconnectJob?.cancel()
+        reconnectAttempts.set(0)
+        // Drop stale transient audio/video chunks while preserving latestResumptionHandle and trackedReplayQueue
+        latestVideoFrame.set(null)
+        while (audioSendChannel.tryReceive().isSuccess) {
+        }
+        while (prioritySendChannel.tryReceive().isSuccess) {
+        }
+        val oldWs = webSocket
+        webSocket = null
+        // Advance generation inside openSocketInternal BEFORE closing oldWs so old onClosed is ignored
+        openSocketInternal(isResumptionReconnect = true)
+        runCatching { oldWs?.close(1000, "GoAway clean resumption") }
+    }
+
+    private fun openSocketInternal(isResumptionReconnect: Boolean = false) {
         try {
             webSocket?.cancel()
         } catch (e: Exception) {
@@ -440,9 +522,15 @@ class GeminiLiveClient(
         }
         setupComplete.set(false)
         val attempt = reconnectAttempts.get()
+        val hasHandle = !latestResumptionHandle.isNullOrBlank()
+        wasResumingWithHandleOnCurrentSocket.set(hasHandle)
         callbacks.onStateChanged(
-            if (attempt > 0) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING,
-            if (attempt > 0) "Reconnecting ($attempt/$maxReconnectAttempts)..." else "Connecting to Gemini Live..."
+            if (attempt > 0 || isResumptionReconnect) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING,
+            when {
+                isResumptionReconnect -> "Refreshing Gemini Live session..."
+                attempt > 0 -> "Reconnecting ($attempt/$maxReconnectAttempts)..."
+                else -> "Connecting to Gemini Live..."
+            }
         )
 
         val candidates = resolvedLiveCandidates.get()
@@ -483,6 +571,11 @@ class GeminiLiveClient(
                         ws.cancel()
                         return
                     }
+                    val handleToUse = if (strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION)) {
+                        null
+                    } else {
+                        latestResumptionHandle
+                    }
                     val setupPayload = buildSetupPayload(
                         systemInstruction = activeSystemInstruction,
                         functionDeclarations = activeFunctionDeclarations,
@@ -493,6 +586,9 @@ class GeminiLiveClient(
                         temperature = DEFAULT_LIVE_TEMPERATURE,
                         enableProactiveAudio = !strippedOptionalSetupFields.contains(OPT_FIELD_PROACTIVE_AUDIO),
                         enableSessionResumption = !strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION),
+                        sessionResumptionHandle = handleToUse,
+                        enableContextWindowCompression = !strippedOptionalSetupFields.contains(OPT_FIELD_CONTEXT_COMPRESSION),
+                        enableMinimalThinking = !strippedOptionalSetupFields.contains(OPT_FIELD_THINKING_CONFIG),
                         prefixPaddingMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_PREFIX_PADDING)) null else DEFAULT_PREFIX_PADDING_MS,
                         silenceDurationMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_SILENCE_DURATION)) null else DEFAULT_SILENCE_DURATION_MS
                     )
@@ -532,6 +628,15 @@ class GeminiLiveClient(
                             LiveConnectionState.QUOTA_ERROR,
                             "Gemini API quota or rate limit reached. Wait a moment and retry."
                         )
+                        return
+                    }
+                    if (!wasSetup && wasResumingWithHandleOnCurrentSocket.getAndSet(false) && !latestResumptionHandle.isNullOrBlank()) {
+                        latestResumptionHandle = null
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Setup rejected resumption handle (code=$code: $reason) — cleared handle and retrying clean session"
+                        )
+                        openSocketInternal()
                         return
                     }
                     if (!wasSetup && tryStripUnsupportedOptionalFieldOnReject(code, lowerReason)) {
@@ -587,6 +692,14 @@ class GeminiLiveClient(
                             LiveConnectionState.QUOTA_ERROR,
                             "Gemini API rate limit reached (HTTP 429). Please retry shortly."
                         )
+                        return
+                    }
+                    if (!wasSetup && tryStripUnsupportedOptionalFieldOnReject(httpCode, errMsg)) {
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Handshake rejected optional field on $selectedModel ($httpCode) — stripped field and retrying seamlessly"
+                        )
+                        openSocketInternal()
                         return
                     }
                     if (!wasSetup && shouldRetrySameCandidateWithoutAffective(httpCode, errMsg, candidate, useAffective)) {
@@ -692,6 +805,10 @@ class GeminiLiveClient(
         if (code != 1007 && code != 1008 && code != 400) return false
         val fieldToStrip = detectUnsupportedOptionalField(lowerReason) ?: return false
         val newlyStripped = strippedOptionalSetupFields.add(fieldToStrip)
+        if (fieldToStrip == OPT_FIELD_SESSION_RESUMPTION) {
+            latestResumptionHandle = null
+            wasResumingWithHandleOnCurrentSocket.set(false)
+        }
         if (fieldToStrip == OPT_FIELD_AFFECTIVE) {
             val switchedToCompat = triedCompatOnCurrentCandidate.compareAndSet(false, true)
             return newlyStripped || switchedToCompat
@@ -793,6 +910,16 @@ class GeminiLiveClient(
                 fromListModels = false
             )
             val currentlyAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
+            if (!setupComplete.get() && wasResumingWithHandleOnCurrentSocket.getAndSet(false) && !latestResumptionHandle.isNullOrBlank()) {
+                latestResumptionHandle = null
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Server rejected resumption handle ($code: $errMessage) — cleared handle and retrying clean session"
+                )
+                runCatching { ws.close(1000, "Expired resumption handle") }
+                openSocketInternal()
+                return
+            }
             if (!setupComplete.get() && tryStripUnsupportedOptionalFieldOnReject(code, lower)) {
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "GeminiLiveClient",
@@ -823,10 +950,40 @@ class GeminiLiveClient(
             return
         }
 
+        msg.optJSONObject("sessionResumptionUpdate")?.let { resumptionUpdate ->
+            val resumable = resumptionUpdate.optBoolean("resumable", false)
+            val newHandle = resumptionUpdate.optString("newHandle", "").trim()
+            if (resumable && newHandle.isNotEmpty()) {
+                latestResumptionHandle = newHandle
+            }
+            if (resumptionUpdate.has("lastConsumedClientMessageIndex")) {
+                val consumedIdx = resumptionUpdate.optLong("lastConsumedClientMessageIndex", -1L)
+                if (consumedIdx >= 0L) {
+                    pruneReplayQueueUpTo(consumedIdx)
+                }
+            }
+        }
+
+        msg.optJSONObject("goAway")?.let { goAway ->
+            val timeLeft = goAway.optString("timeLeft", "").trim()
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "GeminiLiveClient",
+                message = "Server goAway received (timeLeft=${timeLeft.ifBlank { "unknown" }}) — preemptive clean resumption"
+            )
+            triggerPreemptiveGoAwayReconnect()
+            return
+        }
+
         if (msg.has("setupComplete")) {
+            val resumedSession = wasResumingWithHandleOnCurrentSocket.getAndSet(false)
             setupComplete.set(true)
             currentlyInSpeakingState.set(false)
             reconnectAttempts.set(0)
+            if (resumedSession) {
+                flushUnackedReplayQueueOnSetupComplete()
+            } else {
+                writerWakeSignal.trySend(Unit)
+            }
             callbacks.onStateChanged(LiveConnectionState.LISTENING, "Live connected")
             return
         }
@@ -933,8 +1090,7 @@ class GeminiLiveClient(
                     )
                 }
                 if (!intentionallyClosed.get()) {
-                    prioritySendChannel.send(toolResponsePayload.toString())
-                    writerWakeSignal.trySend(Unit)
+                    enqueueTrackedStructuredFrame(toolResponsePayload.toString())
                 }
             }
         }
@@ -1019,9 +1175,12 @@ class GeminiLiveClient(
 
         const val OPT_FIELD_PROACTIVE_AUDIO = "proactiveAudio"
         const val OPT_FIELD_SESSION_RESUMPTION = "sessionResumption"
+        const val OPT_FIELD_CONTEXT_COMPRESSION = "contextWindowCompression"
+        const val OPT_FIELD_THINKING_CONFIG = "thinkingConfig"
         const val OPT_FIELD_PREFIX_PADDING = "prefixPaddingMs"
         const val OPT_FIELD_SILENCE_DURATION = "silenceDurationMs"
         const val OPT_FIELD_AFFECTIVE = "enableAffectiveDialog"
+        const val MAX_REPLAY_QUEUE_SIZE = 16
         const val DEFAULT_PREFIX_PADDING_MS = 200
         const val DEFAULT_SILENCE_DURATION_MS = 550
         const val QUICK_RESUME_GAP_MS = 3L * 60_000L
@@ -1033,6 +1192,12 @@ class GeminiLiveClient(
                     OPT_FIELD_PROACTIVE_AUDIO
                 lower.contains("sessionresumption") || lower.contains("session_resumption") ->
                     OPT_FIELD_SESSION_RESUMPTION
+                lower.contains("contextwindowcompression") || lower.contains("context_window_compression") ||
+                    lower.contains("slidingwindow") || lower.contains("sliding_window") ->
+                    OPT_FIELD_CONTEXT_COMPRESSION
+                lower.contains("thinkingconfig") || lower.contains("thinking_config") ||
+                    lower.contains("thinkinglevel") || lower.contains("thinking_level") ->
+                    OPT_FIELD_THINKING_CONFIG
                 lower.contains("prefixpaddingms") || lower.contains("prefix_padding_ms") ->
                     OPT_FIELD_PREFIX_PADDING
                 lower.contains("silencedurationms") || lower.contains("silence_duration_ms") ->
@@ -1054,6 +1219,9 @@ class GeminiLiveClient(
             temperature: Double = DEFAULT_LIVE_TEMPERATURE,
             enableProactiveAudio: Boolean = true,
             enableSessionResumption: Boolean = true,
+            sessionResumptionHandle: String? = null,
+            enableContextWindowCompression: Boolean = true,
+            enableMinimalThinking: Boolean = true,
             prefixPaddingMs: Int? = DEFAULT_PREFIX_PADDING_MS,
             silenceDurationMs: Int? = DEFAULT_SILENCE_DURATION_MS
         ): JSONObject {
@@ -1093,6 +1261,9 @@ class GeminiLiveClient(
                                 if (enableAffectiveDialog) {
                                     put("enableAffectiveDialog", true)
                                 }
+                                if (enableMinimalThinking) {
+                                    put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                                }
                                 put(
                                     "speechConfig",
                                     JSONObject().put(
@@ -1105,11 +1276,23 @@ class GeminiLiveClient(
                                 )
                             }
                         )
+                        // Post-Approval Lock #3: NEVER emit proactiveAudio = false (send only true or omit).
                         if (enableProactiveAudio) {
                             put("proactivity", JSONObject().put("proactiveAudio", true))
                         }
                         if (enableSessionResumption) {
-                            put("sessionResumption", JSONObject())
+                            val srObj = JSONObject()
+                            val cleanHandle = sessionResumptionHandle?.trim().orEmpty()
+                            if (cleanHandle.isNotEmpty()) {
+                                srObj.put("handle", cleanHandle)
+                            }
+                            put("sessionResumption", srObj)
+                        }
+                        if (enableContextWindowCompression) {
+                            put(
+                                "contextWindowCompression",
+                                JSONObject().put("slidingWindow", JSONObject())
+                            )
                         }
                         put("inputAudioTranscription", JSONObject())
                         put("outputAudioTranscription", JSONObject())
