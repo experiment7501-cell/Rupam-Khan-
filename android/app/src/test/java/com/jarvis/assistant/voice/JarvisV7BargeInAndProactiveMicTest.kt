@@ -31,7 +31,7 @@ import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class JarvisV7BargeInAndProactiveMicTest {
 
     private lateinit var context: Context
