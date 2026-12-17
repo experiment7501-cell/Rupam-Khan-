@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.jarvis.assistant.autoreply.ExtractedCommitment
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.LiveConnectionState
@@ -699,17 +700,16 @@ class JarvisV7HyperHumanVoiceAuditTest {
             )
         )
         db.upsertPendingFollowUp(
-            com.jarvis.assistant.autoreply.PendingFollowUp(
-                id = "fu_safe_2",
-                senderName = "Work",
-                senderKey = "peer_work",
-                appPackage = "com.work.chat",
-                appLabel = "WorkChat",
+            senderName = "Work",
+            appPackage = "com.work.chat",
+            appLabel = "WorkChat",
+            commitment = ExtractedCommitment(
                 summary = "Jetpack WorkManager optimization benchmark",
-                createdAtMs = t0,
-                sourceMessageId = "src_2",
                 triggerAtMillis = t0 + 3600_000L
-            )
+            ),
+            createdAtMs = t0,
+            id = "fu_safe_2",
+            sourceMessageId = "src_2"
         )
 
         val server = MockWebServer()
@@ -1200,7 +1200,13 @@ class JarvisV7HyperHumanVoiceAuditTest {
         val rec = JarvisAffectiveStateRecord(valence = 68f, arousal = 56f, attachment = 72f)
         val arc = EmotionalArcDirector.planTurnArc("Let's check progress after that sprint", rec)
         val mat = MicroMacroAffectMatrix.evaluate(arc, rec, CompanionBondStateRecord(bondScore = 160))
-        val pro = ProsodySculptor.sculpt(arc, mat, rec)
+        val pro = ProsodySculptor.sculpt(
+            arcPlan = arc,
+            matrixDecision = mat,
+            affectiveState = rec,
+            acousticStress = 0.15f,
+            wingmanShieldActive = false
+        )
         val wave4Cands = UnifiedAmbientFusionEngine.buildWave4ContextCandidates(
             absenceAssessment = AbsenceAwarenessEngine.assessReturn(context, base, base + 4L * 3600_000L),
             careResult = emittedCare,
