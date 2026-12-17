@@ -39,7 +39,8 @@ data class IntruderFrameCandidate(
     val lumaPixels: ByteArray,
     val width: Int,
     val height: Int,
-    val faceDetected: Boolean = false
+    val faceDetected: Boolean = false,
+    val rotationDegrees: Int = 0
 )
 
 @Keep

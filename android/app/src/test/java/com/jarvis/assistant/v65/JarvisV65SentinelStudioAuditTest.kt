@@ -90,7 +90,7 @@ class JarvisV65SentinelStudioAuditTest {
         JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         SentinelSecurityStore.clearAllForTesting(context)
         SentinelGuardService.resetForTesting()
-        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = null
+        IntruderSelfieCaptureEngine.resetForTesting(context)
         ExecutiveStudioController.resetForTesting()
         GeminiModelResolver.clearAllOverridesAndCache(context)
         GeminiModelResolver.clearCacheForTesting()
@@ -101,7 +101,7 @@ class JarvisV65SentinelStudioAuditTest {
     fun tearDown() {
         SentinelGuardService.resetForTesting()
         SentinelSecurityStore.clearAllForTesting(context)
-        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = null
+        IntruderSelfieCaptureEngine.resetForTesting(context)
         ExecutiveStudioController.resetForTesting()
         GeminiModelResolver.clearAllOverridesAndCache(context)
         GeminiModelResolver.clearCacheForTesting()
@@ -372,6 +372,117 @@ class JarvisV65SentinelStudioAuditTest {
         // Subsequent valid unlock still resets counter cleanly to 0
         receiver.onPasswordSucceeded(context, successIntent)
         assertEquals(0, SentinelSecurityStore.getFailedUnlockAttempts(context))
+    }
+
+    @Test
+    fun pillar2b_intruderSelfie_cooldownAndSingleFlight_suppressesDuplicatesWithin15s_andWarmupSavesSingleBest() {
+        val sharpBmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        val jpeg = ByteArrayOutputStream().apply { sharpBmp.compress(Bitmap.CompressFormat.JPEG, 85, this) }.toByteArray()
+        sharpBmp.recycle()
+
+        val darkWarmupLuma = ByteArray(16 * 16) { 5.toByte() }
+        val blurryLuma = ByteArray(16 * 16) { 100.toByte() }
+        val sharpLuma = ByteArray(16 * 16) { idx -> if (idx % 2 == 0) 200.toByte() else 20.toByte() }
+
+        val darkWarmupFrame = IntruderFrameCandidate(
+            jpegBytes = jpeg,
+            lumaPixels = darkWarmupLuma,
+            width = 16,
+            height = 16
+        )
+        val blurryFrame = IntruderFrameCandidate(
+            jpegBytes = jpeg,
+            lumaPixels = blurryLuma,
+            width = 16,
+            height = 16
+        )
+        val sharpFrame = IntruderFrameCandidate(
+            jpegBytes = jpeg,
+            lumaPixels = sharpLuma,
+            width = 16,
+            height = 16
+        )
+
+        // 1. Verify burst warm-up picks strictly ONLY the single best frame (penalizing pitch-black warm-up frames)
+        val best = IntruderSelfieCaptureEngine.selectBestFrame(listOf(darkWarmupFrame, blurryFrame, sharpFrame))
+        assertNotNull(best)
+        assertEquals(sharpFrame, best!!.first)
+
+        // 2. Setup mock capture returning warm-up candidates
+        IntruderSelfieCaptureEngine.resetForTesting(context)
+        IntruderSelfieCaptureEngine.backgroundCameraCaptureOverrideForTesting = {
+            listOf(darkWarmupFrame, blurryFrame, sharpFrame)
+        }
+
+        val receiver = SmartGuardDeviceAdminReceiver()
+        val failIntent = Intent("android.app.action.ACTION_PASSWORD_FAILED")
+
+        // Trigger wrong attempts: 1st (count=1), 2nd (count=2 -> triggers capture), 3rd (count=3 -> suppressed by cooldown), 4th (count=4 -> suppressed)
+        receiver.onPasswordFailed(context, failIntent)
+        receiver.onPasswordFailed(context, failIntent)
+        receiver.onPasswordFailed(context, failIntent)
+        receiver.onPasswordFailed(context, failIntent)
+
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < deadline &&
+            SentinelSecurityStore.getIntruderEvidenceRecords(context).isEmpty()
+        ) {
+            Thread.sleep(30L)
+        }
+
+        // Must have saved EXACTLY 1 evidence record and EXACTLY 1 .jenc file
+        val records = SentinelSecurityStore.getIntruderEvidenceRecords(context)
+        assertEquals(1, records.size)
+        val vaultDir = IntruderSelfieCaptureEngine.ensurePrivateVaultDirectory(context)
+        val jencFiles = vaultDir.listFiles { _, name -> name.endsWith(".jenc") }.orEmpty()
+        assertEquals(1, jencFiles.size)
+    }
+
+    @Test
+    fun pillar2c_intruderSelfie_adaptiveLowLightEnhancer_liftsLumaUnder30ToOver85_leavesBrightUnchanged() {
+        // Dark test bitmap (luma < 30)
+        val darkBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        darkBmp.eraseColor(Color.rgb(20, 20, 20))
+        val initialDarkLuma = IntruderSelfieCaptureEngine.computeBitmapMeanLuma(darkBmp)
+        assertTrue("Initial dark luma must be < 30 (got $initialDarkLuma)", initialDarkLuma < 30.0)
+
+        val enhancedBmp = IntruderSelfieCaptureEngine.enhanceLowLightBitmap(darkBmp, recycleSource = false)
+        val enhancedLuma = IntruderSelfieCaptureEngine.computeBitmapMeanLuma(enhancedBmp)
+        assertTrue("Enhanced luma must be lifted > 85.0 (got $enhancedLuma)", enhancedLuma > 85.0)
+        darkBmp.recycle()
+        enhancedBmp.recycle()
+
+        // Normal bright test bitmap (luma >= 75)
+        val brightBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        brightBmp.eraseColor(Color.rgb(150, 150, 150))
+        val initialBrightLuma = IntruderSelfieCaptureEngine.computeBitmapMeanLuma(brightBmp)
+        assertTrue("Initial bright luma must be >= 75 (got $initialBrightLuma)", initialBrightLuma >= 75.0)
+
+        val untouchedBmp = IntruderSelfieCaptureEngine.enhanceLowLightBitmap(brightBmp, recycleSource = false)
+        val untouchedLuma = IntruderSelfieCaptureEngine.computeBitmapMeanLuma(untouchedBmp)
+        assertEquals("Bright bitmap must remain unchanged", initialBrightLuma, untouchedLuma, 0.001)
+        brightBmp.recycle()
+        if (untouchedBmp !== brightBmp) untouchedBmp.recycle()
+    }
+
+    @Test
+    fun pillar2d_intruderSelfie_rotationHelper_corrects270DegreesToUprightPortrait() {
+        // Landscape bitmap (width > height)
+        val landscapeBmp = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.MAGENTA)
+        }
+        assertEquals(64, landscapeBmp.width)
+        assertEquals(48, landscapeBmp.height)
+        assertTrue(landscapeBmp.width > landscapeBmp.height)
+
+        // Rotate by 270 degrees (typical front camera sensor orientation)
+        val uprightBmp = IntruderSelfieCaptureEngine.rotateBitmapUpright(landscapeBmp, 270, recycleSource = false)
+        assertEquals(48, uprightBmp.width)
+        assertEquals(64, uprightBmp.height)
+        assertTrue("Rotated bitmap must be upright portrait (width <= height)", uprightBmp.width <= uprightBmp.height)
+
+        landscapeBmp.recycle()
+        uprightBmp.recycle()
     }
 
     // -------------------------------------------------------------------------

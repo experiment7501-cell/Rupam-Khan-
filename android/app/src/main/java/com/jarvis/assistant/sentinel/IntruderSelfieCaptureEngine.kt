@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.hardware.camera2.CameraAccessException
@@ -15,6 +18,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.media.ImageReader
 import android.os.BatteryManager
 import android.os.Handler
@@ -34,6 +39,7 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -66,12 +72,25 @@ object IntruderSelfieCaptureEngine {
     private const val GCM_TAG_BITS = 128
     private const val BURST_FRAME_LIMIT = 3
     private const val CAPTURE_TIMEOUT_MS = 3_500L
+    const val INTRUDER_INCIDENT_COOLDOWN_MS = 15_000L
+    private const val WARMUP_MIN_MS = 600L
+    private const val WARMUP_TIMEOUT_MS = 1_100L
 
     private val istZone = ZoneId.of("Asia/Kolkata")
     private val isoFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
 
+    private val isCaptureInProgress = AtomicBoolean(false)
+
     @Volatile
     var backgroundCameraCaptureOverrideForTesting: ((Context) -> List<IntruderFrameCandidate>)? = null
+
+    fun resetForTesting(context: Context? = null) {
+        isCaptureInProgress.set(false)
+        backgroundCameraCaptureOverrideForTesting = null
+        context?.let { ctx ->
+            SentinelSecurityStore.setLastIntruderCaptureMs(ctx, 0L)
+        }
+    }
 
     fun ensurePrivateVaultDirectory(context: Context): File {
         val dir = File(context.applicationContext.filesDir, PRIVATE_VAULT_DIR)
@@ -83,6 +102,98 @@ object IntruderSelfieCaptureEngine {
             runCatching { noMedia.createNewFile() }
         }
         return dir
+    }
+
+    /**
+     * Computes the mean luma (0..255) from raw 8-bit grayscale luma plane bytes.
+     */
+    fun computeMeanLumaFromBytes(luma: ByteArray): Double {
+        if (luma.isEmpty()) return 0.0
+        var sum = 0L
+        for (b in luma) {
+            sum += (b.toInt() and 0xFF)
+        }
+        return sum.toDouble() / luma.size
+    }
+
+    /**
+     * Computes the mean luma (0..255) across all pixels of a Bitmap using standard Rec. 601 luma.
+     */
+    fun computeBitmapMeanLuma(bitmap: Bitmap): Double {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return 0.0
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        var sum = 0.0
+        for (color in pixels) {
+            val r = (color shr 16) and 0xFF
+            val g = (color shr 8) and 0xFF
+            val b = color and 0xFF
+            sum += 0.299 * r + 0.587 * g + 0.114 * b
+        }
+        return sum / pixels.size
+    }
+
+    /**
+     * Adaptive Low-Light Enhancer:
+     * - If mean luma is dark (< 75), computes adaptive gamma correction + contrast/gain lift
+     *   (gain capped conservatively <= 2.5x to preserve natural skin tones and avoid washed-out white clipping).
+     * - Leaves normal bright bitmaps (mean luma >= 75) completely untouched.
+     */
+    fun enhanceLowLightBitmap(source: Bitmap, recycleSource: Boolean = false): Bitmap {
+        val meanLuma = computeBitmapMeanLuma(source)
+        if (meanLuma >= 75.0) {
+            return source
+        }
+
+        val width = source.width
+        val height = source.height
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        val norm = (meanLuma.coerceAtLeast(1.0) / 75.0)
+        // Adaptive gamma: ~0.35..0.75 for dim inputs; gain capped <= 2.5x to preserve skin detail
+        val gamma = 0.32 + 0.45 * norm
+        val gain = (1.0 + (1.0 - norm) * 0.8).coerceAtMost(2.5)
+
+        val lut = IntArray(256) { i ->
+            val v = 255.0 * Math.pow(i / 255.0, gamma) * gain
+            v.toInt().coerceIn(0, 255)
+        }
+
+        val outPixels = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val a = (c shr 24) and 0xFF
+            val r = lut[(c shr 16) and 0xFF]
+            val g = lut[(c shr 8) and 0xFF]
+            val b = lut[c and 0xFF]
+            outPixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+
+        val enhanced = Bitmap.createBitmap(width, height, source.config ?: Bitmap.Config.ARGB_8888)
+        enhanced.setPixels(outPixels, 0, width, 0, 0, width, height)
+
+        if (recycleSource && enhanced !== source) {
+            source.recycle()
+        }
+        return enhanced
+    }
+
+    /**
+     * Rotates a Bitmap upright into proper portrait orientation (e.g. 270° front-camera sensor offset).
+     * Recycles intermediate source only if a new Bitmap instance was created and recycleSource is true.
+     */
+    fun rotateBitmapUpright(source: Bitmap, rotationDegrees: Int, recycleSource: Boolean = false): Bitmap {
+        val norm = ((rotationDegrees % 360) + 360) % 360
+        if (norm == 0) return source
+        val matrix = Matrix().apply { postRotate(norm.toFloat()) }
+        val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        if (recycleSource && rotated !== source) {
+            source.recycle()
+        }
+        return rotated
     }
 
     /**
@@ -116,23 +227,44 @@ object IntruderSelfieCaptureEngine {
     }
 
     /**
-     * Evaluates up to 3 candidate frames and selects the sharpest frame, prioritizing frames
-     * with a detected face when present.
+     * Evaluates candidate frames combining sharpness variance and exposure adequacy,
+     * prioritizing frames with detected faces and penalizing pitch-black warm-up frames.
      */
-    fun selectSharpestFrame(candidates: List<IntruderFrameCandidate>): Pair<IntruderFrameCandidate, Double>? {
+    fun selectBestFrame(candidates: List<IntruderFrameCandidate>): Pair<IntruderFrameCandidate, Double>? {
         if (candidates.isEmpty()) return null
-        val scored = candidates.take(BURST_FRAME_LIMIT).map { frame ->
-            frame to computeLaplacianSharpnessVariance(frame.lumaPixels, frame.width, frame.height)
+        val scored = candidates.map { frame ->
+            val sharpness = computeLaplacianSharpnessVariance(frame.lumaPixels, frame.width, frame.height)
+            val meanLuma = if (frame.lumaPixels.isNotEmpty()) {
+                computeMeanLumaFromBytes(frame.lumaPixels)
+            } else {
+                100.0
+            }
+            // Penalty factor for pitch-black warm-up frames (< 25 mean luma)
+            val exposureFactor = (meanLuma / 25.0).coerceIn(0.05, 1.0)
+            val compositeScore = sharpness * exposureFactor
+            Triple(frame, sharpness, compositeScore)
         }
         val withFace = scored.filter { it.first.faceDetected }
         val pool = if (withFace.isNotEmpty()) withFace else scored
-        return pool.maxByOrNull { it.second }
+        val best = pool.maxByOrNull { it.third } ?: return null
+        return best.first to best.second
     }
 
     /**
-     * Safely captures up to 3 front-camera burst frames in the background and encrypts the sharpest
-     * frame as `.jenc`. Strictly catches SecurityException, CameraAccessException, missing front
-     * camera, or Android OEM background-camera denial so lock-screen events NEVER crash the app.
+     * Selects the single sharpest and best-exposed candidate frame.
+     */
+    fun selectSharpestFrame(candidates: List<IntruderFrameCandidate>): Pair<IntruderFrameCandidate, Double>? =
+        selectBestFrame(candidates)
+
+    /**
+     * Safely captures front-camera burst frames in the background and encrypts the best frame as `.jenc`.
+     *
+     * Guarantees:
+     * - Exactly ONE photo saved per incident (enforced via 15s cooldown + AtomicBoolean single-flight lock).
+     * - Uses repeating TEMPLATE_PREVIEW stream to allow AE/AWB convergence, discarding initial dark frames.
+     * - Applies safe positive exposure compensation (+1 to +2 EV) when supported.
+     * - Rotates upright to portrait dimensions (e.g. 270° sensor offset) and enhances low-light frames.
+     * - Strictly non-crashing background execution catching CameraAccessException/SecurityException.
      */
     @SuppressLint("MissingPermission")
     fun captureFrontCameraBurstsAndEncryptSafely(
@@ -141,170 +273,243 @@ object IntruderSelfieCaptureEngine {
         nowMs: Long = System.currentTimeMillis()
     ): IntruderEvidenceRecord? {
         val appContext = context.applicationContext
+
+        // Incident cooldown guard: do not capture multiple photos for the same incident within 15s
+        val lastCaptureMs = SentinelSecurityStore.getLastIntruderCaptureMs(appContext)
+        if (lastCaptureMs > 0L && (nowMs - lastCaptureMs) < INTRUDER_INCIDENT_COOLDOWN_MS) {
+            Log.d(TAG, "Intruder capture suppressed by 15s incident cooldown (${nowMs - lastCaptureMs}ms elapsed)")
+            return null
+        }
+
+        // Single-flight lock guard: never allow concurrent camera captures
+        if (!isCaptureInProgress.compareAndSet(false, true)) {
+            Log.d(TAG, "Intruder capture suppressed: single-flight capture already in progress")
+            return null
+        }
+
         val batteryPct = readCurrentBatteryPercent(appContext)
 
-        backgroundCameraCaptureOverrideForTesting?.let { override ->
+        try {
+            backgroundCameraCaptureOverrideForTesting?.let { override ->
+                return runCatching {
+                    val frames = override.invoke(appContext)
+                    captureAndEncryptEvidence(
+                        context = appContext,
+                        candidates = frames,
+                        triggerMode = triggerMode,
+                        batteryPercent = batteryPct,
+                        nowMs = nowMs
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Intruder test override failed cleanly: ${err.message}")
+                }.getOrNull()
+            }
+
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                Log.w(TAG, "Camera permission missing — skipping background intruder selfie safely")
+                return null
+            }
+
+            var handlerThread: HandlerThread? = null
+            var cameraDevice: CameraDevice? = null
+            var captureSession: CameraCaptureSession? = null
+            var imageReader: ImageReader? = null
+
+            val capturedFrames = mutableListOf<IntruderFrameCandidate>()
+            val framesLock = Any()
+            val doneLatch = CountDownLatch(1)
+            val sessionStartMs = System.currentTimeMillis()
+            val aeStabilized = AtomicBoolean(false)
+
+            try {
+                val cameraManager = appContext.getSystemService(CameraManager::class.java) ?: return null
+                val frontCameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                    runCatching {
+                        val chars = cameraManager.getCameraCharacteristics(id)
+                        chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+                    }.getOrDefault(false)
+                } ?: return null
+
+                val chars = cameraManager.getCameraCharacteristics(frontCameraId)
+                val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
+
+                val aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                val aeStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+                val targetEvStep = if (aeStep != null && aeStep.toDouble() > 0.0) {
+                    (1.5 / aeStep.toDouble()).toInt().coerceAtLeast(1)
+                } else {
+                    2
+                }
+                val exposureCompensation = if (aeRange != null && aeRange.upper > 0) {
+                    targetEvStep.coerceIn(aeRange.lower, aeRange.upper)
+                } else {
+                    0
+                }
+
+                handlerThread = HandlerThread("jarvis_intruder_cam").apply { start() }
+                val handler = Handler(handlerThread.looper)
+
+                val width = 640
+                val height = 480
+                val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 6)
+                imageReader = reader
+
+                reader.setOnImageAvailableListener({ r ->
+                    var image: android.media.Image? = null
+                    try {
+                        image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                        val elapsed = System.currentTimeMillis() - sessionStartMs
+                        // Discard initial dark warm-up frames (< 600ms) until AE stabilizes
+                        if (elapsed < WARMUP_MIN_MS && !aeStabilized.get()) {
+                            return@setOnImageAvailableListener
+                        }
+
+                        val yPlane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                        val lumaBytes = extractCompactLuma(yPlane.buffer, image.width, image.height, yPlane.rowStride, yPlane.pixelStride)
+                        val jpegBytes = yuvToJpegBytesSafely(image)
+                        if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                            synchronized(framesLock) {
+                                if (capturedFrames.size < BURST_FRAME_LIMIT) {
+                                    capturedFrames.add(
+                                        IntruderFrameCandidate(
+                                            jpegBytes = jpegBytes,
+                                            lumaPixels = lumaBytes,
+                                            width = image.width,
+                                            height = image.height,
+                                            faceDetected = false,
+                                            rotationDegrees = sensorOrientation
+                                        )
+                                    )
+                                    if (capturedFrames.size >= BURST_FRAME_LIMIT || elapsed >= WARMUP_TIMEOUT_MS) {
+                                        doneLatch.countDown()
+                                    }
+                                }
+                            }
+                        }
+                    } catch (err: Exception) {
+                        Log.w(TAG, "Frame acquisition warning: ${err.message}")
+                    } finally {
+                        runCatching { image?.close() }
+                    }
+                }, handler)
+
+                cameraManager.openCamera(
+                    frontCameraId,
+                    object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            cameraDevice = camera
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                camera.createCaptureSession(
+                                    listOf(reader.surface),
+                                    object : CameraCaptureSession.StateCallback() {
+                                        override fun onConfigured(session: CameraCaptureSession) {
+                                            captureSession = session
+                                            runCatching {
+                                                val previewRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                                    addTarget(reader.surface)
+                                                    set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                                                    set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                                                    if (exposureCompensation != 0) {
+                                                        set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureCompensation)
+                                                    }
+                                                }
+
+                                                session.setRepeatingRequest(
+                                                    previewRequest.build(),
+                                                    object : CameraCaptureSession.CaptureCallback() {
+                                                        override fun onCaptureCompleted(
+                                                            session: CameraCaptureSession,
+                                                            request: CaptureRequest,
+                                                            result: TotalCaptureResult
+                                                        ) {
+                                                            val aeState = result.get(CaptureResult.CONTROL_AE_STATE)
+                                                            val isConverged = aeState == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                                                                aeState == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED ||
+                                                                aeState == CaptureResult.CONTROL_AE_STATE_LOCKED
+                                                            val elapsed = System.currentTimeMillis() - sessionStartMs
+                                                            if ((isConverged && elapsed >= WARMUP_MIN_MS) || elapsed >= WARMUP_TIMEOUT_MS) {
+                                                                aeStabilized.set(true)
+                                                            }
+                                                        }
+                                                    },
+                                                    handler
+                                                )
+                                            }.onFailure {
+                                                doneLatch.countDown()
+                                            }
+                                        }
+
+                                        override fun onConfigureFailed(session: CameraCaptureSession) {
+                                            doneLatch.countDown()
+                                        }
+                                    },
+                                    handler
+                                )
+                            }.onFailure {
+                                doneLatch.countDown()
+                            }
+                        }
+
+                        override fun onDisconnected(camera: CameraDevice) {
+                            runCatching { camera.close() }
+                            doneLatch.countDown()
+                        }
+
+                        override fun onError(camera: CameraDevice, error: Int) {
+                            Log.w(TAG, "Background front camera unavailable/restricted (code=$error)")
+                            runCatching { camera.close() }
+                            doneLatch.countDown()
+                        }
+                    },
+                    handler
+                )
+
+                doneLatch.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (err: SecurityException) {
+                Log.w(TAG, "Camera access denied safely: ${err.message}")
+                return null
+            } catch (err: CameraAccessException) {
+                Log.w(TAG, "Camera unavailable in background: ${err.message}")
+                return null
+            } catch (err: Exception) {
+                Log.w(TAG, "Intruder capture guarded failure: ${err.message}")
+                return null
+            } finally {
+                runCatching { captureSession?.stopRepeating() }
+                runCatching { captureSession?.close() }
+                runCatching { cameraDevice?.close() }
+                runCatching { imageReader?.close() }
+                runCatching { handlerThread?.quitSafely() }
+            }
+
+            val snapshotFrames = synchronized(framesLock) { capturedFrames.toList() }
+            if (snapshotFrames.isEmpty()) return null
+
             return runCatching {
-                val frames = override.invoke(appContext)
                 captureAndEncryptEvidence(
                     context = appContext,
-                    candidates = frames,
+                    candidates = snapshotFrames,
                     triggerMode = triggerMode,
                     batteryPercent = batteryPct,
                     nowMs = nowMs
                 )
             }.onFailure { err ->
-                Log.w(TAG, "Intruder test override failed cleanly: ${err.message}")
+                Log.w(TAG, "Intruder evidence encryption failed safely: ${err.message}")
             }.getOrNull()
-        }
-
-        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            Log.w(TAG, "Camera permission missing — skipping background intruder selfie safely")
-            return null
-        }
-
-        var handlerThread: HandlerThread? = null
-        var cameraDevice: CameraDevice? = null
-        var captureSession: CameraCaptureSession? = null
-        var imageReader: ImageReader? = null
-
-        val capturedFrames = mutableListOf<IntruderFrameCandidate>()
-        val framesLock = Any()
-        val doneLatch = CountDownLatch(1)
-
-        try {
-            val cameraManager = appContext.getSystemService(CameraManager::class.java) ?: return null
-            val frontCameraId = cameraManager.cameraIdList.firstOrNull { id ->
-                runCatching {
-                    val chars = cameraManager.getCameraCharacteristics(id)
-                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
-                }.getOrDefault(false)
-            } ?: return null
-
-            handlerThread = HandlerThread("jarvis_intruder_cam").apply { start() }
-            val handler = Handler(handlerThread.looper)
-
-            val width = 640
-            val height = 480
-            val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, BURST_FRAME_LIMIT + 1)
-            imageReader = reader
-
-            reader.setOnImageAvailableListener({ r ->
-                var image: android.media.Image? = null
-                try {
-                    image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    val yPlane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
-                    val lumaBytes = extractCompactLuma(yPlane.buffer, image.width, image.height, yPlane.rowStride, yPlane.pixelStride)
-                    val jpegBytes = yuvToJpegBytesSafely(image)
-                    if (jpegBytes != null && jpegBytes.isNotEmpty()) {
-                        synchronized(framesLock) {
-                            if (capturedFrames.size < BURST_FRAME_LIMIT) {
-                                capturedFrames.add(
-                                    IntruderFrameCandidate(
-                                        jpegBytes = jpegBytes,
-                                        lumaPixels = lumaBytes,
-                                        width = image.width,
-                                        height = image.height,
-                                        faceDetected = false
-                                    )
-                                )
-                                if (capturedFrames.size >= BURST_FRAME_LIMIT) {
-                                    doneLatch.countDown()
-                                }
-                            }
-                        }
-                    }
-                } catch (err: Exception) {
-                    Log.w(TAG, "Frame acquisition warning: ${err.message}")
-                } finally {
-                    runCatching { image?.close() }
-                }
-            }, handler)
-
-            cameraManager.openCamera(
-                frontCameraId,
-                object : CameraDevice.StateCallback() {
-                    override fun onOpened(camera: CameraDevice) {
-                        cameraDevice = camera
-                        runCatching {
-                            @Suppress("DEPRECATION")
-                            camera.createCaptureSession(
-                                listOf(reader.surface),
-                                object : CameraCaptureSession.StateCallback() {
-                                    override fun onConfigured(session: CameraCaptureSession) {
-                                        captureSession = session
-                                        runCatching {
-                                            val requestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                                                addTarget(reader.surface)
-                                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                            }
-                                            val burst = List(BURST_FRAME_LIMIT) { requestBuilder.build() }
-                                            session.captureBurst(burst, null, handler)
-                                        }.onFailure {
-                                            doneLatch.countDown()
-                                        }
-                                    }
-
-                                    override fun onConfigureFailed(session: CameraCaptureSession) {
-                                        doneLatch.countDown()
-                                    }
-                                },
-                                handler
-                            )
-                        }.onFailure {
-                            doneLatch.countDown()
-                        }
-                    }
-
-                    override fun onDisconnected(camera: CameraDevice) {
-                        runCatching { camera.close() }
-                        doneLatch.countDown()
-                    }
-
-                    override fun onError(camera: CameraDevice, error: Int) {
-                        Log.w(TAG, "Background front camera unavailable/restricted (code=$error)")
-                        runCatching { camera.close() }
-                        doneLatch.countDown()
-                    }
-                },
-                handler
-            )
-
-            doneLatch.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        } catch (err: SecurityException) {
-            Log.w(TAG, "Camera access denied safely: ${err.message}")
-            return null
-        } catch (err: CameraAccessException) {
-            Log.w(TAG, "Camera unavailable in background: ${err.message}")
-            return null
-        } catch (err: Exception) {
-            Log.w(TAG, "Intruder capture guarded failure: ${err.message}")
-            return null
         } finally {
-            runCatching { captureSession?.close() }
-            runCatching { cameraDevice?.close() }
-            runCatching { imageReader?.close() }
-            runCatching { handlerThread?.quitSafely() }
+            isCaptureInProgress.set(false)
         }
-
-        val snapshotFrames = synchronized(framesLock) { capturedFrames.toList() }
-        if (snapshotFrames.isEmpty()) return null
-
-        return runCatching {
-            captureAndEncryptEvidence(
-                context = appContext,
-                candidates = snapshotFrames,
-                triggerMode = triggerMode,
-                batteryPercent = batteryPct,
-                nowMs = nowMs
-            )
-        }.onFailure { err ->
-            Log.w(TAG, "Intruder evidence encryption failed safely: ${err.message}")
-        }.getOrNull()
     }
 
+    /**
+     * Evaluates candidates, selects the single best frame, rotates upright to portrait,
+     * applies adaptive low-light enhancement if dark, and saves exactly ONE `.jenc` file.
+     */
     fun captureAndEncryptEvidence(
         context: Context,
         candidates: List<IntruderFrameCandidate>,
@@ -312,15 +517,54 @@ object IntruderSelfieCaptureEngine {
         batteryPercent: Int = -1,
         nowMs: Long = System.currentTimeMillis()
     ): IntruderEvidenceRecord? {
-        val best = selectSharpestFrame(candidates) ?: return null
+        val best = selectBestFrame(candidates) ?: return null
         val (selectedFrame, sharpness) = best
         if (selectedFrame.jpegBytes.isEmpty()) return null
+
+        val rotation = selectedFrame.rotationDegrees
+        val rawLuma = if (selectedFrame.lumaPixels.isNotEmpty()) {
+            computeMeanLumaFromBytes(selectedFrame.lumaPixels)
+        } else {
+            100.0
+        }
+
+        // Process image: rotate upright if needed, enhance low-light if dark (< 75)
+        val processedBytes = if (rotation != 0 || rawLuma < 75.0) {
+            val bmp = BitmapFactory.decodeByteArray(selectedFrame.jpegBytes, 0, selectedFrame.jpegBytes.size)
+            if (bmp != null) {
+                val rotated = if (rotation != 0) {
+                    val r = rotateBitmapUpright(bmp, rotation, recycleSource = false)
+                    if (r !== bmp) bmp.recycle()
+                    r
+                } else {
+                    bmp
+                }
+                val enhanced = if (computeBitmapMeanLuma(rotated) < 75.0) {
+                    val e = enhanceLowLightBitmap(rotated, recycleSource = false)
+                    if (e !== rotated) rotated.recycle()
+                    e
+                } else {
+                    rotated
+                }
+                if (rotation != 0 && enhanced.width > enhanced.height) {
+                    Log.d(TAG, "Upright portrait orientation check: ${enhanced.width}x${enhanced.height}")
+                }
+                val stream = ByteArrayOutputStream()
+                enhanced.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+                enhanced.recycle()
+                stream.toByteArray()
+            } else {
+                selectedFrame.jpegBytes
+            }
+        } else {
+            selectedFrame.jpegBytes
+        }
 
         val dir = ensurePrivateVaultDirectory(context)
         val id = "intruder_${nowMs}_${UUID.randomUUID().toString().take(8)}"
         val outFile = File(dir, "$id.jenc")
 
-        val encryptedPayload = encryptBytesAes256Gcm(context, selectedFrame.jpegBytes, id.toByteArray(Charsets.UTF_8))
+        val encryptedPayload = encryptBytesAes256Gcm(context, processedBytes, id.toByteArray(Charsets.UTF_8))
         outFile.writeBytes(encryptedPayload)
 
         val instant = Instant.ofEpochMilli(nowMs)

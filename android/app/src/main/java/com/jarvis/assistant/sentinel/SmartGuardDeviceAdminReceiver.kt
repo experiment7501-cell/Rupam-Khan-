@@ -33,13 +33,21 @@ class SmartGuardDeviceAdminReceiver : DeviceAdminReceiver() {
         if (SentinelGuardMode.INTRUDER_SELFIE !in enabledModes) return
         if (count < SentinelSecurityStore.INTRUDER_FAILURE_THRESHOLD) return
 
+        val now = System.currentTimeMillis()
+        val lastCapture = SentinelSecurityStore.getLastIntruderCaptureMs(appContext)
+        if (lastCapture > 0L && (now - lastCapture) < IntruderSelfieCaptureEngine.INTRUDER_INCIDENT_COOLDOWN_MS) {
+            Log.d(TAG, "Suppressing duplicate intruder trigger on attempt $count: within 15s incident cooldown")
+            return
+        }
+
         val pendingResult = runCatching { goAsync() }.getOrNull()
         captureScope.launch {
             try {
                 val record = runCatching {
                     IntruderSelfieCaptureEngine.captureFrontCameraBurstsAndEncryptSafely(
                         context = appContext,
-                        triggerMode = SentinelGuardMode.INTRUDER_SELFIE
+                        triggerMode = SentinelGuardMode.INTRUDER_SELFIE,
+                        nowMs = now
                     )
                 }.onFailure { err ->
                     Log.w(TAG, "Guarded intruder selfie capture error: ${err.message}")
