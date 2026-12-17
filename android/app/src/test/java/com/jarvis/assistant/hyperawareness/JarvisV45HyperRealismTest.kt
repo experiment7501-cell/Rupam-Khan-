@@ -99,7 +99,7 @@ class JarvisV45HyperRealismTest {
     @Test
     fun sqliteV18_walBusyTimeout_encryptionAtRest_andAtomicDeleteCascade() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals("SQLite schema version must be additive v20", 20, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals("SQLite schema version must be additive v21", 21, JarvisAutonomousDatabase.DB_VERSION)
 
         val journalMode = db.querySqliteJournalMode()
         assertTrue(

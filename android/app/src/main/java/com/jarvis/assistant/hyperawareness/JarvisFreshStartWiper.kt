@@ -47,6 +47,7 @@ object JarvisFreshStartWiper {
             // 1. Cancel any pending debounced backups, periodic check-in worker & scheduled alarms BEFORE wiping DBs
             runCatching { com.jarvis.assistant.data.JarvisAutoBackupWorker.cancelPendingBackup() }
             runCatching { ProactiveCompanionWorker.cancelPeriodicHeartbeat(appCtx) }
+            runCatching { InnerWorldWorker.cancel(appCtx) }
             runCatching {
                 vaultDb.queryReminders().forEach { rem ->
                     com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appCtx, rem.id)
@@ -72,7 +73,8 @@ object JarvisFreshStartWiper {
                 "jarvis_v45_persistence_prefs",
                 "jarvis_v5_zero_greeting_prefs",
                 "jarvis_v5_deep_reflection_prefs",
-                "jarvis_v5_ambient_world_anchor"
+                "jarvis_v5_ambient_world_anchor",
+                "jarvis_v7_inner_world_prefs"
             ).forEach { prefName ->
                 runCatching {
                     appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
@@ -114,6 +116,9 @@ object JarvisFreshStartWiper {
             RealTimePsychePulse.resetForTesting()
             EmotionalArcDirector.clearForTesting()
             LivingVaultsSoulBridge.resetToDay0()
+            InnerWorldEngine.resetToDay0(appCtx)
+            AbsenceAwarenessEngine.clearForTesting()
+            UnifiedAmbientFusionEngine.clearForTesting()
             runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
             JarvisPipelineDiagnostics.clearAll()
 

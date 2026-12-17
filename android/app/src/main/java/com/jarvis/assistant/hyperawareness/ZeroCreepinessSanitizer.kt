@@ -1,0 +1,106 @@
+package com.jarvis.assistant.hyperawareness
+
+import androidx.annotation.Keep
+
+@Keep
+data class CreepinessAuditResult(
+    val safe: Boolean,
+    val leakedTokens: List<String> = emptyList(),
+    val sanitizedText: String
+)
+
+/**
+ * JARVIS V7 Wave 4 (Lock 5) — Outbound Zero-Creepiness Friend-in-the-Room Sanitizer.
+ *
+ * Strictly prevents literal sensor, database, internal timing, or telemetry terminology from
+ * leaking into LLM instructions or spoken/chat companion lines.
+ */
+object ZeroCreepinessSanitizer {
+
+    private val FORBIDDEN_TELEMETRY_RULES: List<Pair<String, Regex>> = listOf(
+        "camera" to Regex("\\bcamera\\b", RegexOption.IGNORE_CASE),
+        "detected" to Regex("\\bdetected\\b", RegexOption.IGNORE_CASE),
+        "luma" to Regex("\\bluma\\b", RegexOption.IGNORE_CASE),
+        "facepalm" to Regex("\\bfacepalm\\b", RegexOption.IGNORE_CASE),
+        "slump" to Regex("\\bslump\\b", RegexOption.IGNORE_CASE),
+        "gaze" to Regex("\\bgaze\\b", RegexOption.IGNORE_CASE),
+        "450ms" to Regex("\\b450\\s*ms\\b", RegexOption.IGNORE_CASE),
+        "90 minutes" to Regex("\\b90\\s+minutes\\b", RegexOption.IGNORE_CASE),
+        "90-minute" to Regex("\\b90-minute\\b", RegexOption.IGNORE_CASE),
+        "tier " to Regex("\\btier\\s*[0-6]?\\b", RegexOption.IGNORE_CASE),
+        "telemetry" to Regex("\\btelemetry\\b", RegexOption.IGNORE_CASE),
+        "accelerometer" to Regex("\\baccelerometer\\b", RegexOption.IGNORE_CASE),
+        "SQLite" to Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE)
+    )
+
+    private val SCRUB_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
+        Regex("\\b(?:via|on|through)\\s+camera\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bcamera\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bdetected\\b", RegexOption.IGNORE_CASE) to "noticed",
+        Regex("\\bluma\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bfacepalm\\b", RegexOption.IGNORE_CASE) to "frustration",
+        Regex("\\bslump\\b", RegexOption.IGNORE_CASE) to "tiredness",
+        Regex("\\bgaze\\b", RegexOption.IGNORE_CASE) to "attention",
+        Regex("\\b450\\s*ms\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\b90\\s*-?\\s*minutes?\\b", RegexOption.IGNORE_CASE) to "a while",
+        Regex("\\btier\\s*[0-6]?\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\btelemetry\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\baccelerometer\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE) to ""
+    )
+
+    fun findForbiddenLeaks(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val found = ArrayList<String>(4)
+        for ((label, regex) in FORBIDDEN_TELEMETRY_RULES) {
+            if (regex.containsMatchIn(text)) {
+                found.add(label)
+            }
+        }
+        return found
+    }
+
+    fun containsForbiddenTelemetryLeak(text: String): Boolean = findForbiddenLeaks(text).isNotEmpty()
+
+    /**
+     * Audits and scrubs any literal sensor/telemetry wording, control tags, and tech jargon so
+     * JARVIS always speaks like a natural human friend rather than a surveillance dashboard.
+     */
+    fun sanitize(rawText: String, fallbackIfUnsafe: String = ""): String {
+        var clean = DirectedSpeechGate.stripControlTags(rawText)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (clean.isEmpty()) return ""
+
+        for ((pattern, replacement) in SCRUB_REPLACEMENTS) {
+            clean = pattern.replace(clean, replacement)
+        }
+        clean = clean
+            .replace(Regex("\\s+"), " ")
+            .replace(Regex("\\s+([,.!?—-])"), "$1")
+            .trim()
+
+        if (clean.isEmpty() ||
+            containsForbiddenTelemetryLeak(clean) ||
+            RealLifeHabitObserver.containsTechJargon(clean) ||
+            UnifiedMemoryRepository.containsBlockedPrivateSecret(clean)
+        ) {
+            return if (fallbackIfUnsafe.isNotBlank() && !containsForbiddenTelemetryLeak(fallbackIfUnsafe)) {
+                fallbackIfUnsafe.trim()
+            } else {
+                ""
+            }
+        }
+        return clean
+    }
+
+    fun audit(rawText: String): CreepinessAuditResult {
+        val leaks = findForbiddenLeaks(rawText)
+        val clean = sanitize(rawText)
+        return CreepinessAuditResult(
+            safe = leaks.isEmpty() && !RealLifeHabitObserver.containsTechJargon(rawText),
+            leakedTokens = leaks,
+            sanitizedText = clean
+        )
+    }
+}

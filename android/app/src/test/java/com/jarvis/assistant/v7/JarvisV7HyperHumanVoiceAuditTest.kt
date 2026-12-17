@@ -1,21 +1,34 @@
 package com.jarvis.assistant.v7
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
+import androidx.work.NetworkType
+import androidx.work.testing.TestListenableWorkerBuilder
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.LiveConnectionState
+import com.jarvis.assistant.hyperawareness.AbsenceAwarenessEngine
+import com.jarvis.assistant.hyperawareness.AbsenceTier
 import com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine
 import com.jarvis.assistant.hyperawareness.AntiRepetitionLedger
 import com.jarvis.assistant.hyperawareness.BackchannelBlendMode
 import com.jarvis.assistant.hyperawareness.BioClockPhase
 import com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset
+import com.jarvis.assistant.hyperawareness.CameraFrameSample
+import com.jarvis.assistant.hyperawareness.CameraMicroGesture
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
+import com.jarvis.assistant.hyperawareness.ConsumedInnerWorldSurface
 import com.jarvis.assistant.hyperawareness.ContextBudgetCandidate
 import com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
 import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.EmotionalMomentumState
+import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
+import com.jarvis.assistant.hyperawareness.InnerWorldEngine
+import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
+import com.jarvis.assistant.hyperawareness.InnerWorldWorker
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisBioClock
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
@@ -23,10 +36,22 @@ import com.jarvis.assistant.hyperawareness.MicroMacroAffectMatrix
 import com.jarvis.assistant.hyperawareness.ProsodySculptor
 import com.jarvis.assistant.hyperawareness.PsycheSessionMode
 import com.jarvis.assistant.hyperawareness.RealTimePsychePulse
+import com.jarvis.assistant.hyperawareness.SocialContextShield
 import com.jarvis.assistant.hyperawareness.StillnessGear
+import com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
 import com.jarvis.assistant.hyperawareness.VocalOnsetStyle
+import com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer
+import com.jarvis.assistant.memory.OpenCommitmentRecord
+import com.jarvis.assistant.memory.UnifiedTimelineRepository
+import com.jarvis.assistant.privacy.PrivacyShieldFirewall
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
 import com.jarvis.assistant.voice.GeminiLiveClient
+import com.jarvis.assistant.voice.GeminiModelResolver
+import com.jarvis.assistant.voice.ProactiveFollowUpMicController
+import com.jarvis.assistant.voice.ResponsePacingGear
+import com.jarvis.assistant.voice.SilentHoldMuteController
+import com.jarvis.assistant.voice.VapPauseClass
+import kotlinx.coroutines.runBlocking
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -37,25 +62,36 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * JARVIS V7 Ultimate — Wave 3 of 6 Dedicated Verification Suite (Gates 7–12):
+ * JARVIS V7 Ultimate — Waves 3–4 Dedicated Verification Suite (Gates 7–17):
  * - Gate 7: Elastic Neuro De-Saturation & BioPhase Equilibrium + Peak Celebration + Linear Decay
  * - Gate 8: Battery-Safe RealTimePsychePulse (1 Hz active only, 0 standby loops, lazy reconcile)
  * - Gate 9: ContextBudgetOrchestrator (<= 100 tokens, priority veto, !isModelSpeaking dispatch)
- * - Gate 10: 40-Turn Encrypted SQLite v20 AntiRepetitionLedger + Day-0 Wipe Parity
+ * - Gate 10: 40-Turn Encrypted SQLite AntiRepetitionLedger + Day-0 Wipe Parity
  * - Gate 11: Layer 1 EmotionalArcDirector (2/3/4 beats, <=0.45 delta, Turn-1 Sadness) + Layer 2 Matrix
  * - Gate 12: Layer 3 ProsodySculptor (Complete witGain=0.0 safety veto incl. Wingman Shield) + Live Affective
+ * - Gate 13: Layer 4 InnerWorld + Quota-Safe Google Search Grounding + SQLite v21 + WorkManager Safety
+ * - Gate 14: Layer 4 Contiguous 7-Tier Absence Gradient & Shielded 10s Auto-Mic
+ * - Gate 15: Layer 5 Debounced 7-Gesture Live Camera Engine + Low-Light Guard + Privacy Firewall
+ * - Gate 16: Layer 5 90-Minute Screen-Time Care Fusion + Multimodal VAP + <=100-Token Orchestration
+ * - Gate 17: Wave 4 Zero-Creepiness Outbound Sanitizer + Wave 4 Proof Line
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -72,6 +108,14 @@ class JarvisV7HyperHumanVoiceAuditTest {
         RealTimePsychePulse.resetForTesting()
         EmotionalArcDirector.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
+        InnerWorldEngine.resetToDay0(context)
+        AbsenceAwarenessEngine.clearForTesting()
+        UnifiedAmbientFusionEngine.clearForTesting()
+        SilentHoldMuteController.clearForTesting()
+        SocialContextShield.clearForTesting(context)
+        PrivacyShieldFirewall.setManualPause(false)
+        ProactiveFollowUpMicController.clearForTesting(context)
+        GeminiModelResolver.clearCacheForTesting()
     }
 
     @After
@@ -81,6 +125,14 @@ class JarvisV7HyperHumanVoiceAuditTest {
         EmotionalArcDirector.clearForTesting()
         AffectiveNeuroEngine.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
+        InnerWorldEngine.resetToDay0(context)
+        AbsenceAwarenessEngine.clearForTesting()
+        UnifiedAmbientFusionEngine.clearForTesting()
+        SilentHoldMuteController.clearForTesting()
+        SocialContextShield.clearForTesting(context)
+        PrivacyShieldFirewall.setManualPause(false)
+        ProactiveFollowUpMicController.clearForTesting(context)
+        GeminiModelResolver.clearCacheForTesting()
     }
 
     @Test
@@ -353,7 +405,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate10_antiRepetition40TurnEncryptedSqliteLedger_multilingualChecksAndDay0WipeParity() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(20, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(21, JarvisAutonomousDatabase.DB_VERSION)
 
         var ts = 1_760_020_000_000L
         for (i in 1..42) {
@@ -582,5 +634,625 @@ class JarvisV7HyperHumanVoiceAuditTest {
         }
 
         println("V7 Wave 3/6 (Elastic Neuro + Battery-Safe RealTimePsychePulse + 100-Token Budgeter + 40-Turn Ledger + Layers 1-3 + Turn-1 Sadness): PASS")
+    }
+
+    // =========================================================================
+    // WAVE 4 OF 6 — EXTREME LAYERS 4 & 5 VERIFICATION (GATES 13–17)
+    // =========================================================================
+
+    @Test
+    fun gate13_layer4InnerWorld_quotaSafeSearchGrounding_sqliteV21_andWorkManagerSafety(): Unit = runBlocking {
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        assertEquals(21, JarvisAutonomousDatabase.DB_VERSION)
+
+        // Read-only SQLite guard must not crash on readOnly handles (Lock 6)
+        val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath
+        SQLiteDatabase.openDatabase(roPath, null, SQLiteDatabase.OPEN_READONLY).use { roDb ->
+            assertTrue(roDb.isReadOnly)
+            db.ensureSupplementalPhase3SchemaLocked(roDb)
+        }
+
+        val t0 = 1_760_100_000_000L
+        InnerWorldEngine.clockOverrideForTesting = Clock.fixed(Instant.ofEpochMilli(t0), ZoneId.systemDefault())
+
+        // Verify Search Grounding JSON contract (Lock 2)
+        val searchPayload = InnerWorldEngine.buildSearchDiscoveryPayload("Kotlin Compose Canvas", t0)
+        val toolsArr = searchPayload.getJSONArray("tools")
+        assertTrue(toolsArr.getJSONObject(0).has("googleSearch"))
+        assertFalse(searchPayload.optJSONObject("generationConfig")?.has("responseMimeType") ?: false)
+
+        // Privacy scrubbing: ONLY sensitive seeds -> 0 API calls made
+        val apiCallCount = AtomicInteger(0)
+        val timelineRepo = UnifiedTimelineRepository.getInstance(context)
+        timelineRepo.upsertOpenCommitment(
+            OpenCommitmentRecord(
+                id = "c_sensitive",
+                summary = "HDFC netbanking password otp 441299 urgent",
+                createdAtMs = t0
+            )
+        )
+        val sensitiveOnlySkip = InnerWorldEngine.runCognitiveCycle(
+            context = context,
+            nowMillis = t0,
+            isOnlineOverride = true,
+            apiKeyOverride = "AIzaSyTestDummyKey123456789012345678901",
+            reflectionGenerator = {
+                apiCallCount.incrementAndGet()
+                "Should never invoke"
+            },
+            searchClientOverride = { _, _ ->
+                apiCallCount.incrementAndGet()
+                null
+            }
+        )
+        assertEquals(0, apiCallCount.get())
+        assertFalse(sensitiveOnlySkip.executed)
+
+        // Add safe active projects -> run cognitive cycle over MockWebServer via GeminiModelResolver
+        JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = t0)
+        InnerWorldEngine.clockOverrideForTesting = Clock.fixed(Instant.ofEpochMilli(t0), ZoneId.systemDefault())
+        timelineRepo.upsertOpenCommitment(
+            OpenCommitmentRecord(
+                id = "c_safe_1",
+                summary = "Android Compose Canvas animation sprint",
+                createdAtMs = t0
+            )
+        )
+        db.upsertPendingFollowUp(
+            com.jarvis.assistant.autoreply.PendingFollowUp(
+                id = "fu_safe_2",
+                senderName = "Work",
+                senderKey = "peer_work",
+                appPackage = "com.work.chat",
+                appLabel = "WorkChat",
+                summary = "Jetpack WorkManager optimization benchmark",
+                createdAtMs = t0,
+                sourceMessageId = "src_2",
+                triggerAtMillis = t0 + 3600_000L
+            )
+        )
+
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"candidates":[{"content":{"parts":[{"text":"Been thinking about that Canvas sprint and WorkManager tuning — seems close to clicking."}]}}]}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"candidates":[{"content":{"parts":[{"text":"Android announced a new Compose performance trace update today helpful for animation sprints."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://developer.android.com/compose","title":"Android Compose"}}]}}]}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"candidates":[{"content":{"parts":[{"text":"WorkManager 2.10 keeps battery-aware background jobs steady on newer Android releases."}]}}]}"""
+            )
+        )
+        server.start()
+        try {
+            val baseUrl = server.url("").toString()
+            GeminiModelResolver.baseUrlOverrideForTesting = baseUrl
+            InnerWorldEngine.generateContentBaseUrlOverrideForTesting = baseUrl
+            val testKey = "AIzaSyMockServerTestKey12345678901234567"
+
+            val res1 = InnerWorldEngine.runCognitiveCycle(
+                context = context,
+                nowMillis = t0,
+                isOnlineOverride = true,
+                apiKeyOverride = testKey
+            )
+            assertTrue(res1.executed)
+            assertTrue(res1.workerShouldSucceed)
+            assertTrue(res1.reflectionsCreated >= 1)
+            assertTrue(res1.discoveriesCreated >= 1)
+            assertEquals(2, InnerWorldEngine.getSearchQueriesUsedToday(context, t0))
+
+            // Encrypted persistence check (raw sqlite cipher columns != plaintext)
+            val savedReflects = db.getEligibleInnerWorldReflections(t0, limit = 10, includeSurfaced = true)
+            val savedDisc = db.getEligibleInnerWorldDiscoveries(t0, limit = 10, includeSurfaced = true)
+            assertTrue(savedReflects.isNotEmpty())
+            assertTrue(savedDisc.isNotEmpty())
+            assertTrue(savedDisc.first().sourceUrl.startsWith("https://"))
+            db.readableDatabase.rawQuery(
+                "SELECT reflection_enc FROM ${JarvisAutonomousDatabase.TABLE_INNER_WORLD_REFLECTIONS} LIMIT 1",
+                null
+            ).use { c ->
+                assertTrue(c.moveToFirst())
+                assertFalse(c.getString(0).contains("Canvas"))
+            }
+
+            // Enforce hard <= 4 daily search query cap across multiple cycles
+            for (extra in 1..4) {
+                InnerWorldEngine.runCognitiveCycle(
+                    context = context,
+                    nowMillis = t0 + extra * 1_000L,
+                    isOnlineOverride = true,
+                    apiKeyOverride = testKey,
+                    reflectionGenerator = { "Second thought $extra on your side quests." },
+                    searchClientOverride = { topic, _ ->
+                        InnerWorldDiscoveryRecord(
+                            id = "cap_$extra",
+                            topic = topic,
+                            summary = "Fresh note on $topic milestone $extra.",
+                            createdAtMs = t0 + extra * 1_000L
+                        )
+                    }
+                )
+            }
+            assertTrue(
+                "Daily search quota must never exceed 4 (got ${InnerWorldEngine.getSearchQueriesUsedToday(context, t0)})",
+                InnerWorldEngine.getSearchQueriesUsedToday(context, t0) <= InnerWorldEngine.MAX_DAILY_SEARCH_QUERIES
+            )
+
+            // Verify atomic single-surfacing + 24h TTL expiry + AntiRepetitionLedger recording
+            val firstSurface = InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = t0 + 10_000L)
+            assertNotNull(firstSurface)
+            // After 25h all 24h-TTL records expire cleanly
+            assertNull(InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = t0 + 25L * 3600_000L))
+
+            // Verify 429 / 403 returns graceful Result.success() (never infinite retry loop)
+            val retryServer = MockWebServer()
+            retryServer.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":429}}"""))
+            retryServer.start()
+            try {
+                InnerWorldEngine.generateContentBaseUrlOverrideForTesting = retryServer.url("").toString()
+                val res429 = InnerWorldEngine.runCognitiveCycle(
+                    context = context,
+                    nowMillis = t0 + 86_400_000L,
+                    isOnlineOverride = true,
+                    apiKeyOverride = testKey
+                )
+                assertTrue(res429.workerShouldSucceed)
+                assertEquals("quota_or_auth_graceful_skip", res429.skippedReason)
+            } finally {
+                retryServer.shutdown()
+            }
+        } finally {
+            server.shutdown()
+        }
+
+        // WorkManager constraints + uninitialized WorkManager safety + Worker Result.success()
+        val constraints = InnerWorldWorker.buildConstraints()
+        assertEquals(NetworkType.CONNECTED, constraints.requiredNetworkType)
+        assertTrue(constraints.requiresBatteryNotLow())
+        assertFalse(InnerWorldWorker.schedule(context))
+        val worker = TestListenableWorkerBuilder.from(context, InnerWorldWorker::class.java).build()
+        assertEquals(ListenableWorker.Result.success(), worker.doWork())
+
+        // Day-0 fresh wipe clears v21 InnerWorld tables & prefs completely
+        val wipe = JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = t0 + 2_000L)
+        assertTrue(wipe.success)
+        assertEquals(0, db.countInnerWorldReflections(includeSurfaced = true))
+        assertEquals(0, db.countInnerWorldDiscoveries(includeSurfaced = true))
+    }
+
+    @Test
+    fun gate14_layer4Contiguous7TierAbsenceGradient_andShielded10sAutoMicHandoff() {
+        val tBase = 1_760_200_000_000L
+
+        // Verify strictly contiguous half-open intervals [0, ∞) including 15 min & 20 min boundaries
+        assertEquals(AbsenceTier.TIER_0_SEAMLESS_PICKUP, AbsenceTier.resolveElapsedMs(0L))
+        assertEquals(AbsenceTier.TIER_0_SEAMLESS_PICKUP, AbsenceTier.resolveElapsedMs(2L * 60_000L))
+        assertEquals(AbsenceTier.TIER_1_MICRO_TRANSITION, AbsenceTier.resolveElapsedMs(3L * 60_000L))
+        assertEquals(AbsenceTier.TIER_1_MICRO_TRANSITION, AbsenceTier.resolveElapsedMs(15L * 60_000L))
+        assertEquals(AbsenceTier.TIER_1_MICRO_TRANSITION, AbsenceTier.resolveElapsedMs(20L * 60_000L))
+        assertEquals(AbsenceTier.TIER_1_MICRO_TRANSITION, AbsenceTier.resolveElapsedMs(29L * 60_000L + 59_000L))
+        assertEquals(AbsenceTier.TIER_2_BUDDY_VIBE_CHECK, AbsenceTier.resolveElapsedMs(30L * 60_000L))
+        assertEquals(AbsenceTier.TIER_3_INNER_WORLD_BRIDGE, AbsenceTier.resolveElapsedMs(2L * 3600_000L))
+        assertEquals(AbsenceTier.TIER_4_CYCLE_CONTINUITY, AbsenceTier.resolveElapsedMs(8L * 3600_000L))
+        assertEquals(AbsenceTier.TIER_5_CANDID_FRIEND_TEASE, AbsenceTier.resolveElapsedMs(24L * 3600_000L))
+        assertEquals(AbsenceTier.TIER_6_MULTILINGUAL_REUNION, AbsenceTier.resolveElapsedMs(72L * 3600_000L))
+        assertEquals(AbsenceTier.TIER_6_MULTILINGUAL_REUNION, AbsenceTier.resolveElapsedMs(120L * 3600_000L))
+
+        // Zero canned greetings across Hinglish, Banglish, English + repeat-ledger tracking
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        db.upsertInnerWorldDiscovery(
+            InnerWorldDiscoveryRecord(
+                id = "d_bridge_1",
+                topic = "Compose Canvas performance",
+                summary = "Compose 1.8 dropped a neat frame scheduling fix you were checking.",
+                urgent = true,
+                createdAtMs = tBase,
+                expiresAtMs = tBase + 24L * 3600_000L
+            )
+        )
+        listOf(
+            AssistantLanguage.HINGLISH,
+            AssistantLanguage.BENGLISH,
+            AssistantLanguage.ENGLISH
+        ).forEachIndexed { idx, lang ->
+            val assess = AbsenceAwarenessEngine.assessReturn(
+                context = context,
+                lastInteractionMs = tBase,
+                nowMillis = tBase + (idx + 3) * 3600_000L, // Tier 3 initially
+                language = lang,
+                consumeInnerWorld = (idx == 0)
+            )
+            assertFalse(AbsenceAwarenessEngine.containsBannedAbsenceCliche(assess.suggestedLine))
+            assertFalse(ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(assess.openerDirective))
+        }
+        // Consumed discovery cannot surface a second time
+        assertNull(InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = tBase + 10_000L))
+
+        // Shielded 10s Auto-Mic rules (Decision #2 + Lock 4): blocks all 6 forbidden states cleanly
+        val urgentCandidate = ConsumedInnerWorldSurface(
+            id = "u_1",
+            isDiscovery = true,
+            urgent = true,
+            topic = "Flight alert",
+            text = "Flight gate switched to Terminal 3 — abhi update kar doon?"
+        )
+        assertEquals(
+            "blocked_quiet_hours",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = true,
+                isQuietHoursOverride = true,
+                nowMillis = tBase
+            ).blockReason
+        )
+        SilentHoldMuteController.triggerVerbalMute(context, "shh")
+        assertEquals(
+            "blocked_silent_hold_mute",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = true,
+                isQuietHoursOverride = false,
+                nowMillis = tBase
+            ).blockReason
+        )
+        SilentHoldMuteController.clearForTesting()
+
+        SocialContextShield.activate(context, "wingman_test", nowMillis = tBase)
+        assertEquals(
+            "blocked_wingman_shield",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = true,
+                isQuietHoursOverride = false,
+                nowMillis = tBase
+            ).blockReason
+        )
+        SocialContextShield.clearForTesting(context)
+
+        assertEquals(
+            "blocked_active_call",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = true,
+                isCallActiveOverride = true,
+                isQuietHoursOverride = false,
+                nowMillis = tBase
+            ).blockReason
+        )
+        assertEquals(
+            "blocked_sadness_empathy_lock",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = true,
+                isSadnessEmpathyLockActive = true,
+                isCallActiveOverride = false,
+                isQuietHoursOverride = false,
+                nowMillis = tBase
+            ).blockReason
+        )
+        assertEquals(
+            "blocked_locked_without_earbuds",
+            AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+                context = context,
+                candidate = urgentCandidate,
+                isScreenUnlocked = false,
+                isEarbudsConnected = false,
+                isCallActiveOverride = false,
+                isQuietHoursOverride = false,
+                nowMillis = tBase
+            ).blockReason
+        )
+
+        // Allowed when screen unlocked in foreground -> opens 10s mic cleanly
+        var micOpenedCount = 0
+        val unlockedAllowed = AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+            context = context,
+            candidate = urgentCandidate,
+            isScreenUnlocked = true,
+            isEarbudsConnected = false,
+            isAppInForeground = true,
+            isCallActiveOverride = false,
+            isQuietHoursOverride = false,
+            nowMillis = tBase,
+            openMicSession = { micOpenedCount++ }
+        )
+        assertTrue(unlockedAllowed.allowed)
+        assertTrue(unlockedAllowed.shouldOpen10sMic)
+        assertEquals(1, micOpenedCount)
+        ProactiveFollowUpMicController.clearForTesting(context)
+
+        // Also allowed when locked WITH earbuds connected
+        val earbudsAllowed = AbsenceAwarenessEngine.evaluateProactiveAutoMicHandoff(
+            context = context,
+            candidate = urgentCandidate,
+            isScreenUnlocked = false,
+            isEarbudsConnected = true,
+            isAppInForeground = false,
+            isCallActiveOverride = false,
+            isQuietHoursOverride = false,
+            nowMillis = tBase
+        )
+        assertTrue(earbudsAllowed.allowed)
+    }
+
+    @Test
+    fun gate15_layer5Debounced7GestureCameraEngine_privacyFirewallAndLowLightGuard() {
+        val t0 = 1_760_300_000_000L
+
+        // Pure-Kotlin luma helper verification
+        assertTrue(UnifiedAmbientFusionEngine.computeMeanLuma0To1(byteArrayOf(0, 0, 0, 0)) < 0.05f)
+        assertTrue(UnifiedAmbientFusionEngine.computeMeanLuma0To1(byteArrayOf(-1, -1, -1, -1)) > 0.95f)
+
+        // 1. Blocked when Live Camera & Visual Co-Presence are OFF (Decision #3)
+        val idleRes = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(
+                lumaMean0To1 = 0.65f,
+                candidateGesture = CameraMicroGesture.HAND_WAVE,
+                confidence = 0.95f,
+                nowMs = t0
+            ),
+            isLiveCameraOrCoPresenceActive = false
+        )
+        assertFalse(idleRes.activeCameraGatePassed)
+        assertFalse(SilentHoldMuteController.shouldBlockAudioUplink())
+
+        // 2. Blocked by Privacy Firewall (Banking app + FLAG_SECURE)
+        val firewallRes = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(
+                lumaMean0To1 = 0.65f,
+                candidateGesture = CameraMicroGesture.HEAD_NOD,
+                confidence = 0.9f,
+                foregroundPackage = "com.phonepe.app",
+                isFlagSecureWindow = true,
+                nowMs = t0 + 100L
+            ),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertTrue(firewallRes.privacyBlocked)
+
+        // 3. Dark-room LOW_LIGHT_UNKNOWN suppresses false stranger / mute triggers
+        val darkRes = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(
+                lumaMean0To1 = 0.05f,
+                faceCount = 2,
+                isStrangerDetected = true,
+                candidateGesture = CameraMicroGesture.STRANGER_OR_MULTI_FACE,
+                confidence = 0.99f,
+                nowMs = t0 + 200L
+            ),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertTrue(darkRes.lowLightUnknown)
+        assertEquals(CameraMicroGesture.LOW_LIGHT_UNKNOWN, darkRes.confirmedGesture)
+        assertFalse(SocialContextShield.isActive(t0 + 200L))
+
+        // 4. Uniform >=450ms debounce: 1-frame 200ms flicker of FINGER_TO_LIPS MUST NOT mute
+        val flicker1 = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, candidateGesture = CameraMicroGesture.FINGER_TO_LIPS, confidence = 0.9f, nowMs = t0 + 1_000L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        val flicker2 = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, candidateGesture = CameraMicroGesture.FINGER_TO_LIPS, confidence = 0.9f, nowMs = t0 + 1_200L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertFalse(flicker1.debounced)
+        assertFalse(flicker2.debounced)
+        assertFalse(SilentHoldMuteController.shouldBlockAudioUplink())
+
+        // Sustained >= 450ms confirms FINGER_TO_LIPS -> SilentHoldMuteController engaged
+        val confirmedHush = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, candidateGesture = CameraMicroGesture.FINGER_TO_LIPS, confidence = 0.92f, nowMs = t0 + 1_500L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertTrue(confirmedHush.debounced)
+        assertTrue(confirmedHush.silentHoldTriggered)
+        assertTrue(SilentHoldMuteController.shouldBlockAudioUplink())
+        SilentHoldMuteController.clearForTesting()
+
+        // Debounced STRANGER_OR_MULTI_FACE (>= 450ms) triggers Wingman Shield + witGain zero
+        UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, faceCount = 2, isStrangerDetected = true, nowMs = t0 + 2_000L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        val multiFaceConfirmed = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, faceCount = 2, isStrangerDetected = true, nowMs = t0 + 2_500L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertTrue(multiFaceConfirmed.wingmanShieldTriggered)
+        assertTrue(multiFaceConfirmed.witGainForcedZero)
+        assertTrue(SocialContextShield.isActive(t0 + 2_500L))
+        SocialContextShield.clearForTesting(context)
+
+        // Debounced FACEPALM activates care softening & zero wit
+        UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, candidateGesture = CameraMicroGesture.FACEPALM, confidence = 0.9f, nowMs = t0 + 3_000L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        val facepalmConfirmed = UnifiedAmbientFusionEngine.processCameraFrame(
+            context = context,
+            sample = CameraFrameSample(0.6f, candidateGesture = CameraMicroGesture.FACEPALM, confidence = 0.9f, nowMs = t0 + 3_500L),
+            isLiveCameraOrCoPresenceActive = true
+        )
+        assertTrue(facepalmConfirmed.careSofteningActive)
+        assertTrue(facepalmConfirmed.witGainForcedZero)
+        assertTrue(UnifiedAmbientFusionEngine.isFatigueCareActive(t0 + 4_000L))
+    }
+
+    @Test
+    fun gate16_layer5NinetyMinuteCareFusion_multimodalVap_and100TokenOrchestration() {
+        val base = 1_760_400_000_000L
+        UnifiedTimelineRepository.getInstance(context).upsertOpenCommitment(
+            OpenCommitmentRecord(
+                id = "comm_care_90",
+                summary = "ship Wave 4 architecture review",
+                createdAtMs = base
+            )
+        )
+
+        // Streak starts, hits idle reset after >=10m gap, then builds uninterrupted 95 minutes
+        val start = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = true,
+            nowMillis = base,
+            pcActiveWindowOverride = "Android Studio - JarvisMainViewModel.kt"
+        )
+        assertFalse(start.due)
+        UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = false,
+            nowMillis = base + 12L * 60_000L
+        )
+        val restartedAt = base + 15L * 60_000L
+        UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = true,
+            nowMillis = restartedAt
+        )
+        val after50m = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = true,
+            nowMillis = restartedAt + 50L * 60_000L
+        )
+        assertFalse(after50m.due)
+
+        // Blocked by Wingman Shield even at 95m
+        val shieldedCare = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = true,
+            nowMillis = restartedAt + 95L * 60_000L,
+            wingmanShieldActive = true
+        )
+        assertFalse(shieldedCare.due)
+        assertEquals("blocked_wingman_shield", shieldedCare.blockedReason)
+
+        // Emits ONE warm-buddy care + commitment check-in line safely
+        val emittedCare = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+            context = context,
+            isScreenOrPcActive = true,
+            nowMillis = restartedAt + 96L * 60_000L,
+            pcActiveWindowOverride = "Android Studio - JarvisMainViewModel.kt",
+            wingmanShieldActive = false,
+            sadnessLockActive = false,
+            language = AssistantLanguage.HINGLISH
+        )
+        assertTrue(emittedCare.due)
+        assertTrue(emittedCare.continuousMinutes >= 90)
+        assertTrue(emittedCare.careDirective.contains("paani", ignoreCase = true) || emittedCare.careDirective.contains("break", ignoreCase = true))
+        assertTrue(emittedCare.careDirective.contains("ship Wave 4 architecture review", ignoreCase = true))
+        assertFalse(ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(emittedCare.careDirective))
+
+        // Multimodal VAP Fusion: GAZE_AWAY holds turn, HEAD_NOD shifts turn, FACEPALM softens pacing
+        val gazeHold = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
+            partialTranscript = "Yes I finished that part completely.",
+            silenceDurationMs = 950L,
+            utteranceDurationMs = 2_400L,
+            visualGestureOverride = CameraMicroGesture.GAZE_AWAY,
+            nowMillis = restartedAt + 97L * 60_000L
+        )
+        assertEquals(VapPauseClass.HOLD, gazeHold.finalVap.pauseClass)
+        assertTrue(gazeHold.multimodalAdjusted)
+
+        val nodShift = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
+            partialTranscript = "Umm so",
+            silenceDurationMs = 310L,
+            utteranceDurationMs = 1_500L,
+            visualGestureOverride = CameraMicroGesture.HEAD_NOD,
+            nowMillis = restartedAt + 97L * 60_000L
+        )
+        assertEquals(VapPauseClass.SHIFT, nodShift.finalVap.pauseClass)
+        assertTrue(nodShift.finalVap.shouldDispatchAudioStreamEnd)
+
+        val fatiguePacing = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
+            partialTranscript = "Everything broke again",
+            silenceDurationMs = 700L,
+            utteranceDurationMs = 2_000L,
+            visualGestureOverride = CameraMicroGesture.FACEPALM,
+            nowMillis = restartedAt + 97L * 60_000L
+        )
+        assertEquals(ResponsePacingGear.EMOTIONAL_OR_HURT, fatiguePacing.finalVap.pacingGear)
+
+        // Competing Wave 3 + Wave 4 candidates stay strictly <= 100 tokens inside ContextBudgetOrchestrator
+        val rec = JarvisAffectiveStateRecord(valence = 68f, arousal = 56f, attachment = 72f)
+        val arc = EmotionalArcDirector.planTurnArc("Let's check progress after that sprint", rec)
+        val mat = MicroMacroAffectMatrix.evaluate(arc, rec, CompanionBondStateRecord(bondScore = 160))
+        val pro = ProsodySculptor.sculpt(arc, mat, rec)
+        val wave4Cands = UnifiedAmbientFusionEngine.buildWave4ContextCandidates(
+            absenceAssessment = AbsenceAwarenessEngine.assessReturn(context, base, base + 4L * 3600_000L),
+            careResult = emittedCare,
+            nowMillis = restartedAt + 97L * 60_000L
+        )
+        val orchestrated = ContextBudgetOrchestrator.composeLiveWhisper(
+            arcPlan = arc,
+            matrixDecision = mat,
+            prosodyPlan = pro,
+            optionalSparkHint = "Extra long decorative curiosity callback that tests strict budget pruning when urgent signals stack up",
+            extraCandidates = wave4Cands + listOf(
+                ContextBudgetCandidate("filler_overflow_a", priority = 90, text = "Low priority filler text one two three four five six seven eight nine ten eleven twelve"),
+                ContextBudgetCandidate("filler_overflow_b", priority = 80, text = "Second low priority filler text one two three four five six seven eight nine ten")
+            )
+        )
+        assertTrue(
+            "Combined Wave 3+4 live whisper exceeded 100 tokens (${orchestrated.estimatedTokens})",
+            orchestrated.estimatedTokens <= ContextBudgetOrchestrator.MAX_WHISPER_TOKENS
+        )
+    }
+
+    @Test
+    fun gate17_zeroCreepinessSanitizer_blocksAllLiteralTelemetryTerms_andPrintsWave4Pass() {
+        val forbiddenTerms = listOf(
+            "camera",
+            "detected",
+            "luma",
+            "facepalm",
+            "slump",
+            "gaze",
+            "450ms",
+            "90 minutes",
+            "90-minute",
+            "tier 3",
+            "telemetry",
+            "accelerometer",
+            "SQLite"
+        )
+        forbiddenTerms.forEach { term ->
+            val dirty = "I saw via $term that you look tired right now."
+            assertTrue("Expected leak detection for '$term'", ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(dirty))
+            val sanitized = ZeroCreepinessSanitizer.sanitize(dirty)
+            assertFalse(
+                "Sanitizer leaked '$term' -> '$sanitized'",
+                ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(sanitized)
+            )
+        }
+
+        val auditSafe = ZeroCreepinessSanitizer.audit("Thoda paani pee le yaar, kaafi der se laga hai.")
+        assertTrue(auditSafe.safe)
+        assertTrue(auditSafe.leakedTokens.isEmpty())
+
+        println("V7 Wave 4/6 (Layer 4 InnerWorld+Search Discovery+7-Tier Absence + Layer 5 7-Gesture Ambient+90m Care Fusion+Multimodal VAP): PASS")
     }
 }

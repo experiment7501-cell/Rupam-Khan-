@@ -89,6 +89,7 @@ class ProactiveCompanionWorker(
         private const val PERIODIC_INTERVAL_MINUTES = 30L
 
         fun schedulePeriodicHeartbeat(context: Context) {
+            if (!WorkManager.isInitialized()) return
             runCatching {
                 val req = PeriodicWorkRequestBuilder<ProactiveCompanionWorker>(
                     PERIODIC_INTERVAL_MINUTES,
@@ -104,18 +105,21 @@ class ProactiveCompanionWorker(
                 NightlyRoastSynthesizerWorker.scheduleNightlySynthesis(context.applicationContext)
                 AutonomousDaydreamWorker.schedule(context.applicationContext)
                 DeepPatternReflectionWorker.schedule(context.applicationContext)
+                InnerWorldWorker.schedule(context.applicationContext)
             }.onFailure { err ->
                 Log.w(TAG, "Unable to schedule periodic companion heartbeat: ${err.message}")
             }
         }
 
         fun cancelPeriodicHeartbeat(context: Context) {
+            if (!WorkManager.isInitialized()) return
             kotlin.runCatching<Unit> {
                 val wm = WorkManager.getInstance(context.applicationContext)
                 wm.cancelUniqueWork(UNIQUE_PERIODIC_WORK)
                 NightlyRoastSynthesizerWorker.cancelNightlySynthesis(context.applicationContext)
                 AutonomousDaydreamWorker.cancel(context.applicationContext)
                 wm.cancelUniqueWork(DeepPatternReflectionWorker.UNIQUE_REFLECTION_WORK)
+                InnerWorldWorker.cancel(context.applicationContext)
                 Unit
             }
         }

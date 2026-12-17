@@ -411,7 +411,7 @@ class WhatsAppNotificationAuditAndRebindTest {
     @Test
     fun onNotificationPosted_logsSkippedAuditRowForHaanAndEveryOperationalSkipPath() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(20, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(21, JarvisAutonomousDatabase.DB_VERSION)
 
         configureBusyAutoReply()
         val repo = UserConfigRepository.getInstance(context)

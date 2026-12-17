@@ -43,6 +43,8 @@ import com.jarvis.assistant.hyperawareness.ParkedConversationThreadRecord
 import com.jarvis.assistant.hyperawareness.PersonalityCalibrationWeightRecord
 import com.jarvis.assistant.hyperawareness.SelfEvolutionLogRecord
 import com.jarvis.assistant.hyperawareness.SelfEvolutionMilestoneType
+import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
+import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
 import com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord
 import com.jarvis.assistant.pcautomation.PcActionAuditRecord
 import com.jarvis.assistant.pcautomation.PcLearnedSkillRecord
@@ -343,6 +345,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (db.isReadOnly) return
         if (oldVersion < 7) {
             runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CALLS") }
             runCatching { db.execSQL("DROP TABLE IF EXISTS $LEGACY_TABLE_CONTACT_LANGUAGE") }
@@ -837,6 +840,38 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V7 Wave 4 Additive Encrypted Inner World Reflections & Search-Grounded Discoveries (DB_VERSION = 21)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_INNER_WORLD_REFLECTIONS (
+                id TEXT PRIMARY KEY,
+                source_category TEXT NOT NULL,
+                reflection_enc TEXT NOT NULL,
+                novelty_score REAL NOT NULL DEFAULT 0.5,
+                urgent INTEGER NOT NULL DEFAULT 0,
+                surfaced INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_INNER_WORLD_DISCOVERIES (
+                id TEXT PRIMARY KEY,
+                topic_enc TEXT NOT NULL,
+                summary_enc TEXT NOT NULL,
+                source_url_enc TEXT NOT NULL DEFAULT '',
+                source_title_enc TEXT NOT NULL DEFAULT '',
+                urgent INTEGER NOT NULL DEFAULT 0,
+                surfaced INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -934,8 +969,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Volatile
     private var supplementalSchemaEnsured = false
 
-    private fun ensureSupplementalPhase3SchemaLocked(db: SQLiteDatabase) {
-        if (supplementalSchemaEnsured) return
+    internal fun ensureSupplementalPhase3SchemaLocked(db: SQLiteDatabase) {
+        if (supplementalSchemaEnsured || db.isReadOnly) return
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
@@ -968,6 +1003,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_REFLECTIONS_ACTIVE ON $TABLE_INNER_WORLD_REFLECTIONS(surfaced, expires_at_ms DESC, novelty_score DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_DISCOVERIES_ACTIVE ON $TABLE_INNER_WORLD_DISCOVERIES(surfaced, expires_at_ms DESC, created_at_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -1073,6 +1110,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_REFLECTIONS_ACTIVE ON $TABLE_INNER_WORLD_REFLECTIONS(surfaced, expires_at_ms DESC, novelty_score DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_DISCOVERIES_ACTIVE ON $TABLE_INNER_WORLD_DISCOVERIES(surfaced, expires_at_ms DESC, created_at_ms DESC)")
     }
 
     @Synchronized
@@ -1276,6 +1315,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
             writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
             writableDatabase.delete(TABLE_ANTI_REPETITION_LEDGER, null, null)
+            writableDatabase.delete(TABLE_INNER_WORLD_REFLECTIONS, null, null)
+            writableDatabase.delete(TABLE_INNER_WORLD_DISCOVERIES, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -5369,6 +5410,218 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return writableDatabase.delete(TABLE_ANTI_REPETITION_LEDGER, null, null)
     }
 
+    // =========================================================================
+    // V7 Wave 4: Encrypted Inner World Reflections & Search-Grounded Discoveries
+    // =========================================================================
+
+    @Synchronized
+    fun upsertInnerWorldReflection(record: InnerWorldReflectionRecord) {
+        if (record.id.isBlank() || record.reflectionText.isBlank()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("id", record.id.trim())
+            put("source_category", record.sourceCategory.trim().ifEmpty { "GENERAL" })
+            put("reflection_enc", encryptField(record.reflectionText.trim()))
+            put("novelty_score", record.noveltyScore.coerceIn(0f, 1f))
+            put("urgent", if (record.urgent) 1 else 0)
+            put("surfaced", if (record.surfaced) 1 else 0)
+            put("created_at_ms", record.createdAtMs)
+            put("expires_at_ms", record.expiresAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_INNER_WORLD_REFLECTIONS,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    @Synchronized
+    fun getEligibleInnerWorldReflections(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 6,
+        includeSurfaced: Boolean = false
+    ): List<InnerWorldReflectionRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 30)
+        val where = if (includeSurfaced) {
+            "expires_at_ms > ?"
+        } else {
+            "surfaced = 0 AND expires_at_ms > ?"
+        }
+        val out = ArrayList<InnerWorldReflectionRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT id, source_category, reflection_enc, novelty_score, urgent, surfaced, created_at_ms, expires_at_ms
+            FROM $TABLE_INNER_WORLD_REFLECTIONS
+            WHERE $where
+            ORDER BY urgent DESC, novelty_score DESC, created_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(nowMs.toString(), safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val text = decryptField(c.getString(2).orEmpty()).trim()
+                if (text.isNotEmpty()) {
+                    out.add(
+                        InnerWorldReflectionRecord(
+                            id = c.getString(0).orEmpty(),
+                            sourceCategory = c.getString(1).orEmpty(),
+                            reflectionText = text,
+                            noveltyScore = c.getFloat(3),
+                            urgent = c.getInt(4) == 1,
+                            surfaced = c.getInt(5) == 1,
+                            createdAtMs = c.getLong(6),
+                            expiresAtMs = c.getLong(7)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markInnerWorldReflectionSurfaced(id: String): Int {
+        if (id.isBlank()) return 0
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("surfaced", 1) }
+        return writableDatabase.update(
+            TABLE_INNER_WORLD_REFLECTIONS,
+            cv,
+            "id = ? AND surfaced = 0",
+            arrayOf(id.trim())
+        )
+    }
+
+    @Synchronized
+    fun pruneExpiredInnerWorldReflections(nowMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(
+            TABLE_INNER_WORLD_REFLECTIONS,
+            "expires_at_ms <= ?",
+            arrayOf(nowMs.toString())
+        )
+    }
+
+    @Synchronized
+    fun countInnerWorldReflections(includeSurfaced: Boolean = true): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val sql = if (includeSurfaced) {
+            "SELECT COUNT(*) FROM $TABLE_INNER_WORLD_REFLECTIONS"
+        } else {
+            "SELECT COUNT(*) FROM $TABLE_INNER_WORLD_REFLECTIONS WHERE surfaced = 0"
+        }
+        writableDatabase.rawQuery(sql, null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
+    fun upsertInnerWorldDiscovery(record: InnerWorldDiscoveryRecord) {
+        if (record.id.isBlank() || record.summary.isBlank()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("id", record.id.trim())
+            put("topic_enc", encryptField(record.topic.trim()))
+            put("summary_enc", encryptField(record.summary.trim()))
+            put("source_url_enc", encryptField(record.sourceUrl.trim()))
+            put("source_title_enc", encryptField(record.sourceTitle.trim()))
+            put("urgent", if (record.urgent) 1 else 0)
+            put("surfaced", if (record.surfaced) 1 else 0)
+            put("created_at_ms", record.createdAtMs)
+            put("expires_at_ms", record.expiresAtMs)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_INNER_WORLD_DISCOVERIES,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    @Synchronized
+    fun getEligibleInnerWorldDiscoveries(
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 6,
+        includeSurfaced: Boolean = false
+    ): List<InnerWorldDiscoveryRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 30)
+        val where = if (includeSurfaced) {
+            "expires_at_ms > ?"
+        } else {
+            "surfaced = 0 AND expires_at_ms > ?"
+        }
+        val out = ArrayList<InnerWorldDiscoveryRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT id, topic_enc, summary_enc, source_url_enc, source_title_enc, urgent, surfaced, created_at_ms, expires_at_ms
+            FROM $TABLE_INNER_WORLD_DISCOVERIES
+            WHERE $where
+            ORDER BY urgent DESC, created_at_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(nowMs.toString(), safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val summary = decryptField(c.getString(2).orEmpty()).trim()
+                if (summary.isNotEmpty()) {
+                    out.add(
+                        InnerWorldDiscoveryRecord(
+                            id = c.getString(0).orEmpty(),
+                            topic = decryptField(c.getString(1).orEmpty()).trim(),
+                            summary = summary,
+                            sourceUrl = decryptField(c.getString(3).orEmpty()).trim(),
+                            sourceTitle = decryptField(c.getString(4).orEmpty()).trim(),
+                            urgent = c.getInt(5) == 1,
+                            surfaced = c.getInt(6) == 1,
+                            createdAtMs = c.getLong(7),
+                            expiresAtMs = c.getLong(8)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markInnerWorldDiscoverySurfaced(id: String): Int {
+        if (id.isBlank()) return 0
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply { put("surfaced", 1) }
+        return writableDatabase.update(
+            TABLE_INNER_WORLD_DISCOVERIES,
+            cv,
+            "id = ? AND surfaced = 0",
+            arrayOf(id.trim())
+        )
+    }
+
+    @Synchronized
+    fun pruneExpiredInnerWorldDiscoveries(nowMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(
+            TABLE_INNER_WORLD_DISCOVERIES,
+            "expires_at_ms <= ?",
+            arrayOf(nowMs.toString())
+        )
+    }
+
+    @Synchronized
+    fun countInnerWorldDiscoveries(includeSurfaced: Boolean = true): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val sql = if (includeSurfaced) {
+            "SELECT COUNT(*) FROM $TABLE_INNER_WORLD_DISCOVERIES"
+        } else {
+            "SELECT COUNT(*) FROM $TABLE_INNER_WORLD_DISCOVERIES WHERE surfaced = 0"
+        }
+        writableDatabase.rawQuery(sql, null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -5419,7 +5672,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 20
+        const val DB_VERSION = 21
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -5455,6 +5708,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_PC_TUNNEL_CREDENTIALS = "pc_tunnel_credentials"
         const val TABLE_PC_SYNC_DEDUP_LEDGER = "pc_sync_dedup_ledger"
         const val TABLE_ANTI_REPETITION_LEDGER = "anti_repetition_ledger"
+        const val TABLE_INNER_WORLD_REFLECTIONS = "inner_world_reflections"
+        const val TABLE_INNER_WORLD_DISCOVERIES = "inner_world_discoveries"
         private const val PC_TUNNEL_PRIMARY_SLOT_ID = "primary_pc_v56"
         private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
@@ -5490,6 +5745,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_PC_AUDIT_TS = "idx_pc_action_audit_ts"
         const val IDX_PC_AUDIT_CAP = "idx_pc_action_audit_cap"
         const val IDX_ANTI_REP_SLOT_TS = "idx_anti_repetition_slot_ts"
+        const val IDX_INNER_REFLECTIONS_ACTIVE = "idx_inner_world_reflections_active"
+        const val IDX_INNER_DISCOVERIES_ACTIVE = "idx_inner_world_discoveries_active"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

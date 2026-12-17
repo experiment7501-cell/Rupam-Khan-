@@ -1025,8 +1025,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 val shieldActiveNow = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(liveNowMs)
                                 val livePriorityActive = !JarvisGlobalArbitrator.isClearForCompanion().first &&
                                     JarvisGlobalArbitrator.state.value.activeTier != ArbitratorPriorityTier.P2_LIVE_VOICE_DIRECT
-                                val liveStressScore = com.jarvis.assistant.hyperawareness.EmotionalArcDirector
-                                    .inferAcousticStress(liveAcousticSnapshot)
+                                val fatigueCareBoost = if (com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine.isFatigueCareActive(liveNowMs)) 0.72f else 0.0f
+                                val liveStressScore = maxOf(
+                                    com.jarvis.assistant.hyperawareness.EmotionalArcDirector.inferAcousticStress(liveAcousticSnapshot),
+                                    fatigueCareBoost
+                                )
+                                com.jarvis.assistant.hyperawareness.InnerWorldEngine.recordUserInteractionTimestamp(appContext, liveNowMs)
                                 val arcPlan = com.jarvis.assistant.hyperawareness.EmotionalArcDirector.planTurnArc(
                                     userText = text.trim(),
                                     affectiveState = liveUpdatedAff,
@@ -1036,6 +1040,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     wingmanShieldActive = shieldActiveNow,
                                     isPriorityP1ToP3Active = livePriorityActive
                                 )
+                                val liveCareResult = com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
+                                    .recordScreenActivityAndEvaluateCare(
+                                        context = appContext,
+                                        isScreenOrPcActive = true,
+                                        nowMillis = liveNowMs,
+                                        wingmanShieldActive = shieldActiveNow,
+                                        sadnessLockActive = arcPlan.sadnessEmpathyLock,
+                                        language = settingsStore.current.language
+                                    )
                                 com.jarvis.assistant.hyperawareness.RealTimePsychePulse.onTurnAffectiveUpdate(
                                     affectiveState = liveUpdatedAff,
                                     sadnessLockActive = arcPlan.sadnessEmpathyLock,
@@ -1063,7 +1076,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     isPriorityP1ToP3Active = livePriorityActive,
                                     bondStageNumber = liveStage.stageNumber
                                 )
-                                val legacyFeelingHint = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
+                                val rawLegacyFeelingHint = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
                                     bioClockPhase = liveBioPhase,
                                     dominantDrive = liveUpdatedAff.dominantDrive,
                                     vocalCue = vocalDecision.voiceOnlyCue,
@@ -1075,6 +1088,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     opinionHint = if (liveOpinionEval?.gateOpen == true) liveOpinionEval.promptLine else "",
                                     parkedThreadHint = liveParkedThread?.topicSummary.orEmpty()
                                 )
+                                val legacyFeelingHint = com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer.sanitize(rawLegacyFeelingHint)
+                                val wave4Candidates = com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
+                                    .buildWave4ContextCandidates(
+                                        careResult = liveCareResult,
+                                        nowMillis = liveNowMs
+                                    )
                                 val orchestrated = com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator.composeLiveWhisper(
                                     arcPlan = arcPlan,
                                     matrixDecision = matrixDecision,
@@ -1082,7 +1101,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     wingmanShieldActive = shieldActiveNow,
                                     isPriorityP1ToP3Active = livePriorityActive,
                                     acousticStress = liveStressScore,
-                                    optionalSparkHint = legacyFeelingHint
+                                    optionalSparkHint = legacyFeelingHint,
+                                    extraCandidates = wave4Candidates
                                 )
                                 if (orchestrated.whisperText.isNotBlank() && _liveState.value.isActive) {
                                     com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
@@ -2206,9 +2226,42 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             ""
         }
+        val wave4AbsenceAssessment = if (!wasIncognito && !isConnectivityResume) {
+            runCatching {
+                com.jarvis.assistant.hyperawareness.AbsenceAwarenessEngine.assessReturn(
+                    context = appContext,
+                    nowMillis = nowMs,
+                    language = returnContext.resolvedLanguage,
+                    contextShifted = greetingDecision.shouldSpeakOpening,
+                    wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
+                    consumeInnerWorld = true
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+        if (!wasIncognito) {
+            com.jarvis.assistant.hyperawareness.InnerWorldEngine.recordUserInteractionTimestamp(appContext, nowMs)
+            com.jarvis.assistant.hyperawareness.InnerWorldWorker.schedule(appContext, nowMs)
+            runCatching {
+                com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+                    context = appContext,
+                    isScreenOrPcActive = true,
+                    nowMillis = nowMs,
+                    wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
+                    language = returnContext.resolvedLanguage
+                )
+            }
+        }
+        val combinedReentryDirective = listOf(
+            greetingDecision.reentryDirective,
+            wave4AbsenceAssessment?.openerDirective.orEmpty()
+        ).filter { it.isNotBlank() }
+            .joinToString(" ")
+            .let { com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer.sanitize(it) }
         val (budgetedMemoryBlock, budgetedReentryDirective) = SituationalGreetingEngine.fitWithinCombinedBudget(
             dailyMemoryBlock = rawDailyMemoryBlock,
-            reentryDirective = greetingDecision.reentryDirective
+            reentryDirective = combinedReentryDirective
         )
 
         val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
@@ -2367,6 +2420,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         lastLiveSessionStoppedAtMs = stoppedAtMs
         stopScreenVision()
         liveClient.disconnect()
+        com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine.processCameraFrame(
+            context = appContext,
+            sample = com.jarvis.assistant.hyperawareness.CameraFrameSample(
+                lumaMean0To1 = 0.5f,
+                nowMs = stoppedAtMs
+            ),
+            isLiveCameraOrCoPresenceActive = false
+        )
         com.jarvis.assistant.hyperawareness.RealTimePsychePulse.stopToStandby()
         com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordAudioUnderrunCount(
             audioEngine.currentUnderrunCount()
@@ -2575,6 +2636,54 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun onCameraFrameCaptured(base64Jpeg: String) {
         if (_liveState.value.isConnected) {
             liveClient.sendVisionJpegFrame(base64Jpeg)
+        }
+        val isActiveCamera = _liveState.value.cameraVisionActive ||
+            com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active
+        if (!isActiveCamera || base64Jpeg.isBlank()) return
+        viewModelScope.launch(Dispatchers.Default) {
+            val lumaMean = runCatching {
+                val rawBytes = android.util.Base64.decode(base64Jpeg, android.util.Base64.DEFAULT)
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 16 }
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+                    ?: return@runCatching 0.5f
+                try {
+                    val w = bmp.width.coerceAtLeast(1)
+                    val h = bmp.height.coerceAtLeast(1)
+                    var sum = 0.0
+                    var count = 0
+                    val stepX = (w / 12).coerceAtLeast(1)
+                    val stepY = (h / 12).coerceAtLeast(1)
+                    var y = 0
+                    while (y < h) {
+                        var x = 0
+                        while (x < w) {
+                            val px = bmp.getPixel(x, y)
+                            val r = (px shr 16) and 0xFF
+                            val g = (px shr 8) and 0xFF
+                            val b = px and 0xFF
+                            sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                            count++
+                            x += stepX
+                        }
+                        y += stepY
+                    }
+                    if (count > 0) (sum / count).toFloat().coerceIn(0f, 1f) else 0.5f
+                } finally {
+                    bmp.recycle()
+                }
+            }.getOrDefault(0.5f)
+
+            com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine.processCameraFrame(
+                context = appContext,
+                sample = com.jarvis.assistant.hyperawareness.CameraFrameSample(
+                    lumaMean0To1 = lumaMean,
+                    nowMs = System.currentTimeMillis()
+                ),
+                isLiveCameraOrCoPresenceActive = _liveState.value.cameraVisionActive ||
+                    com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                audioEngine = audioEngine,
+                liveClient = liveClient
+            )
         }
     }
 
@@ -3011,6 +3120,38 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     currentRegister = currentSettings.language
                 )
                 val v6ActiveRegister = v6LangResolution.activeRegister
+                val chatAbsenceAssessment = runCatching {
+                    com.jarvis.assistant.hyperawareness.AbsenceAwarenessEngine.assessReturn(
+                        context = appContext,
+                        nowMillis = v5NowMs,
+                        language = v6ActiveRegister,
+                        wingmanShieldActive = chatShieldNow,
+                        consumeInnerWorld = true
+                    )
+                }.getOrNull()
+                com.jarvis.assistant.hyperawareness.InnerWorldEngine.recordUserInteractionTimestamp(appContext, v5NowMs)
+                val chatCareResult = runCatching {
+                    com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+                        context = appContext,
+                        isScreenOrPcActive = true,
+                        nowMillis = v5NowMs,
+                        wingmanShieldActive = chatShieldNow,
+                        sadnessLockActive = chatArc.sadnessEmpathyLock,
+                        language = v6ActiveRegister
+                    )
+                }.getOrNull()
+                val chatWave4Cue = com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
+                    .buildWave4ContextCandidates(
+                        absenceAssessment = chatAbsenceAssessment?.takeIf { it.shouldTriggerGreeting },
+                        careResult = chatCareResult,
+                        nowMillis = v5NowMs
+                    )
+                    .joinToString(" | ") { it.text }
+                    .let { com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer.sanitize(it) }
+                val chatVocalAndWave4Cue = listOf(v5VocalCue, chatWave4Cue)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" | ")
+                    .take(240)
                 if (v6LangResolution.switchedExplicitly) {
                     val targetMode = if (currentSettings.languageMode.isStrictLock) {
                         com.jarvis.assistant.data.LanguageMode.fromLegacyLanguage(v6ActiveRegister)
@@ -3050,7 +3191,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     ambientWorldAnchorLine = v5AmbientAnchor,
                     patternOrChapterLine = v5PatternLine,
                     loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
-                    vocalDeliveryCue = v5VocalCue
+                    vocalDeliveryCue = chatVocalAndWave4Cue
                 )
                 val declarations = AssistantPersonality.buildFunctionDeclarations(
                     hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
