@@ -56,8 +56,10 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -713,26 +715,27 @@ class JarvisV7HyperHumanVoiceAuditTest {
         )
 
         val server = MockWebServer()
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
-            )
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"candidates":[{"content":{"parts":[{"text":"Been thinking about that Canvas sprint and WorkManager tuning — seems close to clicking."}]}}]}"""
-            )
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"candidates":[{"content":{"parts":[{"text":"Android announced a new Compose performance trace update today helpful for animation sprints."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://developer.android.com/compose","title":"Android Compose"}}]}}]}"""
-            )
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"candidates":[{"content":{"parts":[{"text":"WorkManager 2.10 keeps battery-aware background jobs steady on newer Android releases."}]}}]}"""
-            )
-        )
+        val modelsJson = """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+        val reflectionJson = """{"candidates":[{"content":{"parts":[{"text":"Been thinking about that Canvas sprint and background task tuning — seems close to clicking."}]}}]}"""
+        val discoveryJson = """{"candidates":[{"content":{"parts":[{"text":"Android announced a new Compose performance trace update today helpful for animation sprints."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://developer.android.com/compose","title":"Android Compose"}}]}}]}"""
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("/models?") -> MockResponse().setResponseCode(200).setBody(modelsJson)
+                    path.contains(":generateContent") -> {
+                        val body = request.body.readUtf8()
+                        if (body.contains("googleSearch")) {
+                            MockResponse().setResponseCode(200).setBody(discoveryJson)
+                        } else {
+                            MockResponse().setResponseCode(200).setBody(reflectionJson)
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(200).setBody("{}")
+                }
+            }
+        }
         server.start()
         try {
             val baseUrl = server.url("").toString()
@@ -1133,12 +1136,27 @@ class JarvisV7HyperHumanVoiceAuditTest {
             isScreenOrPcActive = true,
             nowMillis = restartedAt
         )
+        for (m in 5..50 step 5) {
+            UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+                context = context,
+                isScreenOrPcActive = true,
+                nowMillis = restartedAt + m * 60_000L
+            )
+        }
         val after50m = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
             context = context,
             isScreenOrPcActive = true,
             nowMillis = restartedAt + 50L * 60_000L
         )
         assertFalse(after50m.due)
+
+        for (m in 55..90 step 5) {
+            UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
+                context = context,
+                isScreenOrPcActive = true,
+                nowMillis = restartedAt + m * 60_000L
+            )
+        }
 
         // Blocked by Wingman Shield even at 95m
         val shieldedCare = UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
