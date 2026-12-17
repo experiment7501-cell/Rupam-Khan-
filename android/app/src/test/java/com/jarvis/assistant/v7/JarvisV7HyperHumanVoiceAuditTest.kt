@@ -92,7 +92,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             assertTrue("Equilibrium A for $phase out of range: $eqA", eqA in 45f..55f)
         }
 
-        JarvisBioClock.setSimulatedPreset(BioClockSimulatedPreset.AFTERNOON_2PM, nowMillis = 1_760_000_000_000L)
+        JarvisBioClock.setSimulatedPreset(BioClockSimulatedPreset.PEAK_DAY_2PM, nowMillis = 1_760_000_000_000L)
         val db = JarvisAutonomousDatabase.getInstance(context)
         db.upsertAffectiveState(
             JarvisAffectiveStateRecord(
