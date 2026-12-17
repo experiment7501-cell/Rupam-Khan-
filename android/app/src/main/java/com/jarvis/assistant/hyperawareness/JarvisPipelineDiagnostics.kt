@@ -53,7 +53,11 @@ data class LastTurnPipelineSnapshot(
     val underrunCount: Int = 0,
     val bargeInCount: Int = 0,
     val lastBargeInLatencyMs: Long = 0L,
-    val soulPromptTokens: Int = 0
+    val soulPromptTokens: Int = 0,
+    val sadnessEmpathyLockActive: Boolean = false,
+    val witGain: Float = 0.0f,
+    val stillnessGear: String = "NATURAL_FLOW",
+    val orchestratedWhisperTokens: Int = 0
 )
 
 /**

@@ -116,7 +116,7 @@ class JarvisZeroTouchPcTunnelTest {
     // -------------------------------------------------------------------------
     @Test
     fun scenario02_qrAndManualPairing_persistsEncryptedCredentialsInSqliteV19() {
-        assertEquals(19, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(20, JarvisAutonomousDatabase.DB_VERSION)
 
         // 1-line jarvis-pair://v1 QR / paste bundle
         val qrUri = "jarvis-pair://v1?url=wss%3A%2F%2F192.168.1.55%3A8766&token=$sampleToken" +

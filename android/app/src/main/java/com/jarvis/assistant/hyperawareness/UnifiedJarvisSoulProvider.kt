@@ -325,7 +325,12 @@ object UnifiedJarvisSoulProvider {
         if (resolvedVocalCue.isNotBlank()) {
             appendLine("V5 Voice-Only Delivery Cue: $resolvedVocalCue")
         }
+        appendLine("V7 Fluid Baseline: ${RealTimePsychePulse.buildFluidSessionSetupBaseline(payload.bioClockPhase, effectiveStage.stageNumber)}")
         appendLine("V5 OpinionGate: ${if (v5Slots.opinionGateOpen) "OPEN (Subjective banter — share Top-1 personal taste warmly)" else "CLOSED"}")
+        val antiRepBlock = AntiRepetitionLedger.buildNegativeConstraintsBlock(maxWords = 24)
+        if (antiRepBlock.isNotBlank() && !payload.isPriorityP1ToP3Active) {
+            appendLine(antiRepBlock)
+        }
         appendLine("[/UNIFIED_LIVE_STATE]")
 
         // Deterministic 3-Mode Session Entry Directive

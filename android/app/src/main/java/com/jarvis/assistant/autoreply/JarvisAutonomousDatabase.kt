@@ -823,6 +823,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V7 Wave 3 Additive Encrypted 40-Turn Anti-Repetition Ledger (DB_VERSION = 20)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_ANTI_REPETITION_LEDGER (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slot_type TEXT NOT NULL,
+                norm_key TEXT NOT NULL,
+                entry_enc TEXT NOT NULL,
+                lang_code TEXT NOT NULL DEFAULT 'hinglish',
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -953,6 +967,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -1057,6 +1072,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
     }
 
     @Synchronized
@@ -1259,6 +1275,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
             writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
             writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
+            writableDatabase.delete(TABLE_ANTI_REPETITION_LEDGER, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -5258,6 +5275,100 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    @Synchronized
+    fun recordAntiRepetitionEntry(
+        slotType: String,
+        normKey: String,
+        rawEntry: String = normKey,
+        langCode: String = "hinglish",
+        createdAtMs: Long = System.currentTimeMillis(),
+        maxPerSlot: Int = 40
+    ) {
+        val cleanSlot = slotType.trim().uppercase(Locale.ROOT)
+        val cleanKey = normKey.trim()
+        if (cleanSlot.isEmpty() || cleanKey.isEmpty()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeMax = maxPerSlot.coerceIn(10, 120)
+        val cv = ContentValues().apply {
+            put("slot_type", cleanSlot)
+            put("norm_key", cleanKey.take(160))
+            put("entry_enc", encryptField(rawEntry.trim().take(240)))
+            put("lang_code", langCode.trim().lowercase(Locale.ROOT).ifBlank { "hinglish" })
+            put("created_at_ms", createdAtMs)
+        }
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.insert(TABLE_ANTI_REPETITION_LEDGER, null, cv)
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_ANTI_REPETITION_LEDGER
+                WHERE slot_type = ?
+                  AND id NOT IN (
+                    SELECT id FROM $TABLE_ANTI_REPETITION_LEDGER
+                    WHERE slot_type = ?
+                    ORDER BY created_at_ms DESC, id DESC
+                    LIMIT ?
+                  )
+                """.trimIndent(),
+                arrayOf(cleanSlot, cleanSlot, safeMax.toString())
+            )
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun getRecentAntiRepetitionEntries(
+        slotType: String,
+        limit: Int = 40
+    ): List<String> {
+        val cleanSlot = slotType.trim().uppercase(Locale.ROOT)
+        if (cleanSlot.isEmpty()) return emptyList()
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 120)
+        val out = ArrayList<String>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT norm_key, entry_enc FROM $TABLE_ANTI_REPETITION_LEDGER
+            WHERE slot_type = ?
+            ORDER BY created_at_ms DESC, id DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(cleanSlot, safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val normKey = c.getString(0).orEmpty().trim()
+                val decrypted = decryptField(c.getString(1).orEmpty()).trim()
+                out.add(normKey.ifEmpty { decrypted })
+            }
+        }
+        // Return in chronological oldest -> newest order so ArrayDeque ordering matches
+        return out.asReversed()
+    }
+
+    @Synchronized
+    fun countAntiRepetitionEntries(slotType: String? = null): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val query = if (slotType.isNullOrBlank()) {
+            writableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_ANTI_REPETITION_LEDGER", null)
+        } else {
+            writableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM $TABLE_ANTI_REPETITION_LEDGER WHERE slot_type = ?",
+                arrayOf(slotType.trim().uppercase(Locale.ROOT))
+            )
+        }
+        query.use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
+    fun clearAntiRepetitionLedger(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        return writableDatabase.delete(TABLE_ANTI_REPETITION_LEDGER, null, null)
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -5308,7 +5419,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 19
+        const val DB_VERSION = 20
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -5343,6 +5454,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_PC_ACTION_AUDIT_LOG = "pc_action_audit_log"
         const val TABLE_PC_TUNNEL_CREDENTIALS = "pc_tunnel_credentials"
         const val TABLE_PC_SYNC_DEDUP_LEDGER = "pc_sync_dedup_ledger"
+        const val TABLE_ANTI_REPETITION_LEDGER = "anti_repetition_ledger"
         private const val PC_TUNNEL_PRIMARY_SLOT_ID = "primary_pc_v56"
         private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
@@ -5377,6 +5489,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_PC_SKILLS_KEY = "idx_pc_learned_skills_key"
         const val IDX_PC_AUDIT_TS = "idx_pc_action_audit_ts"
         const val IDX_PC_AUDIT_CAP = "idx_pc_action_audit_cap"
+        const val IDX_ANTI_REP_SLOT_TS = "idx_anti_repetition_slot_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

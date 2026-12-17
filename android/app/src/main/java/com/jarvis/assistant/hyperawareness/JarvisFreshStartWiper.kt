@@ -111,6 +111,8 @@ object JarvisFreshStartWiper {
             LanguageSoulEngine.resetToDay0()
             CuriosityEngine.resetToDay0()
             AntiRepetitionLedger.resetToDay0(appCtx)
+            RealTimePsychePulse.resetForTesting()
+            EmotionalArcDirector.clearForTesting()
             LivingVaultsSoulBridge.resetToDay0()
             runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
             JarvisPipelineDiagnostics.clearAll()
