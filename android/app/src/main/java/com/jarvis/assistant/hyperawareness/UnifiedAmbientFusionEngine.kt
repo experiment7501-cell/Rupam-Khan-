@@ -296,7 +296,7 @@ object UnifiedAmbientFusionEngine {
                     val curAff = AffectiveNeuroEngine.currentState
                     val softened = curAff.copy(
                         arousal = (curAff.arousal - 8f).coerceAtLeast(35f),
-                        cortisol = (curAff.cortisol - 4f).coerceAtLeast(0f),
+                        hurtScore = (curAff.hurtScore - 4f).coerceAtLeast(0f),
                         dominantDrive = DominantInternalDrive.DEEP_EMPATHY
                     )
                     RealTimePsychePulse.onTurnAffectiveUpdate(
@@ -312,7 +312,7 @@ object UnifiedAmbientFusionEngine {
                     RealTimePsychePulse.onTurnAffectiveUpdate(
                         affectiveState = curAff.copy(
                             valence = (curAff.valence + 5f).coerceAtMost(84f),
-                            oxytocin = (curAff.oxytocin + 4f).coerceAtMost(90f)
+                            attachment = (curAff.attachment + 4f).coerceAtMost(90f)
                         ),
                         sadnessLockActive = false,
                         nowMs = sample.nowMs
@@ -413,7 +413,7 @@ object UnifiedAmbientFusionEngine {
         }
 
         val pcTitle = (pcActiveWindowOverride ?: runCatching {
-            ZeroTouchPcTunnel.snapshot.value.pcHealth.activeWindowTitle
+            ZeroTouchPcTunnel.getInstance(appCtx).snapshot.value.pcHealth.activeWindowTitle
         }.getOrDefault("")).trim()
         val pcCategory = inferSafePcCategoryLabel(pcTitle)
         val commitmentHint = resolveSafeTopCommitmentHint(appCtx)

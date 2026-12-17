@@ -506,13 +506,13 @@ object InnerWorldEngine {
         }
         runCatching {
             db.getAllCompanionOpinions(limit = 3).forEach { op ->
-                val scrubbed = scrubSeedForPrivacy("${op.topicKey}: ${op.preferredStance}")
+                val scrubbed = scrubSeedForPrivacy("${op.topicKey}: ${op.stanceSummary}")
                 if (scrubbed.isNotEmpty()) out.add("OPINION" to scrubbed)
             }
         }
         runCatching {
             db.getRecentSelfEvolutionMilestones(limit = 3).forEach { evo ->
-                val scrubbed = scrubSeedForPrivacy(evo.description)
+                val scrubbed = scrubSeedForPrivacy(evo.summary)
                 if (scrubbed.isNotEmpty()) out.add("EVO" to scrubbed)
             }
         }
