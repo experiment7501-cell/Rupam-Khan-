@@ -1345,7 +1345,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             assertTrue("Turn $i must be allowed (blocked=${decision.blockedReason})", decision.allowed)
             if (decision.triggered) {
                 assertFalse("Self-correction fired on consecutive turns at i=$i", prevTriggered)
-                if (i == 13 || i == 21) {
+                if (i % 16 == 13 || i == 21) {
                     assertEquals(SelfCorrectionType.LIGHTHEARTED_MISREAD_REPAIR, decision.correctionType)
                 } else {
                     assertEquals(SelfCorrectionType.PHRASING_REVISION, decision.correctionType)
@@ -1791,8 +1791,14 @@ class JarvisV7HyperHumanVoiceAuditTest {
             quietHoursActive = false,
             allowTotThisTurn = false
         )
-        assertFalse(filteredEnglish.filteredText.contains("2026-10-11"))
-        assertFalse(filteredEnglish.filteredText.contains("19:45"))
+        assertFalse(
+            "Filtered English memory must not contain raw ISO date '2026-10-11': ${filteredEnglish.filteredText}",
+            filteredEnglish.filteredText.contains("2026-10-11")
+        )
+        assertFalse(
+            "Filtered English memory must not contain raw time '19:45': ${filteredEnglish.filteredText}",
+            filteredEnglish.filteredText.contains("19:45")
+        )
 
         // 2. 3-Language EXACT_RECALL_OVERRIDE bypass (0% fuzziness, 0% TOT, raw exact numbers/dates preserved)
         val exactQueries = listOf(

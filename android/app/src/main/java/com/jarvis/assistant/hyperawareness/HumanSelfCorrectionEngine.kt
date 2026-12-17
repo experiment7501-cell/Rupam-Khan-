@@ -32,7 +32,7 @@ object HumanSelfCorrectionEngine {
         "(?:\\b(?:" +
             "code|coding|kotlin|java|python|javascript|typescript|gradle|sqlite|sql|database|query|" +
             "api|endpoint|json|xml|yaml|regex|bug|debug|debugger|crash|stacktrace|exception|nullpointer|" +
-            "compile|compiler|build|lint|proguard|r8|apk|aab|manifest|compose|viewmodel|coroutine|flow|livedata|" +
+            "compile|compiler|build\\s*(?:error|failure|fail|failed|issue|log|gradle|script|variant|output|tool)|gradle\\s*build|lint|proguard|r8|apk|aab|manifest|compose|viewmodel|coroutine|flow|livedata|" +
             "mutex|thread|async|git|commit|merge|rebase|docker|linux|bash|powershell|ssh|wss|http|https|port|ip|" +
             "algorithm|function|class|variable|refactor|syntax|error\\s*code|stack\\s*trace|" +
             "pinout|resistor|capacitor|inductor|diode|mosfet|transistor|relay|pcb|solder|soldering|" +
