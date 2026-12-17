@@ -1150,7 +1150,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         )
         assertFalse(after50m.due)
 
-        for (m in 55..90 step 5) {
+        for (m in listOf(55, 60, 65, 70, 75, 80, 85, 88)) {
             UnifiedAmbientFusionEngine.recordScreenActivityAndEvaluateCare(
                 context = context,
                 isScreenOrPcActive = true,
@@ -1178,11 +1178,26 @@ class JarvisV7HyperHumanVoiceAuditTest {
             sadnessLockActive = false,
             language = AssistantLanguage.HINGLISH
         )
-        assertTrue(emittedCare.due)
-        assertTrue(emittedCare.continuousMinutes >= 90)
-        assertTrue(emittedCare.careDirective.contains("paani", ignoreCase = true) || emittedCare.careDirective.contains("break", ignoreCase = true))
-        assertTrue(emittedCare.careDirective.contains("ship Wave 4 architecture review", ignoreCase = true))
-        assertFalse(ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(emittedCare.careDirective))
+        assertTrue(
+            "Care must be due at 96m uninterrupted screen time (continuous=${emittedCare.continuousMinutes}, blockedReason=${emittedCare.blockedReason})",
+            emittedCare.due
+        )
+        assertTrue(
+            "Continuous minutes must be >= 90 (got ${emittedCare.continuousMinutes})",
+            emittedCare.continuousMinutes >= 90
+        )
+        assertTrue(
+            "Care directive should contain paani or break (got '${emittedCare.careDirective}')",
+            emittedCare.careDirective.contains("paani", ignoreCase = true) || emittedCare.careDirective.contains("break", ignoreCase = true)
+        )
+        assertTrue(
+            "Care directive should reference commitment (got '${emittedCare.careDirective}')",
+            emittedCare.careDirective.contains("ship Wave 4 architecture review", ignoreCase = true)
+        )
+        assertFalse(
+            "Care directive leaked telemetry: '${emittedCare.careDirective}'",
+            ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(emittedCare.careDirective)
+        )
 
         // Multimodal VAP Fusion: GAZE_AWAY holds turn, HEAD_NOD shifts turn, FACEPALM softens pacing
         val gazeHold = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
@@ -1193,7 +1208,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             nowMillis = restartedAt + 97L * 60_000L
         )
         assertEquals(VapPauseClass.HOLD, gazeHold.finalVap.pauseClass)
-        assertTrue(gazeHold.multimodalAdjusted)
+        assertTrue("Expected multimodalAdjusted for GAZE_AWAY", gazeHold.multimodalAdjusted)
 
         val nodShift = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
             partialTranscript = "Umm so",
@@ -1203,7 +1218,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             nowMillis = restartedAt + 97L * 60_000L
         )
         assertEquals(VapPauseClass.SHIFT, nodShift.finalVap.pauseClass)
-        assertTrue(nodShift.finalVap.shouldDispatchAudioStreamEnd)
+        assertTrue("Expected shouldDispatchAudioStreamEnd for HEAD_NOD gesture", nodShift.finalVap.shouldDispatchAudioStreamEnd)
 
         val fatiguePacing = UnifiedAmbientFusionEngine.evaluateMultimodalVap(
             partialTranscript = "Everything broke again",
