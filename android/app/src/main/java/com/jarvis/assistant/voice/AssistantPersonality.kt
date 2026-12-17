@@ -110,7 +110,8 @@ object AssistantPersonality {
         ambientWorldAnchorLine: String = "",
         patternOrChapterLine: String = "",
         loyalPushbackHint: String = "",
-        vocalDeliveryCue: String = ""
+        vocalDeliveryCue: String = "",
+        layer6DirectiveLine: String = ""
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -215,10 +216,22 @@ object AssistantPersonality {
             query = recallQuery,
             maxResults = 20
         )
+        val exactRecallMode = recallQuery.isBlank() ||
+            com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter.isExactRecallQuery(recallQuery) ||
+            com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine.isTechnicalFactualOrMixedTurn(recallQuery)
         val memoryBlock = if (recalledMemories.isEmpty()) {
             "No saved long-term memories yet."
         } else {
-            recalledMemories.joinToString("\n") { "- [${it.category.wireValue}|p${it.importance}] ${it.fact}" }
+            recalledMemories.joinToString("\n") { mem ->
+                val promptFact = if (exactRecallMode) {
+                    mem.fact
+                } else {
+                    com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
+                        .stripRawTimestampsToRelationalTime(mem.fact, language = language)
+                        .first
+                }
+                "- [${mem.category.wireValue}|p${mem.importance}] $promptFact"
+            }
         }
 
         val guidesBlock = if (guides.isEmpty()) {
@@ -292,7 +305,8 @@ object AssistantPersonality {
                 ambientWorldAnchorLine = ambientWorldAnchorLine,
                 patternOrChapterLine = patternOrChapterLine,
                 loyalPushbackHint = loyalPushbackHint,
-                vocalDeliveryCue = vocalDeliveryCue
+                vocalDeliveryCue = vocalDeliveryCue,
+                layer6DirectiveLine = layer6DirectiveLine
             )
         )
 

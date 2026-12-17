@@ -16,7 +16,9 @@ data class AntiRepetitionSnapshot(
     val recentVaultRefs: List<String> = emptyList(),
     val recentMotifs: List<String> = emptyList(),
     val recentFillers: List<String> = emptyList(),
-    val recentRecapEchoes: List<String> = emptyList()
+    val recentRecapEchoes: List<String> = emptyList(),
+    val recentSelfCorrections: List<String> = emptyList(),
+    val recentTotRecalls: List<String> = emptyList()
 )
 
 /**
@@ -44,6 +46,8 @@ object AntiRepetitionLedger {
     const val MAX_VAULT_REFS = 40
     const val MAX_MOTIFS = 40
     const val MAX_RECAP_ECHOES = 40
+    const val MAX_SELF_CORRECTIONS = 40
+    const val MAX_TOT_RECALLS = 40
 
     private const val SLOT_OPENER = "OPENER"
     private const val SLOT_FILLER = "FILLER"
@@ -52,6 +56,8 @@ object AntiRepetitionLedger {
     private const val SLOT_VAULT_REF = "VAULT_REF"
     private const val SLOT_MOTIF = "MOTIF"
     private const val SLOT_RECAP_ECHO = "RECAP_ECHO"
+    const val SLOT_SELF_CORRECTION = "SELF_CORRECTION"
+    const val SLOT_TOT_RECALL = "TOT_RECALL"
 
     private const val PREFS_NAME = "jarvis_v6_anti_repetition_ledger"
     private const val KEY_LEDGER_JSON = "ledger_state_v6"
@@ -64,6 +70,15 @@ object AntiRepetitionLedger {
     private val vaultRefs = ArrayDeque<String>()
     private val motifs = ArrayDeque<String>()
     private val recapEchoes = ArrayDeque<String>()
+    private val selfCorrections = ArrayDeque<String>()
+    private val totRecalls = ArrayDeque<String>()
+
+    // Wave 5 Layer 6 non-consecutive & 40-turn rate trackers
+    private var layer6TurnSequence: Int = 0
+    private var lastSelfCorrectionTurnSeq: Int = -10
+    private var lastTotRecallTurnSeq: Int = -10
+    private val selfCorrectionWindow = ArrayDeque<Boolean>()
+    private val totRecallWindow = ArrayDeque<Boolean>()
 
     private val DIRECT_CREATOR_QUERY_REGEX = Regex(
         "\\b(?:who\\s+(?:made|created|built|developed|designed)\\s+you|who\\s+is\\s+your\\s+creator|tumhe\\s+kisne\\s+banaya|tujhe\\s+kisne\\s+banaya|tomake\\s+ke\\s+baniyeche|toke\\s+ke\\s+baniyeche|creator\\s+kaun\\s+hai|aapka\\s+creator\\s+kaun)\\b",
@@ -108,7 +123,9 @@ object AntiRepetitionLedger {
                 SLOT_CURIOSITY_HOOK to db.getRecentAntiRepetitionEntries(SLOT_CURIOSITY_HOOK, MAX_CURIOSITY_HOOKS),
                 SLOT_VAULT_REF to db.getRecentAntiRepetitionEntries(SLOT_VAULT_REF, MAX_VAULT_REFS),
                 SLOT_MOTIF to db.getRecentAntiRepetitionEntries(SLOT_MOTIF, MAX_MOTIFS),
-                SLOT_RECAP_ECHO to db.getRecentAntiRepetitionEntries(SLOT_RECAP_ECHO, MAX_RECAP_ECHOES)
+                SLOT_RECAP_ECHO to db.getRecentAntiRepetitionEntries(SLOT_RECAP_ECHO, MAX_RECAP_ECHOES),
+                SLOT_SELF_CORRECTION to db.getRecentAntiRepetitionEntries(SLOT_SELF_CORRECTION, MAX_SELF_CORRECTIONS),
+                SLOT_TOT_RECALL to db.getRecentAntiRepetitionEntries(SLOT_TOT_RECALL, MAX_TOT_RECALLS)
             ).toMap()
         }.getOrNull()
 
@@ -122,6 +139,8 @@ object AntiRepetitionLedger {
                 replaceRing(vaultRefs, dbSnapshot[SLOT_VAULT_REF].orEmpty(), MAX_VAULT_REFS)
                 replaceRing(motifs, dbSnapshot[SLOT_MOTIF].orEmpty(), MAX_MOTIFS)
                 replaceRing(recapEchoes, dbSnapshot[SLOT_RECAP_ECHO].orEmpty(), MAX_RECAP_ECHOES)
+                replaceRing(selfCorrections, dbSnapshot[SLOT_SELF_CORRECTION].orEmpty(), MAX_SELF_CORRECTIONS)
+                replaceRing(totRecalls, dbSnapshot[SLOT_TOT_RECALL].orEmpty(), MAX_TOT_RECALLS)
                 return
             }
 
@@ -139,6 +158,8 @@ object AntiRepetitionLedger {
                 loadRing(vaultRefs, obj.optJSONArray("vaultRefs"), MAX_VAULT_REFS)
                 loadRing(motifs, obj.optJSONArray("motifs"), MAX_MOTIFS)
                 loadRing(recapEchoes, obj.optJSONArray("recapEchoes"), MAX_RECAP_ECHOES)
+                loadRing(selfCorrections, obj.optJSONArray("selfCorrections"), MAX_SELF_CORRECTIONS)
+                loadRing(totRecalls, obj.optJSONArray("totRecalls"), MAX_TOT_RECALLS)
             }
         }
     }
@@ -153,6 +174,8 @@ object AntiRepetitionLedger {
             put("vaultRefs", JSONArray(snapshot.recentVaultRefs))
             put("motifs", JSONArray(snapshot.recentMotifs))
             put("recapEchoes", JSONArray(snapshot.recentRecapEchoes))
+            put("selfCorrections", JSONArray(snapshot.recentSelfCorrections))
+            put("totRecalls", JSONArray(snapshot.recentTotRecalls))
         }
         runCatching {
             context.applicationContext
@@ -259,6 +282,82 @@ object AntiRepetitionLedger {
             pushBounded(recapEchoes, norm, MAX_RECAP_ECHOES)
         }
         mirrorSlotToDisk(context, SLOT_RECAP_ECHO, norm, echoText, language, nowMs, MAX_RECAP_ECHOES)
+    }
+
+    fun recordSelfCorrection(
+        phraseKey: String,
+        context: Context? = null,
+        language: AssistantLanguage = AssistantLanguage.HINGLISH,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val norm = normalizeToken(phraseKey).take(96)
+        if (norm.isEmpty()) return
+        synchronized(lock) {
+            pushBounded(selfCorrections, norm, MAX_SELF_CORRECTIONS)
+            lastSelfCorrectionTurnSeq = layer6TurnSequence
+        }
+        mirrorSlotToDisk(context, SLOT_SELF_CORRECTION, norm, phraseKey, language, nowMs, MAX_SELF_CORRECTIONS)
+    }
+
+    fun recordTotRecall(
+        memoryKey: String,
+        context: Context? = null,
+        language: AssistantLanguage = AssistantLanguage.HINGLISH,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val norm = normalizeToken(memoryKey).take(96)
+        if (norm.isEmpty()) return
+        synchronized(lock) {
+            pushBounded(totRecalls, norm, MAX_TOT_RECALLS)
+            lastTotRecallTurnSeq = layer6TurnSequence
+        }
+        mirrorSlotToDisk(context, SLOT_TOT_RECALL, norm, memoryKey, language, nowMs, MAX_TOT_RECALLS)
+    }
+
+    fun recordLayer6TurnCadence(usedSelfCorrection: Boolean, usedTotRecall: Boolean) {
+        synchronized(lock) {
+            layer6TurnSequence++
+            if (usedSelfCorrection) {
+                lastSelfCorrectionTurnSeq = layer6TurnSequence
+            }
+            if (usedTotRecall) {
+                lastTotRecallTurnSeq = layer6TurnSequence
+            }
+            pushBooleanBounded(selfCorrectionWindow, usedSelfCorrection, MAX_SELF_CORRECTIONS)
+            pushBooleanBounded(totRecallWindow, usedTotRecall, MAX_TOT_RECALLS)
+        }
+    }
+
+    fun getLayer6CasualTurnCount(): Int = synchronized(lock) { layer6TurnSequence }
+
+    fun wasSelfCorrectionPreviousTurn(): Boolean = synchronized(lock) {
+        selfCorrectionWindow.lastOrNull() == true
+    }
+
+    fun wasTotRecallPreviousTurn(): Boolean = synchronized(lock) {
+        totRecallWindow.lastOrNull() == true
+    }
+
+    fun wasSelfCorrectionUsedRecently(key: String): Boolean = synchronized(lock) {
+        val norm = normalizeToken(key).take(96)
+        norm.isNotEmpty() && selfCorrections.any { it == norm || it.contains(norm) || norm.contains(it) }
+    }
+
+    fun wasTotRecallUsedRecently(key: String): Boolean = synchronized(lock) {
+        val norm = normalizeToken(key).take(96)
+        norm.isNotEmpty() && totRecalls.any { it == norm || it.contains(norm) || norm.contains(it) }
+    }
+
+    fun recentSelfCorrectionCountInWindow(): Int = synchronized(lock) {
+        selfCorrectionWindow.count { it }
+    }
+
+    fun recentTotRecallCountInWindow(): Int = synchronized(lock) {
+        totRecallWindow.count { it }
+    }
+
+    fun recentLayer6WindowSize(): Int = synchronized(lock) {
+        maxOf(selfCorrectionWindow.size, totRecallWindow.size)
     }
 
     /**
@@ -378,7 +477,9 @@ object AntiRepetitionLedger {
             recentVaultRefs = vaultRefs.toList(),
             recentMotifs = motifs.toList(),
             recentFillers = fillers.toList(),
-            recentRecapEchoes = recapEchoes.toList()
+            recentRecapEchoes = recapEchoes.toList(),
+            recentSelfCorrections = selfCorrections.toList(),
+            recentTotRecalls = totRecalls.toList()
         )
     }
 
@@ -391,6 +492,13 @@ object AntiRepetitionLedger {
             vaultRefs.clear()
             motifs.clear()
             recapEchoes.clear()
+            selfCorrections.clear()
+            totRecalls.clear()
+            layer6TurnSequence = 0
+            lastSelfCorrectionTurnSeq = -10
+            lastTotRecallTurnSeq = -10
+            selfCorrectionWindow.clear()
+            totRecallWindow.clear()
         }
         context?.applicationContext?.let { ctx ->
             runCatching {
@@ -440,6 +548,13 @@ object AntiRepetitionLedger {
     }
 
     private fun pushBounded(queue: ArrayDeque<String>, value: String, maxSize: Int) {
+        queue.addLast(value)
+        while (queue.size > maxSize) {
+            queue.removeFirst()
+        }
+    }
+
+    private fun pushBooleanBounded(queue: ArrayDeque<Boolean>, value: Boolean, maxSize: Int) {
         queue.addLast(value)
         while (queue.size > maxSize) {
             queue.removeFirst()

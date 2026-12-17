@@ -340,6 +340,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
+        ensureFriendlyBetsV22SchemaColumns(db)
         ensureAllIndexes(db)
         supplementalSchemaEnsured = true
     }
@@ -359,12 +360,13 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         // CRITICAL ORDERING:
         // 1. Create any missing tables WITHOUT indexes first.
         // 2. Introspect existing columns via PRAGMA table_info and ALTER TABLE any missing columns.
-        // 3. Backfill legacy rows with normalized decision_status / matched_status / sender_key / reminder_status.
+        // 3. Backfill legacy rows with normalized columns / bet_id / check_after_ms.
         // 4. Create all indexes strictly AFTER all target columns are guaranteed to exist.
         createCoreTablesIfMissing(db)
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
+        ensureFriendlyBetsV22SchemaColumns(db)
         backfillLegacyHistoryColumns(db)
         backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
@@ -657,8 +659,14 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             """
             CREATE TABLE IF NOT EXISTS $TABLE_FRIENDLY_BETS (
                 id TEXT PRIMARY KEY,
+                bet_id TEXT NOT NULL DEFAULT '',
+                topic_enc TEXT NOT NULL DEFAULT '',
+                jarvis_prediction_enc TEXT NOT NULL DEFAULT '',
+                user_stance_enc TEXT NOT NULL DEFAULT '',
+                fun_stake_enc TEXT NOT NULL DEFAULT '',
                 bet_summary_enc TEXT NOT NULL,
                 target_check_time_ms INTEGER NOT NULL,
+                check_after_ms INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'ACTIVE',
                 created_at INTEGER NOT NULL
             )
@@ -966,6 +974,51 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    internal fun ensureFriendlyBetsV22SchemaColumns(db: SQLiteDatabase) {
+        if (db.isReadOnly) return
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FRIENDLY_BETS (
+                id TEXT PRIMARY KEY,
+                bet_id TEXT NOT NULL DEFAULT '',
+                topic_enc TEXT NOT NULL DEFAULT '',
+                jarvis_prediction_enc TEXT NOT NULL DEFAULT '',
+                user_stance_enc TEXT NOT NULL DEFAULT '',
+                fun_stake_enc TEXT NOT NULL DEFAULT '',
+                bet_summary_enc TEXT NOT NULL,
+                target_check_time_ms INTEGER NOT NULL,
+                check_after_ms INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        val existing = readExistingColumns(db, TABLE_FRIENDLY_BETS)
+        val requiredColumns = listOf(
+            "bet_id" to "TEXT NOT NULL DEFAULT ''",
+            "topic_enc" to "TEXT NOT NULL DEFAULT ''",
+            "jarvis_prediction_enc" to "TEXT NOT NULL DEFAULT ''",
+            "user_stance_enc" to "TEXT NOT NULL DEFAULT ''",
+            "fun_stake_enc" to "TEXT NOT NULL DEFAULT ''",
+            "check_after_ms" to "INTEGER NOT NULL DEFAULT 0"
+        )
+        for ((columnName, ddlSpec) in requiredColumns) {
+            if (columnName.lowercase(Locale.ROOT) !in existing) {
+                db.execSQL("ALTER TABLE $TABLE_FRIENDLY_BETS ADD COLUMN $columnName $ddlSpec")
+            }
+        }
+        runCatching {
+            db.execSQL(
+                "UPDATE $TABLE_FRIENDLY_BETS SET bet_id = id WHERE bet_id IS NULL OR TRIM(bet_id) = ''"
+            )
+        }
+        runCatching {
+            db.execSQL(
+                "UPDATE $TABLE_FRIENDLY_BETS SET check_after_ms = target_check_time_ms WHERE check_after_ms <= 0 AND target_check_time_ms > 0"
+            )
+        }
+    }
+
     @Volatile
     private var supplementalSchemaEnsured = false
 
@@ -975,6 +1028,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureHistorySchemaColumns(db)
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
+        ensureFriendlyBetsV22SchemaColumns(db)
         backfillLegacyFollowUpColumns(db)
         runCatching {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
@@ -994,6 +1048,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_DAYDREAM_ACTIVE ON $TABLE_DAYDREAM_SPARKS(consumed, expires_at)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_CHECK_AFTER ON $TABLE_FRIENDLY_BETS(status, check_after_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EVOLUTION_LOG_TS ON $TABLE_SELF_EVOLUTION_LOG(acknowledged, created_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
@@ -1101,6 +1156,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_DAYDREAM_ACTIVE ON $TABLE_DAYDREAM_SPARKS(consumed, expires_at)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_STORY_ARCS_STATUS ON $TABLE_ACTIVE_STORY_ARCS(status, updated_at DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_STATUS ON $TABLE_FRIENDLY_BETS(status, created_at DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_BETS_CHECK_AFTER ON $TABLE_FRIENDLY_BETS(status, check_after_ms ASC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_MUTUAL_GROWTH_TS ON $TABLE_MUTUAL_GROWTH_LOG(last_mentioned_at_ms ASC, created_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_EVOLUTION_LOG_TS ON $TABLE_SELF_EVOLUTION_LOG(acknowledged, created_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
@@ -4257,37 +4313,148 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return out
     }
 
-    // --- 5. friendly_bets ---
+    // --- 5. friendly_bets (v22 additive encrypted columns) ---
 
     @Synchronized
     fun upsertFriendlyBet(record: FriendlyBetRecord) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
-        val id = record.id.ifBlank { "bet_${UUID.randomUUID().toString().take(10)}" }
+        val id = record.id.ifBlank { record.betId.ifBlank { "bet_${UUID.randomUUID().toString().take(10)}" } }
+        val resolvedBetId = record.betId.ifBlank { id }
+        val resolvedTopic = record.topic.ifBlank { record.betSummary }.trim().take(200)
+        val resolvedSummary = record.betSummary.ifBlank { resolvedTopic }.trim().take(200)
+        val resolvedCheckAfter = if (record.checkAfterMs > 0L) record.checkAfterMs else record.targetCheckTimeMillis
         val cv = ContentValues().apply {
             put("id", id)
-            put("bet_summary_enc", encryptField(record.betSummary.trim().take(200)))
-            put("target_check_time_ms", record.targetCheckTimeMillis)
+            put("bet_id", resolvedBetId)
+            put("topic_enc", encryptField(resolvedTopic))
+            put("jarvis_prediction_enc", encryptField(record.jarvisPrediction.trim().take(220)))
+            put("user_stance_enc", encryptField(record.userStance.trim().take(220)))
+            put("fun_stake_enc", encryptField(record.funStake.trim().take(160)))
+            put("bet_summary_enc", encryptField(resolvedSummary))
+            put("target_check_time_ms", resolvedCheckAfter)
+            put("check_after_ms", resolvedCheckAfter)
             put("status", record.status.wireValue)
             put("created_at", record.createdAt)
         }
         writableDatabase.insertWithOnConflict(TABLE_FRIENDLY_BETS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    private fun readFriendlyBetRow(c: android.database.Cursor): FriendlyBetRecord {
+        val rowId = c.getString(0).orEmpty()
+        val rawBetId = c.getString(1).orEmpty().ifBlank { rowId }
+        val decTopic = decryptField(c.getString(2).orEmpty())
+        val decPred = decryptField(c.getString(3).orEmpty())
+        val decStance = decryptField(c.getString(4).orEmpty())
+        val decStake = decryptField(c.getString(5).orEmpty())
+        val decSummary = decryptField(c.getString(6).orEmpty()).ifBlank { decTopic }
+        val legacyCheckMs = c.getLong(7)
+        val v22CheckAfterMs = c.getLong(8).let { if (it > 0L) it else legacyCheckMs }
+        return FriendlyBetRecord(
+            id = rowId,
+            betSummary = decSummary,
+            targetCheckTimeMillis = legacyCheckMs.let { if (it > 0L) it else v22CheckAfterMs },
+            status = FriendlyBetStatus.fromWire(c.getString(9)),
+            createdAt = c.getLong(10),
+            betId = rawBetId,
+            topic = decTopic.ifBlank { decSummary },
+            jarvisPrediction = decPred,
+            userStance = decStance,
+            funStake = decStake,
+            checkAfterMs = v22CheckAfterMs
+        )
+    }
+
+    private val FRIENDLY_BET_SELECT_COLS =
+        "id, bet_id, topic_enc, jarvis_prediction_enc, user_stance_enc, fun_stake_enc, bet_summary_enc, target_check_time_ms, check_after_ms, status, created_at"
+
+    @Synchronized
+    fun getFriendlyBetById(betId: String): FriendlyBetRecord? {
+        if (betId.isBlank()) return null
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val clean = betId.trim()
+        readableDatabase.rawQuery(
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS WHERE id = ? OR bet_id = ? LIMIT 1",
+            arrayOf(clean, clean)
+        ).use { c ->
+            return if (c.moveToFirst()) readFriendlyBetRow(c) else null
+        }
+    }
+
     @Synchronized
     fun getActiveFriendlyBet(): FriendlyBetRecord? {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         readableDatabase.rawQuery(
-            "SELECT id, bet_summary_enc, target_check_time_ms, status, created_at FROM $TABLE_FRIENDLY_BETS WHERE status = ? ORDER BY created_at DESC LIMIT 1",
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS WHERE status = ? ORDER BY created_at DESC LIMIT 1",
             arrayOf(FriendlyBetStatus.ACTIVE.wireValue)
         ).use { c ->
-            if (!c.moveToFirst()) return null
-            return FriendlyBetRecord(
-                id = c.getString(0),
-                betSummary = decryptField(c.getString(1).orEmpty()),
-                targetCheckTimeMillis = c.getLong(2),
-                status = FriendlyBetStatus.fromWire(c.getString(3)),
-                createdAt = c.getLong(4)
-            )
+            return if (c.moveToFirst()) readFriendlyBetRow(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getActiveFriendlyBets(limit: Int = 10): List<FriendlyBetRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 30)
+        val out = ArrayList<FriendlyBetRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(FriendlyBetStatus.ACTIVE.wireValue, safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readFriendlyBetRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getProposedFriendlyBets(limit: Int = 10): List<FriendlyBetRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 30)
+        val out = ArrayList<FriendlyBetRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(FriendlyBetStatus.PROPOSED.wireValue, safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readFriendlyBetRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getDueFriendlyBets(nowMs: Long = System.currentTimeMillis(), limit: Int = 5): List<FriendlyBetRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 20)
+        val out = ArrayList<FriendlyBetRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS WHERE status = ? AND check_after_ms > 0 AND check_after_ms <= ? ORDER BY check_after_ms ASC LIMIT ?",
+            arrayOf(FriendlyBetStatus.ACTIVE.wireValue, nowMs.toString(), safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readFriendlyBetRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getAllFriendlyBets(limit: Int = 40): List<FriendlyBetRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 100)
+        val out = ArrayList<FriendlyBetRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $FRIENDLY_BET_SELECT_COLS FROM $TABLE_FRIENDLY_BETS ORDER BY created_at DESC LIMIT ?",
+            arrayOf(safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readFriendlyBetRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun countFriendlyBetsByStatus(status: FriendlyBetStatus): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_FRIENDLY_BETS WHERE status = ?",
+            arrayOf(status.wireValue)
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
         }
     }
 
@@ -4305,8 +4472,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun updateFriendlyBetStatus(id: String, status: FriendlyBetStatus) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val clean = id.trim()
         val cv = ContentValues().apply { put("status", status.wireValue) }
-        writableDatabase.update(TABLE_FRIENDLY_BETS, cv, "id = ?", arrayOf(id))
+        writableDatabase.update(TABLE_FRIENDLY_BETS, cv, "id = ? OR bet_id = ?", arrayOf(clean, clean))
     }
 
     // --- 6. rhythm_patterns ---
@@ -4508,11 +4676,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
         // 4. friendly_bets
         val betIds = mutableListOf<String>()
-        readableDatabase.rawQuery("SELECT id, bet_summary_enc FROM $TABLE_FRIENDLY_BETS", null).use { c ->
+        readableDatabase.rawQuery("SELECT id, bet_summary_enc, topic_enc FROM $TABLE_FRIENDLY_BETS", null).use { c ->
             while (c.moveToNext()) {
                 val id = c.getString(0).orEmpty()
                 val summary = decryptField(c.getString(1).orEmpty())
-                if (matches(summary)) betIds.add(id)
+                val topic = decryptField(c.getString(2).orEmpty())
+                if (matches(summary) || matches(topic)) betIds.add(id)
             }
         }
         betIds.forEach { totalDeleted += writableDatabase.delete(TABLE_FRIENDLY_BETS, "id = ?", arrayOf(it)) }
@@ -5672,7 +5841,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 21
+        const val DB_VERSION = 22
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -5736,6 +5905,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_DAYDREAM_ACTIVE = "idx_daydream_sparks_active"
         const val IDX_STORY_ARCS_STATUS = "idx_story_arcs_status"
         const val IDX_BETS_STATUS = "idx_friendly_bets_status"
+        const val IDX_BETS_CHECK_AFTER = "idx_friendly_bets_check_after"
         const val IDX_MUTUAL_GROWTH_TS = "idx_mutual_growth_ts"
         const val IDX_EVOLUTION_LOG_TS = "idx_self_evolution_log_ts"
         const val IDX_OPINIONS_CONVICTION = "idx_companion_opinions_conviction"

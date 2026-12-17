@@ -36,6 +36,8 @@ object ContextBudgetOrchestrator {
     const val PRIORITY_ONSET_STILLNESS = 640
     const val PRIORITY_PROSODY_SCULPTOR = 500
     const val PRIORITY_ANTI_REPETITION = 380
+    const val PRIORITY_LAYER6_DUE_BET = 310
+    const val PRIORITY_LAYER6_TEXTURE = 240
     const val PRIORITY_OPTIONAL_SPARK = 220
 
     fun composeLiveWhisper(

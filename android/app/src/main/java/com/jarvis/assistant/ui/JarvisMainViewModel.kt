@@ -1094,6 +1094,31 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                         careResult = liveCareResult,
                                         nowMillis = liveNowMs
                                     )
+                                val topLiveMemHint = if (cfg.memoryEnabled) {
+                                    com.jarvis.assistant.data.MemoryRecallEngine.recallTopK(
+                                        allMemories = memories.value,
+                                        query = text.trim(),
+                                        maxResults = 1
+                                    ).firstOrNull()?.fact.orEmpty()
+                                } else {
+                                    ""
+                                }
+                                val wave5Arb = com.jarvis.assistant.hyperawareness.Layer6TurnArbitrator.arbitrateCasualTurn(
+                                    context = appContext,
+                                    userText = text.trim(),
+                                    recalledMemorySnippet = topLiveMemHint,
+                                    language = cfg.language,
+                                    acousticStress = liveStressScore,
+                                    hurtScore = liveUpdatedAff.hurtScore,
+                                    sadnessLockActive = arcPlan.sadnessEmpathyLock,
+                                    dominantDrive = liveUpdatedAff.dominantDrive,
+                                    antiFixItMode = liveEmpathy.antiFixItMode,
+                                    wingmanShieldActive = shieldActiveNow,
+                                    isPriorityP1ToP3Active = livePriorityActive,
+                                    nowMs = liveNowMs
+                                )
+                                val wave5Candidates = com.jarvis.assistant.hyperawareness.Layer6TurnArbitrator
+                                    .buildWave5ContextCandidates(wave5Arb)
                                 val orchestrated = com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator.composeLiveWhisper(
                                     arcPlan = arcPlan,
                                     matrixDecision = matrixDecision,
@@ -1102,7 +1127,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     isPriorityP1ToP3Active = livePriorityActive,
                                     acousticStress = liveStressScore,
                                     optionalSparkHint = legacyFeelingHint,
-                                    extraCandidates = wave4Candidates
+                                    extraCandidates = wave4Candidates + wave5Candidates
                                 )
                                 if (orchestrated.whisperText.isNotBlank() && _liveState.value.isActive) {
                                     com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
@@ -3152,6 +3177,37 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     .filter { it.isNotBlank() }
                     .joinToString(" | ")
                     .take(240)
+                val topChatMemHint = if (currentSettings.memoryEnabled) {
+                    com.jarvis.assistant.data.MemoryRecallEngine.recallTopK(
+                        allMemories = memories.value,
+                        query = effectivePrompt,
+                        maxResults = 1
+                    ).firstOrNull()?.fact.orEmpty()
+                } else {
+                    ""
+                }
+                val chatWave5Arb = runCatching {
+                    com.jarvis.assistant.hyperawareness.Layer6TurnArbitrator.arbitrateCasualTurn(
+                        context = appContext,
+                        userText = effectivePrompt,
+                        recalledMemorySnippet = topChatMemHint,
+                        language = v6ActiveRegister,
+                        acousticStress = chatStressScore,
+                        hurtScore = chatUpdatedAff.hurtScore,
+                        sadnessLockActive = chatArc.sadnessEmpathyLock,
+                        dominantDrive = chatUpdatedAff.dominantDrive,
+                        antiFixItMode = v5EmpathyState.antiFixItMode,
+                        wingmanShieldActive = chatShieldNow,
+                        nowMs = v5NowMs
+                    )
+                }.getOrNull()
+                val chatWave5Cue = chatWave5Arb?.let { arb ->
+                    if (arb.selectedQuirkSlot != "NONE") {
+                        com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer.sanitize(arb.directive)
+                    } else {
+                        ""
+                    }
+                }.orEmpty()
                 if (v6LangResolution.switchedExplicitly) {
                     val targetMode = if (currentSettings.languageMode.isStrictLock) {
                         com.jarvis.assistant.data.LanguageMode.fromLegacyLanguage(v6ActiveRegister)
@@ -3191,7 +3247,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     ambientWorldAnchorLine = v5AmbientAnchor,
                     patternOrChapterLine = v5PatternLine,
                     loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
-                    vocalDeliveryCue = chatVocalAndWave4Cue
+                    vocalDeliveryCue = chatVocalAndWave4Cue,
+                    layer6DirectiveLine = chatWave5Cue
                 )
                 val declarations = AssistantPersonality.buildFunctionDeclarations(
                     hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,

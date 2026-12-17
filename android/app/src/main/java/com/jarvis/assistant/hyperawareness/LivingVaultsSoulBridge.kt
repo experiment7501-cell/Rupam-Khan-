@@ -195,7 +195,16 @@ object LivingVaultsSoulBridge {
             }
             if (matched != null) {
                 AntiRepetitionLedger.recordVaultReference(matched.id, context)
-                "<parked_vault id=\"${matched.id}\">Contextually resurface if natural: ${matched.topicSummary}</parked_vault>"
+                val promptSummary = if (HumanMemoryRecallFilter.isExactRecallQuery(clean)) {
+                    matched.topicSummary
+                } else {
+                    HumanMemoryRecallFilter.stripRawTimestampsToRelationalTime(
+                        rawSnippet = matched.topicSummary,
+                        language = register,
+                        nowMillis = nowMs
+                    ).first
+                }
+                "<parked_vault id=\"${matched.id}\">Contextually resurface if natural: $promptSummary</parked_vault>"
             } else {
                 ""
             }

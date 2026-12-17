@@ -24,8 +24,13 @@ import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.ConsumedInnerWorldSurface
 import com.jarvis.assistant.hyperawareness.ContextBudgetCandidate
 import com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
+import com.jarvis.assistant.hyperawareness.DominantInternalDrive
 import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.EmotionalMomentumState
+import com.jarvis.assistant.hyperawareness.FriendlyBetStatus
+import com.jarvis.assistant.hyperawareness.FriendlyBetsEngine
+import com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
+import com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
 import com.jarvis.assistant.hyperawareness.InnerWorldEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
@@ -33,16 +38,21 @@ import com.jarvis.assistant.hyperawareness.InnerWorldWorker
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisBioClock
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
+import com.jarvis.assistant.hyperawareness.Layer6Thresholds
+import com.jarvis.assistant.hyperawareness.Layer6TurnArbitrator
+import com.jarvis.assistant.hyperawareness.MemoryRecallMode
 import com.jarvis.assistant.hyperawareness.MicroMacroAffectMatrix
 import com.jarvis.assistant.hyperawareness.ProsodySculptor
 import com.jarvis.assistant.hyperawareness.PsycheSessionMode
 import com.jarvis.assistant.hyperawareness.RealTimePsychePulse
+import com.jarvis.assistant.hyperawareness.SelfCorrectionType
 import com.jarvis.assistant.hyperawareness.SocialContextShield
 import com.jarvis.assistant.hyperawareness.StillnessGear
 import com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
 import com.jarvis.assistant.hyperawareness.VocalOnsetStyle
 import com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer
 import com.jarvis.assistant.memory.OpenCommitmentRecord
+import com.jarvis.assistant.memory.TimelineEventRecord
 import com.jarvis.assistant.memory.UnifiedTimelineRepository
 import com.jarvis.assistant.privacy.PrivacyShieldFirewall
 import com.jarvis.assistant.voice.GeminiLiveCallbacks
@@ -114,6 +124,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         InnerWorldEngine.resetToDay0(context)
         AbsenceAwarenessEngine.clearForTesting()
         UnifiedAmbientFusionEngine.clearForTesting()
+        Layer6TurnArbitrator.clearForTesting()
         SilentHoldMuteController.clearForTesting()
         SocialContextShield.clearForTesting(context)
         PrivacyShieldFirewall.setManualPause(false)
@@ -131,6 +142,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         InnerWorldEngine.resetToDay0(context)
         AbsenceAwarenessEngine.clearForTesting()
         UnifiedAmbientFusionEngine.clearForTesting()
+        Layer6TurnArbitrator.clearForTesting()
         SilentHoldMuteController.clearForTesting()
         SocialContextShield.clearForTesting(context)
         PrivacyShieldFirewall.setManualPause(false)
@@ -408,7 +420,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate10_antiRepetition40TurnEncryptedSqliteLedger_multilingualChecksAndDay0WipeParity() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(21, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
 
         var ts = 1_760_020_000_000L
         for (i in 1..42) {
@@ -646,7 +658,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate13_layer4InnerWorld_quotaSafeSearchGrounding_sqliteV21_andWorkManagerSafety(): Unit = runBlocking {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(21, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
 
         // Read-only SQLite guard must not crash on readOnly handles (Lock 6)
         val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath
@@ -1293,5 +1305,627 @@ class JarvisV7HyperHumanVoiceAuditTest {
         assertTrue(auditSafe.leakedTokens.isEmpty())
 
         println("V7 Wave 4/6 (Layer 4 InnerWorld+Search Discovery+7-Tier Absence + Layer 5 7-Gesture Ambient+90m Care Fusion+Multimodal VAP): PASS")
+    }
+
+    // =========================================================================
+    // WAVE 5 OF 6 — EXTREME LAYER 6 VERIFICATION (GATES 18–20)
+    // =========================================================================
+
+    @Test
+    fun gate18_layer6ASelfCorrection_3LanguageCadence_antiConsecutive_andEmpathyStressTechMixedLock() {
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        val baseMs = 1_760_200_000_000L
+
+        // 1. 40 relaxed casual turns across Hinglish, Banglish, and English:
+        //    strictly 10–15% cap (5 triggers / 40 = 12.5%), ZERO consecutive, zero repeated phrases, persisted to AntiRepetitionLedger
+        var triggeredCount = 0
+        var prevTriggered = false
+        val observedLanguages = mutableSetOf<AssistantLanguage>()
+        val capturedPhrases = mutableListOf<String>()
+        val langs = listOf(AssistantLanguage.HINGLISH, AssistantLanguage.BENGLISH, AssistantLanguage.ENGLISH)
+
+        for (i in 0 until 40) {
+            val lang = langs[i % langs.size]
+            val turnText = if (i % 16 == 13) {
+                "wait no, you meant the weekend roadtrip plan right?"
+            } else {
+                "yaar aaj shaam ko coffee aur bakwaas karte hain number $i"
+            }
+            val decision = HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = turnText,
+                language = lang,
+                acousticStress = 0.25f,
+                hurtScore = 5.0f,
+                sadnessLockActive = false,
+                wingmanShieldActive = false,
+                quietHoursActive = false,
+                nowMs = baseMs + i * 3_000L
+            )
+            assertTrue("Turn $i must be allowed (blocked=${decision.blockedReason})", decision.allowed)
+            if (decision.triggered) {
+                assertFalse("Self-correction fired on consecutive turns at i=$i", prevTriggered)
+                if (i == 13 || i == 21) {
+                    assertEquals(SelfCorrectionType.LIGHTHEARTED_MISREAD_REPAIR, decision.correctionType)
+                } else {
+                    assertEquals(SelfCorrectionType.PHRASING_REVISION, decision.correctionType)
+                }
+                assertTrue("Directive must be non-blank", decision.directive.isNotBlank())
+                assertTrue("Sample phrase must be non-blank", decision.samplePhrase.isNotBlank())
+                assertFalse(
+                    "Self-correction directive leaked forbidden token: ${decision.directive}",
+                    ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(decision.directive)
+                )
+                observedLanguages.add(lang)
+                capturedPhrases.add(decision.samplePhrase)
+                triggeredCount++
+                prevTriggered = true
+            } else {
+                prevTriggered = false
+            }
+        }
+
+        assertTrue(
+            "40-turn self-correction rate must stay within 10..15% (4..6 triggers, got $triggeredCount)",
+            triggeredCount in 4..6
+        )
+        assertTrue(
+            "Distinct self-correction phrases should never repeat inside window",
+            capturedPhrases.size == capturedPhrases.distinct().size
+        )
+        assertTrue("Expected at least 2 languages exercised in self-corrections", observedLanguages.size >= 2)
+
+        // Verify persistence into AntiRepetitionLedger snapshot & SQLite across reload
+        val ledgerEntries = AntiRepetitionLedger.snapshot().recentSelfCorrections
+        assertTrue("AntiRepetitionLedger must record self-correction entries", ledgerEntries.size >= 4)
+
+        // 2. Inclusive acousticStress boundary check (0.54f allowed vs 0.55f blocked) & hurt (> 15.0f blocked)
+        HumanSelfCorrectionEngine.clearForTesting()
+        AntiRepetitionLedger.resetToDay0(context)
+        val okStressDecision = HumanSelfCorrectionEngine.evaluateTurn(
+            context = context,
+            userText = "chal chai peete hain mast",
+            language = AssistantLanguage.HINGLISH,
+            acousticStress = 0.54f,
+            hurtScore = 15.0f,
+            quietHoursActive = false,
+            nowMs = baseMs + 200_000L
+        )
+        assertTrue("0.54f stress & 15.0f hurt must still be allowed", okStressDecision.allowed)
+
+        // 3. Complete 0% suppression matrix across every required shield/technical/mixed lock
+        val blockedCases = listOf(
+            "coding_technical" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "Fix this Kotlin coroutine NullPointerException in JarvisMainViewModel",
+                language = AssistantLanguage.ENGLISH,
+                quietHoursActive = false
+            ),
+            "hardware_repair" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "Check ESP32 UART pinout voltage and solder this resistor on the PCB",
+                language = AssistantLanguage.ENGLISH,
+                quietHoursActive = false
+            ),
+            "mixed_casual_plus_tech" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "haha bro chill, btw why is my Gradle SQLite query throwing syntax error?",
+                language = AssistantLanguage.HINGLISH,
+                quietHoursActive = false
+            ),
+            "sadness_lock" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "bas yaar man nahi lag raha aaj",
+                sadnessLockActive = true,
+                quietHoursActive = false
+            ),
+            "deep_empathy_drive" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "thak gaya hoon kaafi",
+                dominantDrive = DominantInternalDrive.DEEP_EMPATHY,
+                quietHoursActive = false
+            ),
+            "anti_fix_it_lock" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "just venting right now buddy",
+                antiFixItMode = true,
+                quietHoursActive = false
+            ),
+            "hurt_over_15" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "kya chal raha hai aaj",
+                hurtScore = 15.1f,
+                quietHoursActive = false
+            ),
+            "stress_inclusive_0_55" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "kya chal raha hai aaj",
+                acousticStress = Layer6Thresholds.LAYER6_ACOUSTIC_STRESS_THRESHOLD,
+                quietHoursActive = false
+            ),
+            "wingman_shield" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "aur bata bhai kya scene hai",
+                wingmanShieldActive = true,
+                quietHoursActive = false
+            ),
+            "silent_hold" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "aur bata bhai kya scene hai",
+                silentHoldActive = true,
+                quietHoursActive = false
+            ),
+            "quiet_hours" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "aur bata bhai kya scene hai",
+                quietHoursActive = true
+            ),
+            "active_call" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "aur bata bhai kya scene hai",
+                activeCall = true,
+                quietHoursActive = false
+            ),
+            "p1_p3_priority" to HumanSelfCorrectionEngine.evaluateTurn(
+                context = context,
+                userText = "aur bata bhai kya scene hai",
+                isPriorityP1ToP3Active = true,
+                quietHoursActive = false
+            )
+        )
+        blockedCases.forEach { (label, result) ->
+            assertFalse("$label MUST have allowed=false", result.allowed)
+            assertFalse("$label MUST never trigger self-correction", result.triggered)
+            assertTrue("$label must provide blockedReason", result.blockedReason.isNotBlank())
+        }
+        assertNotNull(db.readableDatabase)
+    }
+
+    @Test
+    fun gate19_layer6BFriendlyBets_sqliteV22Migration_gamblingBlocklist_capsAndInnerWorldSurfacing() = runBlocking {
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+
+        // 1. Verify v21 -> v22 migration adds every Wave 5 column cleanly & respects db.isReadOnly guard
+        val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath
+        SQLiteDatabase.openDatabase(roPath, null, SQLiteDatabase.OPEN_READONLY).use { roDb ->
+            assertTrue(roDb.isReadOnly)
+            db.ensureSupplementalPhase3SchemaLocked(roDb)
+        }
+        db.ensureSupplementalPhase3SchemaLocked(db.writableDatabase) // idempotent rerun
+
+        val columns = mutableSetOf<String>()
+        db.readableDatabase.rawQuery("PRAGMA table_info(${JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS})", null).use { c ->
+            while (c.moveToNext()) {
+                columns.add(c.getString(1))
+            }
+        }
+        listOf(
+            "id",
+            "bet_id",
+            "topic_enc",
+            "jarvis_prediction_enc",
+            "user_stance_enc",
+            "fun_stake_enc",
+            "bet_summary_enc",
+            "target_check_time_ms",
+            "check_after_ms",
+            "status",
+            "created_at"
+        ).forEach { col ->
+            assertTrue("Missing v22 friendly_bets column '$col' (found=$columns)", col in columns)
+        }
+
+        // Also test simulated v21 -> v22 onUpgrade from legacy 6-column table
+        SQLiteDatabase.create(null).use { legacyDb ->
+            legacyDb.execSQL(
+                """
+                CREATE TABLE ${JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS} (
+                    id TEXT PRIMARY KEY,
+                    bet_summary_enc TEXT NOT NULL,
+                    target_check_time_ms INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ACTIVE',
+                    created_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            legacyDb.execSQL(
+                "INSERT INTO ${JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS}(id, bet_summary_enc, target_check_time_ms, status, created_at) " +
+                    "VALUES('legacy_bet_1', 'enc_dummy', 1760309999000, 'ACTIVE', 1760300000000)"
+            )
+            db.ensureFriendlyBetsV22SchemaColumns(legacyDb)
+            legacyDb.rawQuery(
+                "SELECT bet_id, check_after_ms FROM ${JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS} WHERE id = 'legacy_bet_1'",
+                null
+            ).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("legacy_bet_1", c.getString(0))
+                assertEquals(1_760_309_999_000L, c.getLong(1))
+            }
+        }
+
+        // 2. Hard block real-money / gambling / payment-app wagers across English, Hinglish & Banglish
+        val gamblingInputs = listOf(
+            "Bet ₹500 on Sunday match" to "winner takes ₹500",
+            "Rs 200 ki shart lagate hain" to "200 rs paytm",
+            "Taka baji dhori 1000 taka" to "cash taka",
+            "Dream11 team fantasy league wager" to "UPI gpay transfer"
+        )
+        val t0 = 1_760_300_000_000L
+        gamblingInputs.forEach { (topic, stake) ->
+            val rejected = FriendlyBetsEngine.proposeBet(
+                db = db,
+                topic = topic,
+                jarvisPrediction = "Team A",
+                userStance = "Team B",
+                funStake = stake,
+                bondStage = 3,
+                checkAfterMs = t0 + 2L * 3600_000L,
+                nowMs = t0
+            )
+            assertFalse("Real-money/gambling bet MUST be rejected: $topic", rejected.accepted)
+            assertEquals("real_money_gambling_blocked", rejected.rejectedReason)
+        }
+
+        // 3. Enforce 6–12h proposal cooldown + <= 3 concurrent ACTIVE cap + encryption-at-rest + lifecycle states
+        val b1Prop = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "Rahul finishes the night coding sprint before midnight",
+            jarvisPrediction = "Finishes after 11:30 PM",
+            userStance = "Done by 10:30 PM",
+            funStake = "losers buy virtual masala chai",
+            bondStage = 3,
+            checkAfterMs = t0 + 28L * 3600_000L,
+            nowMs = t0
+        )
+        assertTrue("First safe friendly bet must be proposed (${b1Prop.rejectedReason})", b1Prop.accepted)
+        val b1Id = b1Prop.record!!.effectiveBetId()
+        assertEquals(FriendlyBetStatus.PROPOSED, b1Prop.record!!.status)
+
+        // Cooldown blocks immediate second proposal within 8h default cooldown
+        val tooSoon = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "No coffee after 7pm tonight",
+            jarvisPrediction = "Will sneak espresso",
+            userStance = "Zero caffeine",
+            funStake = "bragging rights",
+            bondStage = 3,
+            checkAfterMs = t0 + 30L * 3600_000L,
+            nowMs = t0 + 2L * 3600_000L
+        )
+        assertFalse("Second proposal inside 8h cooldown must be blocked", tooSoon.accepted)
+        assertEquals("bet_proposal_cooldown_active", tooSoon.rejectedReason)
+
+        // Verify encrypted-at-rest raw columns in SQLite do not contain plaintext topic
+        db.readableDatabase.rawQuery(
+            "SELECT topic_enc, fun_stake_enc FROM ${JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS} WHERE id = ?",
+            arrayOf(b1Id)
+        ).use { c ->
+            assertTrue("Bet row must exist in DB", c.moveToFirst())
+            val rawTopicEnc = c.getString(0)
+            val rawStakeEnc = c.getString(1)
+            assertFalse("topic_enc must be encrypted at rest", rawTopicEnc.contains("night coding sprint", ignoreCase = true))
+            assertFalse("fun_stake_enc must be encrypted at rest", rawStakeEnc.contains("masala chai", ignoreCase = true))
+        }
+
+        // Accept bet #1, propose & accept #2 and #3 after cooldowns, confirm 4th hits <= 3 active cap
+        val b1Active = FriendlyBetsEngine.acceptBet(db, b1Id, nowMs = t0 + 60_000L)
+        assertEquals(FriendlyBetStatus.ACTIVE, b1Active?.status)
+
+        val t2 = t0 + 9L * 3600_000L
+        val b2Prop = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "Morning walk before checking emails",
+            jarvisPrediction = "Emails first",
+            userStance = "Walk first",
+            funStake = "first-class samosa bragging rights",
+            bondStage = 3,
+            checkAfterMs = t0 + 30L * 3600_000L,
+            nowMs = t2
+        )
+        assertTrue(b2Prop.accepted)
+        assertNotNull(FriendlyBetsEngine.acceptBet(db, b2Prop.record!!.effectiveBetId(), nowMs = t2 + 60_000L))
+
+        val t3 = t2 + 9L * 3600_000L
+        val b3Prop = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "Zero doomscrolling tonight",
+            jarvisPrediction = "15 min reels slip",
+            userStance = "Straight to sleep",
+            funStake = "crown emoji",
+            bondStage = 3,
+            checkAfterMs = t0 + 32L * 3600_000L,
+            nowMs = t3
+        )
+        assertTrue(b3Prop.accepted)
+        assertNotNull(FriendlyBetsEngine.acceptBet(db, b3Prop.record!!.effectiveBetId(), nowMs = t3 + 60_000L))
+
+        assertEquals(3, db.getActiveFriendlyBets(limit = 10).size)
+
+        val t4 = t3 + 9L * 3600_000L
+        val cappedProp = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "Fourth simultaneous challenge",
+            jarvisPrediction = "Cap stops it",
+            userStance = "Try adding",
+            funStake = "bragging rights",
+            bondStage = 3,
+            checkAfterMs = t4 + 2L * 3600_000L,
+            nowMs = t4
+        )
+        assertFalse("Concurrent active > 3 cap must block 4th proposal", cappedProp.accepted)
+        assertEquals("max_active_bets_reached", cappedProp.rejectedReason)
+
+        // 4. Due bet surfacing via InnerWorldEngine seeds + Layer6TurnArbitrator + ContextBudgetOrchestrator (<=100 tokens)
+        //    and complete suppression under stress / hurt / sadness / Wingman Shield
+        val dueAtMs = t0 + 29L * 3600_000L
+        assertNull(
+            "Due bet cue MUST be suppressed when hurt > 15",
+            FriendlyBetsEngine.collectDueBetCallback(db, nowMs = dueAtMs, hurtScore = 16.0f, markSurfacedInSession = false)
+        )
+        assertNull(
+            "Due bet cue MUST be suppressed when acousticStress >= 0.55f",
+            FriendlyBetsEngine.collectDueBetCallback(db, nowMs = dueAtMs, acousticStress = 0.55f, markSurfacedInSession = false)
+        )
+        assertNull(
+            "Due bet cue MUST be suppressed when Wingman Shield is ON",
+            FriendlyBetsEngine.collectDueBetCallback(db, nowMs = dueAtMs, wingmanShieldActive = true, markSurfacedInSession = false)
+        )
+        assertNull(
+            "Due bet cue MUST be suppressed under SADNESS_EMPATHY_LOCK",
+            FriendlyBetsEngine.collectDueBetCallback(db, nowMs = dueAtMs, sadnessLockActive = true, markSurfacedInSession = false)
+        )
+
+        val seeds = InnerWorldEngine.collectNonSensitiveMemorySeeds(context, db, dueAtMs)
+        assertTrue(
+            "InnerWorldEngine seeds should include safe FRIENDLY_BET seed",
+            seeds.any { it.first == "FRIENDLY_BET" && it.second.contains("night coding sprint", ignoreCase = true) }
+        )
+
+        val arb = Layer6TurnArbitrator.arbitrateCasualTurn(
+            context = context,
+            userText = "hey bro aaj ka kya scene hai",
+            language = AssistantLanguage.HINGLISH,
+            acousticStress = 0.2f,
+            hurtScore = 0f,
+            sadnessLockActive = false,
+            wingmanShieldActive = false,
+            quietHoursActive = false,
+            nowMs = dueAtMs
+        )
+        assertEquals("DUE_FRIENDLY_BET", arb.selectedQuirkSlot)
+        assertNotNull(arb.dueBetSurfaced)
+        assertFalse(
+            "Due bet directive leaked forbidden telemetry: ${arb.directive}",
+            ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(arb.directive)
+        )
+
+        val betCandidates = Layer6TurnArbitrator.buildWave5ContextCandidates(arb)
+        val aff = JarvisAffectiveStateRecord(valence = 70f, arousal = 56f, attachment = 70f)
+        val arc = EmotionalArcDirector.planTurnArc("hey bro aaj ka kya scene hai", aff)
+        val mat = MicroMacroAffectMatrix.evaluate(arc, aff, CompanionBondStateRecord(bondScore = 160))
+        val pro = ProsodySculptor.sculpt(arc, mat, aff, acousticStress = 0.2f, wingmanShieldActive = false)
+        val orchestrated = ContextBudgetOrchestrator.composeLiveWhisper(
+            arcPlan = arc,
+            matrixDecision = mat,
+            prosodyPlan = pro,
+            extraCandidates = betCandidates
+        )
+        assertTrue(
+            "Combined Layer 6 live whisper exceeded 100 tokens (${orchestrated.estimatedTokens})",
+            orchestrated.estimatedTokens <= ContextBudgetOrchestrator.MAX_WHISPER_TOKENS
+        )
+        assertTrue("layer6_due_friendly_bet" in orchestrated.includedIds)
+
+        // Resolve lifecycle states: WON_BY_JARVIS, WON_BY_USER, and EXPIRED on stale grace timeout (and DRAW in gate20)
+        val wonJarvis = FriendlyBetsEngine.resolveBet(db, b1Id, FriendlyBetStatus.WON_BY_JARVIS, nowMs = dueAtMs)
+        assertEquals(FriendlyBetStatus.WON_BY_JARVIS, wonJarvis?.status)
+        val wonUser = FriendlyBetsEngine.resolveBet(db, b2Prop.record!!.effectiveBetId(), FriendlyBetStatus.WON_BY_USER, nowMs = dueAtMs)
+        assertEquals(FriendlyBetStatus.WON_BY_USER, wonUser?.status)
+        val expiredCount = FriendlyBetsEngine.expireStaleBets(db, nowMs = t0 + 60L * 3600_000L)
+        assertEquals(1, expiredCount)
+        assertEquals(FriendlyBetStatus.EXPIRED, db.getFriendlyBetById(b3Prop.record!!.effectiveBetId())?.status)
+
+        // Day-0 wipe parity clears all bets & Layer 6 buffers
+        JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = dueAtMs + 60_000L)
+        assertTrue("Fresh-Start Wipe must remove all friendly bets", db.getAllFriendlyBets(limit = 20).isEmpty())
+    }
+
+    @Test
+    fun gate20_layer6CHumanMemoryRecallFilter_totCap_exactRecallOverride_andMutualExclusion() {
+        val db = JarvisAutonomousDatabase.getInstance(context)
+        val repo = UnifiedTimelineRepository.getInstance(context)
+        val nowMs = 1_760_400_000_000L
+
+        // 1. Prompt-layer-only raw timestamp stripping keeps stored SQLite rows 100% intact
+        val rawIsoFact = "2026-10-12 21:30 par tu ne electric cycle ke liye battery pack dekha tha"
+        repo.appendEvent(
+            TimelineEventRecord(
+                content = rawIsoFact,
+                languageRegister = "HINGLISH",
+                createdAtMs = nowMs - 3L * 24 * 3600_000L
+            )
+        )
+        val filteredHinglish = HumanMemoryRecallFilter.filterMemorySnippetForPrompt(
+            memorySnippet = rawIsoFact,
+            userQuery = "haan woh cycle wala scene yaad hai?",
+            language = AssistantLanguage.HINGLISH,
+            context = context,
+            nowMs = nowMs,
+            quietHoursActive = false,
+            allowTotThisTurn = false
+        )
+        assertTrue("Raw ISO timestamps must be stripped on casual recall", filteredHinglish.rawTimestampsStripped)
+        assertFalse(
+            "Filtered prompt memory must NOT contain raw '2026-10-12' or '21:30'",
+            filteredHinglish.filteredText.contains("2026-10-12") || filteredHinglish.filteredText.contains("21:30")
+        )
+        assertEquals(MemoryRecallMode.FUZZY_HUMAN, filteredHinglish.mode)
+
+        // Verify stored Timeline SQLite record remained untouched
+        val storedRows = repo.loadPage(cursorId = null, limit = 10).items
+        assertTrue(
+            "Underlying SQLite timeline record must remain verbatim untouched",
+            storedRows.any { it.content == rawIsoFact }
+        )
+
+        // Banglish & English relational time stripping check
+        val filteredBanglish = HumanMemoryRecallFilter.filterMemorySnippetForPrompt(
+            memorySnippet = "2026-10-10 09:15 e coffee shop plan korechilam",
+            userQuery = "oi addar kotha mone ache?",
+            language = AssistantLanguage.BENGLISH,
+            context = context,
+            nowMs = nowMs,
+            quietHoursActive = false,
+            allowTotThisTurn = false
+        )
+        assertFalse(filteredBanglish.filteredText.contains("2026-10-10"))
+        assertFalse(filteredBanglish.filteredText.contains("09:15"))
+
+        val filteredEnglish = HumanMemoryRecallFilter.filterMemorySnippetForPrompt(
+            memorySnippet = "2026-10-11 19:45 finished soldering the OLED display module",
+            userQuery = "remember that cool build weekend?",
+            language = AssistantLanguage.ENGLISH,
+            context = context,
+            nowMs = nowMs,
+            quietHoursActive = false,
+            allowTotThisTurn = false
+        )
+        assertFalse(filteredEnglish.filteredText.contains("2026-10-11"))
+        assertFalse(filteredEnglish.filteredText.contains("19:45"))
+
+        // 2. 3-Language EXACT_RECALL_OVERRIDE bypass (0% fuzziness, 0% TOT, raw exact numbers/dates preserved)
+        val exactQueries = listOf(
+            AssistantLanguage.HINGLISH to "exact kab aur kitne baje flight booked thi?",
+            AssistantLanguage.BENGLISH to "kobe bolechilam ar koytay train ache date ta bol?",
+            AssistantLanguage.ENGLISH to "what exact date, time, and error code did we log?"
+        )
+        exactQueries.forEach { (lang, query) ->
+            assertTrue("Query must trigger exact-recall detector: $query", HumanMemoryRecallFilter.isExactRecallQuery(query))
+            val res = HumanMemoryRecallFilter.filterMemorySnippetForPrompt(
+                memorySnippet = rawIsoFact,
+                userQuery = query,
+                language = lang,
+                context = context,
+                nowMs = nowMs,
+                quietHoursActive = false,
+                allowTotThisTurn = true
+            )
+            assertEquals("Expected EXACT_RECALL_OVERRIDE for '$query'", MemoryRecallMode.EXACT_RECALL_OVERRIDE, res.mode)
+            assertTrue(res.exactRecallOverride)
+            assertFalse("Exact recall MUST never trigger TOT pause", res.totPauseTriggered)
+            assertFalse("Exact recall MUST NOT strip raw timestamps", res.rawTimestampsStripped)
+            assertEquals(rawIsoFact, res.filteredText)
+        }
+
+        // 3. Rare 10–12% TOT recall cap & 0 consecutive turns across 40 eligible memory turns
+        HumanMemoryRecallFilter.clearForTesting()
+        AntiRepetitionLedger.resetToDay0(context)
+        var totHits = 0
+        var prevTot = false
+        for (i in 0 until 40) {
+            val lang = when (i % 3) {
+                0 -> AssistantLanguage.HINGLISH
+                1 -> AssistantLanguage.BENGLISH
+                else -> AssistantLanguage.ENGLISH
+            }
+            val res = HumanMemoryRecallFilter.filterMemorySnippetForPrompt(
+                memorySnippet = "2026-10-08 18:10 talked about roadtrip snacks item $i",
+                userQuery = "haan woh roadtrip wala kya tha",
+                language = lang,
+                context = context,
+                nowMs = nowMs + i * 2_000L,
+                quietHoursActive = false,
+                allowTotThisTurn = true
+            )
+            if (res.totPauseTriggered) {
+                assertFalse("TOT pause must NEVER fire on consecutive turns (i=$i)", prevTot)
+                assertEquals(MemoryRecallMode.TOT_PAUSE_RECOVER, res.mode)
+                assertTrue(
+                    "TOT output must include immediate self-recovery text: ${res.filteredText}",
+                    res.filteredText.contains("roadtrip", ignoreCase = true)
+                )
+                totHits++
+                prevTot = true
+            } else {
+                prevTot = false
+            }
+        }
+        assertTrue("40-turn TOT rate must stay strictly within 10–12% (4 turns = 10%, got $totHits)", totHits in 4..5)
+
+        // 4. Layer6TurnArbitrator Mutual Exclusion Guarantee (<= 1 quirk per turn: Due Bet > TOT > Self-Correction)
+        Layer6TurnArbitrator.clearForTesting()
+        AntiRepetitionLedger.resetToDay0(context)
+        // Propose & accept a due bet, and run a multi-turn sequence that exercises TOT + Self-Correction turn slots
+        val prop = FriendlyBetsEngine.proposeBet(
+            db = db,
+            topic = "Weekend guitar practice streak",
+            jarvisPrediction = "3 days",
+            userStance = "5 days",
+            funStake = "virtual samosa",
+            bondStage = 3,
+            checkAfterMs = nowMs + 15L * 60_000L,
+            nowMs = nowMs
+        )
+        assertTrue(prop.accepted)
+        FriendlyBetsEngine.acceptBet(db, prop.record!!.effectiveBetId(), nowMs = nowMs + 1_000L)
+
+        // Turn at nowMs + 20m: Due bet is active, so Arbitration picks DUE_FRIENDLY_BET and excludes TOT & Self-Correction
+        val betTurn = Layer6TurnArbitrator.arbitrateCasualTurn(
+            context = context,
+            userText = "aur bata bhai kya scene hai aaj",
+            recalledMemorySnippet = rawIsoFact,
+            language = AssistantLanguage.HINGLISH,
+            quietHoursActive = false,
+            nowMs = nowMs + 20L * 60_000L
+        )
+        assertEquals("DUE_FRIENDLY_BET", betTurn.selectedQuirkSlot)
+        assertNotNull(betTurn.dueBetSurfaced)
+        assertFalse(betTurn.totApplied)
+        assertFalse(betTurn.selfCorrectionApplied)
+
+        // Over 40 subsequent casual turns, at most ONE Layer-6 quirk slot may ever be active per turn
+        FriendlyBetsEngine.resolveBet(db, prop.record!!.effectiveBetId(), FriendlyBetStatus.DRAW, nowMs = nowMs + 21L * 60_000L)
+        for (t in 0 until 40) {
+            val arb = Layer6TurnArbitrator.arbitrateCasualTurn(
+                context = context,
+                userText = "chal yaar chill karte hain aaj shaam turn $t",
+                recalledMemorySnippet = "2026-10-09 20:00 we joked about late night noodles $t",
+                language = AssistantLanguage.HINGLISH,
+                quietHoursActive = false,
+                nowMs = nowMs + 22L * 60_000L + t * 2_000L
+            )
+            val activeCount = listOf(
+                arb.dueBetSurfaced != null,
+                arb.totApplied,
+                arb.selfCorrectionApplied
+            ).count { it }
+            assertTrue("Layer6TurnArbitrator violated <= 1 quirk/turn at t=$t (slot=${arb.selectedQuirkSlot})", activeCount <= 1)
+        }
+
+        // 5. ZeroCreepinessSanitizer catches & scrubs every Wave 5 internal protocol/DB token
+        val wave5ForbiddenTokens = listOf(
+            "bet_id",
+            "check_after_ms",
+            "PROPOSED",
+            "WON_BY_JARVIS",
+            "WON_BY_USER",
+            "TOT_RECALL",
+            "SELF_CORRECTION",
+            "EXACT_RECALL_OVERRIDE",
+            "12% cap",
+            "15% cap"
+        )
+        wave5ForbiddenTokens.forEach { token ->
+            val dirty = "Internal debug note $token active for this memory."
+            assertTrue("ZeroCreepinessSanitizer failed to flag Wave 5 token '$token'", ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(dirty))
+            val clean = ZeroCreepinessSanitizer.sanitize(dirty)
+            assertFalse(
+                "ZeroCreepinessSanitizer failed to scrub Wave 5 token '$token' -> '$clean'",
+                ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(clean)
+            )
+        }
+
+        println("V7 Wave 5/6 (Layer 6 Self-Correction + Persistent Friendly Bets + Fuzzy/TOT Recall & Exact-Recall Bypass): PASS")
     }
 }

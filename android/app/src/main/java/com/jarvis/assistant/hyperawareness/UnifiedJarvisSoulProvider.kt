@@ -82,7 +82,8 @@ data class UnifiedSoulStatePayload(
     val ambientWorldAnchorLine: String = "",
     val patternOrChapterLine: String = "",
     val loyalPushbackHint: String = "",
-    val vocalDeliveryCue: String = ""
+    val vocalDeliveryCue: String = "",
+    val layer6DirectiveLine: String = ""
 )
 
 /**
@@ -425,6 +426,20 @@ object UnifiedJarvisSoulProvider {
             appendLine()
             appendLine("<v5_pattern_reflection>${v5Slots.patternOrChapterLine}</v5_pattern_reflection>")
         }
+        val cleanLayer6Directive = ZeroCreepinessSanitizer.sanitize(payload.layer6DirectiveLine).take(180)
+        val allowLayer6InPrompt = cleanLayer6Directive.isNotEmpty() &&
+            !payload.isPriorityP1ToP3Active &&
+            !payload.socialShieldActive &&
+            !stressOverrideActive &&
+            !driveEval.supremacyOverrideActive &&
+            !payload.empathyLockState.antiFixItMode &&
+            payload.affectiveState.hurtScore <= Layer6Thresholds.LAYER6_HURT_THRESHOLD &&
+            payload.acousticMoodSnapshot.mood != AcousticMoodFlag.STRESSED &&
+            payload.acousticMoodSnapshot.mood != AcousticMoodFlag.EXHAUSTED
+        if (allowLayer6InPrompt) {
+            appendLine()
+            appendLine("<layer6_cognitive_texture>$cleanLayer6Directive</layer6_cognitive_texture>")
+        }
 
         if (payload.surface == JarvisBrainSurface.PROACTIVE_CHECKIN) {
             appendLine()
@@ -590,7 +605,13 @@ object UnifiedJarvisSoulProvider {
         val episodic = payload.groundedMemoryLines
             .filter { it.isNotBlank() && !UnifiedMemoryRepository.containsBlockedPrivateSecret(it) }
             .take(MAX_V45_EPISODIC_ITEMS)
-            .map { it.trim().take(160) }
+            .map { rawLine ->
+                HumanMemoryRecallFilter.stripRawTimestampsToRelationalTime(
+                    rawSnippet = rawLine.trim(),
+                    language = payload.language,
+                    nowMillis = payload.nowMs
+                ).first.take(160)
+            }
             .toMutableList()
         val slang = payload.approvedSlangPhrases
             .filter { it.isNotBlank() }

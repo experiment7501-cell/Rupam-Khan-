@@ -360,7 +360,11 @@ class ProactiveCompanionWorker(
                     db.getUnconsumedDaydreamSparks(nowMs = nowMs, limit = 1).firstOrNull()
                 }.getOrNull()
                 val activeBetLine = runCatching {
-                    db.getActiveFriendlyBet()?.let { "Active Friendly Bet: ${it.betSummary}" }.orEmpty()
+                    FriendlyBetsEngine.expireStaleBets(db, nowMs)
+                    db.getActiveFriendlyBet()?.let {
+                        val safeTopic = ZeroCreepinessSanitizer.sanitize(it.effectiveTopic(), fallbackIfUnsafe = it.betSummary)
+                        "Active Friendly Bet: $safeTopic"
+                    }.orEmpty()
                 }.getOrDefault("")
                 val eligibleGrowth = runCatching {
                     MutualGrowthEngine.getEligibleReflectionForPrompt(db, effectiveBondStage.stageNumber, nowMs, markMentioned = false)

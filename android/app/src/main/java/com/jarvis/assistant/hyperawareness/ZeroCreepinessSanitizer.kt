@@ -30,7 +30,17 @@ object ZeroCreepinessSanitizer {
         "tier " to Regex("\\btier\\s*[0-6]?\\b", RegexOption.IGNORE_CASE),
         "telemetry" to Regex("\\btelemetry\\b", RegexOption.IGNORE_CASE),
         "accelerometer" to Regex("\\baccelerometer\\b", RegexOption.IGNORE_CASE),
-        "SQLite" to Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE)
+        "SQLite" to Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE),
+        "bet_id" to Regex("\\bbet_id\\b", RegexOption.IGNORE_CASE),
+        "check_after_ms" to Regex("\\bcheck_after_ms\\b", RegexOption.IGNORE_CASE),
+        "PROPOSED" to Regex("\\bPROPOSED\\b"),
+        "WON_BY_JARVIS" to Regex("\\bWON_BY_JARVIS\\b", RegexOption.IGNORE_CASE),
+        "WON_BY_USER" to Regex("\\bWON_BY_USER\\b", RegexOption.IGNORE_CASE),
+        "TOT_RECALL" to Regex("\\bTOT_RECALL\\b", RegexOption.IGNORE_CASE),
+        "SELF_CORRECTION" to Regex("\\bSELF_CORRECTION\\b", RegexOption.IGNORE_CASE),
+        "EXACT_RECALL_OVERRIDE" to Regex("\\bEXACT_RECALL_OVERRIDE\\b", RegexOption.IGNORE_CASE),
+        "12% cap" to Regex("\\b12\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE),
+        "15% cap" to Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE)
     )
 
     private val SCRUB_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
@@ -46,7 +56,17 @@ object ZeroCreepinessSanitizer {
         Regex("\\btier\\s*[0-6]?\\b", RegexOption.IGNORE_CASE) to "",
         Regex("\\btelemetry\\b", RegexOption.IGNORE_CASE) to "",
         Regex("\\baccelerometer\\b", RegexOption.IGNORE_CASE) to "",
-        Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE) to ""
+        Regex("\\bsqlite\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bbet_id\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bcheck_after_ms\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bPROPOSED\\b") to "",
+        Regex("\\bWON_BY_JARVIS\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bWON_BY_USER\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bTOT_RECALL\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bSELF_CORRECTION\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bEXACT_RECALL_OVERRIDE\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\b12\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE) to ""
     )
 
     fun findForbiddenLeaks(text: String): List<String> {

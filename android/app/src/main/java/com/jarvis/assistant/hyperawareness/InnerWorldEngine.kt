@@ -177,8 +177,9 @@ object InnerWorldEngine {
         db.pruneExpiredInnerWorldReflections(nowMillis)
         db.pruneExpiredInnerWorldDiscoveries(nowMillis)
 
-        // Advance off-screen homeostasis regardless of network/quota
+        // Advance off-screen homeostasis and expire stale friendly bets regardless of network/quota
         advanceOffScreenHomeostasis(appCtx, nowMillis)
+        runCatching { FriendlyBetsEngine.expireStaleBets(db, nowMillis) }
 
         val online = isOnlineOverride ?: isNetworkOnline(appCtx)
         if (!online) {
@@ -528,6 +529,14 @@ object InnerWorldEngine {
                 if (scrubbed.isNotEmpty()) out.add("TIMELINE" to scrubbed)
             }
         }
+        runCatching {
+            db.getActiveFriendlyBets(limit = 3).forEach { bet ->
+                val scrubbed = scrubSeedForPrivacy(bet.effectiveTopic())
+                if (scrubbed.isNotEmpty() && !FriendlyBetsEngine.containsRealMoneyOrGambling(scrubbed)) {
+                    out.add("FRIENDLY_BET" to scrubbed)
+                }
+            }
+        }
         return out.distinctBy { it.second.lowercase(Locale.ROOT) }.take(10)
     }
 
@@ -727,6 +736,7 @@ object InnerWorldEngine {
     fun resetToDay0(context: Context? = null) {
         clockOverrideForTesting = null
         generateContentBaseUrlOverrideForTesting = null
+        Layer6TurnArbitrator.clearForTesting()
         context?.applicationContext?.let { ctx ->
             runCatching {
                 ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()

@@ -1,5 +1,6 @@
 package com.jarvis.assistant.hyperawareness
 
+import androidx.annotation.Keep
 import java.util.Locale
 
 // =============================================================================
@@ -62,11 +63,19 @@ data class ActiveStoryArcRecord(
     }
 }
 
+@Keep
 enum class FriendlyBetStatus(val wireValue: String, val displayLabel: String) {
+    PROPOSED("PROPOSED", "Proposed"),
     ACTIVE("ACTIVE", "Active"),
+    WON_BY_JARVIS("WON_BY_JARVIS", "JARVIS Won"),
+    WON_BY_USER("WON_BY_USER", "You Won"),
+    DRAW("DRAW", "Draw"),
     WON("WON", "Won"),
     LOST("LOST", "Lost"),
     EXPIRED("EXPIRED", "Expired");
+
+    val terminal: Boolean
+        get() = this != PROPOSED && this != ACTIVE
 
     companion object {
         fun fromWire(raw: String?): FriendlyBetStatus {
@@ -76,13 +85,24 @@ enum class FriendlyBetStatus(val wireValue: String, val displayLabel: String) {
     }
 }
 
+@Keep
 data class FriendlyBetRecord(
     val id: String,
     val betSummary: String,
     val targetCheckTimeMillis: Long,
     val status: FriendlyBetStatus = FriendlyBetStatus.ACTIVE,
-    val createdAt: Long
-)
+    val createdAt: Long,
+    val betId: String = id,
+    val topic: String = betSummary,
+    val jarvisPrediction: String = "",
+    val userStance: String = "",
+    val funStake: String = "",
+    val checkAfterMs: Long = targetCheckTimeMillis
+) {
+    fun effectiveBetId(): String = betId.ifBlank { id }
+    fun effectiveCheckAfterMs(): Long = if (checkAfterMs > 0L) checkAfterMs else targetCheckTimeMillis
+    fun effectiveTopic(): String = topic.ifBlank { betSummary }
+}
 
 data class RhythmPatternRecord(
     val hourBucket: Int, // 0..23
