@@ -1094,7 +1094,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                         careResult = liveCareResult,
                                         nowMillis = liveNowMs
                                     )
-                                val topLiveMemHint = if (cfg.memoryEnabled) {
+                                val topLiveMemHint = if (settingsStore.current.memoryEnabled) {
                                     com.jarvis.assistant.data.MemoryRecallEngine.recallTopK(
                                         allMemories = memories.value,
                                         query = text.trim(),
@@ -1107,7 +1107,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     context = appContext,
                                     userText = text.trim(),
                                     recalledMemorySnippet = topLiveMemHint,
-                                    language = cfg.language,
+                                    language = settingsStore.current.language,
                                     acousticStress = liveStressScore,
                                     hurtScore = liveUpdatedAff.hurtScore,
                                     sadnessLockActive = arcPlan.sadnessEmpathyLock,

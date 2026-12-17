@@ -535,7 +535,7 @@ object FriendlyBetsEngine {
         sadnessLockActive: Boolean = false,
         hurtScore: Float = 0f,
         acousticStress: Float = 0f,
-        wingmanShieldActive: Boolean = SocialContextShield.isActive(nowMs = System.currentTimeMillis()),
+        wingmanShieldActive: Boolean = SocialContextShield.isActive(),
         silentHoldActive: Boolean = false,
         quietHoursActive: Boolean = false,
         activeCall: Boolean = false,
