@@ -584,7 +584,11 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val importOk = LivingVaultsSoulBridge.importOneSoulSyncJson(context, exportedOneSoul)
         assertTrue("One-Soul V7 import must succeed idempotently", importOk)
 
-        AntiRepetitionLedger.recordOpener(context, "bilkul bhai main samajh gaya", nowMs)
+        AntiRepetitionLedger.recordOpener(
+            text = "bilkul bhai main samajh gaya",
+            context = context,
+            nowMs = nowMs
+        )
         val negativeConstraint = AntiRepetitionLedger.buildNegativeConstraintsBlock()
         assertTrue("AntiRepetitionLedger must produce active constraints", negativeConstraint.isNotBlank())
 
