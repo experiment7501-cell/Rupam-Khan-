@@ -145,7 +145,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val exportedJson = db.exportAllV7TablesJson()
         val exportObj = JSONObject(exportedJson)
         assertTrue(exportObj.has("learned_rituals"))
-        assertTrue(exportObj.has("living_taste"))
+        assertTrue(exportObj.has("living_taste_graph"))
         assertTrue(exportObj.has("pattern_observations"))
 
         val ritualsArray = exportObj.getJSONArray("learned_rituals")
@@ -213,7 +213,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             nowMs = nowMs + 3000L
         )
         assertFalse("Joke directive must be rejected", jokeRes.handled)
-        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", jokeRes.rejectedReason)
+        assertEquals("JOKE_OR_HYPOTHETICAL_REJECTED", jokeRes.rejectedReason)
 
         val whatIfRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
@@ -221,7 +221,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             nowMs = nowMs + 4000L
         )
         assertFalse("Hypothetical directive must be rejected", whatIfRes.handled)
-        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", whatIfRes.rejectedReason)
+        assertEquals("JOKE_OR_HYPOTHETICAL_REJECTED", whatIfRes.rejectedReason)
 
         val sensitiveRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
