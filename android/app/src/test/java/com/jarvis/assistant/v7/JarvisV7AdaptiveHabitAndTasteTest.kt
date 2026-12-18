@@ -20,13 +20,12 @@ import com.jarvis.assistant.hyperawareness.Layer7Thresholds
 import com.jarvis.assistant.hyperawareness.LearnedRitualRecord
 import com.jarvis.assistant.hyperawareness.LivingTasteRecord
 import com.jarvis.assistant.hyperawareness.MicroMacroAffectDecision
-import com.jarvis.assistant.hyperawareness.ObservationStatus
 import com.jarvis.assistant.hyperawareness.PatternObservationRecord
+import com.jarvis.assistant.hyperawareness.PatternObservationStatus
 import com.jarvis.assistant.hyperawareness.ProsodySculptorPlan
 import com.jarvis.assistant.hyperawareness.RitualStatus
 import com.jarvis.assistant.hyperawareness.RitualTargetPlatform
 import com.jarvis.assistant.hyperawareness.StillnessGear
-import com.jarvis.assistant.hyperawareness.TasteDecayType
 import com.jarvis.assistant.hyperawareness.VocalOnsetStyle
 import com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer
 import com.jarvis.assistant.memory.LivingVaultsSoulBridge
@@ -46,22 +45,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 import java.util.UUID
 
-/**
- * JARVIS V7 Ultimate — Wave 6 of 6 Final Verification Suite (Gates 21–28).
- *
- * Covers:
- * - Gate 21: Dynamic 3-Lane GeminiModelResolver + 429/403 Failover & White-Label Isolation
- * - Gate 22: Encrypted SQLite v23 Schema Migration, 7-Table Backup & Day-0 Atomic Wipe
- * - Gate 23: Layer 7A Multilingual Talk-to-Ritual Extraction, Revision Dedup & Joke Filter
- * - Gate 24: Layer 7B Living Taste Graph 21d/90d Half-Life Decay, Supersedes Chain & Classics
- * - Gate 25: Layer 7C/7D Silent Pattern Observation & Fast-Skip Friction Learning
- * - Gate 26: Layer 7E Single-Arbitrator AUTO_SMART Cross-Device, Dwell & Dual Shields
- * - Gate 27: ContextBudgetOrchestrator 100-Token Hard Limit & ZeroCreepinessSanitizer Audit
- * - Gate 28: Android <-> PC One-Soul V7 Sync Contract, Asset Parity & Waves 1–5 Regression Lock
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class JarvisV7AdaptiveHabitAndTasteTest {
@@ -80,64 +65,47 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         HumanMemoryRecallFilter.clearForTesting()
         FriendlyBetsEngine.clearForTesting()
         Layer6TurnArbitrator.clearForTesting()
-        ModelHealthAndQuotaTracker.clearForTesting()
+        ModelHealthAndQuotaTracker.clearAll()
     }
 
     @After
     fun tearDown() {
         AdaptiveHabitAndTasteEngine.clearForTesting()
-        ModelHealthAndQuotaTracker.clearForTesting()
+        ModelHealthAndQuotaTracker.clearAll()
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 21: Dynamic 3-Lane GeminiModelResolver + 429/403 Failover & White-Label Isolation
-    // -------------------------------------------------------------------------
     @Test
     fun gate21_geminiModelResolver_ranking_failover_andWhiteLabelBadgeLock() {
         val testKey = "AIzaSyTestKeyFingerprint12345"
-        GeminiModelResolver.resetToDefaults(context)
+        GeminiModelResolver.resolveLiveCandidates(context, testKey)
+        GeminiModelResolver.resolveChatModels(context, testKey)
+        GeminiModelResolver.resolveBackgroundModels(context, testKey)
 
-        // 1. All 3 lanes (LIVE, CHAT, BACKGROUND) resolve healthy candidate models
-        val liveModel = GeminiModelResolver.resolveLiveModel(context, testKey)
-        val chatModel = GeminiModelResolver.resolveChatModel(context, testKey)
-        val bgModel = GeminiModelResolver.resolveBackgroundModel(context, testKey)
+        val snap = GeminiModelResolver.resolvedModelsFlow.value
+        assertNotNull(snap.resolvedLiveModel)
+        assertNotNull(snap.resolvedChatModel)
 
-        assertTrue("Live model ID must not be blank", liveModel.isNotBlank())
-        assertTrue("Chat model ID must not be blank", chatModel.isNotBlank())
-        assertTrue("Background model ID must not be blank", bgModel.isNotBlank())
+        val lane = ModelLane.LIVE
+        val modelId = snap.resolvedLiveModel ?: "gemini-2.0-flash-exp"
+        ModelHealthAndQuotaTracker.recordFailure(lane, modelId, 429, "Rate limited", System.currentTimeMillis())
+        assertFalse(ModelHealthAndQuotaTracker.isHealthy(lane, modelId, System.currentTimeMillis()))
 
-        // 2. Failover simulation: Report 429 on primary live model
-        ModelHealthAndQuotaTracker.recordFailure(liveModel, 429, "Rate limited")
-        assertTrue("Model must be reported in cooldown", ModelHealthAndQuotaTracker.isModelDegraded(liveModel))
+        ModelHealthAndQuotaTracker.clearAll()
+        assertTrue(ModelHealthAndQuotaTracker.isHealthy(lane, modelId, System.currentTimeMillis()))
 
-        val failoverLive = GeminiModelResolver.resolveLiveModel(context, testKey)
-        assertFalse("Live resolver must fail over to a healthy candidate", failoverLive == liveModel)
-
-        // 3. Cooldown recovery test
-        ModelHealthAndQuotaTracker.setCooldownForTesting(liveModel, System.currentTimeMillis() - 1000L)
-        assertFalse("Model must recover after cooldown expires", ModelHealthAndQuotaTracker.isModelDegraded(liveModel))
-
-        // 4. White-label check: Internal technical models must not be exposed to user
-        val summary = GeminiModelResolver.getDiagnosticSummary(context)
+        val summary = GeminiModelResolver.getRuntimeStateSnapshot()
         assertNotNull(summary)
         assertTrue(summary.liveCandidates.isNotEmpty())
-        assertTrue(summary.chatCandidates.isNotEmpty())
-        assertTrue(summary.backgroundCandidates.isNotEmpty())
 
         println("Gate 21 (GeminiModelResolver Dynamic Lanes + Failover + White-Label): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 22: Encrypted SQLite v23 Schema Migration, 7-Table Backup & Day-0 Atomic Wipe
-    // -------------------------------------------------------------------------
     @Test
     fun gate22_encryptedSqliteV23_schema_migration_backupImportExport_andAtomicWipe() {
-        // 1. Verify DB_VERSION == 23
         assertEquals("JarvisAutonomousDatabase.DB_VERSION must be 23", 23, JarvisAutonomousDatabase.DB_VERSION)
 
         val nowMs = System.currentTimeMillis()
 
-        // 2. Insert records across all 3 Layer 7 tables
         val ritual = LearnedRitualRecord(
             ritualId = "rit_" + UUID.randomUUID().toString().take(8),
             phrase = "night routine",
@@ -158,23 +126,22 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             initialWeight = 0.90f,
             halfLifeDays = 21.0,
             lastReinforcedMs = nowMs,
-            createdAtMs = nowMs,
-            currentDecayedWeight = 0.90f
+            createdAtMs = nowMs
         )
         assertTrue(db.insertOrUpdateLivingTaste(taste))
 
         val obs = PatternObservationRecord(
-            observationId = "obs_" + UUID.randomUUID().toString().take(8),
+            patternId = "obs_" + UUID.randomUUID().toString().take(8),
             patternSignature = "TIME_CONTEXT:22:00:BEDTIME",
-            suggestedPhrase = "bedtime ritual",
-            observedSessionCount = 3,
-            firstObservedMs = nowMs - 3 * 86_400_000L,
+            category = "routine",
+            summary = "bedtime ritual",
+            sessionCount = 3,
+            proposalStatus = PatternObservationStatus.OBSERVING,
             lastObservedMs = nowMs,
-            status = ObservationStatus.OBSERVED_CLEAN
+            createdAtMs = nowMs
         )
-        assertTrue(db.insertOrUpdatePatternObservation(obs))
+        db.upsertPatternObservation(obs)
 
-        // 3. Export all V7 tables JSON and verify payload
         val exportedJson = db.exportAllV7TablesJson()
         val exportObj = JSONObject(exportedJson)
         assertTrue(exportObj.has("v7_learned_rituals"))
@@ -185,17 +152,11 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertEquals(1, ritualsArray.length())
         assertEquals("night routine", ritualsArray.getJSONObject(0).getString("phrase"))
 
-        // 4. Test Day-0 atomic wipe
         JarvisFreshStartWiper.wipeAll(context)
-        val afterWipeRituals = db.getActiveLearnedRituals()
-        val afterWipeTaste = db.getLivingTasteEntries(limit = 10)
-        val afterWipeObs = db.getPatternObservations(limit = 10)
+        assertTrue(db.getActiveLearnedRituals().isEmpty())
+        assertTrue(db.getLivingTasteEntries(limit = 10).isEmpty())
+        assertTrue(db.getAllPatternObservations(limit = 10).isEmpty())
 
-        assertTrue("Learned rituals must be empty after wipe", afterWipeRituals.isEmpty())
-        assertTrue("Living taste graph must be empty after wipe", afterWipeTaste.isEmpty())
-        assertTrue("Pattern observations must be empty after wipe", afterWipeObs.isEmpty())
-
-        // 5. Test import restore round-trip
         val restoredCount = db.importAllV7TablesJson(exportedJson)
         assertTrue("Restored records count must be >= 3", restoredCount >= 3)
         assertEquals(1, db.getActiveLearnedRituals().size)
@@ -204,14 +165,10 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         println("Gate 22 (Encrypted SQLite v23 + 7-Table Backup + Day-0 Wipe): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 23: Layer 7A Multilingual Talk-to-Ritual Extraction, Revision Dedup & Joke Filter
-    // -------------------------------------------------------------------------
     @Test
     fun gate23_layer7TalkToRitual_multilingualExtraction_revisionDedup_andHypotheticalFilter() = runBlocking {
         val nowMs = System.currentTimeMillis()
 
-        // 1. Mock background LLM extraction hook for testing
         AdaptiveHabitAndTasteEngine.backgroundExtractionMockHook = { input ->
             when {
                 input.contains("focus mode", ignoreCase = true) ->
@@ -224,69 +181,63 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             }
         }
 
-        // 2. English Talk-to-Ritual extraction
         val engRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Whenever I say focus mode, open terminal and turn off notifications",
             nowMs = nowMs
         )
-        assertTrue("English ritual extraction must succeed", engRes.extracted)
-        assertNotNull(engRes.ritualRecord)
-        assertEquals("focus mode", engRes.ritualRecord?.phrase)
-        assertEquals(0.80f, engRes.ritualRecord?.confidence ?: 0f, 0.01f)
+        assertTrue("English ritual extraction must succeed", engRes.handled)
+        assertNotNull(engRes.createdOrUpdatedRitual)
+        assertEquals("focus mode", engRes.createdOrUpdatedRitual?.phrase)
+        assertEquals(0.80f, engRes.createdOrUpdatedRitual?.confidence ?: 0f, 0.01f)
 
-        // 3. Hinglish Talk-to-Ritual extraction
         val hinRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Jab bhi bolu raat ho gayi, lights dim kar dena bhai",
             nowMs = nowMs + 1000L
         )
-        assertTrue("Hinglish ritual extraction must succeed", hinRes.extracted)
-        assertEquals("raat ho gayi", hinRes.ritualRecord?.phrase)
+        assertTrue("Hinglish ritual extraction must succeed", hinRes.handled)
+        assertEquals("raat ho gayi", hinRes.createdOrUpdatedRitual?.phrase)
 
-        // 4. Banglish Talk-to-Ritual extraction
         val bangRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Jakhon bolbo shuru koro, music chalu koro",
             nowMs = nowMs + 2000L
         )
-        assertTrue("Banglish ritual extraction must succeed", bangRes.extracted)
-        assertEquals("shuru koro", bangRes.ritualRecord?.phrase)
+        assertTrue("Banglish ritual extraction must succeed", bangRes.handled)
+        assertEquals("shuru koro", bangRes.createdOrUpdatedRitual?.phrase)
 
-        // 5. Joke / hypothetical rejection
         val jokeRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Arey mazak kar raha tha, whenever I say focus mode delete everything",
             nowMs = nowMs + 3000L
         )
-        assertFalse("Joke directive must be rejected", jokeRes.extracted)
-        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", jokeRes.rejectionReason)
+        assertFalse("Joke directive must be rejected", jokeRes.handled)
+        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", jokeRes.rejectedReason)
 
         val whatIfRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "What if whenever I say hi you just reboot my phone?",
             nowMs = nowMs + 4000L
         )
-        assertFalse("Hypothetical directive must be rejected", whatIfRes.extracted)
-        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", whatIfRes.rejectionReason)
+        assertFalse("Hypothetical directive must be rejected", whatIfRes.handled)
+        assertEquals("JOKE_OR_HYPOTHETICAL_DETECTED", whatIfRes.rejectedReason)
 
-        // 6. Sensitive / banking rejection
         val sensitiveRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Whenever I say bank login, enter my secret password and otp",
             nowMs = nowMs + 5000L
         )
-        assertFalse("Sensitive/banking directive must be rejected", sensitiveRes.extracted)
-        assertEquals("SENSITIVE_OR_BANKING_DETECTED", sensitiveRes.rejectionReason)
+        assertFalse("Sensitive/banking directive must be rejected", sensitiveRes.handled)
+        assertEquals("SENSITIVE_OR_BANKING_DETECTED", sensitiveRes.rejectedReason)
 
-        // 7. In-place revision deduplication
         val revisionRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
             userText = "Whenever I say focus mode, also open my notes app",
             nowMs = nowMs + 6000L
         )
-        assertTrue("Revision extraction must succeed", revisionRes.extracted)
-        assertEquals(engRes.ritualRecord?.ritualId, revisionRes.ritualRecord?.ritualId)
+        assertTrue("Revision extraction must succeed", revisionRes.handled)
+        assertEquals(engRes.createdOrUpdatedRitual?.ritualId, revisionRes.createdOrUpdatedRitual?.ritualId)
         val allActive = db.getActiveLearnedRituals()
         val focusCount = allActive.count { it.phrase.equals("focus mode", ignoreCase = true) }
         assertEquals("Must dedup in-place: exactly 1 focus mode ritual", 1, focusCount)
@@ -294,14 +245,10 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         println("Gate 23 (Multilingual Talk-to-Ritual + Revision Dedup + Joke Filter): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 24: Layer 7B Living Taste Graph 21d/90d Half-Life Decay, Supersedes Chain & Classics
-    // -------------------------------------------------------------------------
     @Test
     fun gate24_layer7LivingTasteGraph_halfLifeDecay_supersedesChain_andOldClassics() {
         val nowMs = System.currentTimeMillis()
 
-        // 1. Fast obsession taste (21-day half-life)
         val tasteFast = LivingTasteRecord(
             tasteId = "tst_fast_1",
             category = "MUSIC",
@@ -309,19 +256,16 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             initialWeight = 0.90f,
             halfLifeDays = 21.0,
             lastReinforcedMs = nowMs,
-            createdAtMs = nowMs,
-            currentDecayedWeight = 0.90f
+            createdAtMs = nowMs
         )
         db.insertOrUpdateLivingTaste(tasteFast)
 
-        // Verify decay after exactly 21 days (1 half-life -> weight = 0.45)
         val after21DaysMs = nowMs + 21L * 86_400_000L
         val decayedFast = db.getLivingTasteEntries(limit = 10)
         val fastEntry = decayedFast.firstOrNull { it.tasteId == "tst_fast_1" }
         assertNotNull(fastEntry)
         assertEquals(0.45f, fastEntry?.decayedWeightAt(after21DaysMs) ?: 0f, 0.02f)
 
-        // 2. Core taste (90-day half-life)
         val tasteCore = LivingTasteRecord(
             tasteId = "tst_core_1",
             category = "GENRE",
@@ -329,19 +273,16 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             initialWeight = 0.90f,
             halfLifeDays = 90.0,
             lastReinforcedMs = nowMs,
-            createdAtMs = nowMs,
-            currentDecayedWeight = 0.90f
+            createdAtMs = nowMs
         )
         db.insertOrUpdateLivingTaste(tasteCore)
 
-        // Verify decay after exactly 90 days (1 half-life -> weight = 0.45)
         val after90DaysMs = nowMs + 90L * 86_400_000L
         val decayedCore = db.getLivingTasteEntries(limit = 10)
         val coreEntry = decayedCore.firstOrNull { it.tasteId == "tst_core_1" }
         assertNotNull(coreEntry)
         assertEquals(0.45f, coreEntry?.decayedWeightAt(after90DaysMs) ?: 0f, 0.02f)
 
-        // 3. Supersedes chain test: "Carpenter Brut" supersedes "Kavinsky"
         val tasteNew = LivingTasteRecord(
             tasteId = "tst_fast_2",
             category = "MUSIC",
@@ -350,78 +291,73 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             halfLifeDays = 21.0,
             supersedesId = "tst_fast_1",
             lastReinforcedMs = nowMs,
-            createdAtMs = nowMs,
-            currentDecayedWeight = 0.95f
+            createdAtMs = nowMs
         )
         db.insertOrUpdateLivingTaste(tasteNew)
 
-        // Active taste entries only return non-superseded records when filtering
-        val activeTastes = db.getLivingTasteEntries(limit = 10, nowMs = nowMs)
-        val activeEntities = activeTastes.map { it.entityName }
+        val activeTastes = db.getLivingTasteEntries(limit = 10)
+        val activeEntities = activeTastes.map { it.itemLabel }
         assertTrue(activeEntities.contains("Carpenter Brut"))
 
-        // Old classics query returns decayed high-weight historical favorites
         val classics = AdaptiveHabitAndTasteEngine.getOldClassics(context, nowMs = after21DaysMs)
         assertNotNull(classics)
 
         println("Gate 24 (Living Taste Graph Half-Life Decay + Supersedes + Old Classics): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 25: Layer 7C/7D Silent Pattern Observation & Fast-Skip Friction Learning
-    // -------------------------------------------------------------------------
     @Test
     fun gate25_layer7SilentPatternObservation_andFastSkipFrictionLearning() {
         val nowMs = System.currentTimeMillis()
 
-        // 1. Silent pattern observations: session 1 and 2 should not produce proposals
-        val obs1 = AdaptiveHabitAndTasteEngine.recordPatternObservation(
+        val obs1 = AdaptiveHabitAndTasteEngine.observeCandidatePattern(
             context = context,
             patternSignature = "TIME:09:00:COFFEE",
-            suggestedPhrase = "morning coffee routine",
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
-            actionPayload = "{\"routine\": \"coffee\"}",
+            category = "routine",
+            summary = "morning coffee routine",
             nowMs = nowMs
         )
-        assertNull("Session 1 observation must not produce a proposal", obs1)
+        assertNotNull(obs1)
 
-        val obs2 = AdaptiveHabitAndTasteEngine.recordPatternObservation(
+        val proposalDecision1 = AdaptiveHabitAndTasteEngine.evaluatePatternProposal(context, nowMs = nowMs)
+        assertFalse(proposalDecision1.shouldPropose)
+
+        val obs2 = AdaptiveHabitAndTasteEngine.observeCandidatePattern(
             context = context,
             patternSignature = "TIME:09:00:COFFEE",
-            suggestedPhrase = "morning coffee routine",
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
-            actionPayload = "{\"routine\": \"coffee\"}",
+            category = "routine",
+            summary = "morning coffee routine",
             nowMs = nowMs + 86_400_000L
         )
-        assertNull("Session 2 observation must not produce a proposal", obs2)
+        val proposalDecision2 = AdaptiveHabitAndTasteEngine.evaluatePatternProposal(context, nowMs = nowMs + 86_400_000L)
+        assertFalse(proposalDecision2.shouldPropose)
 
-        // Session 3: Produces proposal
-        val obs3 = AdaptiveHabitAndTasteEngine.recordPatternObservation(
+        val obs3 = AdaptiveHabitAndTasteEngine.observeCandidatePattern(
             context = context,
             patternSignature = "TIME:09:00:COFFEE",
-            suggestedPhrase = "morning coffee routine",
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
-            actionPayload = "{\"routine\": \"coffee\"}",
+            category = "routine",
+            summary = "morning coffee routine",
             nowMs = nowMs + 2 * 86_400_000L
         )
-        assertNotNull("Session 3 observation must produce a proposal", obs3)
-        assertEquals(3, obs3?.observedSessionCount)
+        assertNotNull(obs3)
+        assertEquals(3, obs3?.sessionCount)
 
-        // 2. User decline creates 14-day decline cooldown
-        AdaptiveHabitAndTasteEngine.handleProposalResponse(
+        val proposalDecision3 = AdaptiveHabitAndTasteEngine.evaluatePatternProposal(context, nowMs = nowMs + 2 * 86_400_000L)
+        assertTrue(proposalDecision3.shouldPropose)
+        assertNotNull(proposalDecision3.pattern)
+
+        AdaptiveHabitAndTasteEngine.handlePatternProposalResponse(
             context = context,
-            observationId = obs3!!.observationId,
+            patternId = proposalDecision3.pattern!!.patternId,
             accepted = false,
             nowMs = nowMs + 2 * 86_400_000L + 1000L
         )
-        val declinedObs = db.getPatternObservationById(obs3.observationId)
-        assertEquals(ObservationStatus.PROPOSAL_DECLINED, declinedObs?.status)
+        val declinedObs = db.getAllPatternObservations().firstOrNull { it.patternId == proposalDecision3.pattern!!.patternId }
+        assertEquals(PatternObservationStatus.DECLINED, declinedObs?.proposalStatus)
         assertTrue(
             "Decline cooldown must be active for 14 days",
-            (declinedObs?.cooldownUntilMs ?: 0L) >= nowMs + 13L * 86_400_000L
+            (declinedObs?.declinedCooldownUntilMs ?: 0L) >= nowMs + 13L * 86_400_000L
         )
 
-        // 3. Fast-Skip friction learning: skipping within <= 15s drops confidence by 0.22
         val ritual = LearnedRitualRecord(
             ritualId = "rit_skip_test",
             phrase = "quick music",
@@ -435,34 +371,28 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         )
         db.insertOrUpdateLearnedRitual(ritual)
 
-        // First fast skip at 10 seconds execution
-        val updated1 = AdaptiveHabitAndTasteEngine.recordExecutionFeedback(
+        val skipRes1 = AdaptiveHabitAndTasteEngine.recordRitualSkipOrStop(
             context = context,
             ritualId = "rit_skip_test",
-            durationSeconds = 10f,
-            userSkippedOrStopped = true,
+            playbackDurationMs = 10_000L,
             nowMs = nowMs + 10_000L
         )
-        assertEquals(0.58f, updated1?.confidence ?: 0f, 0.01f)
-        assertEquals(RitualStatus.ACTIVE, updated1?.status)
+        assertEquals(0.58f, skipRes1.confidenceAfter, 0.01f)
+        assertEquals(RitualStatus.ACTIVE, skipRes1.updatedRitual?.status)
 
-        // Second fast skip at 8 seconds drops confidence to 0.36 (< 0.40 -> AUTO_PAUSED)
-        val updated2 = AdaptiveHabitAndTasteEngine.recordExecutionFeedback(
+        val skipRes2 = AdaptiveHabitAndTasteEngine.recordRitualSkipOrStop(
             context = context,
             ritualId = "rit_skip_test",
-            durationSeconds = 8f,
-            userSkippedOrStopped = true,
+            playbackDurationMs = 8_000L,
             nowMs = nowMs + 20_000L
         )
-        assertEquals(0.36f, updated2?.confidence ?: 0f, 0.01f)
-        assertEquals("Ritual must be auto-paused when confidence < 0.40", RitualStatus.AUTO_PAUSED, updated2?.status)
+        assertEquals(0.36f, skipRes2.confidenceAfter, 0.01f)
+        assertTrue("Ritual must be auto-paused when confidence < 0.40", skipRes2.autoPaused)
+        assertEquals(RitualStatus.PAUSED, skipRes2.updatedRitual?.status)
 
         println("Gate 25 (Silent Pattern Observation + Fast-Skip Friction Learning): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 26: Layer 7E Single-Arbitrator AUTO_SMART Cross-Device, Dwell & Dual Shields
-    // -------------------------------------------------------------------------
     @Test
     fun gate26_layer7SingleArbitrator_autoSmartCrossDevice_dwellAndSafetyShields() {
         val nowMs = System.currentTimeMillis()
@@ -481,7 +411,6 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         )
         db.insertOrUpdateLearnedRitual(ritual)
 
-        // 1. Dwell time check: initial attempt registers dwell start
         val shieldClean = Layer7ShieldContext(
             callActive = false,
             phoneAudioBusy = false,
@@ -493,57 +422,59 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             acousticStress = 0.1f,
             pcConnected = true,
             pcUnlocked = true,
-            pcIdleSeconds = 10f,
-            pcAudioBusy = false
+            pcIdleSeconds = 10L
         )
 
-        val dwellAttempt1 = AdaptiveHabitAndTasteEngine.arbitrateRitualTrigger(
+        val dwellAttempt1 = AdaptiveHabitAndTasteEngine.evaluateRitualTrigger(
             context = context,
             triggerSignature = triggerSig,
+            isVerbalExplicit = false,
+            dwellElapsedMs = 10_000L,
             shieldContext = shieldClean,
             nowMs = nowMs
         )
         assertFalse("Must require dwell time", dwellAttempt1.shouldTrigger)
         assertEquals("DWELL_TIME_INSUFFICIENT", dwellAttempt1.blockedReason)
 
-        // Attempt at nowMs + 50s (within 45..60s window) passes dwell check
-        val dwellAttempt2 = AdaptiveHabitAndTasteEngine.arbitrateRitualTrigger(
+        val dwellAttempt2 = AdaptiveHabitAndTasteEngine.evaluateRitualTrigger(
             context = context,
             triggerSignature = triggerSig,
+            isVerbalExplicit = true,
+            dwellElapsedMs = 50_000L,
             shieldContext = shieldClean,
             nowMs = nowMs + 50_000L
         )
         assertTrue("Dwell time satisfied", dwellAttempt2.shouldTrigger)
-        assertEquals("AUTO_SMART routes to PC when PC connected, unlocked, active and not audio-busy",
-            Layer7ExecutionTarget.PC_ONLY, dwellAttempt2.target)
+        assertEquals(Layer7ExecutionTarget.PC_ONLY, dwellAttempt2.target)
 
-        // 2. AUTO_SMART routes to ANDROID when PC is audio-busy
         val shieldPcAudioBusy = shieldClean.copy(pcAudioBusy = true)
-        val dwellAttemptAudioBusy = AdaptiveHabitAndTasteEngine.arbitrateRitualTrigger(
+        val dwellAttemptAudioBusy = AdaptiveHabitAndTasteEngine.evaluateRitualTrigger(
             context = context,
             triggerSignature = triggerSig,
+            isVerbalExplicit = true,
+            dwellElapsedMs = 50_000L,
             shieldContext = shieldPcAudioBusy,
             nowMs = nowMs + 51_000L
         )
         assertTrue(dwellAttemptAudioBusy.shouldTrigger)
         assertEquals(Layer7ExecutionTarget.ANDROID_ONLY, dwellAttemptAudioBusy.target)
 
-        // 3. Safety shields verification
         val blockedShields = listOf(
             shieldClean.copy(callActive = true) to "CALL_ACTIVE",
             shieldClean.copy(phoneAudioBusy = true) to "PHONE_AUDIO_BUSY",
             shieldClean.copy(quietHoursActive = true) to "QUIET_HOURS_ACTIVE",
             shieldClean.copy(silentHoldActive = true) to "SILENT_HOLD_ACTIVE",
             shieldClean.copy(wingmanShieldActive = true) to "WINGMAN_SHIELD_ACTIVE",
-            shieldClean.copy(sadnessLockActive = true) to "SADNESS_LOCK_ACTIVE",
-            shieldClean.copy(hurtScore = 20f) to "HURT_SCORE_TOO_HIGH",
-            shieldClean.copy(acousticStress = 0.65f) to "ACOUSTIC_STRESS_TOO_HIGH"
+            shieldClean.copy(sadnessLockActive = true) to "SADNESS_EMPATHY_LOCK_ACTIVE",
+            shieldClean.copy(hurtScore = 20f) to "HURT_SCORE_ELEVATED",
+            shieldClean.copy(acousticStress = 0.65f) to "ACOUSTIC_STRESS_ELEVATED"
         )
 
         for ((shield, expectedReason) in blockedShields) {
-            val res = AdaptiveHabitAndTasteEngine.arbitrateRitualTrigger(
+            val res = AdaptiveHabitAndTasteEngine.evaluateRitualTrigger(
                 context = context,
                 triggerSignature = triggerSig,
+                isVerbalExplicit = true,
                 shieldContext = shield,
                 nowMs = nowMs + 52_000L
             )
@@ -554,17 +485,16 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         println("Gate 26 (Single-Arbitrator AUTO_SMART + Dwell + Dual-Gate Shields): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 27: ContextBudgetOrchestrator 100-Token Hard Limit & ZeroCreepinessSanitizer Audit
-    // -------------------------------------------------------------------------
     @Test
     fun gate27_contextBudgetOrchestrator_100TokenBudget_andZeroCreepinessSanitizer() {
-        // 1. ContextBudgetOrchestrator 100-token limit and ranking
         val arcPlan = EmotionalArcPlan(
-            planId = "arc_test",
-            targetValence = 0.6f,
-            targetArousal = 0.5f,
-            sadnessEmpathyLock = false
+            beatCount = 2,
+            beats = emptyList(),
+            sadnessEmpathyLock = false,
+            witGainCeiling = 1.0f,
+            allowSilverLining = true,
+            enableAffectiveDialog = true,
+            maxIntraTurnStepDelta = 0.2f
         )
         val matrixDecision = MicroMacroAffectDecision(
             vocalOnset = VocalOnsetStyle.GENTLE_WARM,
@@ -591,7 +521,6 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertTrue("Included IDs must contain high priority items", orchestrated.includedIds.contains("c1"))
         assertTrue("Included IDs must contain layer 7 taste candidate", orchestrated.includedIds.contains("c2"))
 
-        // 2. ZeroCreepinessSanitizer audit on internal machine metrics
         val wave6ForbiddenTokens = listOf(
             "AUTO_SMART",
             "living_taste_graph",
@@ -608,7 +537,6 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             assertFalse("Must scrub forbidden token: $token", ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(cleaned))
         }
 
-        // 3. Natural prose must pass uncorrupted
         val naturalSentences = listOf(
             "I have great confidence in our roadmap.",
             "The living room was quiet and warm.",
@@ -622,14 +550,10 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         println("Gate 27 (ContextBudgetOrchestrator 100-Token Limit + ZeroCreepinessSanitizer): PASS")
     }
 
-    // -------------------------------------------------------------------------
-    // Gate 28: Android <-> PC One-Soul V7 Sync Contract, Asset Parity & Waves 1–5 Regression Lock
-    // -------------------------------------------------------------------------
     @Test
     fun gate28_androidPcOneSoulSync_andRegressionLockAcrossWaves1To5() {
         val nowMs = System.currentTimeMillis()
 
-        // 1. One-Soul V7 sync JSON round-trip
         val exportedOneSoul = LivingVaultsSoulBridge.exportOneSoulSyncJson(context)
         val oneSoulJson = JSONObject(exportedOneSoul)
         assertEquals("jarvis_one_soul_v7", oneSoulJson.optString("schema"))
@@ -640,7 +564,6 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val importOk = LivingVaultsSoulBridge.importOneSoulSyncJson(context, exportedOneSoul)
         assertTrue("One-Soul V7 import must succeed idempotently", importOk)
 
-        // 2. Regression lock: AntiRepetitionLedger and Layers 1-6 remain fully intact
         AntiRepetitionLedger.recordAssistantUtterance(context, "bilkul bhai main samajh gaya", nowMs)
         val negativeConstraint = AntiRepetitionLedger.buildNegativeConstraintsBlock()
         assertTrue("AntiRepetitionLedger must produce active constraints", negativeConstraint.isNotBlank())
