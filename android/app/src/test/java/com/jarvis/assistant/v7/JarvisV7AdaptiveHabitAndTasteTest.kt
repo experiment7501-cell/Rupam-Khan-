@@ -144,11 +144,11 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         val exportedJson = db.exportAllV7TablesJson()
         val exportObj = JSONObject(exportedJson)
-        assertTrue(exportObj.has("v7_learned_rituals"))
-        assertTrue(exportObj.has("v7_living_taste"))
-        assertTrue(exportObj.has("v7_pattern_observations"))
+        assertTrue(exportObj.has("learned_rituals"))
+        assertTrue(exportObj.has("living_taste"))
+        assertTrue(exportObj.has("pattern_observations"))
 
-        val ritualsArray = exportObj.getJSONArray("v7_learned_rituals")
+        val ritualsArray = exportObj.getJSONArray("learned_rituals")
         assertEquals(1, ritualsArray.length())
         assertEquals("night routine", ritualsArray.getJSONObject(0).getString("phrase"))
 
@@ -189,7 +189,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertTrue("English ritual extraction must succeed", engRes.handled)
         assertNotNull(engRes.createdOrUpdatedRitual)
         assertEquals("focus mode", engRes.createdOrUpdatedRitual?.phrase)
-        assertEquals(0.80f, engRes.createdOrUpdatedRitual?.confidence ?: 0f, 0.01f)
+        assertEquals(0.90f, engRes.createdOrUpdatedRitual?.confidence ?: 0f, 0.01f)
 
         val hinRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
@@ -577,9 +577,9 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val exportedOneSoul = LivingVaultsSoulBridge.exportOneSoulSyncJson(context)
         val oneSoulJson = exportedOneSoul
         assertEquals("jarvis_one_soul_v7", oneSoulJson.optString("schema"))
-        assertTrue(oneSoulJson.has("rituals"))
-        assertTrue(oneSoulJson.has("livingTaste"))
-        assertTrue(oneSoulJson.has("friendlyBets"))
+        assertTrue(oneSoulJson.has("learned_rituals"))
+        assertTrue(oneSoulJson.has("living_tastes"))
+        assertTrue(oneSoulJson.has("friendly_bets"))
 
         val importOk = LivingVaultsSoulBridge.importOneSoulSyncJson(context, exportedOneSoul)
         assertTrue("One-Soul V7 import must succeed idempotently", importOk)

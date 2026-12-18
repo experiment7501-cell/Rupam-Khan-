@@ -465,7 +465,6 @@ object AdaptiveHabitAndTasteEngine {
     fun evaluateSafetyShields(context: Layer7ShieldContext): String? {
         if (context.callActive || context.inPhoneCall) return "CALL_ACTIVE"
         if (context.phoneAudioBusy || context.mediaPlaying) return "PHONE_AUDIO_BUSY"
-        if (context.pcAudioBusy) return "PC_AUDIO_BUSY"
         if (context.quietHoursActive) return "QUIET_HOURS_ACTIVE"
         if (context.silentHoldActive) return "SILENT_HOLD_ACTIVE"
         if (context.wingmanShieldActive) return "WINGMAN_SHIELD_ACTIVE"
