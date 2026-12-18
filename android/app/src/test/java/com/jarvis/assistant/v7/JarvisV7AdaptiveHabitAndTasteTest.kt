@@ -16,9 +16,9 @@ import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
 import com.jarvis.assistant.hyperawareness.Layer6TurnArbitrator
 import com.jarvis.assistant.hyperawareness.Layer7ExecutionTarget
 import com.jarvis.assistant.hyperawareness.Layer7ShieldContext
-import com.jarvis.assistant.hyperawareness.Layer7Thresholds
 import com.jarvis.assistant.hyperawareness.LearnedRitualRecord
 import com.jarvis.assistant.hyperawareness.LivingTasteRecord
+import com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
 import com.jarvis.assistant.hyperawareness.MicroMacroAffectDecision
 import com.jarvis.assistant.hyperawareness.PatternObservationRecord
 import com.jarvis.assistant.hyperawareness.PatternObservationStatus
@@ -28,7 +28,6 @@ import com.jarvis.assistant.hyperawareness.RitualTargetPlatform
 import com.jarvis.assistant.hyperawareness.StillnessGear
 import com.jarvis.assistant.hyperawareness.VocalOnsetStyle
 import com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer
-import com.jarvis.assistant.memory.LivingVaultsSoulBridge
 import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.ModelHealthAndQuotaTracker
 import com.jarvis.assistant.voice.ModelLane
@@ -38,7 +37,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -87,15 +85,15 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         val lane = ModelLane.LIVE
         val modelId = snap.resolvedLiveModel ?: "gemini-2.0-flash-exp"
-        ModelHealthAndQuotaTracker.recordFailure(lane, modelId, 429, "Rate limited", System.currentTimeMillis())
+        ModelHealthAndQuotaTracker.recordFailure(lane, modelId, 429, "Rate limited", nextHealthyFallback = "", nowMs = System.currentTimeMillis())
         assertFalse(ModelHealthAndQuotaTracker.isHealthy(lane, modelId, System.currentTimeMillis()))
 
         ModelHealthAndQuotaTracker.clearAll()
         assertTrue(ModelHealthAndQuotaTracker.isHealthy(lane, modelId, System.currentTimeMillis()))
 
-        val summary = GeminiModelResolver.getRuntimeStateSnapshot()
-        assertNotNull(summary)
-        assertTrue(summary.liveCandidates.isNotEmpty())
+        val resolvedSnap = GeminiModelResolver.resolvedModelsFlow.value
+        assertNotNull(resolvedSnap)
+        assertTrue(resolvedSnap.liveCandidates.isNotEmpty())
 
         println("Gate 21 (GeminiModelResolver Dynamic Lanes + Failover + White-Label): PASS")
     }
@@ -108,16 +106,18 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         val ritual = LearnedRitualRecord(
             ritualId = "rit_" + UUID.randomUUID().toString().take(8),
-            phrase = "night routine",
+            triggerType = "PHRASE",
             triggerSignature = "PHRASE:night routine",
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
+            triggerContext = "general",
+            phrase = "night routine",
             actionPayload = "{\"brightness\": 0.1}",
-            confidence = 0.85f,
+            targetPlatform = RitualTargetPlatform.AUTO_SMART,
             status = RitualStatus.ACTIVE,
+            confidence = 0.85f,
             createdAtMs = nowMs,
             updatedAtMs = nowMs
         )
-        assertTrue(db.insertOrUpdateLearnedRitual(ritual))
+        db.upsertLearnedRitual(ritual)
 
         val taste = LivingTasteRecord(
             tasteId = "tst_" + UUID.randomUUID().toString().take(8),
@@ -128,7 +128,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs
         )
-        assertTrue(db.insertOrUpdateLivingTaste(taste))
+        db.upsertLivingTaste(taste)
 
         val obs = PatternObservationRecord(
             patternId = "obs_" + UUID.randomUUID().toString().take(8),
@@ -152,7 +152,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertEquals(1, ritualsArray.length())
         assertEquals("night routine", ritualsArray.getJSONObject(0).getString("phrase"))
 
-        JarvisFreshStartWiper.wipeAll(context)
+        JarvisFreshStartWiper.executeCompleteFreshStartWipe(context)
         assertTrue(db.getActiveLearnedRituals().isEmpty())
         assertTrue(db.getLivingTasteEntries(limit = 10).isEmpty())
         assertTrue(db.getAllPatternObservations(limit = 10).isEmpty())
@@ -258,7 +258,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs
         )
-        db.insertOrUpdateLivingTaste(tasteFast)
+        db.upsertLivingTaste(tasteFast)
 
         val after21DaysMs = nowMs + 21L * 86_400_000L
         val decayedFast = db.getLivingTasteEntries(limit = 10)
@@ -275,7 +275,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs
         )
-        db.insertOrUpdateLivingTaste(tasteCore)
+        db.upsertLivingTaste(tasteCore)
 
         val after90DaysMs = nowMs + 90L * 86_400_000L
         val decayedCore = db.getLivingTasteEntries(limit = 10)
@@ -293,7 +293,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs
         )
-        db.insertOrUpdateLivingTaste(tasteNew)
+        db.upsertLivingTaste(tasteNew)
 
         val activeTastes = db.getLivingTasteEntries(limit = 10)
         val activeEntities = activeTastes.map { it.itemLabel }
@@ -360,16 +360,18 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         val ritual = LearnedRitualRecord(
             ritualId = "rit_skip_test",
-            phrase = "quick music",
+            triggerType = "PHRASE",
             triggerSignature = "PHRASE:quick music",
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
+            triggerContext = "general",
+            phrase = "quick music",
             actionPayload = "{\"action\": \"music\"}",
-            confidence = 0.80f,
+            targetPlatform = RitualTargetPlatform.AUTO_SMART,
             status = RitualStatus.ACTIVE,
+            confidence = 0.80f,
             createdAtMs = nowMs,
             updatedAtMs = nowMs
         )
-        db.insertOrUpdateLearnedRitual(ritual)
+        db.upsertLearnedRitual(ritual)
 
         val skipRes1 = AdaptiveHabitAndTasteEngine.recordRitualSkipOrStop(
             context = context,
@@ -400,16 +402,18 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         val ritual = LearnedRitualRecord(
             ritualId = "rit_arb_test",
-            phrase = "deep focus",
+            triggerType = "PHRASE",
             triggerSignature = triggerSig,
-            targetPlatform = RitualTargetPlatform.AUTO_SMART,
+            triggerContext = "general",
+            phrase = "deep focus",
             actionPayload = "{\"ide\": \"open\"}",
-            confidence = 0.85f,
+            targetPlatform = RitualTargetPlatform.AUTO_SMART,
             status = RitualStatus.ACTIVE,
+            confidence = 0.85f,
             createdAtMs = nowMs,
             updatedAtMs = nowMs
         )
-        db.insertOrUpdateLearnedRitual(ritual)
+        db.upsertLearnedRitual(ritual)
 
         val shieldClean = Layer7ShieldContext(
             callActive = false,
@@ -497,7 +501,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             maxIntraTurnStepDelta = 0.2f
         )
         val matrixDecision = MicroMacroAffectDecision(
-            vocalOnset = VocalOnsetStyle.GENTLE_WARM,
+            vocalOnset = VocalOnsetStyle.WARM_GROUNDED_ONSET,
             stillnessGear = StillnessGear.ENGAGED_RESPONSIVE
         )
         val prosodyPlan = ProsodySculptorPlan(
@@ -555,7 +559,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val nowMs = System.currentTimeMillis()
 
         val exportedOneSoul = LivingVaultsSoulBridge.exportOneSoulSyncJson(context)
-        val oneSoulJson = JSONObject(exportedOneSoul)
+        val oneSoulJson = exportedOneSoul
         assertEquals("jarvis_one_soul_v7", oneSoulJson.optString("schema"))
         assertTrue(oneSoulJson.has("rituals"))
         assertTrue(oneSoulJson.has("livingTaste"))
@@ -564,11 +568,11 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val importOk = LivingVaultsSoulBridge.importOneSoulSyncJson(context, exportedOneSoul)
         assertTrue("One-Soul V7 import must succeed idempotently", importOk)
 
-        AntiRepetitionLedger.recordAssistantUtterance(context, "bilkul bhai main samajh gaya", nowMs)
+        AntiRepetitionLedger.recordOpener(context, "bilkul bhai main samajh gaya", nowMs)
         val negativeConstraint = AntiRepetitionLedger.buildNegativeConstraintsBlock()
         assertTrue("AntiRepetitionLedger must produce active constraints", negativeConstraint.isNotBlank())
 
-        val selfCorr = HumanSelfCorrectionEngine.evaluateTurnForSelfCorrection(
+        val selfCorr = HumanSelfCorrectionEngine.evaluateTurn(
             context = context,
             userText = "wait no that sounded strange",
             language = AssistantLanguage.ENGLISH,
