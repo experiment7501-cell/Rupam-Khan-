@@ -162,7 +162,8 @@ class JarvisV7AuditBatches1To5RegressionTest {
             assertTrue(candidates.size >= 2)
             assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", candidates.first().modelId)
             assertTrue(candidates.first().supportsNativeAudio)
-            assertEquals(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE, candidates.first().preferredPrimaryApiVersion)
+            assertTrue(candidates.first().discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE))
+            assertEquals(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE, candidates.first().preferredCompatApiVersion)
         } finally {
             GeminiModelResolver.clearCacheForTesting()
             runCatching { resolverServer.shutdown() }
