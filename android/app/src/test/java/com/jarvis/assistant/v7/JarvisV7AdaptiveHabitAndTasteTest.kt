@@ -142,8 +142,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         )
         db.upsertPatternObservation(obs)
 
-        val exportedJson = db.exportAllV7TablesJson()
-        val exportObj = JSONObject(exportedJson)
+        val exportObj = db.exportAllV7TablesJson()
         assertTrue(exportObj.has("learned_rituals"))
         assertTrue(exportObj.has("living_taste_graph"))
         assertTrue(exportObj.has("pattern_observations"))
@@ -157,7 +156,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertTrue(db.getLivingTasteEntries(limit = 10).isEmpty())
         assertTrue(db.getAllPatternObservations(limit = 10).isEmpty())
 
-        val restoredCount = db.importAllV7TablesJson(exportedJson)
+        val restoredCount = db.importAllV7TablesJson(exportObj)
         assertTrue("Restored records count must be >= 3", restoredCount >= 3)
         assertEquals(1, db.getActiveLearnedRituals().size)
         assertEquals("night routine", db.getActiveLearnedRituals().first().phrase)
@@ -229,7 +228,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             nowMs = nowMs + 5000L
         )
         assertFalse("Sensitive/banking directive must be rejected", sensitiveRes.handled)
-        assertEquals("SENSITIVE_OR_BANKING_DETECTED", sensitiveRes.rejectedReason)
+        assertEquals("PRIVATE_SECRET_BLOCKED", sensitiveRes.rejectedReason)
 
         val revisionRes = AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
             context = context,
