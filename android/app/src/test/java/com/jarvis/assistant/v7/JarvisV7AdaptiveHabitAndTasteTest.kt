@@ -6,10 +6,10 @@ import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine
 import com.jarvis.assistant.hyperawareness.AntiRepetitionLedger
+import com.jarvis.assistant.hyperawareness.BackchannelBlendMode
 import com.jarvis.assistant.hyperawareness.ContextBudgetCandidate
 import com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
 import com.jarvis.assistant.hyperawareness.EmotionalArcPlan
-import com.jarvis.assistant.hyperawareness.FriendlyBetsEngine
 import com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
 import com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
@@ -19,6 +19,7 @@ import com.jarvis.assistant.hyperawareness.Layer7ShieldContext
 import com.jarvis.assistant.hyperawareness.LearnedRitualRecord
 import com.jarvis.assistant.hyperawareness.LivingTasteRecord
 import com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
+import com.jarvis.assistant.hyperawareness.MacroNeurochemistryProfile
 import com.jarvis.assistant.hyperawareness.MicroMacroAffectDecision
 import com.jarvis.assistant.hyperawareness.PatternObservationRecord
 import com.jarvis.assistant.hyperawareness.PatternObservationStatus
@@ -61,7 +62,6 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         AntiRepetitionLedger.resetToDay0(context)
         HumanSelfCorrectionEngine.clearForTesting()
         HumanMemoryRecallFilter.clearForTesting()
-        FriendlyBetsEngine.clearForTesting()
         Layer6TurnArbitrator.clearForTesting()
         ModelHealthAndQuotaTracker.clearAll()
     }
@@ -501,11 +501,27 @@ class JarvisV7AdaptiveHabitAndTasteTest {
             maxIntraTurnStepDelta = 0.2f
         )
         val matrixDecision = MicroMacroAffectDecision(
+            macroProfile = MacroNeurochemistryProfile(
+                oxytocin = 0.8f,
+                dopamine = 0.5f,
+                cortisol = 0.1f,
+                serotonin = 0.9f,
+                roastTolerance = 50
+            ),
             vocalOnset = VocalOnsetStyle.WARM_GROUNDED_ONSET,
-            stillnessGear = StillnessGear.ENGAGED_RESPONSIVE
+            stillnessGear = StillnessGear.NATURAL_FLOW,
+            pauseTargetMs = 600,
+            subtextProtectionActive = false,
+            hurtGuardActive = false,
+            hurtRecoveryRateLabel = "open"
         )
         val prosodyPlan = ProsodySculptorPlan(
             witGain = 0.5f,
+            burstinessDirective = "normal",
+            microHesitationEnabled = true,
+            backchannelMode = BackchannelBlendMode.QUIET_HMM_ONLY,
+            allowHypotheticalCuriosityHook = true,
+            safetyVetoReason = "",
             promptLine = "Speak warmly and concisely."
         )
 
