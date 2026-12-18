@@ -588,12 +588,12 @@ object AdaptiveHabitAndTasteEngine {
         }
 
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-        val tastes = db.getLivingTasteEntries(limit = 3, nowMs = nowMs)
-            .filter { it.currentDecayedWeight >= 0.65f && it.supersedesId.isNullOrEmpty() }
+        val tastes = db.getLivingTasteEntries(limit = 3)
+            .filter { it.decayedWeightAt(nowMs) >= 0.65f && it.supersedesId.isNullOrEmpty() }
         if (tastes.isEmpty()) return emptyList()
 
         val topTaste = tastes.first()
-        val rawHint = "[LIVING_TASTE] User currently vibing with ${topTaste.category.lowercase(Locale.ROOT)}: ${topTaste.entityName}."
+        val rawHint = "[LIVING_TASTE] User currently vibing with ${topTaste.category.lowercase(Locale.ROOT)}: ${topTaste.itemLabel}."
         val sanitized = ZeroCreepinessSanitizer.sanitize(rawHint, fallbackIfUnsafe = "")
         if (sanitized.isBlank()) return emptyList()
 

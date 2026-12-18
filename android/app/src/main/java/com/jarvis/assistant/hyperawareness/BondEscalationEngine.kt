@@ -349,6 +349,12 @@ object BondEscalationEngine {
         }
     }
 
+    fun updateBondScoreDirectForTesting(context: Context, bondScore: Int): CompanionBondStateRecord {
+        return mutateState(context, nowMs()) { cur ->
+            cur.copy(bondScore = bondScore.coerceIn(0, 100))
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(stateLock) {

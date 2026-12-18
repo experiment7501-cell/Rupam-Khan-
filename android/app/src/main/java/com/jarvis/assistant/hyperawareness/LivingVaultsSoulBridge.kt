@@ -337,7 +337,7 @@ object LivingVaultsSoulBridge {
 
             val bondScore = json.optInt("bond_score", -1)
             if (bondScore >= 0) {
-                BondEscalationEngine.updateBondScoreDirectForTesting(bondScore)
+                BondEscalationEngine.updateBondScoreDirectForTesting(context, bondScore)
             }
             true
         } catch (_: Exception) {

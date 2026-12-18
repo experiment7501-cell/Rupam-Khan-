@@ -3294,7 +3294,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
                             context = appContext,
                             userText = effectivePrompt,
-                            apiKey = currentSettings.apiKey,
+                            apiKey = currentSettings.geminiApiKey,
                             nowMs = v5NowMs
                         )
                     }

@@ -154,9 +154,9 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val taste = LivingTasteRecord(
             tasteId = "tst_" + UUID.randomUUID().toString().take(8),
             category = "MUSIC",
-            entityName = "Daft Punk",
+            itemLabel = "Daft Punk",
             initialWeight = 0.90f,
-            decayType = TasteDecayType.OBSESSION_FAST,
+            halfLifeDays = 21.0,
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs,
             currentDecayedWeight = 0.90f
@@ -305,9 +305,9 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         val tasteFast = LivingTasteRecord(
             tasteId = "tst_fast_1",
             category = "MUSIC",
-            entityName = "Kavinsky",
+            itemLabel = "Kavinsky",
             initialWeight = 0.90f,
-            decayType = TasteDecayType.OBSESSION_FAST,
+            halfLifeDays = 21.0,
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs,
             currentDecayedWeight = 0.90f
@@ -316,18 +316,18 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         // Verify decay after exactly 21 days (1 half-life -> weight = 0.45)
         val after21DaysMs = nowMs + 21L * 86_400_000L
-        val decayedFast = db.getLivingTasteEntries(limit = 10, nowMs = after21DaysMs)
+        val decayedFast = db.getLivingTasteEntries(limit = 10)
         val fastEntry = decayedFast.firstOrNull { it.tasteId == "tst_fast_1" }
         assertNotNull(fastEntry)
-        assertEquals(0.45f, fastEntry?.currentDecayedWeight ?: 0f, 0.02f)
+        assertEquals(0.45f, fastEntry?.decayedWeightAt(after21DaysMs) ?: 0f, 0.02f)
 
         // 2. Core taste (90-day half-life)
         val tasteCore = LivingTasteRecord(
             tasteId = "tst_core_1",
             category = "GENRE",
-            entityName = "Synthwave",
+            itemLabel = "Synthwave",
             initialWeight = 0.90f,
-            decayType = TasteDecayType.CORE_CLASSIC,
+            halfLifeDays = 90.0,
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs,
             currentDecayedWeight = 0.90f
@@ -336,18 +336,18 @@ class JarvisV7AdaptiveHabitAndTasteTest {
 
         // Verify decay after exactly 90 days (1 half-life -> weight = 0.45)
         val after90DaysMs = nowMs + 90L * 86_400_000L
-        val decayedCore = db.getLivingTasteEntries(limit = 10, nowMs = after90DaysMs)
+        val decayedCore = db.getLivingTasteEntries(limit = 10)
         val coreEntry = decayedCore.firstOrNull { it.tasteId == "tst_core_1" }
         assertNotNull(coreEntry)
-        assertEquals(0.45f, coreEntry?.currentDecayedWeight ?: 0f, 0.02f)
+        assertEquals(0.45f, coreEntry?.decayedWeightAt(after90DaysMs) ?: 0f, 0.02f)
 
         // 3. Supersedes chain test: "Carpenter Brut" supersedes "Kavinsky"
         val tasteNew = LivingTasteRecord(
             tasteId = "tst_fast_2",
             category = "MUSIC",
-            entityName = "Carpenter Brut",
+            itemLabel = "Carpenter Brut",
             initialWeight = 0.95f,
-            decayType = TasteDecayType.OBSESSION_FAST,
+            halfLifeDays = 21.0,
             supersedesId = "tst_fast_1",
             lastReinforcedMs = nowMs,
             createdAtMs = nowMs,
@@ -361,7 +361,7 @@ class JarvisV7AdaptiveHabitAndTasteTest {
         assertTrue(activeEntities.contains("Carpenter Brut"))
 
         // Old classics query returns decayed high-weight historical favorites
-        val classics = AdaptiveHabitAndTasteEngine.getOldClassics(context, limit = 5, nowMs = after21DaysMs)
+        val classics = AdaptiveHabitAndTasteEngine.getOldClassics(context, nowMs = after21DaysMs)
         assertNotNull(classics)
 
         println("Gate 24 (Living Taste Graph Half-Life Decay + Supersedes + Old Classics): PASS")
