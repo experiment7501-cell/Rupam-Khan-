@@ -215,7 +215,7 @@ data class AmbientWorldAnchorSnapshot(
 data class V5DiagnosticsSummary(
     val companionName: String = SelfIdentityManifestRecord.DEFAULT_COMPANION_NAME,
     val previousName: String? = null,
-    val creatorDisplayLabel: String = "Sir",
+    val creatorDisplayLabel: String = "Dost",
     val manifestVersion: String = SelfIdentityManifestRecord.DEFAULT_APP_VERSION,
     val evolutionLogCount: Int = 0,
     val opinionsCount: Int = 0,

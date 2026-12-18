@@ -436,7 +436,8 @@ class JarvisNotificationEchoGuardTest {
     fun cleanSlateIdentity_addressesUserStrictlyAsSirUntilNameSet() {
         val defaultCfg = UserPersonalizationConfig()
         assertEquals("", defaultCfg.userName)
-        assertEquals("Sir", defaultCfg.formattedUserTitle)
+        assertEquals("Dost", defaultCfg.formattedUserTitle)
+        assertEquals("Sir", defaultCfg.copy(userHonorific = "Sir").formattedUserTitle)
         assertFalse(defaultCfg.formattedUserTitle.contains("User", ignoreCase = true))
 
         val promptBlank = AssistantPersonality.buildSystemInstruction(

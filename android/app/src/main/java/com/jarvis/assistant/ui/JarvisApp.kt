@@ -387,7 +387,7 @@ fun JarvisApp(
                                     }
                                     HomeHubScreen(
                                         settings = settings,
-                                        userName = autoReplyConfig.userName.trim().ifBlank { "Sir" },
+                                        userName = autoReplyConfig.formattedUserTitle,
                                     permissions = permissions,
                                     liveState = liveState,
                                     audioLevelState = audioLevelState,

@@ -192,7 +192,7 @@ object ProactiveBriefingManager {
         nowMs: Long,
         isSimulated: Boolean = false
     ): ProactiveBriefingDigest? {
-        val cleanTitle = userTitle.trim().ifEmpty { "Sir" }
+        val cleanTitle = userTitle.trim().ifEmpty { "Dost" }
         val bullets = mutableListOf<BriefingDigestBullet>()
 
         val overdueCount = followUps.count { it.reminderStatus == CommitmentReminderStatus.OVERDUE }

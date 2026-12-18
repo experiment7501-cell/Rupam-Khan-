@@ -129,10 +129,10 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertEquals(0L, earbuds.postSpeechEchoLockoutMs)
 
         val speakerHw = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false, hardwareAecAttached = true)
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speakerHw.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerHw.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerHw.playbackContentType)
-        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speakerHw.desiredAudioMode)
-        assertEquals(MediaRecorder.AudioSource.VOICE_COMMUNICATION, speakerHw.preferredCaptureSource)
+        assertEquals(AudioManager.MODE_NORMAL, speakerHw.desiredAudioMode)
+        assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, speakerHw.preferredCaptureSource)
         assertEquals(120L, speakerHw.postSpeechEchoLockoutMs)
 
         val speakerSw = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false, hardwareAecAttached = false)
@@ -222,8 +222,8 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertEquals("Sure, checking now.", sb.toString())
 
         // VAD tuning stays natural without excessive chop or runaway latency
-        assertEquals(240, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
-        assertEquals(560, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
+        assertEquals(180, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
+        assertEquals(500, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
     }
 
     @Test

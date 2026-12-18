@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.autoreply.AutonomousCompanionMode
@@ -838,10 +839,10 @@ fun DeveloperVaultSheet(
                     DevTelemetryLine("Drive / Clock", "${lastTurnDiagnostics.dominantDrive} · ${lastTurnDiagnostics.bioClockPhase}")
                     DevTelemetryLine("Vocal Engine", "${lastTurnDiagnostics.vocalExpressionWire} (${lastTurnDiagnostics.voiceName})")
                     if (lastTurnDiagnostics.vocalCueSummary.isNotBlank()) {
-                        DevTelemetryLine("Voice Cue", lastTurnDiagnostics.vocalCueSummary.take(72))
+                        DevTelemetryLine("Voice Cue", lastTurnDiagnostics.vocalCueSummary)
                     }
                     if (lastTurnDiagnostics.liveMidCallWhisperPreview.isNotBlank()) {
-                        DevTelemetryLine("Live Whisper", lastTurnDiagnostics.liveMidCallWhisperPreview.take(72))
+                        DevTelemetryLine("Live Whisper", lastTurnDiagnostics.liveMidCallWhisperPreview)
                     }
                     DevTelemetryLine(
                         "Live API",
@@ -871,6 +872,26 @@ fun DeveloperVaultSheet(
                     DevTelemetryLine(
                         "Barge-In",
                         "Count=${lastTurnDiagnostics.bargeInCount} · Flush=${lastTurnDiagnostics.lastBargeInLatencyMs}ms"
+                    )
+                    DevTelemetryLine(
+                        "VAD / End",
+                        "Pauses=${lastTurnDiagnostics.vadPauseDetectedCount} · StreamEnd=${lastTurnDiagnostics.audioStreamEndSentCount}"
+                    )
+                    DevTelemetryLine(
+                        "Audio Epoch",
+                        "Flush=${lastTurnDiagnostics.turnEpochFlushCount} · StaleDrop=${lastTurnDiagnostics.stalePcmDroppedCount} · SelfBlocked=${lastTurnDiagnostics.selfBargeInBlockedCount} · Duck=${if (lastTurnDiagnostics.speechGatedDuckActive) "ON" else "OFF"}"
+                    )
+                    DevTelemetryLine(
+                        "Whispers",
+                        "Delivered=${lastTurnDiagnostics.whisperDeliveredCount} · Rejected=${lastTurnDiagnostics.whisperRejectedCount}"
+                    )
+                    DevTelemetryLine(
+                        "Live Parity",
+                        "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · Neuro=${lastTurnDiagnostics.liveNeuroTurnUpdates} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 6",
+                        "Tick=${lastTurnDiagnostics.wave6SchedulerLastTickMs}ms · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
                     )
                     DevTelemetryLine(
                         "Guards",
@@ -1780,7 +1801,9 @@ private fun DevTelemetryLine(label: String, value: String) {
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 11.sp
             ),
-            color = palette.ink
+            textAlign = TextAlign.End,
+            color = palette.ink,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

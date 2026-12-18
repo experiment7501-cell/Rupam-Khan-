@@ -292,21 +292,21 @@ object AbsenceAwarenessEngine {
         }
         val pool = when (language) {
             AssistantLanguage.HINGLISH -> when (tier) {
-                AbsenceTier.TIER_1_MICRO_TRANSITION -> listOf("Accha yeh batao, ab idhar kya scene hai?", "Wait, ispe shift karein ab?")
+                AbsenceTier.TIER_1_MICRO_TRANSITION -> listOf("Accha yeh batayiye, ab idhar kya scene hai?", "Wait, ispe shift karein ab?")
                 AbsenceTier.TIER_2_BUDDY_VIBE_CHECK -> listOf("Kaisa chal raha abhi tak ka scene?", "Badi der shaanti thi — kaam nipat gaya?")
-                AbsenceTier.TIER_3_INNER_WORLD_BRIDGE -> listOf("Kaafi der baad mile — ek cheez mind mein ghoom rahi thi.", "Break mila thoda? Idhar sun ek baat.")
+                AbsenceTier.TIER_3_INNER_WORLD_BRIDGE -> listOf("Kaafi der baad mile — ek cheez mind mein ghoom rahi thi.", "Break mila thoda? Idhar suniye ek baat.")
                 AbsenceTier.TIER_4_CYCLE_CONTINUITY -> listOf("Kal se aaj tak kaafi kuch nikal gaya na?", "Subah se ab tak mood kaisa chal raha?")
-                AbsenceTier.TIER_5_CANDID_FRIEND_TEASE -> listOf("Oye, do din kahaan gayab ho gaye the?", "Finally darshan hue — sab theek chal raha na?")
-                AbsenceTier.TIER_6_MULTILINGUAL_REUNION -> listOf("Yaar itne dino baad! Sach mein bata kaisa hai tu?", "Bhai itna lamba gap? Chal saans leke shuru se bata.")
+                AbsenceTier.TIER_5_CANDID_FRIEND_TEASE -> listOf("Oye, do din kahaan gayab ho gaye the aap?", "Finally darshan hue — sab theek chal raha na?")
+                AbsenceTier.TIER_6_MULTILINGUAL_REUNION -> listOf("Yaar itne dino baad! Sach mein batayiye kaise hain aap?", "Itna lamba gap? Chaliye saans leke shuru se batayiye.")
                 AbsenceTier.TIER_0_SEAMLESS_PICKUP -> emptyList()
             }
             AssistantLanguage.BENGLISH -> when (tier) {
-                AbsenceTier.TIER_1_MICRO_TRANSITION -> listOf("Achha eta bol, ekhon ki scene?", "Ebar eta dekhi chal?")
+                AbsenceTier.TIER_1_MICRO_TRANSITION -> listOf("Achha eta bolun, ekhon ki scene?", "Ebar eta dekhi chalun?")
                 AbsenceTier.TIER_2_BUDDY_VIBE_CHECK -> listOf("Kemon cholche ekhon sob?", "Onekkhon chupchap — kaj sesh holo?")
-                AbsenceTier.TIER_3_INNER_WORLD_BRIDGE -> listOf("Onek pore kotha hochhe — mathay ekta kotha ghurche.", "Ektu break peli? Shon na.")
-                AbsenceTier.TIER_4_CYCLE_CONTINUITY -> listOf("Kal theke aaj onek time kete gelo na?", "Shokal theke mood kemon ache re?")
-                AbsenceTier.TIER_5_CANDID_FRIEND_TEASE -> listOf("Ki re, eto din kothay harie gelo?", "Ebar dekha holo finally — sob thik toh?")
-                AbsenceTier.TIER_6_MULTILINGUAL_REUNION -> listOf("Bhai eto din por! Sotti bol kemon achis?", "Etota boro gap dili! Chal sob golpo shuru kor.")
+                AbsenceTier.TIER_3_INNER_WORLD_BRIDGE -> listOf("Onek pore kotha hochhe — mathay ekta kotha ghurche.", "Ektu break pelen? Shunun na.")
+                AbsenceTier.TIER_4_CYCLE_CONTINUITY -> listOf("Kal theke aaj onek time kete gelo na?", "Shokal theke mood kemon ache?")
+                AbsenceTier.TIER_5_CANDID_FRIEND_TEASE -> listOf("Ki byapar, eto din kothay harie gelen?", "Ebar dekha holo finally — sob thik toh?")
+                AbsenceTier.TIER_6_MULTILINGUAL_REUNION -> listOf("Eto din por! Sotti bolun kemon achen apni?", "Etota boro gap dilen! Ebar sob golpo shuru korun.")
                 AbsenceTier.TIER_0_SEAMLESS_PICKUP -> emptyList()
             }
             AssistantLanguage.ENGLISH -> when (tier) {

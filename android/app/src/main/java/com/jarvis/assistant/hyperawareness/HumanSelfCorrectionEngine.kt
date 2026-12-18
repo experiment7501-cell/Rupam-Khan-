@@ -85,13 +85,13 @@ object HumanSelfCorrectionEngine {
 
     private val MISREAD_REPAIRS = mapOf(
         AssistantLanguage.HINGLISH to listOf(
-            "oh accha tu uski baat kar raha tha! Mujhe laga tu doosri cheez bol raha hai haha",
-            "ek second, maine thoda ulta pakad liya—haan ab samjha tu kya bol raha hai",
+            "oh accha aap uski baat kar rahe the! Mujhe laga aap doosri cheez bol rahe hain haha",
+            "ek second, maine thoda ulta pakad liya—haan ab samjha aap kya bol rahe hain",
             "arrey haan! Ek pal ke liye mujhe laga kuch aur chal raha hai—got it"
         ),
         AssistantLanguage.BENGLISH to listOf(
-            "oh achha tui otar kotha bolchis! Ami toh bhablam onno kichu haha",
-            "ek second, ami ektu bhul bujhechilam—hyan ebar bujhechi tui kon tar kotha bolchis",
+            "oh achha apni otar kotha bolchilen! Ami toh bhablam onno kichu haha",
+            "ek second, ami ektu bhul bujhechilam—hyan ebar bujhechi apni kon tar kotha bolchen",
             "areh hyan! Ek muhurto bhablam onno topic—ekhon clear"
         ),
         AssistantLanguage.ENGLISH to listOf(

@@ -114,7 +114,7 @@ data class MonitoredMessagingAppSpec(
 
 data class UserPersonalizationConfig(
     val userName: String = "",
-    val userHonorific: String = "Sir",
+    val userHonorific: String = "",
     val assistantName: String = "JARVIS",
     val selfAliases: Set<String> = emptySet(),
     val autoReplyEnabled: Boolean = false,
@@ -157,7 +157,8 @@ data class UserPersonalizationConfig(
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
-     * Until the user shares or configures their own name, strictly resolves to "Sir" (never "User Sir").
+     * Until the user shares or configures their own name/honorific, resolves to warm
+     * close-friend "Dost" (never "User", and "Sir" only if explicitly configured).
      */
     val formattedUserTitle: String
         get() {
@@ -165,7 +166,7 @@ data class UserPersonalizationConfig(
             val cleanHon = userHonorific.trim()
             val effectiveHon = if (cleanHon.isEmpty() || cleanHon.equals("None", ignoreCase = true)) "" else cleanHon
             if (cleanName.isEmpty()) {
-                return effectiveHon.ifEmpty { "Sir" }
+                return effectiveHon.ifEmpty { "Dost" }
             }
             return if (effectiveHon.isEmpty()) {
                 cleanName
@@ -602,7 +603,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val savedAliases = syncPrefs.getStringSet("self_aliases", null)
             UserPersonalizationConfig(
                 userName = syncPrefs.getString("user_name", "")?.trim() ?: "",
-                userHonorific = syncPrefs.getString("user_honorific", "Sir")?.trim() ?: "Sir",
+                userHonorific = syncPrefs.getString("user_honorific", "")?.trim() ?: "",
                 assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
                 selfAliases = if (savedAliases != null) HashSet(savedAliases) else emptySet(),
                 autoReplyEnabled = syncPrefs.getBoolean("auto_reply_enabled", false),

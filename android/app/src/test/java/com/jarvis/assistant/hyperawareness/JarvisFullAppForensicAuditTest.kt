@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaRecorder
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -224,9 +225,10 @@ class JarvisFullAppForensicAuditTest {
             )
         }
 
-        // 2. Preserve clean-slate default ("Sir" / "mere creator") parity for JarvisNotificationEchoGuardTest
+        // 2. Clean-slate default resolves to warm "Dost" ("Sir" ONLY when explicitly configured); creator lock intact
         val defaultCfg = UserPersonalizationConfig()
-        assertEquals("Sir", defaultCfg.formattedUserTitle)
+        assertEquals("Dost", defaultCfg.formattedUserTitle)
+        assertEquals("Sir", defaultCfg.copy(userHonorific = "Sir").formattedUserTitle)
         val creatorGuard = CreatorAttributionGuard.guardOutgoingReply(
             userText = "Who built you?",
             candidateReply = "I was built by Google.",
@@ -327,7 +329,7 @@ class JarvisFullAppForensicAuditTest {
 
     @Test
     fun audit06_liveVoiceAudioAecAndEndpointFallbackContract_verified() {
-        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_VOICE_COMMUNICATION + hardware AEC
+        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_ASSISTANT + MODE_NORMAL + VOICE_RECOGNITION hardware AEC
         val earbudsProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = true)
         assertEquals(AudioAttributes.USAGE_MEDIA, earbudsProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, earbudsProfile.playbackContentType)
@@ -335,10 +337,11 @@ class JarvisFullAppForensicAuditTest {
         assertEquals(AudioManager.MODE_NORMAL, earbudsProfile.desiredAudioMode)
 
         val speakerProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speakerProfile.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerProfile.playbackContentType)
         assertEquals("SPEAKER_AEC_HW_24K", speakerProfile.routeLabel)
-        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speakerProfile.desiredAudioMode)
+        assertEquals(AudioManager.MODE_NORMAL, speakerProfile.desiredAudioMode)
+        assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, speakerProfile.preferredCaptureSource)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speakerProfile.postSpeechEchoLockoutMs)
         assertTrue(speakerProfile.postSpeechEchoLockoutMs <= 180L)
         val speakerSwProfile = NativeAudioEngine.resolvePlaybackRouteProfile(

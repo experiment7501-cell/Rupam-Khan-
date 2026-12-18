@@ -172,6 +172,7 @@ class ProactiveCompanionWorker(
         ): LiveCompanionCheckInRunResult {
             val appCtx = context.applicationContext
             val nowMs = evalCtxOverride?.nowMs ?: System.currentTimeMillis()
+            JarvisPipelineDiagnostics.recordWave6SchedulerTick(nowMs)
             val config = configOverride ?: run {
                 val repo = UserConfigRepository.getInstance(appCtx)
                 runCatching { repo.applyPassiveReceptivityRecovery(nowMs) }
@@ -258,6 +259,7 @@ class ProactiveCompanionWorker(
 
             // Safeguard #1: Unlock Debounce (>= 8000ms screen-on dwell after ACTION_USER_PRESENT)
             if (!isLive5sTest && !BackgroundSurvivalLocks.hasSatisfiedUnlockDwell(nowMs)) {
+                JarvisPipelineDiagnostics.recordWave6ShieldBlock()
                 return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = CompanionDeliveryMode.DEFER,
@@ -270,6 +272,7 @@ class ProactiveCompanionWorker(
 
             // Quiet Co-Working Mode suppresses regular proactive chatter (zero tokens)
             if (!isLive5sTest && QuietCoWorkingMode.isActive) {
+                JarvisPipelineDiagnostics.recordWave6ShieldBlock()
                 return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = CompanionDeliveryMode.SKIP,
@@ -288,6 +291,7 @@ class ProactiveCompanionWorker(
                 arbitratorOverride = arbitratorOverride
             )
             if (!gate.passedAll8Gates) {
+                JarvisPipelineDiagnostics.recordWave6ShieldBlock()
                 return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = gate.deliveryMode,
@@ -305,6 +309,7 @@ class ProactiveCompanionWorker(
                 detail = trigger.badgeLabel
             )
             if (!arb.granted) {
+                JarvisPipelineDiagnostics.recordWave6ShieldBlock()
                 return LiveCompanionCheckInRunResult(
                     triggered = false,
                     deliveryMode = CompanionDeliveryMode.DEFER,

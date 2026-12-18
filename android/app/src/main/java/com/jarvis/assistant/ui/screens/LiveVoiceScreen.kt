@@ -606,16 +606,14 @@ fun LiveVoiceScreen(
                             Text(
                                 text = "You: ${liveState.liveUserTranscript}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkMuted,
-                                maxLines = 2
+                                color = palette.inkMuted
                             )
                         }
                         if (liveState.liveAssistantTranscript.isNotBlank()) {
                             Text(
                                 text = liveState.liveAssistantTranscript,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.ink,
-                                maxLines = 4
+                                color = palette.ink
                             )
                         }
                     }

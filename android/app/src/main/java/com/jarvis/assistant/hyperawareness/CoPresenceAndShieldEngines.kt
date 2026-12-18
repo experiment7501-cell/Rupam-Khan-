@@ -703,7 +703,7 @@ object QuietCoWorkingMode {
             )
             _stateFlow.value = updated
             context?.let { persistToDisk(it, updated) }
-            return "Ek ghanta ho gaya focus mein — thoda paani pee le aur 20 second aankhon ko rest de de."
+            return "Ek ghanta ho gaya focus mein — thoda paani pee lijiye aur 20 second aankhon ko rest de dijiye."
         }
     }
 

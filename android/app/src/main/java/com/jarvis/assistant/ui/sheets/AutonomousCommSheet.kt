@@ -111,7 +111,7 @@ private enum class AutonomousCommSubTab(val label: String) {
     PROFILE("Profile")
 }
 
-private val HONORIFIC_PRESETS = listOf("Sir", "Ma'am", "Bhai", "Boss", "None")
+private val HONORIFIC_PRESETS = listOf("None", "Dost", "Bhai", "Boss", "Sir", "Ma'am")
 
 private val GREETING_PREVIEW_LANGUAGES = listOf(
     "hi-IN" to "Hindi",
@@ -214,7 +214,7 @@ fun AutonomousCommSheet(
     }
     var userNameDraft by remember(config.userName) { mutableStateOf(config.userName) }
     var honorificDraft by remember(config.userHonorific) {
-        mutableStateOf(config.userHonorific.ifBlank { "Sir" })
+        mutableStateOf(config.userHonorific.ifBlank { "None" })
     }
     var assistantDraft by remember(config.assistantName) { mutableStateOf(config.assistantName) }
     var ambientCityDraft by remember(config.ambientWeatherCity) { mutableStateOf(config.ambientWeatherCity) }
@@ -2068,7 +2068,7 @@ fun AutonomousCommSheet(
         }
 
         // =====================================================================
-        // PROFILE TAB: Clean-Slate Identity ("Sir" until user enters their name)
+        // PROFILE TAB: Clean-Slate Identity ("Dost" until user configures name/honorific)
         // + 8-Language Greeting Preview
         // =====================================================================
         if (activeSubTab == AutonomousCommSubTab.PROFILE) {
@@ -2077,7 +2077,7 @@ fun AutonomousCommSheet(
                 val cleanHonorific = if (honorificDraft.equals("None", ignoreCase = true)) "" else honorificDraft.trim()
                 val cleanAssistant = assistantDraft.trim().ifBlank { "JARVIS" }
                 val addressedOwner = when {
-                    cleanName.isEmpty() -> cleanHonorific.ifEmpty { "Sir" }
+                    cleanName.isEmpty() -> cleanHonorific.ifEmpty { "Dost" }
                     cleanHonorific.isEmpty() -> cleanName
                     else -> "$cleanName $cleanHonorific"
                 }

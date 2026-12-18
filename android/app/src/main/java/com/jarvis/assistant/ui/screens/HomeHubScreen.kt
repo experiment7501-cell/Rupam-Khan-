@@ -140,7 +140,7 @@ fun HomeHubScreen(
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
-    val displayUserName = userName.trim().ifBlank { "Sir" }
+    val displayUserName = userName.trim().ifBlank { "Dost" }
 
     val isIntroBoot = bootIntroPhase == BootIntroPhase.BOOT
     val isIntroActive = bootIntroPhase.isIntroActive

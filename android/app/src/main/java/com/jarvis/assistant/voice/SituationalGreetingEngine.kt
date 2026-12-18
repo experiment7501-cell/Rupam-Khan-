@@ -241,8 +241,10 @@ object SituationalGreetingEngine {
 
         val shouldSpeak = !directIntentBypassed && mode != ReentryMode.SILENT_NETWORK_RECOVERY
         val isCleanDay0FirstMeeting = prevTs == 0L && !isIncognito &&
-            (addressedUser.isBlank() || addressedUser.trim().equals("Sir", ignoreCase = true))
-        val cleanUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 44).ifBlank { "Sir" }
+            (addressedUser.isBlank() ||
+                addressedUser.trim().equals("Sir", ignoreCase = true) ||
+                addressedUser.trim().equals("Dost", ignoreCase = true))
+        val cleanUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 44).ifBlank { "Dost" }
         val directive = buildReentryDirective(
             mode = mode,
             modality = modality,
@@ -413,7 +415,7 @@ object SituationalGreetingEngine {
     ): HomeBannerCopy {
         val zonedNow = Instant.ofEpochMilli(clock.nowMs()).atZone(clock.zoneId())
         val band = LocalTimeBand.fromHourOfDay(zonedNow.hour)
-        val name = displayUserName.trim().ifBlank { "Sir" }
+        val name = displayUserName.trim().ifBlank { "Dost" }
         val cleanLoop = openLoopHint.trim().take(48)
 
         val headline = when (language) {

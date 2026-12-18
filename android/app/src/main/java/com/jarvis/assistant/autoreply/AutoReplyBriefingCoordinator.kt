@@ -343,7 +343,7 @@ object AutoReplyBriefingCoordinator {
         val summary = refreshUnbriefedSummary(appCtx)
         if (summary.isEmpty || summary.items.isEmpty()) return null
 
-        val safeUser = addressedUser.trim().ifEmpty { "Sir" }
+        val safeUser = addressedUser.trim().ifEmpty { "Dost" }
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
 
         val sb = StringBuilder()

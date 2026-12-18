@@ -57,11 +57,26 @@ data class LastTurnPipelineSnapshot(
     val sadnessEmpathyLockActive: Boolean = false,
     val witGain: Float = 0.0f,
     val stillnessGear: String = "NATURAL_FLOW",
-    val orchestratedWhisperTokens: Int = 0
+    val orchestratedWhisperTokens: Int = 0,
+    val vadPauseDetectedCount: Long = 0L,
+    val audioStreamEndSentCount: Long = 0L,
+    val turnEpochFlushCount: Long = 0L,
+    val stalePcmDroppedCount: Long = 0L,
+    val selfBargeInBlockedCount: Long = 0L,
+    val speechGatedDuckActive: Boolean = false,
+    val whisperDeliveredCount: Long = 0L,
+    val whisperRejectedCount: Long = 0L,
+    val liveLanguageSwitchCount: Long = 0L,
+    val liveNeuroTurnUpdates: Long = 0L,
+    val layer7OnlineExtractionCalls: Long = 0L,
+    val liveMemoryLearnedCount: Long = 0L,
+    val liveVaultSyncCount: Long = 0L,
+    val wave6SchedulerLastTickMs: Long = 0L,
+    val wave6ShieldBlockCount: Long = 0L
 )
 
 /**
- * Single authoritative runtime diagnostics & structured error ring for JARVIS V5.
+ * Single authoritative runtime diagnostics & structured error ring for JARVIS V5–V7.
  * Replaces silent swallowed exceptions across WebSocket, Native Audio, SQLite, and Soul engines
  * and streams live pipeline telemetry directly into the 5-Tap Hidden Developer Vault.
  */
@@ -184,13 +199,111 @@ object JarvisPipelineDiagnostics {
         }
     }
 
+    fun recordTurnEpochFlush(latencyMs: Long = 0L) {
+        updateLastTurn { cur ->
+            cur.copy(
+                turnEpochFlushCount = cur.turnEpochFlushCount + 1,
+                lastBargeInLatencyMs = if (latencyMs > 0L) latencyMs else cur.lastBargeInLatencyMs
+            )
+        }
+    }
+
+    fun recordStalePcmDropped() {
+        updateLastTurn { cur ->
+            cur.copy(stalePcmDroppedCount = cur.stalePcmDroppedCount + 1)
+        }
+    }
+
+    fun recordSelfBargeInBlocked() {
+        updateLastTurn { cur ->
+            cur.copy(selfBargeInBlockedCount = cur.selfBargeInBlockedCount + 1)
+        }
+    }
+
+    fun recordVadPauseDetected() {
+        updateLastTurn { cur ->
+            cur.copy(vadPauseDetectedCount = cur.vadPauseDetectedCount + 1)
+        }
+    }
+
+    fun recordAudioStreamEndSent() {
+        updateLastTurn { cur ->
+            cur.copy(audioStreamEndSentCount = cur.audioStreamEndSentCount + 1)
+        }
+    }
+
+    fun recordSpeechGatedDuckState(active: Boolean) {
+        updateLastTurn { cur ->
+            if (cur.speechGatedDuckActive == active) cur else cur.copy(speechGatedDuckActive = active)
+        }
+    }
+
     fun recordLiveMidCallWhisper(whisperText: String, sent: Boolean, nowMs: Long = System.currentTimeMillis()) {
         updateLastTurn { cur ->
             cur.copy(
                 timestampMs = nowMs,
                 liveMidCallWhisperSent = sent,
-                liveMidCallWhisperPreview = whisperText.take(140)
+                liveMidCallWhisperPreview = whisperText
             )
+        }
+    }
+
+    fun recordWhisperDeliveryOutcome(accepted: Boolean, detail: String = "") {
+        updateLastTurn { cur ->
+            if (accepted) {
+                cur.copy(whisperDeliveredCount = cur.whisperDeliveredCount + 1)
+            } else {
+                cur.copy(
+                    whisperRejectedCount = cur.whisperRejectedCount + 1,
+                    liveMidCallWhisperSent = false
+                )
+            }
+        }
+        if (!accepted && detail.isNotBlank()) {
+            recordError("GeminiLiveWhisper", detail)
+        }
+    }
+
+    fun recordLiveLanguageSwitch() {
+        updateLastTurn { cur ->
+            cur.copy(liveLanguageSwitchCount = cur.liveLanguageSwitchCount + 1)
+        }
+    }
+
+    fun recordLiveNeuroTurnUpdate() {
+        updateLastTurn { cur ->
+            cur.copy(liveNeuroTurnUpdates = cur.liveNeuroTurnUpdates + 1)
+        }
+    }
+
+    fun recordLayer7OnlineExtractionCall() {
+        updateLastTurn { cur ->
+            cur.copy(layer7OnlineExtractionCalls = cur.layer7OnlineExtractionCalls + 1)
+        }
+    }
+
+    fun recordLiveMemoryLearned(delta: Int = 1) {
+        if (delta <= 0) return
+        updateLastTurn { cur ->
+            cur.copy(liveMemoryLearnedCount = cur.liveMemoryLearnedCount + delta.toLong())
+        }
+    }
+
+    fun recordLiveVaultSync() {
+        updateLastTurn { cur ->
+            cur.copy(liveVaultSyncCount = cur.liveVaultSyncCount + 1)
+        }
+    }
+
+    fun recordWave6SchedulerTick(nowMs: Long = System.currentTimeMillis()) {
+        updateLastTurn { cur ->
+            cur.copy(wave6SchedulerLastTickMs = nowMs)
+        }
+    }
+
+    fun recordWave6ShieldBlock() {
+        updateLastTurn { cur ->
+            cur.copy(wave6ShieldBlockCount = cur.wave6ShieldBlockCount + 1)
         }
     }
 

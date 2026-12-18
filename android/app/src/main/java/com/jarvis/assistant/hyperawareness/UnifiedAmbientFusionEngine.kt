@@ -684,14 +684,14 @@ object UnifiedAmbientFusionEngine {
                 "Been locked in for a solid stretch — grab $careWindow for a sec, and how's the flow going on your current task?"
             }
             AssistantLanguage.BENGLISH -> if (commitmentHint.isNotBlank()) {
-                "Onekkhon ek-tana lege achis — ektu jol kheye chokh-ta rest de, ar '$commitmentHint' er kaj koto-dur egolo?"
+                "Apni onekkhon ek-tana lege achen — ektu jol kheye chokh-ta rest din, ar '$commitmentHint' er kaj koto-dur egolo?"
             } else {
-                "Onekkhon ek-tana kaj korchis — ektu $careWindow ne, ar ekhonkar kaj-ta kemon cholche?"
+                "Apni onekkhon ek-tana kaj korchen — ektu $careWindow nin, ar ekhonkar kaj-ta kemon cholche?"
             }
             AssistantLanguage.HINGLISH -> if (commitmentHint.isNotBlank()) {
-                "Kaafi der se ek-taan laga hua hai — thoda paani pee le aur aankhon ko break de, waise '$commitmentHint' kahaan tak pahuncha?"
+                "Aap kaafi der se ek-taan lage hue hain — thoda paani pee lijiye aur aankhon ko break de dijiye, waise '$commitmentHint' kahaan tak pahuncha?"
             } else {
-                "Kaafi der se lagatar $taskClause mein laga hai — thoda $careWindow ka dhyan rakh le, aur progress kaisi chal rahi?"
+                "Aap kaafi der se lagatar $taskClause mein lage hain — thoda $careWindow ka dhyan rakh lijiye, aur progress kaisi chal rahi?"
             }
         }
     }

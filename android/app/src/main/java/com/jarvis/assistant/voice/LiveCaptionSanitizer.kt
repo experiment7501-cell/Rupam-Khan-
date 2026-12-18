@@ -123,6 +123,40 @@ object LiveCaptionSanitizer {
         return true
     }
 
+    /**
+     * Streaming delta cleaner for Gemini Live `outputTranscription` & text chunks:
+     * - Drops pure acoustic/stage artifacts (`[noise]`, `<inaudible>`, `[whisper]`, etc.).
+     * - Preserves raw leading/trailing token boundary whitespace instead of trimming and guessing
+     *   inter-token spaces, so subword splits join seamlessly without spurious mid-word spaces.
+     */
+    fun appendCleanStreamDelta(buffer: StringBuilder, incomingRaw: String): Boolean {
+        if (incomingRaw.isEmpty()) return false
+        val hadBracketedArtifact = BRACKETED_ARTIFACT_REGEX.containsMatchIn(incomingRaw)
+        val withoutTags = BRACKETED_ARTIFACT_REGEX.replace(incomingRaw, "")
+        if (hadBracketedArtifact && withoutTags.isBlank()) {
+            return false
+        }
+        var normalized = withoutTags.replace(Regex("""[ \t\r\n]+"""), " ")
+        if (normalized.isEmpty()) return false
+
+        if (buffer.isEmpty()) {
+            val leadTrimmed = normalized.trimStart()
+            if (leadTrimmed.isEmpty() || PUNCTUATION_ONLY_REGEX.matches(leadTrimmed)) {
+                return false
+            }
+            buffer.append(leadTrimmed)
+            return true
+        }
+
+        if (buffer[buffer.length - 1].isWhitespace() && normalized.startsWith(' ')) {
+            normalized = normalized.trimStart()
+        }
+        if (normalized.isEmpty()) return false
+
+        buffer.append(normalized)
+        return true
+    }
+
     fun joinWordChunks(existing: String, addition: String): String {
         val a = existing.trimEnd()
         val b = addition.trimStart()

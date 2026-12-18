@@ -6,14 +6,16 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.Build
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 
 /**
  * Unified, thread-safe, reference-counted Audio Focus controller for JARVIS.
  *
- * Ensures background music/video players (`USAGE_MEDIA` / `USAGE_GAME`) are smoothly
- * ducked (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` with `USAGE_ASSISTANT` + `CONTENT_TYPE_SPEECH`)
- * during BOTH JARVIS speaking AND active listening phases, without pumping/un-ducking in
- * between turns or fighting across services.
+ * Implements true speech-gated ducking (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` with
+ * `USAGE_ASSISTANT` + `CONTENT_TYPE_SPEECH`):
+ * - Passive listening NEVER acquires focus or ducks user media.
+ * - Background playback is smoothly ducked only when JARVIS is actively speaking, and released
+ *   after playback drain (or immediately on barge-in/stop/disconnect).
  */
 class AssistantAudioFocusController private constructor(context: Context) {
 
@@ -31,10 +33,12 @@ class AssistantAudioFocusController private constructor(context: Context) {
                 AudioManager.AUDIOFOCUS_LOSS,
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     hasAudioFocus = false
+                    JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
                 }
                 AudioManager.AUDIOFOCUS_GAIN,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK -> {
                     hasAudioFocus = activeTags.isNotEmpty()
+                    JarvisPipelineDiagnostics.recordSpeechGatedDuckState(hasAudioFocus)
                 }
             }
         }
@@ -42,7 +46,7 @@ class AssistantAudioFocusController private constructor(context: Context) {
 
     /**
      * Acquires smooth ducking audio focus under [tag]. Safe to call idempotently or with
-     * overlapping tags (e.g. "live_listening" + "live_speaking", or "offline_stt" + "offline_tts").
+     * overlapping speaking tags (e.g. "live_speaking", "offline_tts").
      */
     fun acquire(tag: String) {
         if (tag.isBlank()) return
@@ -55,8 +59,7 @@ class AssistantAudioFocusController private constructor(context: Context) {
     }
 
     /**
-     * Releases [tag]. System audio focus is only abandoned once the last active tag is released,
-     * eliminating awkward volume-up/volume-down pumping between listening and speaking turns.
+     * Releases [tag]. System audio focus is only abandoned once the last active tag is released.
      */
     fun release(tag: String) {
         if (tag.isBlank()) return
@@ -145,11 +148,15 @@ class AssistantAudioFocusController private constructor(context: Context) {
         } catch (_: Exception) {
             hasAudioFocus = false
         }
+        JarvisPipelineDiagnostics.recordSpeechGatedDuckState(hasAudioFocus)
     }
 
     private fun abandonDuckFocusLocked() {
         hasAudioFocus = false
-        val am = audioManager ?: return
+        val am = audioManager ?: run {
+            JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 focusRequest?.let { am.abandonAudioFocusRequest(it) }
@@ -160,6 +167,7 @@ class AssistantAudioFocusController private constructor(context: Context) {
         } catch (_: Exception) {
         } finally {
             focusRequest = null
+            JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
         }
     }
 

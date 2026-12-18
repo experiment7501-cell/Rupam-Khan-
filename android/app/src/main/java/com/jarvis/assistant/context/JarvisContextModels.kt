@@ -59,7 +59,7 @@ data class JarvisAvailabilityContext(
     val autoReplyEnabled: Boolean = false,
     val effectiveAutoReplyActive: Boolean = false,
     val userName: String = "",
-    val userHonorific: String = "Sir"
+    val userHonorific: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("status", status.wireValue)

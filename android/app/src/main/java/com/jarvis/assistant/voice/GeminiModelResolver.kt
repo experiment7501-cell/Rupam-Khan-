@@ -894,9 +894,10 @@ object GeminiModelResolver {
         val majorMinor = extractMajorMinorScore(lower)
 
         when {
-            isDuplex -> score += 300_000
-            lower.contains("live-1") || (lower.contains("live") && majorMinor >= 40) -> score += 200_000
-            isNativeAudio || (lower.contains("live") && majorMinor >= 30) -> score += 100_000
+            isDuplex -> score += 350_000
+            isNativeAudio -> score += 250_000
+            lower.contains("live-1") || (lower.contains("live") && majorMinor >= 40) -> score += 120_000
+            lower.contains("live") && majorMinor >= 30 -> score += 100_000
         }
         score += majorMinor * 1_000
         if (lower.contains("live")) score += 200
@@ -904,7 +905,7 @@ object GeminiModelResolver {
         if (lower.contains("latest")) score += 45
         score += extractPreviewDateScore(lower)
         if (lower.contains("-exp")) score -= 40
-        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 10
+        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 500
         return score
     }
 

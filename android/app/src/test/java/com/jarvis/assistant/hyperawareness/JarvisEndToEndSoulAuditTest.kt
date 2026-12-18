@@ -380,7 +380,18 @@ class JarvisEndToEndSoulAuditTest {
         assertTrue(UnifiedJarvisSoulProvider.lastComposedV5TotalTokens <= UnifiedJarvisSoulProvider.MAX_V5_INJECTED_CONTEXT_TOKENS)
         assertFalse("Prompt must NOT dump raw numeric Valence=60/100 telemetry", prompt.contains("Valence=60/100"))
         assertTrue("Vivid first-person feeling brief must be injected", prompt.contains("Inside, you feel"))
-        assertTrue("Legacy V2.5 identity line preserved", prompt.contains("serving Sir."))
+        assertTrue("Clean-slate identity uses warm Dost default", prompt.contains("serving Dost."))
+        val explicitSirPrompt = UnifiedJarvisSoulProvider.buildUnifiedSoulPromptSection(
+            UnifiedSoulStatePayload(
+                userName = "",
+                userHonorific = "Sir",
+                bondState = CompanionBondStateRecord(bondScore = 0, highestUnlockedStage = 1),
+                affectiveState = JarvisAffectiveStateRecord(valence = 60f, arousal = 50f, attachment = 15f, hurtScore = 0f, lastDecayAtMillis = now),
+                surface = JarvisBrainSurface.LIVE_VOICE,
+                nowMs = now
+            )
+        )
+        assertTrue("Explicit Sir honorific preserved", explicitSirPrompt.contains("serving Sir."))
         assertTrue(UnifiedJarvisSoulProvider.containsBannedCorporateGreeting("Bas aapka hi wait kar raha tha Sir!"))
         assertTrue(UnifiedJarvisSoulProvider.containsBannedCorporateGreeting("Aaj kya plan hai?"))
     }
@@ -460,10 +471,10 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(AudioManager.MODE_NORMAL, earbuds.desiredAudioMode)
 
         val speaker = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speaker.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_ASSISTANT, speaker.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speaker.playbackContentType)
         assertEquals("SPEAKER_AEC_HW_24K", speaker.routeLabel)
-        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speaker.desiredAudioMode)
+        assertEquals(AudioManager.MODE_NORMAL, speaker.desiredAudioMode)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speaker.postSpeechEchoLockoutMs)
         assertTrue(speaker.postSpeechEchoLockoutMs <= 180L)
 

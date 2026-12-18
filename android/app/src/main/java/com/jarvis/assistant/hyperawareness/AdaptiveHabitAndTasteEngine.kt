@@ -3,14 +3,23 @@ package com.jarvis.assistant.hyperawareness
 import android.content.Context
 import androidx.annotation.Keep
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
+import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel
 import com.jarvis.assistant.voice.GeminiLiveClient
 import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.ModelLane
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * JARVIS V7 Wave 6 — Layer 7: Self-Evolving Adaptive Habit & Living Taste Engine.
@@ -41,6 +50,18 @@ object AdaptiveHabitAndTasteEngine {
 
     // In-memory dwell tracker per trigger signature: signature -> firstObservedMs
     private val dwellTracker = ConcurrentHashMap<String, Long>()
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private const val DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
+
+    private val defaultExtractionHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(14, TimeUnit.SECONDS)
+            .build()
+    }
 
     // Optional test hook for background LLM simulation in Robolectric
     @Volatile
@@ -93,15 +114,8 @@ object AdaptiveHabitAndTasteEngine {
 
         // 4. Background Model Extraction or Deterministic Fallback
         val extractedJson = backgroundExtractionMockHook?.invoke(clean)
-            ?: runCatching {
-                val candidateModels = GeminiModelResolver.resolveBackgroundModels(appCtx, apiKey)
-                if (candidateModels.isNotEmpty() && apiKey.isNotBlank()) {
-                    // Try extraction prompt
-                    parseRitualDirectlyOrFallback(clean)
-                } else {
-                    parseRitualDirectlyOrFallback(clean)
-                }
-            }.getOrDefault(parseRitualDirectlyOrFallback(clean))
+            ?: extractRitualViaBackgroundGemini(appCtx, clean, apiKey)
+            ?: parseRitualDirectlyOrFallback(clean)
 
         val parsed = parseRitualJson(extractedJson, clean)
             ?: return Layer7TalkExtractionResult(handled = false, rejectedReason = "PARSE_FAILED")
@@ -179,6 +193,125 @@ object AdaptiveHabitAndTasteEngine {
             put("targetPlatform", target)
         }
         return json.toString()
+    }
+
+    private suspend fun extractRitualViaBackgroundGemini(
+        appCtx: Context,
+        cleanText: String,
+        rawApiKey: String
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(rawApiKey)
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) return@withContext null
+
+        val initialModels = runCatching {
+            GeminiModelResolver.resolveBackgroundModels(appCtx, cleanKey)
+        }.getOrDefault(emptyList())
+        if (initialModels.isEmpty()) return@withContext null
+
+        JarvisPipelineDiagnostics.recordLayer7OnlineExtractionCall()
+
+        val extractionPrompt = """
+            Extract a structured user automation/ritual from this spoken/typed sentence.
+            Return ONLY valid JSON with these exact keys:
+            {
+              "triggerSignature": "snake_case_identifier",
+              "phrase": "trigger phrase user will say",
+              "actionPayload": "concise action to execute",
+              "triggerContext": "brief context",
+              "targetPlatform": "PC" | "ANDROID" | "AUTO_SMART"
+            }
+            User sentence: $cleanText
+        """.trimIndent()
+
+        val payload = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", extractionPrompt)))
+                    }
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", 0.2)
+                    put("maxOutputTokens", 220)
+                    put("responseMimeType", "application/json")
+                }
+            )
+        }
+
+        val queue = ArrayDeque(initialModels)
+        val attempted = HashSet<String>()
+        var refreshedAfter404 = false
+        val client = GeminiModelResolver.httpClientOverrideForTesting ?: defaultExtractionHttpClient
+        val base = (GeminiModelResolver.baseUrlOverrideForTesting ?: DEFAULT_GEMINI_BASE_URL).trimEnd('/')
+
+        while (queue.isNotEmpty()) {
+            val cleanModel = queue.removeFirst().removePrefix("models/").trim()
+            if (cleanModel.isEmpty() || !attempted.add(cleanModel)) continue
+            val req = Request.Builder()
+                .url("$base/v1beta/models/$cleanModel:generateContent")
+                .header("x-goog-api-key", cleanKey)
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+
+            var hitNotFound404 = false
+            val jsonCandidate = try {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        GeminiModelResolver.recordModelFailure(
+                            lane = ModelLane.BACKGROUND,
+                            modelId = cleanModel,
+                            httpOrWsCode = resp.code,
+                            detail = "Layer7 extraction HTTP ${resp.code}"
+                        )
+                        if (resp.code == 404) hitNotFound404 = true
+                        if (resp.code == 401) return@withContext null
+                        null
+                    } else {
+                        GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, cleanModel)
+                        val rawOut = ProactiveCompanionGeminiClient.extractTextFromGenerateContentBody(body)
+                            ?.trim()
+                            .orEmpty()
+                        val cleanedJson = rawOut
+                            .removePrefix("```json")
+                            .removePrefix("```")
+                            .removeSuffix("```")
+                            .trim()
+                        val obj = runCatching { JSONObject(cleanedJson) }.getOrNull()
+                        if (obj != null &&
+                            obj.optString("phrase", "").isNotBlank() &&
+                            obj.optString("actionPayload", "").isNotBlank()
+                        ) {
+                            obj.toString()
+                        } else {
+                            null
+                        }
+                    }
+                }
+            } catch (ex: Exception) {
+                JarvisPipelineDiagnostics.recordError(
+                    component = "Layer7Extraction",
+                    message = ex.message ?: "Layer 7 HTTP extraction error",
+                    throwable = ex
+                )
+                null
+            }
+
+            if (jsonCandidate != null) return@withContext jsonCandidate
+            if (hitNotFound404 && !refreshedAfter404) {
+                refreshedAfter404 = true
+                runCatching {
+                    GeminiModelResolver.refreshBackgroundModelsAfter404(appCtx, cleanKey, cleanModel)
+                        .forEach { if (it.removePrefix("models/") !in attempted) queue.addLast(it) }
+                }
+            }
+        }
+        null
     }
 
     private fun parseRitualJson(jsonStr: String, fallbackText: String): LearnedRitualRecord? {

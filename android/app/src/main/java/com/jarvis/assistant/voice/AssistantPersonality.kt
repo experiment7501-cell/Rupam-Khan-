@@ -116,7 +116,7 @@ object AssistantPersonality {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
         val addressedUser = when {
-            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Sir" }
+            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Dost" }
             cleanHon.isEmpty() -> cleanUserName
             else -> "$cleanUserName $cleanHon"
         }
@@ -124,13 +124,13 @@ object AssistantPersonality {
             """
             USER IDENTITY (CLEAN SLATE):
             - The user has NOT told you their name yet.
-            - Strictly address them ONLY as "$addressedUser" (use he/him pronouns ONLY, NEVER use they/them; never say "User", never say "User Sir", and never invent or assume any personal name, job, city, or background facts).
+            - Address them naturally as a close friend using "$addressedUser" (or respectful "aap/apni" pronouns; use "Sir" ONLY if the user explicitly configured "Sir" as honorific; NEVER say "User" or "User Dost", never invent or assume any personal name, job, city, or background facts).
             - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `save_memory` for any personal details they share) so you remember them automatically.
             """.trimIndent()
         } else {
             """
             USER IDENTITY:
-            - Address the user naturally as "$addressedUser" and use ONLY he/him pronouns when referring to him (never use they/them).
+            - Address the user naturally as "$addressedUser" with warm close-friend respect (respectful "aap/apni" in Hindi/Bengali).
             - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `save_memory`.
             """.trimIndent()
         }
@@ -199,6 +199,7 @@ object AssistantPersonality {
             """
             [WEB_SEARCH_STATUS: ON]
             - Live Web Search is ENABLED in Settings. For any real-time, current, news, weather, prices, scores, schedules, or post-cutoff question, ALWAYS call `perform_web_search` immediately.
+            - NEGATIVE WEB SEARCH RULE (STRICT): NEVER invoke `perform_web_search` for casual chat, greetings, emotional check-ins, personal memories/history recall, subjective opinions/banter, or on-device/PC commands. Only search when external real-time facts are genuinely required.
             - NEVER assume search is broken or repeat apologies from earlier turns—always invoke `perform_web_search` fresh.
             - Pass optional `location_hint` only if explicitly mentioned in conversation (never ask for GPS). Use `depth="quick"` for spoken Voice/Live answers and `depth="deep"` for detailed Text Chat answers.
             - Never read raw URLs aloud during Voice/Live calls.
@@ -352,7 +353,7 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "perform_web_search",
-                    description = "Search Google for up-to-date news, weather, live scores, prices, facts, or current events. Enforces Settings Web Search toggle.",
+                    description = "Search Google ONLY for live external news, weather, real-time scores, prices, facts, or current events. NEVER call for casual chat, greetings, personal recall, opinions, or device control.",
                     properties = mapOf(
                         "query" to prop("string", "Specific search query for live Google Search grounding"),
                         "location_hint" to prop("string", "Optional city/region mentioned in conversation (text only, no GPS)"),
