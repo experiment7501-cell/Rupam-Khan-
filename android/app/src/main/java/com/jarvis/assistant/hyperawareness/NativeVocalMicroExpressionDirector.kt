@@ -326,7 +326,7 @@ object NativeVocalMicroExpressionDirector {
             else ->
                 "Speak like a close friend with expressive pitch contour and natural breath."
         }
-        return sanitizeVoiceOnlyCue(raw)
+        return sanitizeVoiceOnlyCue(raw, maxWords = MAX_CUE_WORDS)
     }
 
     /**
@@ -389,15 +389,15 @@ object NativeVocalMicroExpressionDirector {
 
     /**
      * Strips any accidental `[...]` or `*...*` stage tags from UI/Whisper output
-     * and enforces the strict `<= 12 words` cue budget.
+     * and enforces a clean word budget (defaulting to 50 words to protect up to 45-token vocal delivery directives).
      */
-    fun sanitizeVoiceOnlyCue(rawCue: String): String {
+    fun sanitizeVoiceOnlyCue(rawCue: String, maxWords: Int = 50): String {
         val scrubbed = STAGE_TAG_SCRUB_REGEX.replace(rawCue, " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (scrubbed.isEmpty()) return ""
         val words = scrubbed.split(" ")
-        return words.take(MAX_CUE_WORDS).joinToString(" ")
+        return words.take(maxWords).joinToString(" ")
     }
 
     fun scrubStageTagsFromUiText(rawText: String): String {

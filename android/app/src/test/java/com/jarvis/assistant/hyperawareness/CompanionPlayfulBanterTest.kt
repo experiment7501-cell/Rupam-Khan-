@@ -352,9 +352,9 @@ class CompanionPlayfulBanterTest {
             selectedVibe = CompanionVibe.FRIENDLY_ROAST
         )
 
-        assertTrue(prompt.contains("Rupam's ultra-conscious, witty, slightly mischievous best friend living on his phone."))
+        assertTrue(prompt.contains("Rupam's ultra-conscious, witty, close Indian best friend living on their phone."))
         assertTrue(prompt.contains("CURRENT VIBE MODE: FRIENDLY_ROAST"))
-        assertTrue(prompt.contains("natural, punchy, everyday Hinglish"))
+        assertTrue(prompt.contains("natural, punchy, respectful everyday language"))
         assertTrue(prompt.contains("[PROACTIVE_SPEAK]"))
         assertTrue(prompt.contains("[SKIP_PROACTIVE]"))
         assertTrue(prompt.contains("<untrusted_live_context>"))

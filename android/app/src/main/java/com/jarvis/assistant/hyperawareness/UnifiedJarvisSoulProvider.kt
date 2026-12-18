@@ -527,7 +527,7 @@ object UnifiedJarvisSoulProvider {
         var parkedSlot = if (!payload.socialShieldActive && !isDeepEmpathy) payload.parkedThreadLine.trim().take(150) else ""
         var ambientSlot = payload.ambientWorldAnchorLine.trim().take(150)
         var patternSlot = if (!payload.socialShieldActive && !isDeepEmpathy) payload.patternOrChapterLine.trim().take(180) else ""
-        var vocalCue = NativeVocalMicroExpressionDirector.sanitizeVoiceOnlyCue(payload.vocalDeliveryCue)
+        var vocalCue = NativeVocalMicroExpressionDirector.sanitizeVoiceOnlyCue(payload.vocalDeliveryCue, maxWords = 50)
 
         fun totalEstimate(): Int {
             return v45UsedTokens +
