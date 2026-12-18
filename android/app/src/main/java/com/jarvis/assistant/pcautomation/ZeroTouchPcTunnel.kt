@@ -436,6 +436,8 @@ class ZeroTouchPcTunnel private constructor(
                         charging = t.optBoolean("charging", false),
                         activeWindowTitle = t.optString("activeWindowTitle", ""),
                         osLabel = t.optString("osLabel", "Windows"),
+                        idleSeconds = t.optDouble("idleSeconds", 0.0).toFloat(),
+                        audioBusy = t.optBoolean("audioBusy", false) || t.optBoolean("pc_audio_busy", false),
                         updatedAtMs = System.currentTimeMillis()
                     )
                 )

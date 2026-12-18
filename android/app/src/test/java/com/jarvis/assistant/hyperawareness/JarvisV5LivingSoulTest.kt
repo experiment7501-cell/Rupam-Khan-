@@ -76,7 +76,7 @@ class JarvisV5LivingSoulTest {
     @Test
     fun sqliteV19_walBusyTimeout_encryptionAtRest_atomicDeleteCascade_andZeroLeak() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
 
         val readable = db.readableDatabase
         val journalMode = readable.rawQuery("PRAGMA journal_mode", null).use { c ->

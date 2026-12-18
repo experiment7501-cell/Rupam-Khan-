@@ -135,6 +135,7 @@ fun JarvisApp(
     val streamingDraft by viewModel.streamingAssistantDraft.collectAsStateWithLifecycle()
     val chatErrorState by viewModel.chatErrorState.collectAsStateWithLifecycle()
     val resolvedModelsState by viewModel.resolvedModelsState.collectAsStateWithLifecycle()
+    val modelRuntimeState by viewModel.modelRuntimeState.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageBase64.collectAsStateWithLifecycle()
     val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
@@ -1012,6 +1013,7 @@ fun JarvisApp(
                             },
                             onExecuteFreshStartWipe = viewModel::executeCompleteFreshStartWipe,
                             resolvedModelsState = resolvedModelsState,
+                            modelRuntimeState = modelRuntimeState,
                             onSaveModelOverrides = viewModel::saveDeveloperModelOverrides,
                             onRefreshResolvedModels = viewModel::refreshResolvedModelsNow,
                             pcAutomationLabSnapshot = pcAutomationLabSnapshot,

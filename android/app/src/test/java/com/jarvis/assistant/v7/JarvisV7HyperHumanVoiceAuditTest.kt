@@ -420,7 +420,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate10_antiRepetition40TurnEncryptedSqliteLedger_multilingualChecksAndDay0WipeParity() {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
 
         var ts = 1_760_020_000_000L
         for (i in 1..42) {
@@ -658,7 +658,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate13_layer4InnerWorld_quotaSafeSearchGrounding_sqliteV21_andWorkManagerSafety(): Unit = runBlocking {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
 
         // Read-only SQLite guard must not crash on readOnly handles (Lock 6)
         val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath
@@ -1484,7 +1484,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     @Test
     fun gate19_layer6BFriendlyBets_sqliteV22Migration_gamblingBlocklist_capsAndInnerWorldSurfacing() = runBlocking {
         val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
 
         // 1. Verify v21 -> v22 migration adds every Wave 5 column cleanly & respects db.isReadOnly guard
         val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath

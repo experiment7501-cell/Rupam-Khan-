@@ -780,7 +780,7 @@ class JarvisEndToEndSoulAuditTest {
     @Test
     fun scenario16_v55SqliteV19AdditiveTablesAtomicDeleteFreshWipeAndDevVaultPcLab_verified(): Unit = runBlocking {
         // 1. DB_VERSION stays strictly 19 with additive encrypted PC tables
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
         val autoDb = JarvisAutonomousDatabase.getInstance(context)
         val repo = LearnedPcSkillRepository.getInstance(context)
         val now = 1_760_960_000_000L

@@ -177,7 +177,7 @@ class JarvisExtremeV25UnifiedBrainTest {
 
     @Test
     fun encryptedSqliteV16_supportsUnlimitedEpisodicStorage_topKRetrieval_and3hVs12hCooldowns() {
-        assertEquals(22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
         assertEquals(40, JarvisAutonomousDatabase.MAX_CHECKIN_HISTORY_ROWS)
 
         val (clockT0, t0Ms) = fixedClockAt(hour24 = 12, minute = 0)

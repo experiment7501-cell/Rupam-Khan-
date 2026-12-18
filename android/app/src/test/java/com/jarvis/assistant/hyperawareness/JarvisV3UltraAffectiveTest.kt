@@ -90,7 +90,7 @@ class JarvisV3UltraAffectiveTest {
 
     @Test
     fun sqliteV17_encryptsAffectiveStateAndImprints_cascadesAtomicDeletion_andBlocksSecretsAndAmbient() {
-        assertEquals("SQLite schema version must be additive v22", 22, JarvisAutonomousDatabase.DB_VERSION)
+        assertEquals("SQLite schema version must be additive v23", 23, JarvisAutonomousDatabase.DB_VERSION)
 
         val (_, t0Ms) = fixedClockAt(hour24 = 14, minute = 0)
         val db = JarvisAutonomousDatabase.getInstance(context)

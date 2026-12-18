@@ -120,6 +120,7 @@ object JarvisFreshStartWiper {
             AbsenceAwarenessEngine.clearForTesting()
             UnifiedAmbientFusionEngine.clearForTesting()
             Layer6TurnArbitrator.clearForTesting()
+            AdaptiveHabitAndTasteEngine.resetToDay0(appCtx)
             runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
             JarvisPipelineDiagnostics.clearAll()
 

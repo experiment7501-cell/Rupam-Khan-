@@ -5,7 +5,8 @@ import android.util.Log
 import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.data.JarvisSettings
-import com.jarvis.assistant.voice.AssistantPersonality
+import com.jarvis.assistant.voice.GeminiModelResolver
+import com.jarvis.assistant.voice.ModelLane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,7 +39,7 @@ internal object DefaultMacroPlannerBinding {
 class GeminiMacroPlannerProvider(
     private val appContext: Context,
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val modelCandidates: List<String> = DEFAULT_MODEL_CANDIDATES
+    private val modelCandidates: List<String> = emptyList()
 ) : MacroPlannerProvider {
 
     override val providerId: String = "gemini_direct_rest"
@@ -81,10 +82,9 @@ class GeminiMacroPlannerProvider(
 
             val mediaType = "application/json; charset=utf-8".toMediaType()
             var lastError = ""
-            val initialModels = if (modelCandidates == DEFAULT_MODEL_CANDIDATES) {
-                com.jarvis.assistant.voice.GeminiModelResolver
-                    .resolveChatModels(appContext, apiKey)
-                    .ifEmpty { DEFAULT_MODEL_CANDIDATES }
+            val useDynamic = modelCandidates.isEmpty()
+            val initialModels = if (useDynamic) {
+                GeminiModelResolver.resolveBackgroundModels(appContext, apiKey)
             } else {
                 modelCandidates
             }
@@ -104,6 +104,14 @@ class GeminiMacroPlannerProvider(
                     httpClient.newCall(httpReq).execute().use { resp ->
                         val rawBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || rawBody.isBlank()) {
+                            if (useDynamic && !resp.isSuccessful) {
+                                GeminiModelResolver.recordModelFailure(
+                                    lane = ModelLane.BACKGROUND,
+                                    modelId = model,
+                                    httpOrWsCode = resp.code,
+                                    detail = "Macro HTTP ${resp.code}"
+                                )
+                            }
                             if (resp.code == 404) hit404 = true
                             lastError = "HTTP ${resp.code} from $model"
                             val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(rawBody, 550)
@@ -111,6 +119,9 @@ class GeminiMacroPlannerProvider(
                                 Log.e(TAG, "Plan request failed on $model: HTTP ${resp.code}, rawBody=$safeBody")
                             }
                             return@use
+                        }
+                        if (useDynamic) {
+                            GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, model)
                         }
                         val extracted = extractCandidateText(rawBody)
                         if (extracted.isNotBlank()) {
@@ -123,10 +134,10 @@ class GeminiMacroPlannerProvider(
                         }
                         lastError = "Empty response from $model"
                     }
-                    if (hit404 && !refreshedAfter404 && modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                    if (hit404 && !refreshedAfter404 && useDynamic) {
                         refreshedAfter404 = true
-                        com.jarvis.assistant.voice.GeminiModelResolver
-                            .refreshChatModelsAfter404(appContext, apiKey, model)
+                        GeminiModelResolver
+                            .refreshBackgroundModelsAfter404(appContext, apiKey, model)
                             .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
                     }
                 } catch (e: Exception) {
@@ -174,10 +185,9 @@ class GeminiMacroPlannerProvider(
                 )
 
             val mediaType = "application/json; charset=utf-8".toMediaType()
-            val initialVisionModels = if (modelCandidates == DEFAULT_MODEL_CANDIDATES) {
-                com.jarvis.assistant.voice.GeminiModelResolver
-                    .resolveChatModels(appContext, apiKey)
-                    .ifEmpty { DEFAULT_MODEL_CANDIDATES }
+            val useDynamic = modelCandidates.isEmpty()
+            val initialVisionModels = if (useDynamic) {
+                GeminiModelResolver.resolveBackgroundModels(appContext, apiKey)
             } else {
                 modelCandidates
             }
@@ -197,12 +207,23 @@ class GeminiMacroPlannerProvider(
                     httpClient.newCall(httpReq).execute().use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || raw.isBlank()) {
+                            if (useDynamic && !resp.isSuccessful) {
+                                GeminiModelResolver.recordModelFailure(
+                                    lane = ModelLane.BACKGROUND,
+                                    modelId = model,
+                                    httpOrWsCode = resp.code,
+                                    detail = "Macro Vision HTTP ${resp.code}"
+                                )
+                            }
                             if (resp.code == 404) hit404 = true
                             val safeBody = AccessibilityServiceHealth.sanitizeDiagnosticText(raw, 500)
                             runCatching {
                                 Log.e(TAG, "Vision fallback failed on $model: HTTP ${resp.code}, rawBody=$safeBody")
                             }
                             return@use
+                        }
+                        if (useDynamic) {
+                            GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, model)
                         }
                         val candidateText = extractCandidateText(raw)
                         if (candidateText.isNotBlank()) {
@@ -212,10 +233,10 @@ class GeminiMacroPlannerProvider(
                             )
                         }
                     }
-                    if (hit404 && !visionRefreshedAfter404 && modelCandidates == DEFAULT_MODEL_CANDIDATES) {
+                    if (hit404 && !visionRefreshedAfter404 && useDynamic) {
                         visionRefreshedAfter404 = true
-                        com.jarvis.assistant.voice.GeminiModelResolver
-                            .refreshChatModelsAfter404(appContext, apiKey, model)
+                        GeminiModelResolver
+                            .refreshBackgroundModelsAfter404(appContext, apiKey, model)
                             .forEach { cand -> if (cand !in visionAttempted) visionQueue.addLast(cand) }
                     }
                 } catch (e: Exception) {
@@ -228,12 +249,7 @@ class GeminiMacroPlannerProvider(
     companion object {
         private const val TAG = "GeminiMacroPlanner"
 
-        val DEFAULT_MODEL_CANDIDATES = listOf(
-            AssistantPersonality.ModelConfig.PRIMARY_MODEL,
-            AssistantPersonality.PRIMARY_CHAT_MODEL,
-            AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
-            AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
-        ).distinct()
+        val DEFAULT_MODEL_CANDIDATES: List<String> = emptyList()
 
         private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)

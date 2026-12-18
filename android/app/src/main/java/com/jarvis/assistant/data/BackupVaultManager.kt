@@ -3,6 +3,7 @@ package com.jarvis.assistant.data
 import android.content.Context
 import android.net.Uri
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,7 +18,9 @@ data class BackupPayloadSnapshot(
     val aliases: List<ContactAliasRecord>,
     val reminders: List<ReminderItem>,
     val totalItemsImported: Int,
-    val sessions: List<ChatSessionRecord> = emptyList()
+    val sessions: List<ChatSessionRecord> = emptyList(),
+    val v7TablesJson: JSONObject? = null,
+    val v7TotalItemsCount: Int = 0
 )
 
 /**
@@ -41,7 +44,8 @@ object BackupVaultManager {
         contacts: List<ContactRecord>,
         aliases: List<ContactAliasRecord>,
         reminders: List<ReminderItem>,
-        sessions: List<ChatSessionRecord> = emptyList()
+        sessions: List<ChatSessionRecord> = emptyList(),
+        autonomousDb: JarvisAutonomousDatabase? = null
     ): String {
         val storage = JSONObject()
 
@@ -221,6 +225,14 @@ object BackupVaultManager {
         }
         storage.put("jarvis_pc_daemon_installer_base_url_v56", settings.pcDaemonInstallerBaseUrl)
 
+        val v7ExportObj = runCatching { autonomousDb?.exportAllV7TablesJson() }.getOrNull()
+        val v7Count = if (v7ExportObj != null) {
+            storage.put("jarvis_v7_autonomous_tables_v1", v7ExportObj.toString())
+            countV7JsonEntries(v7ExportObj)
+        } else {
+            0
+        }
+
         val nowMs = System.currentTimeMillis()
         val statsObj = JSONObject().apply {
             put("memories", memories.size)
@@ -230,6 +242,7 @@ object BackupVaultManager {
             put("contacts", contacts.size)
             put("aliases", aliases.size)
             put("reminders", reminders.size)
+            put("v7Items", v7Count)
             put("storageKeys", storage.length())
         }
 
@@ -296,7 +309,9 @@ object BackupVaultManager {
             )
         }
 
-        val count = memories.size + guides.size + chats.size + contacts.size + aliases.size + reminders.size
+        val v7TablesJson = extractObject(storage, "jarvis_v7_autonomous_tables_v1")
+        val v7Count = v7TablesJson?.let { countV7JsonEntries(it) } ?: 0
+        val count = memories.size + guides.size + chats.size + contacts.size + aliases.size + reminders.size + v7Count
         return BackupPayloadSnapshot(
             settingsPatch = patch,
             memories = memories,
@@ -306,7 +321,9 @@ object BackupVaultManager {
             aliases = aliases,
             reminders = reminders,
             totalItemsImported = count,
-            sessions = sessions
+            sessions = sessions,
+            v7TablesJson = v7TablesJson,
+            v7TotalItemsCount = v7Count
         )
     }
 
@@ -320,6 +337,7 @@ object BackupVaultManager {
         vault: JarvisVaultDatabase
     ): Boolean {
         return try {
+            val autoDb = runCatching { JarvisAutonomousDatabase.getInstance(context.applicationContext) }.getOrNull()
             val json = buildBackupJson(
                 settings = settings,
                 memories = vault.memories.value,
@@ -328,7 +346,8 @@ object BackupVaultManager {
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value,
-                sessions = vault.chatSessions.value
+                sessions = vault.chatSessions.value,
+                autonomousDb = autoDb
             )
             val internalFile = File(context.filesDir, AUTO_BACKUP_FILENAME)
             internalFile.writeText(json, Charsets.UTF_8)
@@ -377,7 +396,12 @@ object BackupVaultManager {
         val target = File(backupDir, fileName)
         if (!target.exists() || !target.canonicalPath.startsWith(backupDir.canonicalPath)) return -1
         val raw = target.readText(Charsets.UTF_8)
-        return importFromRawJson(raw, settingsStore, vault)
+        return importFromRawJson(
+            rawJson = raw,
+            settingsStore = settingsStore,
+            vault = vault,
+            autonomousDb = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+        )
     }
 
     private fun formatIsoUtc(epochMs: Long): String {
@@ -393,6 +417,7 @@ object BackupVaultManager {
         vault: JarvisVaultDatabase
     ): Boolean {
         return try {
+            val autoDb = runCatching { JarvisAutonomousDatabase.getInstance(context.applicationContext) }.getOrNull()
             val json = buildBackupJson(
                 settings = settings,
                 memories = vault.memories.value,
@@ -401,7 +426,8 @@ object BackupVaultManager {
                 contacts = vault.contacts.value,
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value,
-                sessions = vault.chatSessions.value
+                sessions = vault.chatSessions.value,
+                autonomousDb = autoDb
             )
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
@@ -422,13 +448,19 @@ object BackupVaultManager {
         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
             ?.use { it.readText() }
             ?: return 0
-        return importFromRawJson(raw, settingsStore, vault)
+        return importFromRawJson(
+            rawJson = raw,
+            settingsStore = settingsStore,
+            vault = vault,
+            autonomousDb = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+        )
     }
 
     suspend fun importFromRawJson(
         rawJson: String,
         settingsStore: JarvisSettingsStore,
-        vault: JarvisVaultDatabase
+        vault: JarvisVaultDatabase,
+        autonomousDb: JarvisAutonomousDatabase? = null
     ): Int {
         val snapshot = parseBackupJson(rawJson)
         settingsStore.updateAndPersist(snapshot.settingsPatch)
@@ -441,6 +473,12 @@ object BackupVaultManager {
             reminders = snapshot.reminders,
             sessions = snapshot.sessions
         )
+        val v7Obj = snapshot.v7TablesJson
+        if (v7Obj != null) {
+            val resolvedAutoDb = autonomousDb
+                ?: runCatching { JarvisAutonomousDatabase.getInstance(vault.applicationContextForBackup()) }.getOrNull()
+            resolvedAutoDb?.importAllV7TablesJson(v7Obj)
+        }
         return snapshot.totalItemsImported
     }
 
@@ -527,6 +565,22 @@ object BackupVaultManager {
             }
             else -> null
         }
+    }
+
+    private fun countV7JsonEntries(v7Obj: JSONObject): Int {
+        var total = 0
+        listOf(
+            JarvisAutonomousDatabase.TABLE_ANTI_REPETITION_LEDGER,
+            JarvisAutonomousDatabase.TABLE_INNER_WORLD_REFLECTIONS,
+            JarvisAutonomousDatabase.TABLE_INNER_WORLD_DISCOVERIES,
+            JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS,
+            JarvisAutonomousDatabase.TABLE_LEARNED_RITUALS,
+            JarvisAutonomousDatabase.TABLE_LIVING_TASTE_GRAPH,
+            JarvisAutonomousDatabase.TABLE_PATTERN_OBSERVATIONS
+        ).forEach { key ->
+            total += v7Obj.optJSONArray(key)?.length() ?: 0
+        }
+        return total
     }
 
     private fun parseMemoriesArray(arr: JSONArray): List<MemoryItem> = buildList {

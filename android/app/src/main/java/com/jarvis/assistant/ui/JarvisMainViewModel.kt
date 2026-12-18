@@ -2,8 +2,10 @@ package com.jarvis.assistant.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -471,6 +473,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     val resolvedModelsState: StateFlow<com.jarvis.assistant.voice.ResolvedModelsSnapshot> =
         com.jarvis.assistant.voice.GeminiModelResolver.stateFlow
+
+    val modelRuntimeState: StateFlow<com.jarvis.assistant.voice.ModelRuntimeState> =
+        com.jarvis.assistant.voice.GeminiModelResolver.runtimeStateFlow
 
     private val _pendingImageBase64 = MutableStateFlow<String?>(null)
     val pendingImageBase64: StateFlow<String?> = _pendingImageBase64.asStateFlow()
@@ -1127,7 +1132,24 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     isPriorityP1ToP3Active = livePriorityActive,
                                     acousticStress = liveStressScore,
                                     optionalSparkHint = legacyFeelingHint,
-                                    extraCandidates = wave4Candidates + wave5Candidates
+                                    extraCandidates = wave4Candidates + wave5Candidates + com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine.buildWave6ContextCandidates(
+                                        context = appContext,
+                                        shieldContext = com.jarvis.assistant.hyperawareness.Layer7ShieldContext(
+                                            callActive = runCatching {
+                                                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                                am?.mode == AudioManager.MODE_IN_CALL || am?.mode == AudioManager.MODE_IN_COMMUNICATION || am?.mode == AudioManager.MODE_RINGTONE
+                                            }.getOrDefault(false),
+                                            phoneAudioBusy = runCatching {
+                                                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                                am?.isMusicActive == true
+                                            }.getOrDefault(false),
+                                            wingmanShieldActive = shieldActiveNow,
+                                            sadnessLockActive = arcPlan.sadnessEmpathyLock,
+                                            hurtScore = liveUpdatedAff.hurtScore,
+                                            acousticStress = liveStressScore
+                                        ),
+                                        nowMs = liveNowMs
+                                    )
                                 )
                                 if (orchestrated.whisperText.isNotBlank() && _liveState.value.isActive) {
                                     com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
@@ -3267,6 +3289,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     rawText = effectivePrompt,
                     contextForBondEvolution = appContext
                 )
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine.extractSpokenRitualOnline(
+                            context = appContext,
+                            userText = effectivePrompt,
+                            apiKey = currentSettings.apiKey,
+                            nowMs = v5NowMs
+                        )
+                    }
+                }
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.updateLastTurn { cur ->
                     cur.copy(
                         timestampMs = v5NowMs,
@@ -4030,18 +4062,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val liveList = com.jarvis.assistant.voice.GeminiModelResolver.resolveLiveCandidates(
+            val runtime = com.jarvis.assistant.voice.GeminiModelResolver.refreshCatalog(
                 context = appContext,
-                apiKey = cleanKey,
-                forceRefresh = true
-            )
-            val chatList = com.jarvis.assistant.voice.GeminiModelResolver.resolveChatModels(
-                context = appContext,
-                apiKey = cleanKey,
-                forceRefresh = false
+                apiKey = cleanKey
             )
             withContext(Dispatchers.Main) {
-                showToast("ListModels refreshed · Live=${liveList.firstOrNull()?.modelId ?: "none"} · Chat=${chatList.firstOrNull() ?: "none"}")
+                showToast(
+                    "Catalog refreshed · Live=${runtime.liveLane.activeModelId.ifBlank { "none" }} · " +
+                        "Chat=${runtime.chatLane.activeModelId.ifBlank { "none" }} · " +
+                        "Bg=${runtime.backgroundLane.activeModelId.ifBlank { "none" }}"
+                )
             }
         }
     }
@@ -4667,7 +4697,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             chats = vault.historyMessages.value,
             contacts = vault.contacts.value,
             aliases = vault.contactAliases.value,
-            reminders = vault.reminders.value
+            reminders = vault.reminders.value,
+            sessions = vault.chatSessions.value,
+            autonomousDb = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(appContext)
         )
     }
 

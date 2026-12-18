@@ -13,10 +13,86 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+@Keep
+enum class ModelLane(val wireValue: String, val displayLabel: String) {
+    LIVE("LIVE", "Live Voice"),
+    CHAT("CHAT", "Primary Chat"),
+    BACKGROUND("BACKGROUND", "Background Utility")
+}
+
+@Keep
+enum class ModelHealthStatus(val wireValue: String, val badgeLabel: String) {
+    HEALTHY("HEALTHY", "HEALTHY"),
+    COOLDOWN_429("COOLDOWN_429", "429 COOLDOWN"),
+    RESTRICTED_403("RESTRICTED_403", "403 RESTRICTED"),
+    UNAVAILABLE_404("UNAVAILABLE_404", "404 UNAVAILABLE"),
+    REJECTED_SETUP("REJECTED_SETUP", "SETUP REJECTED")
+}
+
+@Keep
+data class ModelHealthRecord(
+    val modelId: String,
+    val status: ModelHealthStatus = ModelHealthStatus.HEALTHY,
+    val cooldownUntilMs: Long = 0L,
+    val lastHttpCode: Int = 0,
+    val detail: String = "",
+    val updatedAtMs: Long = 0L
+)
+
+@Keep
+data class ModelFailoverEvent(
+    val lane: ModelLane,
+    val fromModel: String,
+    val toModel: String,
+    val reasonCode: Int,
+    val reasonDetail: String,
+    val timestampMs: Long
+)
+
+@Keep
+data class DiscoveredModelHealthView(
+    val modelId: String,
+    val displayName: String,
+    val discoveredApiVersions: Set<String> = emptySet(),
+    val supportedMethods: Set<String> = emptySet(),
+    val healthStatus: ModelHealthStatus = ModelHealthStatus.HEALTHY,
+    val cooldownRemainingMs: Long = 0L,
+    val isDefaultModel: Boolean = false,
+    val isActiveModel: Boolean = false,
+    val isManualOverride: Boolean = false
+)
+
+@Keep
+data class ModelLaneRuntimeSnapshot(
+    val lane: ModelLane,
+    val defaultModelId: String = "",
+    val activeModelId: String = "",
+    val models: List<DiscoveredModelHealthView> = emptyList()
+)
+
+@Keep
+data class ModelRuntimeState(
+    val status: ModelResolverStatus = ModelResolverStatus.UNCONFIGURED,
+    val apiKeyFingerprint: String = "",
+    val resolvedFromListModels: Boolean = false,
+    val lastRefreshedAtMs: Long = 0L,
+    val cacheTtlMs: Long = GeminiModelResolver.CACHE_TTL_MS,
+    val liveLane: ModelLaneRuntimeSnapshot = ModelLaneRuntimeSnapshot(ModelLane.LIVE),
+    val chatLane: ModelLaneRuntimeSnapshot = ModelLaneRuntimeSnapshot(ModelLane.CHAT),
+    val backgroundLane: ModelLaneRuntimeSnapshot = ModelLaneRuntimeSnapshot(ModelLane.BACKGROUND),
+    val ttsModels: List<String> = emptyList(),
+    val lastFailoverEvent: ModelFailoverEvent? = null,
+    val manualLiveOverride: String = "",
+    val manualChatOverride: String = ""
+)
 
 @Keep
 data class DiscoveredGeminiModel(
@@ -68,9 +144,11 @@ data class ResolvedModelsSnapshot(
     val apiKeyFingerprint: String = "",
     val liveCandidates: List<LiveModelCandidate> = emptyList(),
     val chatCandidates: List<String> = emptyList(),
+    val backgroundCandidates: List<String> = emptyList(),
     val activeLiveModel: String = "",
     val activeLiveApiVersion: String = GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE,
     val activeChatModel: String = "",
+    val activeBackgroundModel: String = "",
     val lastResolvedAtMs: Long = 0L,
     val resolvedFromListModels: Boolean = false,
     val manualLiveOverride: String = "",
@@ -93,23 +171,137 @@ data class ResolvedModelsSnapshot(
 }
 
 /**
- * Dynamic, per-API-key 6-hour cached Gemini `ListModels` resolver (`v1alpha` + `v1beta`).
+ * Thread-safe per-lane model health, cooldown & automatic primary restoration tracker.
  *
- * - Queries `ListModels` for the active key and strictly filters capabilities:
- *   - Live Voice: `supportedGenerationMethods` MUST include `"bidiGenerateContent"`, prioritizing
- *     newest Gemini Native Audio Live models (`gemini-*-native-audio*`) before general Live slugs.
- *   - Text Chat: `supportedGenerationMethods` MUST include `"generateContent"`, supporting
- *     Hydrogen/flagship models when exposed on the key and prioritizing fast high-quality Flash models.
- * - Permanently excludes retired `2.0-flash-live` slugs from primary/fallback selection.
- * - Supports Developer Vault manual Live/Chat model overrides with automatic `ListModels` fallback
- *   if an override returns `404` or `1008`.
+ * - Keeps primary lane leaders anchored as `DEFAULT` while routing live requests around models in
+ *   temporary cooldown (`429`, `403`, `404`, `1008`/`1011`).
+ * - Automatically restores `HEALTHY` and snaps `ACTIVE` back onto the `DEFAULT` model as soon as
+ *   its cooldown window expires (monotonically testable via injected `nowMs`).
+ */
+object ModelHealthAndQuotaTracker {
+
+    const val DEFAULT_429_COOLDOWN_MS: Long = 60_000L
+    const val DEFAULT_403_COOLDOWN_MS: Long = 5L * 60_000L
+    const val DEFAULT_404_COOLDOWN_MS: Long = 10L * 60_000L
+    const val DEFAULT_SETUP_COOLDOWN_MS: Long = 5L * 60_000L
+
+    private val healthByLaneAndModel = ConcurrentHashMap<String, ModelHealthRecord>()
+
+    @Volatile
+    private var latestFailoverEvent: ModelFailoverEvent? = null
+
+    private fun key(lane: ModelLane, modelId: String): String =
+        "${lane.wireValue}:${modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)}"
+
+    fun pruneExpired(nowMs: Long = System.currentTimeMillis()) {
+        val iterator = healthByLaneAndModel.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val rec = entry.value
+            if (rec.status != ModelHealthStatus.HEALTHY && rec.cooldownUntilMs > 0L && nowMs >= rec.cooldownUntilMs) {
+                iterator.remove()
+            }
+        }
+    }
+
+    fun getHealth(
+        lane: ModelLane,
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelHealthRecord {
+        pruneExpired(nowMs)
+        val clean = modelId.removePrefix("models/").trim()
+        return healthByLaneAndModel[key(lane, clean)] ?: ModelHealthRecord(modelId = clean)
+    }
+
+    fun isHealthy(
+        lane: ModelLane,
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = getHealth(lane, modelId, nowMs).status == ModelHealthStatus.HEALTHY
+
+    fun recordFailure(
+        lane: ModelLane,
+        failedModelId: String,
+        httpOrWsCode: Int,
+        detail: String,
+        nextHealthyFallback: String = "",
+        cooldownMsOverride: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelHealthRecord {
+        val cleanFailed = failedModelId.removePrefix("models/").trim()
+        val (status, defaultDuration) = when (httpOrWsCode) {
+            429 -> ModelHealthStatus.COOLDOWN_429 to DEFAULT_429_COOLDOWN_MS
+            403 -> ModelHealthStatus.RESTRICTED_403 to DEFAULT_403_COOLDOWN_MS
+            404 -> ModelHealthStatus.UNAVAILABLE_404 to DEFAULT_404_COOLDOWN_MS
+            else -> ModelHealthStatus.REJECTED_SETUP to DEFAULT_SETUP_COOLDOWN_MS
+        }
+        val duration = (cooldownMsOverride ?: defaultDuration).coerceAtLeast(1_000L)
+        val record = ModelHealthRecord(
+            modelId = cleanFailed,
+            status = status,
+            cooldownUntilMs = nowMs + duration,
+            lastHttpCode = httpOrWsCode,
+            detail = detail.take(180),
+            updatedAtMs = nowMs
+        )
+        if (cleanFailed.isNotEmpty()) {
+            healthByLaneAndModel[key(lane, cleanFailed)] = record
+        }
+        val cleanNext = nextHealthyFallback.removePrefix("models/").trim()
+        if (cleanFailed.isNotEmpty() && !cleanFailed.equals(cleanNext, ignoreCase = true)) {
+            latestFailoverEvent = ModelFailoverEvent(
+                lane = lane,
+                fromModel = cleanFailed,
+                toModel = cleanNext.ifBlank { "fallback_exhausted" },
+                reasonCode = httpOrWsCode,
+                reasonDetail = detail.take(160),
+                timestampMs = nowMs
+            )
+        }
+        return record
+    }
+
+    fun recordSuccess(
+        lane: ModelLane,
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        pruneExpired(nowMs)
+        val clean = modelId.removePrefix("models/").trim()
+        if (clean.isNotEmpty()) {
+            healthByLaneAndModel.remove(key(lane, clean))
+        }
+    }
+
+    fun lastFailover(): ModelFailoverEvent? = latestFailoverEvent
+
+    fun clearAll() {
+        healthByLaneAndModel.clear()
+        latestFailoverEvent = null
+    }
+}
+
+/**
+ * Dynamic, single-source-of-truth 3-lane Gemini Model Resolver (`LIVE`, `CHAT`, `BACKGROUND`)
+ * backed by live `ListModels` (`v1alpha` + `v1beta`), persistent 24-hour SHA-256 fingerprint caching,
+ * and [ModelHealthAndQuotaTracker] failover + auto-recovery.
+ *
+ * - **Zero-Hardcode Lane Discovery**: Ranks whatever models the configured API key exposes using
+ *   discovered generation capabilities (`bidiGenerateContent` vs `generateContent`) and family/tier
+ *   capability scoring (`live-duplex` -> `live` -> `native-audio` for Live; flagship/Hydrogen ->
+ *   newer Flash/Pro for Chat; high-RPD `flash-lite` -> `flash` for Background).
+ * - **Strict Retired-Slug Exclusion**: Never selects retired `2.0-flash-live` slugs.
+ * - **No Raw API Key Storage**: Cache entries use a one-way truncated SHA-256 fingerprint only.
  */
 object GeminiModelResolver {
 
-    const val CACHE_TTL_MS: Long = 6L * 60L * 60L * 1000L
+    const val CACHE_TTL_MS: Long = 24L * 60L * 60L * 1000L
     private const val PREFS_OVERRIDES = "jarvis_dev_model_overrides_v1"
+    private const val PREFS_CATALOG_CACHE = "jarvis_model_resolver_cache_v1"
     private const val KEY_MANUAL_LIVE_OVERRIDE = "manual_live_model_override"
     private const val KEY_MANUAL_CHAT_OVERRIDE = "manual_chat_model_override"
+    private const val CATALOG_KEY_PREFIX = "catalog_"
     private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
     private val RETIRED_LIVE_PREFIX = "gemini-2.0-" + "flash-live"
 
@@ -118,11 +310,16 @@ object GeminiModelResolver {
         val modelsByShortId: Map<String, DiscoveredGeminiModel>,
         val liveRanked: List<LiveModelCandidate>,
         val chatRanked: List<String>,
+        val backgroundRanked: List<String>,
+        val ttsRanked: List<String>,
         val usedListModels: Boolean
     )
 
     private val cacheByKeyFingerprint = ConcurrentHashMap<String, KeyModelCacheEntry>()
     private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var lastContextRef: WeakReference<Context>? = null
 
     private val resolverHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -144,8 +341,11 @@ object GeminiModelResolver {
     val resolvedModelsFlow: StateFlow<ResolvedModelsSnapshot>
         get() = stateFlow
 
+    private val _runtimeStateFlow = MutableStateFlow(ModelRuntimeState())
+    val runtimeStateFlow: StateFlow<ModelRuntimeState> = _runtimeStateFlow.asStateFlow()
+
     fun getManualLiveOverride(context: Context?): String {
-        val ctx = context?.applicationContext ?: return _stateFlow.value.manualLiveOverride
+        val ctx = resolveCtx(context) ?: return _stateFlow.value.manualLiveOverride
         return runCatching {
             ctx.getSharedPreferences(PREFS_OVERRIDES, Context.MODE_PRIVATE)
                 .getString(KEY_MANUAL_LIVE_OVERRIDE, "")
@@ -155,7 +355,7 @@ object GeminiModelResolver {
     }
 
     fun getManualChatOverride(context: Context?): String {
-        val ctx = context?.applicationContext ?: return _stateFlow.value.manualChatOverride
+        val ctx = resolveCtx(context) ?: return _stateFlow.value.manualChatOverride
         return runCatching {
             ctx.getSharedPreferences(PREFS_OVERRIDES, Context.MODE_PRIVATE)
                 .getString(KEY_MANUAL_CHAT_OVERRIDE, "")
@@ -167,9 +367,11 @@ object GeminiModelResolver {
     fun setManualOverrides(
         context: Context,
         liveModelOverride: String?,
-        chatModelOverride: String?
+        chatModelOverride: String?,
+        nowMs: Long = System.currentTimeMillis()
     ) {
         val appCtx = context.applicationContext
+        lastContextRef = WeakReference(appCtx)
         val cleanLive = normalizeOverrideInput(liveModelOverride, addModelsPrefix = false)
         val cleanChat = normalizeOverrideInput(chatModelOverride, addModelsPrefix = false)
         runCatching {
@@ -179,42 +381,80 @@ object GeminiModelResolver {
                 .putString(KEY_MANUAL_CHAT_OVERRIDE, cleanChat)
                 .apply()
         }
-        val cur = _stateFlow.value
-        _stateFlow.value = cur.copy(
-            manualLiveOverride = cleanLive,
-            manualChatOverride = cleanChat,
-            activeLiveModel = if (cleanLive.isNotBlank()) "models/$cleanLive" else {
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        if (cached != null) {
+            publishStates(
+                entry = cached,
+                fingerprint = fp,
+                manualLive = cleanLive,
+                manualChat = cleanChat,
+                nowMs = nowMs
+            )
+        } else {
+            val cur = _stateFlow.value
+            val updatedLive = if (cleanLive.isNotBlank()) "models/$cleanLive" else {
                 cur.liveCandidates.firstOrNull { !it.isManualOverride }?.modelId ?: cur.activeLiveModel
-            },
-            activeChatModel = cleanChat.ifBlank {
+            }
+            val updatedChat = cleanChat.ifBlank {
                 cur.chatCandidates.firstOrNull() ?: cur.activeChatModel
             }
-        )
+            _stateFlow.value = cur.copy(
+                manualLiveOverride = cleanLive,
+                manualChatOverride = cleanChat,
+                activeLiveModel = updatedLive,
+                activeChatModel = updatedChat
+            )
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                manualLiveOverride = cleanLive,
+                manualChatOverride = cleanChat
+            )
+        }
     }
 
-    fun clearModelCacheOnly() {
+    fun clearModelCacheOnly(context: Context? = null) {
         cacheByKeyFingerprint.clear()
+        resolveCtx(context)?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+            }
+        }
+        ModelHealthAndQuotaTracker.clearAll()
         val cur = _stateFlow.value
         _stateFlow.value = cur.copy(
             apiKeyFingerprint = "",
             liveCandidates = emptyList(),
             chatCandidates = emptyList(),
+            backgroundCandidates = emptyList(),
             lastResolvedAtMs = 0L,
             resolvedFromListModels = false
+        )
+        _runtimeStateFlow.value = ModelRuntimeState(
+            manualLiveOverride = cur.manualLiveOverride,
+            manualChatOverride = cur.manualChatOverride
         )
     }
 
     fun clearAllOverridesAndCache(context: Context? = null) {
-        context?.applicationContext?.let { ctx ->
+        resolveCtx(context)?.let { ctx ->
             runCatching {
                 ctx.getSharedPreferences(PREFS_OVERRIDES, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+                ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
                     .edit()
                     .clear()
                     .commit()
             }
         }
         cacheByKeyFingerprint.clear()
+        ModelHealthAndQuotaTracker.clearAll()
         _stateFlow.value = ResolvedModelsSnapshot(status = ModelResolverStatus.UNCONFIGURED)
+        _runtimeStateFlow.value = ModelRuntimeState(status = ModelResolverStatus.UNCONFIGURED)
     }
 
     fun onApiKeyCleared(context: Context? = null) {
@@ -229,20 +469,147 @@ object GeminiModelResolver {
     }
 
     fun clearCacheForTesting() {
+        resolveCtx(null)?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+            }
+        }
         cacheByKeyFingerprint.clear()
+        ModelHealthAndQuotaTracker.clearAll()
         baseUrlOverrideForTesting = null
         httpClientOverrideForTesting = null
         _stateFlow.value = ResolvedModelsSnapshot()
+        _runtimeStateFlow.value = ModelRuntimeState()
     }
 
     fun prewarmAsync(context: Context?, apiKey: String) {
         val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) return
         val appCtx = context?.applicationContext
+        if (appCtx != null) lastContextRef = WeakReference(appCtx)
         refreshScope.launch {
             runCatching {
                 resolveLiveCandidates(appCtx, cleanKey, forceRefresh = false)
             }
+        }
+    }
+
+    /**
+     * Explicit manual/24h refresh triggered from Developer Vault Inspector (`Refresh Catalog`):
+     * clears active lane health cooldowns, forces a live `ListModels` fetch, updates the 24h cache,
+     * and emits fresh runtime snapshots.
+     */
+    fun refreshCatalog(
+        context: Context?,
+        apiKey: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelRuntimeState {
+        ModelHealthAndQuotaTracker.clearAll()
+        resolveLiveCandidates(
+            context = context,
+            apiKey = apiKey,
+            forceRefresh = true,
+            nowMs = nowMs
+        )
+        return _runtimeStateFlow.value
+    }
+
+    fun getRuntimeStateSnapshot(nowMs: Long = System.currentTimeMillis()): ModelRuntimeState {
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        if (cached != null) {
+            return buildRuntimeState(
+                entry = cached,
+                fingerprint = fp,
+                manualLive = _stateFlow.value.manualLiveOverride,
+                manualChat = _stateFlow.value.manualChatOverride,
+                nowMs = nowMs
+            ).also { _runtimeStateFlow.value = it }
+        }
+        return _runtimeStateFlow.value
+    }
+
+    fun recordModelFailure(
+        lane: ModelLane,
+        modelId: String,
+        httpOrWsCode: Int,
+        detail: String,
+        cooldownMsOverride: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelHealthRecord {
+        val cleanFailed = normalizeShortModelId(modelId)
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        ModelHealthAndQuotaTracker.recordFailure(
+            lane = lane,
+            failedModelId = cleanFailed,
+            httpOrWsCode = httpOrWsCode,
+            detail = detail,
+            cooldownMsOverride = cooldownMsOverride,
+            nowMs = nowMs
+        )
+        val nextHealthy = when {
+            cached == null -> ""
+            lane == ModelLane.LIVE -> orderLiveCandidatesWithHealth(
+                base = mergeManualLiveOverride(getManualLiveOverride(null), cached),
+                nowMs = nowMs
+            ).firstOrNull { !normalizeShortModelId(it.modelId).equals(cleanFailed, ignoreCase = true) }?.modelId.orEmpty()
+            lane == ModelLane.CHAT -> orderChatModelsWithHealth(
+                lane = ModelLane.CHAT,
+                base = mergeManualChatOverride(getManualChatOverride(null), cached.chatRanked.ifEmpty { fallbackChatModels() }),
+                nowMs = nowMs
+            ).firstOrNull { !it.equals(cleanFailed, ignoreCase = true) }.orEmpty()
+            else -> orderChatModelsWithHealth(
+                lane = ModelLane.BACKGROUND,
+                base = cached.backgroundRanked.ifEmpty { fallbackBackgroundModels() },
+                nowMs = nowMs
+            ).firstOrNull { !it.equals(cleanFailed, ignoreCase = true) }.orEmpty()
+        }
+        val rec = ModelHealthAndQuotaTracker.recordFailure(
+            lane = lane,
+            failedModelId = cleanFailed,
+            httpOrWsCode = httpOrWsCode,
+            detail = detail,
+            nextHealthyFallback = nextHealthy,
+            cooldownMsOverride = cooldownMsOverride,
+            nowMs = nowMs
+        )
+        if (cached != null) {
+            publishStates(
+                entry = cached,
+                fingerprint = fp,
+                manualLive = _stateFlow.value.manualLiveOverride,
+                manualChat = _stateFlow.value.manualChatOverride,
+                nowMs = nowMs
+            )
+        } else {
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                lastFailoverEvent = ModelHealthAndQuotaTracker.lastFailover()
+            )
+        }
+        return rec
+    }
+
+    fun recordModelSuccess(
+        lane: ModelLane,
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        ModelHealthAndQuotaTracker.recordSuccess(lane, modelId, nowMs)
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        if (cached != null) {
+            publishStates(
+                entry = cached,
+                fingerprint = fp,
+                manualLive = _stateFlow.value.manualLiveOverride,
+                manualChat = _stateFlow.value.manualChatOverride,
+                nowMs = nowMs
+            )
         }
     }
 
@@ -263,19 +630,29 @@ object GeminiModelResolver {
                 else -> _stateFlow.value.status
             }
         )
+        val curRuntime = _runtimeStateFlow.value
+        _runtimeStateFlow.value = curRuntime.copy(
+            liveLane = curRuntime.liveLane.copy(
+                activeModelId = normalizeShortModelId(norm).ifBlank { curRuntime.liveLane.activeModelId }
+            )
+        )
     }
 
     fun recordActiveChatResolution(
         modelId: String,
         fromListModels: Boolean
     ) {
-        val short = modelId.removePrefix("models/").trim()
+        val short = normalizeShortModelId(modelId)
         if (short.isBlank()) return
         val fromList = fromListModels || _stateFlow.value.resolvedFromListModels
         _stateFlow.value = _stateFlow.value.copy(
             activeChatModel = short,
             resolvedFromListModels = fromList,
             status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
+        )
+        val curRuntime = _runtimeStateFlow.value
+        _runtimeStateFlow.value = curRuntime.copy(
+            chatLane = curRuntime.chatLane.copy(activeModelId = short)
         )
     }
 
@@ -285,34 +662,492 @@ object GeminiModelResolver {
         forceRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): List<LiveModelCandidate> {
+        val ctx = resolveCtx(context)
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
         val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
         val fp = keyFingerprint(cleanKey)
-        val manualLive = getManualLiveOverride(context)
-        val manualChat = getManualChatOverride(context)
+        val manualLive = getManualLiveOverride(ctx)
+        val manualChat = getManualChatOverride(ctx)
 
         if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            _stateFlow.value = ResolvedModelsSnapshot(
-                apiKeyFingerprint = "",
-                liveCandidates = emptyList(),
-                chatCandidates = emptyList(),
-                activeLiveModel = "",
-                activeChatModel = "",
-                lastResolvedAtMs = 0L,
-                resolvedFromListModels = false,
-                manualLiveOverride = manualLive,
-                manualChatOverride = manualChat,
-                status = ModelResolverStatus.UNCONFIGURED
-            )
+            setUnconfiguredState(manualLive, manualChat)
             return emptyList()
         }
 
-        val entry = getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
+        val entry = getOrFetchEntry(ctx, cleanKey, fp, forceRefresh, nowMs)
+        publishStates(entry, fp, manualLive, manualChat, nowMs)
+        return _stateFlow.value.liveCandidates
+    }
 
-        val resolvedBase = entry.liveRanked.takeIf { it.isNotEmpty() }
-            ?: fallbackLiveCandidates()
-        val withOverride = buildList {
+    fun resolveChatModels(
+        context: Context?,
+        apiKey: String,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val ctx = resolveCtx(context)
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        val fp = keyFingerprint(cleanKey)
+        val manualLive = getManualLiveOverride(ctx)
+        val manualChat = getManualChatOverride(ctx)
+
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            setUnconfiguredState(manualLive, manualChat)
+            return emptyList()
+        }
+
+        val entry = getOrFetchEntry(ctx, cleanKey, fp, forceRefresh, nowMs)
+        publishStates(entry, fp, manualLive, manualChat, nowMs)
+        return _stateFlow.value.chatCandidates
+    }
+
+    /**
+     * High-RPD background utility lane (`flash-lite` prioritized -> non-Hydrogen `flash` -> rest) so
+     * background cognition, titles, memories, and Layer 7 extraction never starve primary Chat quota.
+     */
+    fun resolveBackgroundModels(
+        context: Context?,
+        apiKey: String,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val ctx = resolveCtx(context)
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        val fp = keyFingerprint(cleanKey)
+        val manualLive = getManualLiveOverride(ctx)
+        val manualChat = getManualChatOverride(ctx)
+
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            setUnconfiguredState(manualLive, manualChat)
+            return emptyList()
+        }
+
+        val entry = getOrFetchEntry(ctx, cleanKey, fp, forceRefresh, nowMs)
+        publishStates(entry, fp, manualLive, manualChat, nowMs)
+        return _stateFlow.value.backgroundCandidates
+    }
+
+    fun resolveTtsModels(
+        context: Context?,
+        apiKey: String,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val ctx = resolveCtx(context)
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            return fallbackTtsModels()
+        }
+        val fp = keyFingerprint(cleanKey)
+        val entry = getOrFetchEntry(ctx, cleanKey, fp, forceRefresh, nowMs)
+        return entry.ttsRanked.takeIf { it.isNotEmpty() } ?: fallbackTtsModels()
+    }
+
+    fun refreshChatModelsAfter404(
+        context: Context?,
+        apiKey: String,
+        failedModel: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val cleanFailed = normalizeShortModelId(failedModel)
+        recordModelFailure(ModelLane.CHAT, cleanFailed, 404, "HTTP 404 Not Found", nowMs = nowMs)
+        val refreshed = resolveChatModels(
+            context = context,
+            apiKey = apiKey,
+            forceRefresh = true,
+            nowMs = nowMs
+        )
+        val filtered = refreshed.filterNot { it.equals(cleanFailed, ignoreCase = true) }
+        return if (filtered.isNotEmpty()) filtered else refreshed
+    }
+
+    fun refreshBackgroundModelsAfter404(
+        context: Context?,
+        apiKey: String,
+        failedModel: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val cleanFailed = normalizeShortModelId(failedModel)
+        recordModelFailure(ModelLane.BACKGROUND, cleanFailed, 404, "HTTP 404 Not Found", nowMs = nowMs)
+        val refreshed = resolveBackgroundModels(
+            context = context,
+            apiKey = apiKey,
+            forceRefresh = true,
+            nowMs = nowMs
+        )
+        val filtered = refreshed.filterNot { it.equals(cleanFailed, ignoreCase = true) }
+        return if (filtered.isNotEmpty()) filtered else refreshed
+    }
+
+    fun refreshLiveCandidatesAfterReject(
+        context: Context?,
+        apiKey: String,
+        failedModel: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<LiveModelCandidate> {
+        val normFailed = normalizeResourceName(failedModel)
+        recordModelFailure(ModelLane.LIVE, normFailed, 1008, "Setup rejected", nowMs = nowMs)
+        val refreshed = resolveLiveCandidates(
+            context = context,
+            apiKey = apiKey,
+            forceRefresh = true,
+            nowMs = nowMs
+        )
+        val filtered = refreshed.filterNot { it.modelId.equals(normFailed, ignoreCase = true) }
+        return if (filtered.isNotEmpty()) filtered else refreshed
+    }
+
+    fun fallbackLiveCandidatesForInit(): List<LiveModelCandidate> = fallbackLiveCandidates()
+
+    fun fallbackPrimaryLiveCandidate(): LiveModelCandidate = fallbackLiveCandidates().first()
+
+    fun parseListModelsResponse(rawJson: String, apiVersion: String): List<DiscoveredGeminiModel> {
+        return parseListModelsPage(rawJson, apiVersion).first
+    }
+
+    fun rankLiveModels(discovered: List<DiscoveredGeminiModel>): List<LiveModelCandidate> {
+        val bidiModels = discovered.filter { model ->
+            model.supportsBidiGenerateContent &&
+                !model.shortId.contains(RETIRED_LIVE_PREFIX, ignoreCase = true)
+        }
+        if (bidiModels.isEmpty()) return emptyList()
+
+        return bidiModels
+            .sortedByDescending { scoreLiveModel(it) }
+            .map { model ->
+                val lower = model.shortId.lowercase(Locale.ROOT)
+                val lowerDisp = model.displayName.lowercase(Locale.ROOT)
+                val nativeAudio = lower.contains("native-audio") ||
+                    (lower.contains("native") && lower.contains("audio")) ||
+                    lowerDisp.contains("native audio") ||
+                    lower.contains("live-duplex")
+                LiveModelCandidate(
+                    modelId = model.resourceName,
+                    discoveredApiVersions = model.discoveredApiVersions,
+                    supportsNativeAudio = nativeAudio,
+                    fromListModels = true,
+                    isManualOverride = false
+                )
+            }
+    }
+
+    fun rankChatModels(discovered: List<DiscoveredGeminiModel>): List<String> {
+        val chatModels = filterTextGenerateModels(discovered)
+        if (chatModels.isEmpty()) return emptyList()
+        return chatModels
+            .sortedByDescending { scoreChatModel(it) }
+            .map { it.shortId }
+            .distinct()
+    }
+
+    fun rankBackgroundModels(discovered: List<DiscoveredGeminiModel>): List<String> {
+        val bgModels = filterTextGenerateModels(discovered)
+        if (bgModels.isEmpty()) return emptyList()
+        return bgModels
+            .sortedByDescending { scoreBackgroundModel(it) }
+            .map { it.shortId }
+            .distinct()
+    }
+
+    fun rankTtsModels(discovered: List<DiscoveredGeminiModel>): List<String> {
+        val ttsModels = discovered.filter { model ->
+            model.supportsGenerateContent && model.shortId.lowercase(Locale.ROOT).contains("-tts")
+        }
+        if (ttsModels.isEmpty()) return emptyList()
+        return ttsModels
+            .sortedByDescending { model ->
+                val lower = model.shortId.lowercase(Locale.ROOT)
+                var score = extractMajorMinorScore(lower) * 1_000
+                if (lower.contains("flash")) score += 300
+                else if (lower.contains("pro")) score += 150
+                score + extractPreviewDateScore(lower)
+            }
+            .map { it.shortId }
+            .distinct()
+    }
+
+    private fun filterTextGenerateModels(discovered: List<DiscoveredGeminiModel>): List<DiscoveredGeminiModel> {
+        val excludedFragments = listOf(
+            "-tts", "embedding", "imagen", "veo", "aqa", "robotics",
+            "computer-use", "transcribe", "native-audio", "live-"
+        )
+        return discovered.filter { model ->
+            if (!model.supportsGenerateContent) return@filter false
+            val lower = model.shortId.lowercase(Locale.ROOT)
+            if (lower.contains(RETIRED_LIVE_PREFIX)) return@filter false
+            excludedFragments.none { lower.contains(it) } &&
+                !lower.endsWith("-live") &&
+                !lower.startsWith("gemma-")
+        }
+    }
+
+    private fun scoreLiveModel(model: DiscoveredGeminiModel): Int {
+        val lower = model.shortId.lowercase(Locale.ROOT)
+        val disp = model.displayName.lowercase(Locale.ROOT)
+        var score = 0
+        val isDuplex = lower.contains("live-duplex") || disp.contains("duplex")
+        val isNativeAudio = lower.contains("native-audio") ||
+            (lower.contains("native") && lower.contains("audio")) ||
+            disp.contains("native audio")
+        val majorMinor = extractMajorMinorScore(lower)
+
+        when {
+            isDuplex -> score += 300_000
+            lower.contains("live-1") || (lower.contains("live") && majorMinor >= 40) -> score += 200_000
+            isNativeAudio || (lower.contains("live") && majorMinor >= 30) -> score += 100_000
+        }
+        score += majorMinor * 1_000
+        if (lower.contains("live")) score += 200
+        if (lower.contains("flash")) score += 80
+        if (lower.contains("latest")) score += 45
+        score += extractPreviewDateScore(lower)
+        if (lower.contains("-exp")) score -= 40
+        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 10
+        return score
+    }
+
+    private fun scoreChatModel(model: DiscoveredGeminiModel): Int {
+        val lower = model.shortId.lowercase(Locale.ROOT)
+        var score = 0
+        // Flagship Hydrogen preference whenever exposed by ListModels; gracefully falls back to newest Flash/Pro
+        if (lower.contains("hydrogen")) score += 200_000
+        score += extractMajorMinorScore(lower) * 1_000
+        when {
+            lower.contains("hydrogen") -> score += 450
+            lower.contains("flash") && !lower.contains("lite") -> score += 320
+            lower.contains("pro") -> score += 220
+            lower.contains("flash-lite") || lower.contains("lite") -> score += 140
+            else -> score += 100
+        }
+        if (lower.contains("latest")) score += 40
+        if (!lower.contains("preview") && !lower.contains("exp")) score += 25
+        score += extractPreviewDateScore(lower)
+        if (lower.contains("exp") || lower.contains("thinking")) score -= 60
+        if (lower.contains("gemini-1.")) score -= 50_000
+        return score
+    }
+
+    private fun scoreBackgroundModel(model: DiscoveredGeminiModel): Int {
+        val lower = model.shortId.lowercase(Locale.ROOT)
+        var score = 0
+        when {
+            lower.contains("flash-lite") || lower.contains("lite") -> score += 120_000
+            lower.contains("flash") && !lower.contains("hydrogen") -> score += 60_000
+            lower.contains("hydrogen") -> score -= 20_000 // Protect flagship Chat quota from background jobs
+        }
+        score += extractMajorMinorScore(lower) * 1_000
+        if (lower.contains("latest")) score += 40
+        if (!lower.contains("preview") && !lower.contains("exp")) score += 25
+        score += extractPreviewDateScore(lower)
+        if (lower.contains("gemini-1.")) score -= 50_000
+        return score
+    }
+
+    private fun extractMajorMinorScore(lowerId: String): Int {
+        val m = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lowerId) ?: return 10
+        val major = m.groupValues[1].toIntOrNull() ?: 0
+        val minor = m.groupValues[2].toIntOrNull() ?: 0
+        return major * 10 + minor
+    }
+
+    private fun extractPreviewDateScore(lowerId: String): Int {
+        val m = Regex("""(\d{2})-(\d{4})""").find(lowerId) ?: return 0
+        val month = m.groupValues[1].toIntOrNull() ?: 0
+        val year = m.groupValues[2].toIntOrNull() ?: 0
+        return ((year - 2020).coerceAtLeast(0) * 12) + month
+    }
+
+    private fun setUnconfiguredState(manualLive: String, manualChat: String) {
+        _stateFlow.value = ResolvedModelsSnapshot(
+            apiKeyFingerprint = "",
+            liveCandidates = emptyList(),
+            chatCandidates = emptyList(),
+            backgroundCandidates = emptyList(),
+            activeLiveModel = "",
+            activeChatModel = "",
+            activeBackgroundModel = "",
+            lastResolvedAtMs = 0L,
+            resolvedFromListModels = false,
+            manualLiveOverride = manualLive,
+            manualChatOverride = manualChat,
+            status = ModelResolverStatus.UNCONFIGURED
+        )
+        _runtimeStateFlow.value = ModelRuntimeState(
+            status = ModelResolverStatus.UNCONFIGURED,
+            manualLiveOverride = manualLive,
+            manualChatOverride = manualChat
+        )
+    }
+
+    private fun publishStates(
+        entry: KeyModelCacheEntry,
+        fingerprint: String,
+        manualLive: String,
+        manualChat: String,
+        nowMs: Long
+    ) {
+        val baseLive = mergeManualLiveOverride(manualLive, entry)
+        val orderedLive = orderLiveCandidatesWithHealth(baseLive, nowMs)
+
+        val baseChat = mergeManualChatOverride(
+            manualChat = manualChat,
+            ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
+        )
+        val orderedChat = orderChatModelsWithHealth(ModelLane.CHAT, baseChat, nowMs)
+
+        val baseBg = entry.backgroundRanked.takeIf { it.isNotEmpty() } ?: fallbackBackgroundModels()
+        val orderedBg = orderChatModelsWithHealth(ModelLane.BACKGROUND, baseBg, nowMs)
+
+        val fromList = entry.usedListModels
+        val activeLive = orderedLive.firstOrNull()?.modelId.orEmpty()
+        val activeChat = orderedChat.firstOrNull().orEmpty()
+        val activeBg = orderedBg.firstOrNull().orEmpty()
+
+        _stateFlow.value = ResolvedModelsSnapshot(
+            apiKeyFingerprint = fingerprint,
+            liveCandidates = orderedLive,
+            chatCandidates = orderedChat,
+            backgroundCandidates = orderedBg,
+            activeLiveModel = activeLive,
+            activeLiveApiVersion = orderedLive.firstOrNull()?.let {
+                if (it.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) {
+                    GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE
+                } else {
+                    it.preferredCompatApiVersion
+                }
+            } ?: GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE,
+            activeChatModel = activeChat,
+            activeBackgroundModel = activeBg,
+            lastResolvedAtMs = entry.fetchedAtMs,
+            resolvedFromListModels = fromList,
+            manualLiveOverride = manualLive,
+            manualChatOverride = manualChat,
+            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
+        )
+
+        _runtimeStateFlow.value = buildRuntimeState(
+            entry = entry,
+            fingerprint = fingerprint,
+            manualLive = manualLive,
+            manualChat = manualChat,
+            nowMs = nowMs
+        )
+    }
+
+    private fun buildRuntimeState(
+        entry: KeyModelCacheEntry,
+        fingerprint: String,
+        manualLive: String,
+        manualChat: String,
+        nowMs: Long
+    ): ModelRuntimeState {
+        val baseLive = mergeManualLiveOverride(manualLive, entry)
+        val defaultLiveShort = normalizeShortModelId(
+            baseLive.firstOrNull { !it.isManualOverride }?.modelId
+                ?: baseLive.firstOrNull()?.modelId.orEmpty()
+        )
+        val orderedLive = orderLiveCandidatesWithHealth(baseLive, nowMs)
+        val activeLiveShort = normalizeShortModelId(orderedLive.firstOrNull()?.modelId.orEmpty())
+        val liveViews = baseLive.map { cand ->
+            val short = normalizeShortModelId(cand.modelId)
+            val discovered = entry.modelsByShortId[short.lowercase(Locale.ROOT)]
+            val health = ModelHealthAndQuotaTracker.getHealth(ModelLane.LIVE, short, nowMs)
+            DiscoveredModelHealthView(
+                modelId = short,
+                displayName = discovered?.displayName?.ifBlank { short } ?: short,
+                discoveredApiVersions = cand.discoveredApiVersions,
+                supportedMethods = discovered?.supportedMethods ?: setOf("bidiGenerateContent"),
+                healthStatus = health.status,
+                cooldownRemainingMs = (health.cooldownUntilMs - nowMs).coerceAtLeast(0L),
+                isDefaultModel = short.equals(defaultLiveShort, ignoreCase = true),
+                isActiveModel = short.equals(activeLiveShort, ignoreCase = true),
+                isManualOverride = cand.isManualOverride
+            )
+        }
+
+        val baseChat = mergeManualChatOverride(
+            manualChat = manualChat,
+            ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
+        )
+        val defaultChat = entry.chatRanked.firstOrNull() ?: baseChat.firstOrNull().orEmpty()
+        val orderedChat = orderChatModelsWithHealth(ModelLane.CHAT, baseChat, nowMs)
+        val activeChat = orderedChat.firstOrNull().orEmpty()
+        val chatViews = baseChat.map { short ->
+            val discovered = entry.modelsByShortId[short.lowercase(Locale.ROOT)]
+            val health = ModelHealthAndQuotaTracker.getHealth(ModelLane.CHAT, short, nowMs)
+            DiscoveredModelHealthView(
+                modelId = short,
+                displayName = discovered?.displayName?.ifBlank { short } ?: short,
+                discoveredApiVersions = discovered?.discoveredApiVersions ?: setOf(GeminiLiveClient.LIVE_API_VERSION_COMPAT),
+                supportedMethods = discovered?.supportedMethods ?: setOf("generateContent"),
+                healthStatus = health.status,
+                cooldownRemainingMs = (health.cooldownUntilMs - nowMs).coerceAtLeast(0L),
+                isDefaultModel = short.equals(defaultChat, ignoreCase = true),
+                isActiveModel = short.equals(activeChat, ignoreCase = true),
+                isManualOverride = manualChat.isNotBlank() && short.equals(manualChat, ignoreCase = true)
+            )
+        }
+
+        val baseBg = entry.backgroundRanked.takeIf { it.isNotEmpty() } ?: fallbackBackgroundModels()
+        val defaultBg = baseBg.firstOrNull().orEmpty()
+        val orderedBg = orderChatModelsWithHealth(ModelLane.BACKGROUND, baseBg, nowMs)
+        val activeBg = orderedBg.firstOrNull().orEmpty()
+        val bgViews = baseBg.map { short ->
+            val discovered = entry.modelsByShortId[short.lowercase(Locale.ROOT)]
+            val health = ModelHealthAndQuotaTracker.getHealth(ModelLane.BACKGROUND, short, nowMs)
+            DiscoveredModelHealthView(
+                modelId = short,
+                displayName = discovered?.displayName?.ifBlank { short } ?: short,
+                discoveredApiVersions = discovered?.discoveredApiVersions ?: setOf(GeminiLiveClient.LIVE_API_VERSION_COMPAT),
+                supportedMethods = discovered?.supportedMethods ?: setOf("generateContent"),
+                healthStatus = health.status,
+                cooldownRemainingMs = (health.cooldownUntilMs - nowMs).coerceAtLeast(0L),
+                isDefaultModel = short.equals(defaultBg, ignoreCase = true),
+                isActiveModel = short.equals(activeBg, ignoreCase = true)
+            )
+        }
+
+        return ModelRuntimeState(
+            status = if (entry.usedListModels) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK,
+            apiKeyFingerprint = fingerprint,
+            resolvedFromListModels = entry.usedListModels,
+            lastRefreshedAtMs = entry.fetchedAtMs,
+            cacheTtlMs = CACHE_TTL_MS,
+            liveLane = ModelLaneRuntimeSnapshot(
+                lane = ModelLane.LIVE,
+                defaultModelId = defaultLiveShort,
+                activeModelId = activeLiveShort,
+                models = liveViews
+            ),
+            chatLane = ModelLaneRuntimeSnapshot(
+                lane = ModelLane.CHAT,
+                defaultModelId = defaultChat,
+                activeModelId = activeChat,
+                models = chatViews
+            ),
+            backgroundLane = ModelLaneRuntimeSnapshot(
+                lane = ModelLane.BACKGROUND,
+                defaultModelId = defaultBg,
+                activeModelId = activeBg,
+                models = bgViews
+            ),
+            ttsModels = entry.ttsRanked.takeIf { it.isNotEmpty() } ?: fallbackTtsModels(),
+            lastFailoverEvent = ModelHealthAndQuotaTracker.lastFailover(),
+            manualLiveOverride = manualLive,
+            manualChatOverride = manualChat
+        )
+    }
+
+    private fun mergeManualLiveOverride(
+        manualLive: String,
+        entry: KeyModelCacheEntry
+    ): List<LiveModelCandidate> {
+        val resolvedBase = entry.liveRanked.takeIf { it.isNotEmpty() } ?: fallbackLiveCandidates()
+        return buildList {
             if (manualLive.isNotBlank() && !manualLive.contains(RETIRED_LIVE_PREFIX, ignoreCase = true)) {
-                val matchedDiscovered = entry.modelsByShortId[manualLive.lowercase()]
+                val matchedDiscovered = entry.modelsByShortId[manualLive.lowercase(Locale.ROOT)]
                 add(
                     LiveModelCandidate(
                         modelId = "models/$manualLive",
@@ -333,151 +1168,186 @@ object GeminiModelResolver {
                 }
             }
         }
-
-        val chatList = mergeManualChatOverride(
-            manualChat = manualChat,
-            ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
-        )
-
-        val firstLive = withOverride.firstOrNull()
-        val fromList = entry.usedListModels
-        _stateFlow.value = _stateFlow.value.copy(
-            apiKeyFingerprint = fp,
-            liveCandidates = withOverride,
-            chatCandidates = chatList,
-            activeLiveModel = firstLive?.modelId.orEmpty(),
-            activeLiveApiVersion = GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE,
-            activeChatModel = chatList.firstOrNull().orEmpty(),
-            lastResolvedAtMs = entry.fetchedAtMs,
-            resolvedFromListModels = fromList,
-            manualLiveOverride = manualLive,
-            manualChatOverride = manualChat,
-            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
-        )
-        return withOverride
     }
 
-    fun resolveChatModels(
-        context: Context?,
-        apiKey: String,
-        forceRefresh: Boolean = false,
-        nowMs: Long = System.currentTimeMillis()
-    ): List<String> {
-        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
-        val fp = keyFingerprint(cleanKey)
-        val manualLive = getManualLiveOverride(context)
-        val manualChat = getManualChatOverride(context)
-
-        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
-            _stateFlow.value = ResolvedModelsSnapshot(
-                apiKeyFingerprint = "",
-                liveCandidates = emptyList(),
-                chatCandidates = emptyList(),
-                activeLiveModel = "",
-                activeChatModel = "",
-                lastResolvedAtMs = 0L,
-                resolvedFromListModels = false,
-                manualLiveOverride = manualLive,
-                manualChatOverride = manualChat,
-                status = ModelResolverStatus.UNCONFIGURED
-            )
-            return emptyList()
-        }
-
-        val entry = getOrFetchEntry(cleanKey, fp, forceRefresh, nowMs)
-
-        val ranked = entry.chatRanked.takeIf { it.isNotEmpty() } ?: fallbackChatModels()
-        val withOverride = mergeManualChatOverride(manualChat, ranked)
-        val liveList = entry.liveRanked.takeIf { it.isNotEmpty() } ?: fallbackLiveCandidates()
-        val fromList = entry.usedListModels
-
-        _stateFlow.value = _stateFlow.value.copy(
-            apiKeyFingerprint = fp,
-            liveCandidates = liveList,
-            chatCandidates = withOverride,
-            activeLiveModel = _stateFlow.value.activeLiveModel.ifBlank { liveList.firstOrNull()?.modelId.orEmpty() },
-            activeChatModel = withOverride.firstOrNull().orEmpty(),
-            lastResolvedAtMs = entry.fetchedAtMs,
-            resolvedFromListModels = fromList,
-            manualLiveOverride = manualLive,
-            manualChatOverride = manualChat,
-            status = if (fromList) ModelResolverStatus.LIST_MODELS_LIVE else ModelResolverStatus.LOCAL_FALLBACK
-        )
-        return withOverride
-    }
-
-    fun refreshChatModelsAfter404(
-        context: Context?,
-        apiKey: String,
-        failedModel: String,
-        nowMs: Long = System.currentTimeMillis()
-    ): List<String> {
-        val cleanFailed = failedModel.removePrefix("models/").trim()
-        val refreshed = resolveChatModels(
-            context = context,
-            apiKey = apiKey,
-            forceRefresh = true,
-            nowMs = nowMs
-        )
-        val filtered = refreshed.filterNot { it.equals(cleanFailed, ignoreCase = true) }
-        return if (filtered.isNotEmpty()) filtered else refreshed
-    }
-
-    fun refreshLiveCandidatesAfterReject(
-        context: Context?,
-        apiKey: String,
-        failedModel: String,
-        nowMs: Long = System.currentTimeMillis()
+    private fun orderLiveCandidatesWithHealth(
+        base: List<LiveModelCandidate>,
+        nowMs: Long
     ): List<LiveModelCandidate> {
-        val normFailed = normalizeResourceName(failedModel)
-        val refreshed = resolveLiveCandidates(
-            context = context,
-            apiKey = apiKey,
-            forceRefresh = true,
-            nowMs = nowMs
-        )
-        val filtered = refreshed.filterNot { it.modelId.equals(normFailed, ignoreCase = true) }
-        return if (filtered.isNotEmpty()) filtered else refreshed
+        val healthy = ArrayList<LiveModelCandidate>(base.size)
+        val cooledDown = ArrayList<LiveModelCandidate>(base.size)
+        base.forEach { cand ->
+            if (ModelHealthAndQuotaTracker.isHealthy(ModelLane.LIVE, cand.modelId, nowMs)) {
+                healthy.add(cand)
+            } else {
+                cooledDown.add(cand)
+            }
+        }
+        return healthy + cooledDown
+    }
+
+    private fun orderChatModelsWithHealth(
+        lane: ModelLane,
+        base: List<String>,
+        nowMs: Long
+    ): List<String> {
+        val healthy = ArrayList<String>(base.size)
+        val cooledDown = ArrayList<String>(base.size)
+        base.forEach { modelId ->
+            if (ModelHealthAndQuotaTracker.isHealthy(lane, modelId, nowMs)) {
+                healthy.add(modelId)
+            } else {
+                cooledDown.add(modelId)
+            }
+        }
+        return healthy + cooledDown
     }
 
     private fun getOrFetchEntry(
+        context: Context?,
         cleanKey: String,
         fingerprint: String,
         forceRefresh: Boolean,
         nowMs: Long
     ): KeyModelCacheEntry {
-        val existing = cacheByKeyFingerprint[fingerprint]
-        if (!forceRefresh && existing != null && (nowMs - existing.fetchedAtMs) < CACHE_TTL_MS) {
-            return existing
+        val memExisting = cacheByKeyFingerprint[fingerprint]
+        if (!forceRefresh && memExisting != null && (nowMs - memExisting.fetchedAtMs) < CACHE_TTL_MS) {
+            return memExisting
+        }
+        if (!forceRefresh && memExisting == null && context != null) {
+            loadPersistedCatalog(context, fingerprint)?.let { persisted ->
+                if ((nowMs - persisted.fetchedAtMs) < CACHE_TTL_MS) {
+                    cacheByKeyFingerprint[fingerprint] = persisted
+                    return persisted
+                }
+            }
         }
 
         val discovered = fetchAllListModels(cleanKey)
         if (discovered.isEmpty()) {
-            // Preserve valid stale entry on transient network blip rather than throwing away real models
-            if (existing != null && !forceRefresh) return existing
+            if (memExisting != null && !forceRefresh) return memExisting
+            if (context != null && !forceRefresh) {
+                loadPersistedCatalog(context, fingerprint)?.let { persisted ->
+                    cacheByKeyFingerprint[fingerprint] = persisted
+                    return persisted
+                }
+            }
             val fallbackEntry = KeyModelCacheEntry(
                 fetchedAtMs = nowMs,
                 modelsByShortId = emptyMap(),
                 liveRanked = fallbackLiveCandidates(),
                 chatRanked = fallbackChatModels(),
+                backgroundRanked = fallbackBackgroundModels(),
+                ttsRanked = fallbackTtsModels(),
                 usedListModels = false
             )
             cacheByKeyFingerprint[fingerprint] = fallbackEntry
             return fallbackEntry
         }
 
-        val byShortId = discovered.associateBy { it.shortId.lowercase() }
-        val rankedLive = rankLiveModels(discovered)
-        val rankedChat = rankChatModels(discovered)
+        val byShortId = discovered.associateBy { it.shortId.lowercase(Locale.ROOT) }
         val fresh = KeyModelCacheEntry(
             fetchedAtMs = nowMs,
             modelsByShortId = byShortId,
-            liveRanked = rankedLive,
-            chatRanked = rankedChat,
+            liveRanked = rankLiveModels(discovered),
+            chatRanked = rankChatModels(discovered),
+            backgroundRanked = rankBackgroundModels(discovered),
+            ttsRanked = rankTtsModels(discovered),
             usedListModels = true
         )
         cacheByKeyFingerprint[fingerprint] = fresh
+        if (context != null) {
+            savePersistedCatalog(context, fingerprint, fresh, discovered)
+        }
         return fresh
+    }
+
+    private fun savePersistedCatalog(
+        context: Context,
+        fingerprint: String,
+        entry: KeyModelCacheEntry,
+        discovered: List<DiscoveredGeminiModel>
+    ) {
+        if (fingerprint.isBlank() || discovered.isEmpty()) return
+        runCatching {
+            val arr = JSONArray()
+            discovered.forEach { m ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("displayName", m.displayName)
+                        put("methods", JSONArray(m.supportedMethods.toList()))
+                        put("versions", JSONArray(m.discoveredApiVersions.toList()))
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("fetchedAtMs", entry.fetchedAtMs)
+                put("usedListModels", entry.usedListModels)
+                put("models", arr)
+            }
+            context.applicationContext
+                .getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                .edit()
+                .putString("$CATALOG_KEY_PREFIX$fingerprint", root.toString())
+                .apply()
+        }
+    }
+
+    private fun loadPersistedCatalog(
+        context: Context,
+        fingerprint: String
+    ): KeyModelCacheEntry? {
+        if (fingerprint.isBlank()) return null
+        return runCatching {
+            val raw = context.applicationContext
+                .getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                .getString("$CATALOG_KEY_PREFIX$fingerprint", null)
+                ?: return@runCatching null
+            val root = JSONObject(raw)
+            val fetchedAtMs = root.optLong("fetchedAtMs", 0L)
+            val usedListModels = root.optBoolean("usedListModels", true)
+            val arr = root.optJSONArray("models") ?: return@runCatching null
+            val discovered = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isEmpty()) continue
+                    val methods = linkedSetOf<String>()
+                    obj.optJSONArray("methods")?.let { mArr ->
+                        for (j in 0 until mArr.length()) {
+                            val m = mArr.optString(j, "").trim()
+                            if (m.isNotEmpty()) methods.add(m)
+                        }
+                    }
+                    val versions = linkedSetOf<String>()
+                    obj.optJSONArray("versions")?.let { vArr ->
+                        for (j in 0 until vArr.length()) {
+                            val v = vArr.optString(j, "").trim()
+                            if (v.isNotEmpty()) versions.add(v)
+                        }
+                    }
+                    add(
+                        DiscoveredGeminiModel(
+                            id = id,
+                            displayName = obj.optString("displayName", "").trim(),
+                            supportedMethods = methods,
+                            discoveredApiVersions = versions
+                        )
+                    )
+                }
+            }
+            if (discovered.isEmpty()) return@runCatching null
+            KeyModelCacheEntry(
+                fetchedAtMs = fetchedAtMs,
+                modelsByShortId = discovered.associateBy { it.shortId.lowercase(Locale.ROOT) },
+                liveRanked = rankLiveModels(discovered),
+                chatRanked = rankChatModels(discovered),
+                backgroundRanked = rankBackgroundModels(discovered),
+                ttsRanked = rankTtsModels(discovered),
+                usedListModels = usedListModels
+            )
+        }.getOrNull()
     }
 
     private fun fetchAllListModels(apiKey: String): List<DiscoveredGeminiModel> {
@@ -493,7 +1363,11 @@ object GeminiModelResolver {
             var pages = 0
             while (pages < 3) {
                 pages++
-                val pageParam = if (pageToken.isNotBlank()) "&pageToken=${java.net.URLEncoder.encode(pageToken, "UTF-8")}" else ""
+                val pageParam = if (pageToken.isNotBlank()) {
+                    "&pageToken=${java.net.URLEncoder.encode(pageToken, "UTF-8")}"
+                } else {
+                    ""
+                }
                 val url = "$base/$version/models?pageSize=200$pageParam&key=$apiKey"
                 val req = Request.Builder().url(url).get().build()
                 val rawBody = try {
@@ -518,7 +1392,7 @@ object GeminiModelResolver {
 
                 val (parsed, nextToken) = parseListModelsPage(rawBody, version)
                 parsed.forEach { m ->
-                    val key = m.shortId.lowercase()
+                    val key = m.shortId.lowercase(Locale.ROOT)
                     val prev = merged[key]
                     merged[key] = if (prev == null) {
                         m
@@ -535,10 +1409,6 @@ object GeminiModelResolver {
             }
         }
         return merged.values.toList()
-    }
-
-    fun parseListModelsResponse(rawJson: String, apiVersion: String): List<DiscoveredGeminiModel> {
-        return parseListModelsPage(rawJson, apiVersion).first
     }
 
     private fun parseListModelsPage(
@@ -579,102 +1449,13 @@ object GeminiModelResolver {
         return list to nextPageToken
     }
 
-    fun rankLiveModels(discovered: List<DiscoveredGeminiModel>): List<LiveModelCandidate> {
-        val bidiModels = discovered.filter { model ->
-            model.supportsBidiGenerateContent &&
-                !model.shortId.contains(RETIRED_LIVE_PREFIX, ignoreCase = true)
+    private fun resolveCtx(context: Context?): Context? {
+        val appCtx = context?.applicationContext
+        if (appCtx != null) {
+            lastContextRef = WeakReference(appCtx)
+            return appCtx
         }
-        if (bidiModels.isEmpty()) return emptyList()
-
-        return bidiModels
-            .sortedByDescending { scoreLiveModel(it) }
-            .map { model ->
-                val lower = model.shortId.lowercase()
-                val lowerDisp = model.displayName.lowercase()
-                val nativeAudio = lower.contains("native-audio") ||
-                    (lower.contains("native") && lower.contains("audio")) ||
-                    lowerDisp.contains("native audio")
-                LiveModelCandidate(
-                    modelId = model.resourceName,
-                    discoveredApiVersions = model.discoveredApiVersions,
-                    supportsNativeAudio = nativeAudio,
-                    fromListModels = true,
-                    isManualOverride = false
-                )
-            }
-    }
-
-    fun rankChatModels(discovered: List<DiscoveredGeminiModel>): List<String> {
-        val chatModels = discovered.filter { model ->
-            if (!model.supportsGenerateContent) return@filter false
-            val lower = model.shortId.lowercase()
-            if (lower.contains(RETIRED_LIVE_PREFIX)) return@filter false
-            val excludedFragments = listOf(
-                "-tts", "embedding", "imagen", "veo", "aqa", "robotics",
-                "computer-use", "transcribe", "native-audio", "live-"
-            )
-            excludedFragments.none { lower.contains(it) } &&
-                !lower.endsWith("-live") &&
-                !lower.startsWith("gemma-")
-        }
-        if (chatModels.isEmpty()) return emptyList()
-
-        return chatModels
-            .sortedByDescending { scoreChatModel(it) }
-            .map { it.shortId }
-            .distinct()
-    }
-
-    private fun scoreLiveModel(model: DiscoveredGeminiModel): Int {
-        val lower = model.shortId.lowercase()
-        val disp = model.displayName.lowercase()
-        var score = 0
-        val isNativeAudio = lower.contains("native-audio") ||
-            (lower.contains("native") && lower.contains("audio")) ||
-            disp.contains("native audio")
-        // Highest priority: native-audio capability + strictly newer generation (4.x > 3.x > 2.5)
-        if (isNativeAudio) score += 100_000
-        score += extractMajorMinorScore(lower) * 1_000
-        if (lower.contains("live")) score += 200
-        if (lower.contains("flash")) score += 80
-        if (lower.contains("latest")) score += 45
-        score += extractPreviewDateScore(lower)
-        if (lower.contains("-exp")) score -= 40
-        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 10
-        return score
-    }
-
-    private fun scoreChatModel(model: DiscoveredGeminiModel): Int {
-        val lower = model.shortId.lowercase()
-        var score = 0
-        // Strictly guarantee newer major/minor generation outranks older generations (4.x > 3.x > 2.5)
-        score += extractMajorMinorScore(lower) * 1_000
-        if (lower.contains("hydrogen")) score += 450
-        if (lower.contains("flash") && !lower.contains("lite")) score += 320
-        else if (lower.contains("flash-lite") || lower.contains("lite")) score += 260
-        else if (lower.contains("pro")) score += 220
-        else score += 100
-
-        if (lower.contains("latest")) score += 40
-        if (!lower.contains("preview") && !lower.contains("exp")) score += 25
-        score += extractPreviewDateScore(lower)
-        if (lower.contains("exp") || lower.contains("thinking")) score -= 60
-        if (lower.contains("gemini-1.")) score -= 50_000
-        return score
-    }
-
-    private fun extractMajorMinorScore(lowerId: String): Int {
-        val m = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lowerId) ?: return 10
-        val major = m.groupValues[1].toIntOrNull() ?: 0
-        val minor = m.groupValues[2].toIntOrNull() ?: 0
-        return major * 10 + minor
-    }
-
-    private fun extractPreviewDateScore(lowerId: String): Int {
-        val m = Regex("""(\d{2})-(\d{4})""").find(lowerId) ?: return 0
-        val month = m.groupValues[1].toIntOrNull() ?: 0
-        val year = m.groupValues[2].toIntOrNull() ?: 0
-        return ((year - 2020).coerceAtLeast(0) * 12) + month
+        return lastContextRef?.get()
     }
 
     private fun mergeManualChatOverride(manualChat: String, ranked: List<String>): List<String> {
@@ -732,6 +1513,20 @@ object GeminiModelResolver {
 
     private fun fallbackChatModels(): List<String> =
         AssistantPersonality.CHAT_MODEL_CANDIDATES
+            .map { it.removePrefix("models/").trim() }
+            .distinct()
+
+    private fun fallbackBackgroundModels(): List<String> =
+        AssistantPersonality.CHAT_MODEL_CANDIDATES
+            .map { it.removePrefix("models/").trim() }
+            .sortedByDescending { id ->
+                val lower = id.lowercase(Locale.ROOT)
+                if (lower.contains("lite")) 100 else if (lower.contains("flash")) 50 else 10
+            }
+            .distinct()
+
+    private fun fallbackTtsModels(): List<String> =
+        AssistantPersonality.TTS_MODEL_CANDIDATES
             .map { it.removePrefix("models/").trim() }
             .distinct()
 }

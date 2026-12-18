@@ -181,7 +181,7 @@ sealed class SearchResult(val diagnosticCode: String) {
 class LiveWebSearchEngine(
     private val appContext: Context? = null,
     private val baseUrl: String = DEFAULT_BASE_URL,
-    private val models: List<String> = DEFAULT_SEARCH_MODELS,
+    private val models: List<String> = emptyList(),
     private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
     private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
@@ -283,11 +283,11 @@ class LiveWebSearchEngine(
                 zoneId = zoneIdProvider()
             )
             val bodyString = requestBody.toString()
-            val useDynamicResolver = baseUrl == DEFAULT_BASE_URL && models == DEFAULT_SEARCH_MODELS
+            val useDynamicResolver = baseUrl == DEFAULT_BASE_URL && models.isEmpty()
             val initialCandidates = if (useDynamicResolver) {
-                GeminiModelResolver.resolveChatModels(appContext, cleanKey).ifEmpty { DEFAULT_SEARCH_MODELS }
+                GeminiModelResolver.resolveBackgroundModels(appContext, cleanKey)
             } else {
-                models.distinct().ifEmpty { DEFAULT_SEARCH_MODELS }
+                models.ifEmpty { GeminiModelResolver.resolveBackgroundModels(appContext, cleanKey) }.distinct()
             }
             val queue = ArrayDeque(initialCandidates)
             val attempted = mutableSetOf<String>()
@@ -306,6 +306,9 @@ class LiveWebSearchEngine(
                 )
                 when (attemptResult) {
                     is SearchResult.Success -> {
+                        if (useDynamicResolver) {
+                            GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, model)
+                        }
                         synchronized(cacheLock) {
                             lruCache[cacheKey] = CacheEntry(
                                 storedAtMs = nowMsProvider(),
@@ -324,10 +327,18 @@ class LiveWebSearchEngine(
 
                     is SearchResult.BadRequestOrModel -> {
                         lastFailure = attemptResult
+                        if (useDynamicResolver) {
+                            GeminiModelResolver.recordModelFailure(
+                                lane = ModelLane.BACKGROUND,
+                                modelId = model,
+                                httpOrWsCode = attemptResult.httpCode,
+                                detail = attemptResult.message
+                            )
+                        }
                         if (attemptResult.httpCode == 404 && useDynamicResolver && !refreshedAfter404) {
                             refreshedAfter404 = true
                             GeminiModelResolver
-                                .refreshChatModelsAfter404(appContext, cleanKey, model)
+                                .refreshBackgroundModelsAfter404(appContext, cleanKey, model)
                                 .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
                         }
                     }
@@ -488,7 +499,7 @@ class LiveWebSearchEngine(
         const val DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000L
         const val DEFAULT_MAX_CACHE_ENTRIES = 20
 
-        val DEFAULT_SEARCH_MODELS = AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES
+        val DEFAULT_SEARCH_MODELS: List<String> = emptyList()
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val LOCAL_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.US)

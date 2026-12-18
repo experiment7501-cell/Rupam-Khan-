@@ -537,6 +537,17 @@ object InnerWorldEngine {
                 }
             }
         }
+        runCatching {
+            db.getLivingTasteEntries(limit = 6).forEach { taste ->
+                val decayedWeight = taste.decayedWeightAt(nowMillis)
+                if (decayedWeight >= Layer7Thresholds.MIN_RELEVANT_TASTE_WEIGHT) {
+                    val scrubbed = scrubSeedForPrivacy("${taste.category} ${taste.contextTag}: ${taste.itemLabel}")
+                    if (scrubbed.isNotEmpty()) {
+                        out.add("TASTE" to scrubbed)
+                    }
+                }
+            }
+        }
         return out.distinctBy { it.second.lowercase(Locale.ROOT) }.take(10)
     }
 
@@ -671,7 +682,7 @@ object InnerWorldEngine {
         onQuotaOrDenied: () -> Unit
     ): Pair<String, JSONObject?>? {
         val queue = ArrayDeque(
-            GeminiModelResolver.resolveChatModels(context.applicationContext, apiKey)
+            GeminiModelResolver.resolveBackgroundModels(context.applicationContext, apiKey)
         )
         if (queue.isEmpty()) return null
         val attempted = mutableSetOf<String>()
@@ -692,22 +703,39 @@ object InnerWorldEngine {
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        GeminiModelResolver.recordModelFailure(
+                            lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                            modelId = modelId,
+                            httpOrWsCode = resp.code,
+                            detail = "InnerWorld HTTP ${resp.code}"
+                        )
                         if (resp.code == 429) {
                             ProactivePresenceEngine.recordHttp429RateLimit()
+                            if (queue.isEmpty()) {
+                                onQuotaOrDenied()
+                                return null
+                            }
+                            return@use
+                        }
+                        if (resp.code == 401) {
                             onQuotaOrDenied()
                             return null
                         }
-                        if (resp.code == 403 || resp.code == 401) {
+                        if (resp.code == 403 && queue.isEmpty()) {
                             onQuotaOrDenied()
                             return null
                         }
                         if (resp.code == 404 && !refreshedAfter404) {
                             refreshedAfter404 = true
-                            GeminiModelResolver.refreshChatModelsAfter404(context.applicationContext, apiKey, modelId)
+                            GeminiModelResolver.refreshBackgroundModelsAfter404(context.applicationContext, apiKey, modelId)
                                 .forEach { if (it !in attempted) queue.addLast(it) }
                         }
                         return@use
                     }
+                    GeminiModelResolver.recordModelSuccess(
+                        lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                        modelId = modelId
+                    )
                     ProactivePresenceEngine.clearHttp429Backoff()
                     val root = runCatching { JSONObject(body) }.getOrNull() ?: return@use
                     val candidate = root.optJSONArray("candidates")?.optJSONObject(0)

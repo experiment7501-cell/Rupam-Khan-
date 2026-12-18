@@ -60,6 +60,8 @@ data class PcHealthTelemetry(
     val charging: Boolean = false,
     val activeWindowTitle: String = "",
     val osLabel: String = "Windows",
+    val idleSeconds: Float = 0f,
+    val audioBusy: Boolean = false,
     val updatedAtMs: Long = 0L
 )
 

@@ -45,9 +45,17 @@ import com.jarvis.assistant.hyperawareness.SelfEvolutionLogRecord
 import com.jarvis.assistant.hyperawareness.SelfEvolutionMilestoneType
 import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
 import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
+import com.jarvis.assistant.hyperawareness.LearnedRitualRecord
+import com.jarvis.assistant.hyperawareness.LivingTasteRecord
+import com.jarvis.assistant.hyperawareness.PatternObservationRecord
+import com.jarvis.assistant.hyperawareness.PatternObservationStatus
+import com.jarvis.assistant.hyperawareness.RitualStatus
+import com.jarvis.assistant.hyperawareness.RitualTargetPlatform
 import com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord
 import com.jarvis.assistant.pcautomation.PcActionAuditRecord
 import com.jarvis.assistant.pcautomation.PcLearnedSkillRecord
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
@@ -341,6 +349,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
+        ensureLayer7V23SchemaColumns(db)
         ensureAllIndexes(db)
         supplementalSchemaEnsured = true
     }
@@ -367,6 +376,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
+        ensureLayer7V23SchemaColumns(db)
         backfillLegacyHistoryColumns(db)
         backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
@@ -880,6 +890,63 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        // V7 Wave 6 Layer 7 Encrypted Adaptive Habit, Living Taste & Pattern Tables (DB_VERSION = 23)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LEARNED_RITUALS (
+                ritual_id TEXT PRIMARY KEY,
+                trigger_type TEXT NOT NULL,
+                trigger_signature TEXT NOT NULL UNIQUE,
+                trigger_context_enc TEXT NOT NULL,
+                phrase_enc TEXT NOT NULL,
+                action_payload_enc TEXT NOT NULL,
+                target_platform TEXT NOT NULL DEFAULT 'AUTO_SMART',
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                confidence REAL NOT NULL DEFAULT 0.90,
+                exception_tags_enc TEXT NOT NULL DEFAULT '',
+                execution_count INTEGER NOT NULL DEFAULT 0,
+                skip_count INTEGER NOT NULL DEFAULT 0,
+                cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                last_triggered_at_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LIVING_TASTE_GRAPH (
+                taste_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                context_tag TEXT NOT NULL DEFAULT 'general',
+                item_label_enc TEXT NOT NULL,
+                supersedes_id TEXT NOT NULL DEFAULT '',
+                is_core_favorite INTEGER NOT NULL DEFAULT 0,
+                half_life_days REAL NOT NULL DEFAULT 21.0,
+                initial_weight REAL NOT NULL DEFAULT 1.0,
+                last_reinforced_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PATTERN_OBSERVATIONS (
+                pattern_id TEXT PRIMARY KEY,
+                pattern_signature TEXT NOT NULL UNIQUE,
+                category TEXT NOT NULL,
+                summary_enc TEXT NOT NULL,
+                session_count INTEGER NOT NULL DEFAULT 1,
+                proposal_status TEXT NOT NULL DEFAULT 'OBSERVING',
+                last_observed_ms INTEGER NOT NULL,
+                declined_cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -1019,6 +1086,118 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    internal fun ensureLayer7V23SchemaColumns(db: SQLiteDatabase) {
+        if (db.isReadOnly) return
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LEARNED_RITUALS (
+                ritual_id TEXT PRIMARY KEY,
+                trigger_type TEXT NOT NULL,
+                trigger_signature TEXT NOT NULL UNIQUE,
+                trigger_context_enc TEXT NOT NULL,
+                phrase_enc TEXT NOT NULL,
+                action_payload_enc TEXT NOT NULL,
+                target_platform TEXT NOT NULL DEFAULT 'AUTO_SMART',
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                confidence REAL NOT NULL DEFAULT 0.90,
+                exception_tags_enc TEXT NOT NULL DEFAULT '',
+                execution_count INTEGER NOT NULL DEFAULT 0,
+                skip_count INTEGER NOT NULL DEFAULT 0,
+                cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                last_triggered_at_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        val existingRituals = readExistingColumns(db, TABLE_LEARNED_RITUALS)
+        listOf(
+            "trigger_type" to "TEXT NOT NULL DEFAULT 'CONTEXT'",
+            "trigger_signature" to "TEXT NOT NULL DEFAULT ''",
+            "trigger_context_enc" to "TEXT NOT NULL DEFAULT ''",
+            "phrase_enc" to "TEXT NOT NULL DEFAULT ''",
+            "action_payload_enc" to "TEXT NOT NULL DEFAULT ''",
+            "target_platform" to "TEXT NOT NULL DEFAULT 'AUTO_SMART'",
+            "status" to "TEXT NOT NULL DEFAULT 'ACTIVE'",
+            "confidence" to "REAL NOT NULL DEFAULT 0.90",
+            "exception_tags_enc" to "TEXT NOT NULL DEFAULT ''",
+            "execution_count" to "INTEGER NOT NULL DEFAULT 0",
+            "skip_count" to "INTEGER NOT NULL DEFAULT 0",
+            "cooldown_until_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "last_triggered_at_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "updated_at_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "created_at_ms" to "INTEGER NOT NULL DEFAULT 0"
+        ).forEach { (col, ddl) ->
+            if (col.lowercase(Locale.ROOT) !in existingRituals) {
+                db.execSQL("ALTER TABLE $TABLE_LEARNED_RITUALS ADD COLUMN $col $ddl")
+            }
+        }
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LIVING_TASTE_GRAPH (
+                taste_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                context_tag TEXT NOT NULL DEFAULT 'general',
+                item_label_enc TEXT NOT NULL,
+                supersedes_id TEXT NOT NULL DEFAULT '',
+                is_core_favorite INTEGER NOT NULL DEFAULT 0,
+                half_life_days REAL NOT NULL DEFAULT 21.0,
+                initial_weight REAL NOT NULL DEFAULT 1.0,
+                last_reinforced_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        val existingTastes = readExistingColumns(db, TABLE_LIVING_TASTE_GRAPH)
+        listOf(
+            "category" to "TEXT NOT NULL DEFAULT 'general'",
+            "context_tag" to "TEXT NOT NULL DEFAULT 'general'",
+            "item_label_enc" to "TEXT NOT NULL DEFAULT ''",
+            "supersedes_id" to "TEXT NOT NULL DEFAULT ''",
+            "is_core_favorite" to "INTEGER NOT NULL DEFAULT 0",
+            "half_life_days" to "REAL NOT NULL DEFAULT 21.0",
+            "initial_weight" to "REAL NOT NULL DEFAULT 1.0",
+            "last_reinforced_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "created_at_ms" to "INTEGER NOT NULL DEFAULT 0"
+        ).forEach { (col, ddl) ->
+            if (col.lowercase(Locale.ROOT) !in existingTastes) {
+                db.execSQL("ALTER TABLE $TABLE_LIVING_TASTE_GRAPH ADD COLUMN $col $ddl")
+            }
+        }
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PATTERN_OBSERVATIONS (
+                pattern_id TEXT PRIMARY KEY,
+                pattern_signature TEXT NOT NULL UNIQUE,
+                category TEXT NOT NULL,
+                summary_enc TEXT NOT NULL,
+                session_count INTEGER NOT NULL DEFAULT 1,
+                proposal_status TEXT NOT NULL DEFAULT 'OBSERVING',
+                last_observed_ms INTEGER NOT NULL,
+                declined_cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        val existingPatterns = readExistingColumns(db, TABLE_PATTERN_OBSERVATIONS)
+        listOf(
+            "pattern_signature" to "TEXT NOT NULL DEFAULT ''",
+            "category" to "TEXT NOT NULL DEFAULT 'general'",
+            "summary_enc" to "TEXT NOT NULL DEFAULT ''",
+            "session_count" to "INTEGER NOT NULL DEFAULT 1",
+            "proposal_status" to "TEXT NOT NULL DEFAULT 'OBSERVING'",
+            "last_observed_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "declined_cooldown_until_ms" to "INTEGER NOT NULL DEFAULT 0",
+            "created_at_ms" to "INTEGER NOT NULL DEFAULT 0"
+        ).forEach { (col, ddl) ->
+            if (col.lowercase(Locale.ROOT) !in existingPatterns) {
+                db.execSQL("ALTER TABLE $TABLE_PATTERN_OBSERVATIONS ADD COLUMN $col $ddl")
+            }
+        }
+    }
+
     @Volatile
     private var supplementalSchemaEnsured = false
 
@@ -1029,6 +1208,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensurePendingFollowUpsSchemaColumns(db)
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
+        ensureLayer7V23SchemaColumns(db)
         backfillLegacyFollowUpColumns(db)
         runCatching {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
@@ -1060,6 +1240,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_REFLECTIONS_ACTIVE ON $TABLE_INNER_WORLD_REFLECTIONS(surfaced, expires_at_ms DESC, novelty_score DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_DISCOVERIES_ACTIVE ON $TABLE_INNER_WORLD_DISCOVERIES(surfaced, expires_at_ms DESC, created_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LEARNED_RITUALS_SIG ON $TABLE_LEARNED_RITUALS(trigger_signature)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LEARNED_RITUALS_STATUS ON $TABLE_LEARNED_RITUALS(status, confidence DESC, updated_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LIVING_TASTE_CAT_WEIGHT ON $TABLE_LIVING_TASTE_GRAPH(category, context_tag, last_reinforced_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PATTERN_OBS_STATUS_SIG ON $TABLE_PATTERN_OBSERVATIONS(proposal_status, session_count DESC, last_observed_ms DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -1168,6 +1352,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_ANTI_REP_SLOT_TS ON $TABLE_ANTI_REPETITION_LEDGER(slot_type, created_at_ms DESC, id DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_REFLECTIONS_ACTIVE ON $TABLE_INNER_WORLD_REFLECTIONS(surfaced, expires_at_ms DESC, novelty_score DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_INNER_DISCOVERIES_ACTIVE ON $TABLE_INNER_WORLD_DISCOVERIES(surfaced, expires_at_ms DESC, created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LEARNED_RITUALS_SIG ON $TABLE_LEARNED_RITUALS(trigger_signature)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LEARNED_RITUALS_STATUS ON $TABLE_LEARNED_RITUALS(status, confidence DESC, updated_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LIVING_TASTE_CAT_WEIGHT ON $TABLE_LIVING_TASTE_GRAPH(category, context_tag, last_reinforced_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PATTERN_OBS_STATUS_SIG ON $TABLE_PATTERN_OBSERVATIONS(proposal_status, session_count DESC, last_observed_ms DESC)")
     }
 
     @Synchronized
@@ -1373,6 +1561,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_ANTI_REPETITION_LEDGER, null, null)
             writableDatabase.delete(TABLE_INNER_WORLD_REFLECTIONS, null, null)
             writableDatabase.delete(TABLE_INNER_WORLD_DISCOVERIES, null, null)
+            writableDatabase.delete(TABLE_LEARNED_RITUALS, null, null)
+            writableDatabase.delete(TABLE_LIVING_TASTE_GRAPH, null, null)
+            writableDatabase.delete(TABLE_PATTERN_OBSERVATIONS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -5791,6 +5982,710 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    // =========================================================================
+    // V7 Wave 6 (v23): Encrypted Layer 7 Learned Rituals, Living Taste & Patterns
+    // =========================================================================
+
+    @Synchronized
+    fun upsertLearnedRitual(record: LearnedRitualRecord) {
+        if (record.ritualId.isBlank() || record.triggerSignature.isBlank()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanSig = record.triggerSignature.trim().lowercase(Locale.ROOT).take(160)
+        val existingBySig = getLearnedRitualByTriggerSignature(cleanSig)
+        val effectiveId = existingBySig?.ritualId ?: record.ritualId.trim()
+        val effectiveCreated = existingBySig?.createdAtMs ?: record.createdAtMs
+        val cv = ContentValues().apply {
+            put("ritual_id", effectiveId)
+            put("trigger_type", record.triggerType.trim().ifEmpty { "CONTEXT" })
+            put("trigger_signature", cleanSig)
+            put("trigger_context_enc", encryptField(record.triggerContext.trim().take(240)))
+            put("phrase_enc", encryptField(record.phrase.trim().take(280)))
+            put("action_payload_enc", encryptField(record.actionPayload.trim().take(280)))
+            put("target_platform", record.targetPlatform.wireValue)
+            put("status", record.status.wireValue)
+            put("confidence", record.confidence.coerceIn(0f, 1f))
+            put("exception_tags_enc", encryptField(record.exceptionTags.trim().take(320)))
+            put("execution_count", record.executionCount.coerceAtLeast(0))
+            put("skip_count", record.skipCount.coerceAtLeast(0))
+            put("cooldown_until_ms", record.cooldownUntilMs.coerceAtLeast(0L))
+            put("last_triggered_at_ms", record.lastTriggeredAtMs.coerceAtLeast(0L))
+            put("updated_at_ms", record.updatedAtMs)
+            put("created_at_ms", effectiveCreated)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_LEARNED_RITUALS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun readLearnedRitualRow(c: android.database.Cursor): LearnedRitualRecord {
+        return LearnedRitualRecord(
+            ritualId = c.getString(0).orEmpty(),
+            triggerType = c.getString(1).orEmpty(),
+            triggerSignature = c.getString(2).orEmpty(),
+            triggerContext = decryptField(c.getString(3).orEmpty()),
+            phrase = decryptField(c.getString(4).orEmpty()),
+            actionPayload = decryptField(c.getString(5).orEmpty()),
+            targetPlatform = RitualTargetPlatform.fromWire(c.getString(6)),
+            status = RitualStatus.fromWire(c.getString(7)),
+            confidence = c.getFloat(8).coerceIn(0f, 1f),
+            exceptionTags = decryptField(c.getString(9).orEmpty()),
+            executionCount = c.getInt(10).coerceAtLeast(0),
+            skipCount = c.getInt(11).coerceAtLeast(0),
+            cooldownUntilMs = c.getLong(12),
+            lastTriggeredAtMs = c.getLong(13),
+            updatedAtMs = c.getLong(14),
+            createdAtMs = c.getLong(15)
+        )
+    }
+
+    private val LEARNED_RITUAL_COLS =
+        "ritual_id, trigger_type, trigger_signature, trigger_context_enc, phrase_enc, action_payload_enc, " +
+            "target_platform, status, confidence, exception_tags_enc, execution_count, skip_count, " +
+            "cooldown_until_ms, last_triggered_at_ms, updated_at_ms, created_at_ms"
+
+    @Synchronized
+    fun getLearnedRitualByTriggerSignature(triggerSignature: String): LearnedRitualRecord? {
+        val clean = triggerSignature.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return null
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT $LEARNED_RITUAL_COLS FROM $TABLE_LEARNED_RITUALS WHERE trigger_signature = ? LIMIT 1",
+            arrayOf(clean)
+        ).use { c ->
+            return if (c.moveToFirst()) readLearnedRitualRow(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getLearnedRitualById(ritualId: String): LearnedRitualRecord? {
+        val clean = ritualId.trim()
+        if (clean.isEmpty()) return null
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT $LEARNED_RITUAL_COLS FROM $TABLE_LEARNED_RITUALS WHERE ritual_id = ? LIMIT 1",
+            arrayOf(clean)
+        ).use { c ->
+            return if (c.moveToFirst()) readLearnedRitualRow(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getActiveLearnedRituals(limit: Int = 30): List<LearnedRitualRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 100)
+        val out = ArrayList<LearnedRitualRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $LEARNED_RITUAL_COLS FROM $TABLE_LEARNED_RITUALS WHERE status = ? ORDER BY confidence DESC, updated_at_ms DESC LIMIT ?",
+            arrayOf(RitualStatus.ACTIVE.wireValue, safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readLearnedRitualRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getAllLearnedRituals(limit: Int = 100): List<LearnedRitualRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 200)
+        val out = ArrayList<LearnedRitualRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            "SELECT $LEARNED_RITUAL_COLS FROM $TABLE_LEARNED_RITUALS ORDER BY updated_at_ms DESC LIMIT ?",
+            arrayOf(safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readLearnedRitualRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun updateRitualStatusAndConfidence(
+        ritualId: String,
+        status: RitualStatus,
+        confidence: Float,
+        exceptionTags: String? = null,
+        cooldownUntilMs: Long? = null,
+        lastTriggeredAtMs: Long? = null,
+        incrementExecutions: Boolean = false,
+        incrementSkips: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): LearnedRitualRecord? {
+        val current = getLearnedRitualById(ritualId) ?: return null
+        val updated = current.copy(
+            status = status,
+            confidence = confidence.coerceIn(0f, 1f),
+            exceptionTags = exceptionTags ?: current.exceptionTags,
+            cooldownUntilMs = cooldownUntilMs ?: current.cooldownUntilMs,
+            lastTriggeredAtMs = lastTriggeredAtMs ?: current.lastTriggeredAtMs,
+            executionCount = if (incrementExecutions) current.executionCount + 1 else current.executionCount,
+            skipCount = if (incrementSkips) current.skipCount + 1 else current.skipCount,
+            updatedAtMs = nowMs
+        )
+        upsertLearnedRitual(updated)
+        return updated
+    }
+
+    @Synchronized
+    fun upsertLivingTaste(record: LivingTasteRecord) {
+        if (record.tasteId.isBlank() || record.itemLabel.isBlank()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("taste_id", record.tasteId.trim())
+            put("category", record.category.trim().lowercase(Locale.ROOT).ifEmpty { "general" })
+            put("context_tag", record.contextTag.trim().lowercase(Locale.ROOT).ifEmpty { "general" })
+            put("item_label_enc", encryptField(record.itemLabel.trim().take(200)))
+            put("supersedes_id", record.supersedesId.trim())
+            put("is_core_favorite", if (record.coreFavorite) 1 else 0)
+            put("half_life_days", record.halfLifeDays.coerceAtLeast(1.0))
+            put("initial_weight", record.initialWeight.coerceIn(0f, 5f))
+            put("last_reinforced_ms", record.lastReinforcedMs)
+            put("created_at_ms", record.createdAtMs)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_LIVING_TASTE_GRAPH, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun getLivingTasteEntries(
+        category: String? = null,
+        contextTag: String? = null,
+        limit: Int = 80
+    ): List<LivingTasteRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 200)
+        val whereParts = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (!category.isNullOrBlank()) {
+            whereParts.add("category = ?")
+            args.add(category.trim().lowercase(Locale.ROOT))
+        }
+        if (!contextTag.isNullOrBlank()) {
+            whereParts.add("context_tag = ?")
+            args.add(contextTag.trim().lowercase(Locale.ROOT))
+        }
+        val whereClause = if (whereParts.isEmpty()) "" else "WHERE ${whereParts.joinToString(" AND ")}"
+        args.add(safeLimit.toString())
+        val out = ArrayList<LivingTasteRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT taste_id, category, context_tag, item_label_enc, supersedes_id, is_core_favorite,
+                   half_life_days, initial_weight, last_reinforced_ms, created_at_ms
+            FROM $TABLE_LIVING_TASTE_GRAPH
+            $whereClause
+            ORDER BY last_reinforced_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
+        ).use { c ->
+            while (c.moveToNext()) {
+                val label = decryptField(c.getString(3).orEmpty()).trim()
+                if (label.isNotEmpty()) {
+                    out.add(
+                        LivingTasteRecord(
+                            tasteId = c.getString(0).orEmpty(),
+                            category = c.getString(1).orEmpty(),
+                            contextTag = c.getString(2).orEmpty(),
+                            itemLabel = label,
+                            supersedesId = c.getString(4).orEmpty(),
+                            coreFavorite = c.getInt(5) == 1,
+                            halfLifeDays = c.getDouble(6).coerceAtLeast(1.0),
+                            initialWeight = c.getFloat(7),
+                            lastReinforcedMs = c.getLong(8),
+                            createdAtMs = c.getLong(9)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun recordPatternObservation(
+        patternSignature: String,
+        category: String,
+        summary: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): PatternObservationRecord? {
+        val cleanSig = patternSignature.trim().lowercase(Locale.ROOT).take(160)
+        val cleanSummary = summary.trim().take(240)
+        if (cleanSig.isEmpty() || cleanSummary.isEmpty()) return null
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val existing = getPatternObservationBySignature(cleanSig)
+        val record = if (existing != null) {
+            existing.copy(
+                category = category.trim().lowercase(Locale.ROOT).ifEmpty { existing.category },
+                summary = cleanSummary,
+                sessionCount = existing.sessionCount + 1,
+                lastObservedMs = nowMs
+            )
+        } else {
+            PatternObservationRecord(
+                patternId = "pat_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                patternSignature = cleanSig,
+                category = category.trim().lowercase(Locale.ROOT).ifEmpty { "general" },
+                summary = cleanSummary,
+                sessionCount = 1,
+                proposalStatus = PatternObservationStatus.OBSERVING,
+                lastObservedMs = nowMs,
+                declinedCooldownUntilMs = 0L,
+                createdAtMs = nowMs
+            )
+        }
+        upsertPatternObservation(record)
+        return record
+    }
+
+    @Synchronized
+    fun upsertPatternObservation(record: PatternObservationRecord) {
+        if (record.patternId.isBlank() || record.patternSignature.isBlank()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("pattern_id", record.patternId.trim())
+            put("pattern_signature", record.patternSignature.trim().lowercase(Locale.ROOT).take(160))
+            put("category", record.category.trim().lowercase(Locale.ROOT).ifEmpty { "general" })
+            put("summary_enc", encryptField(record.summary.trim().take(240)))
+            put("session_count", record.sessionCount.coerceAtLeast(1))
+            put("proposal_status", record.proposalStatus.wireValue)
+            put("last_observed_ms", record.lastObservedMs)
+            put("declined_cooldown_until_ms", record.declinedCooldownUntilMs.coerceAtLeast(0L))
+            put("created_at_ms", record.createdAtMs)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_PATTERN_OBSERVATIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun readPatternObservationRow(c: android.database.Cursor): PatternObservationRecord {
+        return PatternObservationRecord(
+            patternId = c.getString(0).orEmpty(),
+            patternSignature = c.getString(1).orEmpty(),
+            category = c.getString(2).orEmpty(),
+            summary = decryptField(c.getString(3).orEmpty()),
+            sessionCount = c.getInt(4).coerceAtLeast(1),
+            proposalStatus = PatternObservationStatus.fromWire(c.getString(5)),
+            lastObservedMs = c.getLong(6),
+            declinedCooldownUntilMs = c.getLong(7),
+            createdAtMs = c.getLong(8)
+        )
+    }
+
+    @Synchronized
+    fun getPatternObservationBySignature(signature: String): PatternObservationRecord? {
+        val clean = signature.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return null
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            """
+            SELECT pattern_id, pattern_signature, category, summary_enc, session_count,
+                   proposal_status, last_observed_ms, declined_cooldown_until_ms, created_at_ms
+            FROM $TABLE_PATTERN_OBSERVATIONS
+            WHERE pattern_signature = ? LIMIT 1
+            """.trimIndent(),
+            arrayOf(clean)
+        ).use { c ->
+            return if (c.moveToFirst()) readPatternObservationRow(c) else null
+        }
+    }
+
+    @Synchronized
+    fun getEligiblePatternProposals(
+        minSessions: Int = 3,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 10
+    ): List<PatternObservationRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 50)
+        val out = ArrayList<PatternObservationRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT pattern_id, pattern_signature, category, summary_enc, session_count,
+                   proposal_status, last_observed_ms, declined_cooldown_until_ms, created_at_ms
+            FROM $TABLE_PATTERN_OBSERVATIONS
+            WHERE session_count >= ?
+              AND proposal_status IN ('OBSERVING', 'DECLINED')
+              AND declined_cooldown_until_ms <= ?
+            ORDER BY session_count DESC, last_observed_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(minSessions.coerceAtLeast(1).toString(), nowMs.toString(), safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readPatternObservationRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getAllPatternObservations(limit: Int = 100): List<PatternObservationRecord> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val safeLimit = limit.coerceIn(1, 200)
+        val out = ArrayList<PatternObservationRecord>(safeLimit)
+        readableDatabase.rawQuery(
+            """
+            SELECT pattern_id, pattern_signature, category, summary_enc, session_count,
+                   proposal_status, last_observed_ms, declined_cooldown_until_ms, created_at_ms
+            FROM $TABLE_PATTERN_OBSERVATIONS
+            ORDER BY last_observed_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(safeLimit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readPatternObservationRow(c))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun markPatternProposalStatus(
+        patternId: String,
+        status: PatternObservationStatus,
+        declinedCooldownUntilMs: Long = 0L
+    ): Int {
+        if (patternId.isBlank()) return 0
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cv = ContentValues().apply {
+            put("proposal_status", status.wireValue)
+            put("declined_cooldown_until_ms", declinedCooldownUntilMs.coerceAtLeast(0L))
+        }
+        return writableDatabase.update(
+            TABLE_PATTERN_OBSERVATIONS,
+            cv,
+            "pattern_id = ?",
+            arrayOf(patternId.trim())
+        )
+    }
+
+    /**
+     * Serializes all 7 V7 encrypted autonomous tables for full `BackupVaultManager` parity:
+     * 1. anti_repetition_ledger
+     * 2. inner_world_reflections
+     * 3. inner_world_discoveries
+     * 4. friendly_bets
+     * 5. learned_rituals
+     * 6. living_taste_graph
+     * 7. pattern_observations
+     */
+    @Synchronized
+    fun exportAllV7TablesJson(): JSONObject {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val root = JSONObject()
+
+        val antiRepArr = JSONArray()
+        readableDatabase.rawQuery(
+            "SELECT slot_type, norm_key, entry_enc, lang_code, created_at_ms FROM $TABLE_ANTI_REPETITION_LEDGER ORDER BY created_at_ms ASC LIMIT 400",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                antiRepArr.put(
+                    JSONObject()
+                        .put("slotType", c.getString(0).orEmpty())
+                        .put("normKey", c.getString(1).orEmpty())
+                        .put("rawEntry", decryptField(c.getString(2).orEmpty()))
+                        .put("langCode", c.getString(3).orEmpty())
+                        .put("createdAtMs", c.getLong(4))
+                )
+            }
+        }
+        root.put(TABLE_ANTI_REPETITION_LEDGER, antiRepArr)
+
+        val reflectionsArr = JSONArray()
+        readableDatabase.rawQuery(
+            "SELECT id, source_category, reflection_enc, novelty_score, urgent, surfaced, created_at_ms, expires_at_ms FROM $TABLE_INNER_WORLD_REFLECTIONS ORDER BY created_at_ms DESC LIMIT 200",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                reflectionsArr.put(
+                    JSONObject()
+                        .put("id", c.getString(0).orEmpty())
+                        .put("sourceCategory", c.getString(1).orEmpty())
+                        .put("reflectionText", decryptField(c.getString(2).orEmpty()))
+                        .put("noveltyScore", c.getFloat(3).toDouble())
+                        .put("urgent", c.getInt(4) == 1)
+                        .put("surfaced", c.getInt(5) == 1)
+                        .put("createdAtMs", c.getLong(6))
+                        .put("expiresAtMs", c.getLong(7))
+                )
+            }
+        }
+        root.put(TABLE_INNER_WORLD_REFLECTIONS, reflectionsArr)
+
+        val discoveriesArr = JSONArray()
+        readableDatabase.rawQuery(
+            "SELECT id, topic_enc, summary_enc, source_url_enc, source_title_enc, urgent, surfaced, created_at_ms, expires_at_ms FROM $TABLE_INNER_WORLD_DISCOVERIES ORDER BY created_at_ms DESC LIMIT 200",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                discoveriesArr.put(
+                    JSONObject()
+                        .put("id", c.getString(0).orEmpty())
+                        .put("topic", decryptField(c.getString(1).orEmpty()))
+                        .put("summary", decryptField(c.getString(2).orEmpty()))
+                        .put("sourceUrl", decryptField(c.getString(3).orEmpty()))
+                        .put("sourceTitle", decryptField(c.getString(4).orEmpty()))
+                        .put("urgent", c.getInt(5) == 1)
+                        .put("surfaced", c.getInt(6) == 1)
+                        .put("createdAtMs", c.getLong(7))
+                        .put("expiresAtMs", c.getLong(8))
+                )
+            }
+        }
+        root.put(TABLE_INNER_WORLD_DISCOVERIES, discoveriesArr)
+
+        val betsArr = JSONArray()
+        getAllFriendlyBets(limit = 100).forEach { b ->
+            betsArr.put(
+                JSONObject()
+                    .put("id", b.id)
+                    .put("betId", b.effectiveBetId())
+                    .put("topic", b.effectiveTopic())
+                    .put("jarvisPrediction", b.jarvisPrediction)
+                    .put("userStance", b.userStance)
+                    .put("funStake", b.funStake)
+                    .put("betSummary", b.betSummary)
+                    .put("checkAfterMs", b.effectiveCheckAfterMs())
+                    .put("status", b.status.wireValue)
+                    .put("createdAt", b.createdAt)
+            )
+        }
+        root.put(TABLE_FRIENDLY_BETS, betsArr)
+
+        val ritualsArr = JSONArray()
+        getAllLearnedRituals(limit = 200).forEach { r ->
+            ritualsArr.put(
+                JSONObject()
+                    .put("ritualId", r.ritualId)
+                    .put("triggerType", r.triggerType)
+                    .put("triggerSignature", r.triggerSignature)
+                    .put("triggerContext", r.triggerContext)
+                    .put("phrase", r.phrase)
+                    .put("actionPayload", r.actionPayload)
+                    .put("targetPlatform", r.targetPlatform.wireValue)
+                    .put("status", r.status.wireValue)
+                    .put("confidence", r.confidence.toDouble())
+                    .put("exceptionTags", r.exceptionTags)
+                    .put("executionCount", r.executionCount)
+                    .put("skipCount", r.skipCount)
+                    .put("cooldownUntilMs", r.cooldownUntilMs)
+                    .put("lastTriggeredAtMs", r.lastTriggeredAtMs)
+                    .put("updatedAtMs", r.updatedAtMs)
+                    .put("createdAtMs", r.createdAtMs)
+            )
+        }
+        root.put(TABLE_LEARNED_RITUALS, ritualsArr)
+
+        val tasteArr = JSONArray()
+        getLivingTasteEntries(limit = 200).forEach { t ->
+            tasteArr.put(
+                JSONObject()
+                    .put("tasteId", t.tasteId)
+                    .put("category", t.category)
+                    .put("contextTag", t.contextTag)
+                    .put("itemLabel", t.itemLabel)
+                    .put("supersedesId", t.supersedesId)
+                    .put("coreFavorite", t.coreFavorite)
+                    .put("halfLifeDays", t.halfLifeDays)
+                    .put("initialWeight", t.initialWeight.toDouble())
+                    .put("lastReinforcedMs", t.lastReinforcedMs)
+                    .put("createdAtMs", t.createdAtMs)
+            )
+        }
+        root.put(TABLE_LIVING_TASTE_GRAPH, tasteArr)
+
+        val patArr = JSONArray()
+        getAllPatternObservations(limit = 200).forEach { p ->
+            patArr.put(
+                JSONObject()
+                    .put("patternId", p.patternId)
+                    .put("patternSignature", p.patternSignature)
+                    .put("category", p.category)
+                    .put("summary", p.summary)
+                    .put("sessionCount", p.sessionCount)
+                    .put("proposalStatus", p.proposalStatus.wireValue)
+                    .put("lastObservedMs", p.lastObservedMs)
+                    .put("declinedCooldownUntilMs", p.declinedCooldownUntilMs)
+                    .put("createdAtMs", p.createdAtMs)
+            )
+        }
+        root.put(TABLE_PATTERN_OBSERVATIONS, patArr)
+
+        return root
+    }
+
+    @Synchronized
+    fun importAllV7TablesJson(root: JSONObject): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        var imported = 0
+
+        root.optJSONArray(TABLE_ANTI_REPETITION_LEDGER)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val slot = o.optString("slotType", "").trim()
+                val key = o.optString("normKey", "").trim()
+                if (slot.isNotEmpty() && key.isNotEmpty()) {
+                    recordAntiRepetitionEntry(
+                        slotType = slot,
+                        normKey = key,
+                        rawEntry = o.optString("rawEntry", key),
+                        langCode = o.optString("langCode", "hinglish"),
+                        createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                        maxPerSlot = 60
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_INNER_WORLD_REFLECTIONS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val text = o.optString("reflectionText", "").trim()
+                if (id.isNotEmpty() && text.isNotEmpty()) {
+                    upsertInnerWorldReflection(
+                        InnerWorldReflectionRecord(
+                            id = id,
+                            sourceCategory = o.optString("sourceCategory", "GENERAL"),
+                            reflectionText = text,
+                            noveltyScore = o.optDouble("noveltyScore", 0.5).toFloat(),
+                            urgent = o.optBoolean("urgent", false),
+                            surfaced = o.optBoolean("surfaced", false),
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                            expiresAtMs = o.optLong("expiresAtMs", System.currentTimeMillis() + InnerWorldReflectionRecord.DEFAULT_TTL_MS)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_INNER_WORLD_DISCOVERIES)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val summary = o.optString("summary", "").trim()
+                if (id.isNotEmpty() && summary.isNotEmpty()) {
+                    upsertInnerWorldDiscovery(
+                        InnerWorldDiscoveryRecord(
+                            id = id,
+                            topic = o.optString("topic", ""),
+                            summary = summary,
+                            sourceUrl = o.optString("sourceUrl", ""),
+                            sourceTitle = o.optString("sourceTitle", ""),
+                            urgent = o.optBoolean("urgent", false),
+                            surfaced = o.optBoolean("surfaced", false),
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                            expiresAtMs = o.optLong("expiresAtMs", System.currentTimeMillis() + InnerWorldDiscoveryRecord.DEFAULT_TTL_MS)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_FRIENDLY_BETS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val summary = o.optString("betSummary", o.optString("topic", "")).trim()
+                if (id.isNotEmpty() && summary.isNotEmpty()) {
+                    val checkAfter = o.optLong("checkAfterMs", 0L)
+                    upsertFriendlyBet(
+                        FriendlyBetRecord(
+                            id = id,
+                            betSummary = summary,
+                            targetCheckTimeMillis = checkAfter,
+                            status = FriendlyBetStatus.fromWire(o.optString("status", "ACTIVE")),
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                            betId = o.optString("betId", id),
+                            topic = o.optString("topic", summary),
+                            jarvisPrediction = o.optString("jarvisPrediction", ""),
+                            userStance = o.optString("userStance", ""),
+                            funStake = o.optString("funStake", ""),
+                            checkAfterMs = checkAfter
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_LEARNED_RITUALS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("ritualId", "").trim()
+                val sig = o.optString("triggerSignature", "").trim()
+                if (id.isNotEmpty() && sig.isNotEmpty()) {
+                    upsertLearnedRitual(
+                        LearnedRitualRecord(
+                            ritualId = id,
+                            triggerType = o.optString("triggerType", "CONTEXT"),
+                            triggerSignature = sig,
+                            triggerContext = o.optString("triggerContext", ""),
+                            phrase = o.optString("phrase", ""),
+                            actionPayload = o.optString("actionPayload", ""),
+                            targetPlatform = RitualTargetPlatform.fromWire(o.optString("targetPlatform", "AUTO_SMART")),
+                            status = RitualStatus.fromWire(o.optString("status", "ACTIVE")),
+                            confidence = o.optDouble("confidence", 0.90).toFloat(),
+                            exceptionTags = o.optString("exceptionTags", ""),
+                            executionCount = o.optInt("executionCount", 0),
+                            skipCount = o.optInt("skipCount", 0),
+                            cooldownUntilMs = o.optLong("cooldownUntilMs", 0L),
+                            lastTriggeredAtMs = o.optLong("lastTriggeredAtMs", 0L),
+                            updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis()),
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_LIVING_TASTE_GRAPH)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("tasteId", "").trim()
+                val label = o.optString("itemLabel", "").trim()
+                if (id.isNotEmpty() && label.isNotEmpty()) {
+                    upsertLivingTaste(
+                        LivingTasteRecord(
+                            tasteId = id,
+                            category = o.optString("category", "general"),
+                            contextTag = o.optString("contextTag", "general"),
+                            itemLabel = label,
+                            supersedesId = o.optString("supersedesId", ""),
+                            coreFavorite = o.optBoolean("coreFavorite", false),
+                            halfLifeDays = o.optDouble("halfLifeDays", 21.0),
+                            initialWeight = o.optDouble("initialWeight", 1.0).toFloat(),
+                            lastReinforcedMs = o.optLong("lastReinforcedMs", System.currentTimeMillis()),
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_PATTERN_OBSERVATIONS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("patternId", "").trim()
+                val sig = o.optString("patternSignature", "").trim()
+                if (id.isNotEmpty() && sig.isNotEmpty()) {
+                    upsertPatternObservation(
+                        PatternObservationRecord(
+                            patternId = id,
+                            patternSignature = sig,
+                            category = o.optString("category", "general"),
+                            summary = o.optString("summary", ""),
+                            sessionCount = o.optInt("sessionCount", 1),
+                            proposalStatus = PatternObservationStatus.fromWire(o.optString("proposalStatus", "OBSERVING")),
+                            lastObservedMs = o.optLong("lastObservedMs", System.currentTimeMillis()),
+                            declinedCooldownUntilMs = o.optLong("declinedCooldownUntilMs", 0L),
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        return imported
+    }
+
     private fun encryptField(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return try {
@@ -5841,7 +6736,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     companion object {
         private const val TAG = "JarvisAutoReplyDB"
         const val DB_NAME = "jarvis_autonomous_calls_encrypted.db"
-        const val DB_VERSION = 22
+        const val DB_VERSION = 23
         const val MAX_HISTORY_ROWS = 300
         const val DEFAULT_HISTORY_PAGE_SIZE = 100
         private const val LEGACY_TABLE_CALLS = "autonomous_call_recordings"
@@ -5879,6 +6774,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_ANTI_REPETITION_LEDGER = "anti_repetition_ledger"
         const val TABLE_INNER_WORLD_REFLECTIONS = "inner_world_reflections"
         const val TABLE_INNER_WORLD_DISCOVERIES = "inner_world_discoveries"
+        const val TABLE_LEARNED_RITUALS = "learned_rituals"
+        const val TABLE_LIVING_TASTE_GRAPH = "living_taste_graph"
+        const val TABLE_PATTERN_OBSERVATIONS = "pattern_observations"
         private const val PC_TUNNEL_PRIMARY_SLOT_ID = "primary_pc_v56"
         private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
@@ -5917,6 +6815,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_ANTI_REP_SLOT_TS = "idx_anti_repetition_slot_ts"
         const val IDX_INNER_REFLECTIONS_ACTIVE = "idx_inner_world_reflections_active"
         const val IDX_INNER_DISCOVERIES_ACTIVE = "idx_inner_world_discoveries_active"
+        const val IDX_LEARNED_RITUALS_SIG = "idx_learned_rituals_sig"
+        const val IDX_LEARNED_RITUALS_STATUS = "idx_learned_rituals_status"
+        const val IDX_LIVING_TASTE_CAT_WEIGHT = "idx_living_taste_cat_weight"
+        const val IDX_PATTERN_OBS_STATUS_SIG = "idx_pattern_obs_status_sig"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

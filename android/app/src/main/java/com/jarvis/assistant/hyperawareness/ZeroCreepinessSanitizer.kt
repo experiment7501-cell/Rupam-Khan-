@@ -40,7 +40,18 @@ object ZeroCreepinessSanitizer {
         "SELF_CORRECTION" to Regex("\\bSELF_CORRECTION\\b", RegexOption.IGNORE_CASE),
         "EXACT_RECALL_OVERRIDE" to Regex("\\bEXACT_RECALL_OVERRIDE\\b", RegexOption.IGNORE_CASE),
         "12% cap" to Regex("\\b12\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE),
-        "15% cap" to Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE)
+        "15% cap" to Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE),
+        "AUTO_SMART" to Regex("\\bAUTO_SMART\\b"),
+        "ModelLane" to Regex("\\bModelLane(?:\\.[A-Z_]+)?\\b"),
+        "living_taste_graph" to Regex("\\bliving_taste_graph\\b", RegexOption.IGNORE_CASE),
+        "learned_rituals" to Regex("\\blearned_rituals\\b", RegexOption.IGNORE_CASE),
+        "pattern_observations" to Regex("\\bpattern_observations\\b", RegexOption.IGNORE_CASE),
+        "pattern_signature" to Regex("\\bpattern_signature\\b", RegexOption.IGNORE_CASE),
+        "pc_audio_busy" to Regex("\\bpc_audio_busy\\b", RegexOption.IGNORE_CASE),
+        "half_life" to Regex("\\bhalf_life(?:_days)?\\b", RegexOption.IGNORE_CASE),
+        "confidence metric" to Regex("\\bconfidence\\s*[=:]\\s*[0-9.]+\\b", RegexOption.IGNORE_CASE),
+        "gemini model ID" to Regex("\\bgemini-(?:1\\.[0-5]|2\\.[0-5]|3\\.[0-9]|4\\.[0-9]|ultra|pro|flash|live|chat|exp)[a-zA-Z0-9.-]*\\b", RegexOption.IGNORE_CASE),
+        "GEMINI_API_KEY" to Regex("\\bGEMINI_API_KEY\\b", RegexOption.IGNORE_CASE)
     )
 
     private val SCRUB_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
@@ -66,7 +77,18 @@ object ZeroCreepinessSanitizer {
         Regex("\\bSELF_CORRECTION\\b", RegexOption.IGNORE_CASE) to "",
         Regex("\\bEXACT_RECALL_OVERRIDE\\b", RegexOption.IGNORE_CASE) to "",
         Regex("\\b12\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE) to "",
-        Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE) to ""
+        Regex("\\b15\\s*%\\s*cap\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bAUTO_SMART\\b") to "",
+        Regex("\\bModelLane(?:\\.[A-Z_]+)?\\b") to "",
+        Regex("\\bliving_taste_graph\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\blearned_rituals\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bpattern_observations\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bpattern_signature\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bpc_audio_busy\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bhalf_life(?:_days)?\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bconfidence\\s*[=:]\\s*[0-9.]+\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bgemini-(?:1\\.[0-5]|2\\.[0-5]|3\\.[0-9]|4\\.[0-9]|ultra|pro|flash|live|chat|exp)[a-zA-Z0-9.-]*\\b", RegexOption.IGNORE_CASE) to "",
+        Regex("\\bGEMINI_API_KEY\\b", RegexOption.IGNORE_CASE) to ""
     )
 
     fun findForbiddenLeaks(text: String): List<String> {

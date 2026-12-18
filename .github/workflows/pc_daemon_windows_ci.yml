@@ -47,5 +47,5 @@ jobs:
       - name: Verify Daemon Dry-Run CLI & 113 Capabilities
         run: python pc_daemon/jarvis_pc_daemon.py --dry-run-check
 
-      - name: Run Full PC Daemon V5.6 + V6 + V6.5 E2E Pytest Suites (113-Capability Non-Stub Audit)
-        run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py pc_daemon/tests/test_pc_daemon_v6_e2e.py pc_daemon/tests/test_pc_daemon_v65_e2e.py
+      - name: Run Full PC Daemon V5.6 + V6 + V6.5 + V7 E2E Pytest Suites (113-Capability Non-Stub Audit)
+        run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py pc_daemon/tests/test_pc_daemon_v6_e2e.py pc_daemon/tests/test_pc_daemon_v65_e2e.py pc_daemon/tests/test_pc_daemon_v7_e2e.py

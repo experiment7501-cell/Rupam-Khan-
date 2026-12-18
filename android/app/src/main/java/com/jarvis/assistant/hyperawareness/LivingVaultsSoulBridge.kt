@@ -243,9 +243,12 @@ object LivingVaultsSoulBridge {
         val opinions = runCatching { db.getAllCompanionOpinions(limit = 8) }.getOrDefault(emptyList())
         val parked = runCatching { db.getActiveParkedThreads(limit = 6) }.getOrDefault(emptyList())
         val evoList = synchronized(lock) { evolutionDeltas.take(6) }
+        val activeRituals = runCatching { db.getActiveLearnedRituals(limit = 10) }.getOrDefault(emptyList())
+        val activeTastes = runCatching { db.getLivingTasteEntries(limit = 10) }.getOrDefault(emptyList())
+        val activeBets = runCatching { db.getActiveFriendlyBets(limit = 6) }.getOrDefault(emptyList())
 
         return JSONObject().apply {
-            put("schema", "jarvis_one_soul_v6")
+            put("schema", "jarvis_one_soul_v7")
             put("language_mode", langPayload["language_mode"])
             put("active_register", langPayload["active_register"])
             put("bond_score", bond.bondScore)
@@ -286,8 +289,59 @@ object LivingVaultsSoulBridge {
                     )
                 }
             })
+            put("learned_rituals", JSONArray().apply {
+                activeRituals.forEach { r ->
+                    put(
+                        JSONObject()
+                            .put("id", r.ritualId)
+                            .put("sig", r.triggerSignature)
+                            .put("phrase", r.phrase)
+                            .put("action", r.actionPayload)
+                            .put("platform", r.targetPlatform.wireValue)
+                            .put("confidence", r.confidence.toDouble())
+                    )
+                }
+            })
+            put("living_tastes", JSONArray().apply {
+                activeTastes.forEach { t ->
+                    put(
+                        JSONObject()
+                            .put("id", t.tasteId)
+                            .put("category", t.category)
+                            .put("tag", t.contextTag)
+                            .put("item", t.itemLabel)
+                            .put("core", t.coreFavorite)
+                    )
+                }
+            })
+            put("friendly_bets", JSONArray().apply {
+                activeBets.forEach { b ->
+                    put(
+                        JSONObject()
+                            .put("id", b.id)
+                            .put("topic", b.effectiveTopic())
+                            .put("status", b.status.wireValue)
+                    )
+                }
+            })
             put("anti_repetition_openers", JSONArray(AntiRepetitionLedger.snapshot().recentOpeners.takeLast(10)))
             put("curiosity_open_count", CuriosityEngine.openHooksFlow.value.size)
+        }
+    }
+
+    fun importOneSoulSyncJson(context: Context, json: JSONObject): Boolean {
+        return try {
+            val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+            val schema = json.optString("schema", "")
+            if (!schema.startsWith("jarvis_one_soul")) return false
+
+            val bondScore = json.optInt("bond_score", -1)
+            if (bondScore >= 0) {
+                BondEscalationEngine.updateBondScoreDirectForTesting(bondScore)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

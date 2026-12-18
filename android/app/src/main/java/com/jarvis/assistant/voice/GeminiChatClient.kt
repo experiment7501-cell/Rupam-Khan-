@@ -217,7 +217,7 @@ class GeminiChatClient(
         var modelsToTry = GeminiModelResolver.resolveChatModels(appContext, cleanKey)
         var resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
         var didRefresh404 = false
-        var modelUsed = modelsToTry.firstOrNull() ?: AssistantPersonality.PRIMARY_CHAT_MODEL
+        var modelUsed = modelsToTry.firstOrNull().orEmpty()
 
         for (round in 0 until 4) {
             coroutineContext.ensureActive()
@@ -249,6 +249,7 @@ class GeminiChatClient(
                 if (res.error == null) {
                     modelUsed = candidateModel
                     roundOutcome = res
+                    GeminiModelResolver.recordModelSuccess(ModelLane.CHAT, candidateModel)
                     GeminiModelResolver.recordActiveChatResolution(candidateModel, resolvedFromListModels)
                     JarvisPipelineDiagnostics.recordChatModelStatus(
                         modelId = candidateModel,
@@ -266,6 +267,13 @@ class GeminiChatClient(
                     modelUsed = candidateModel
                     lastError = res.error
                     lastHttpStatus = res.httpStatus
+                    val recordedCode = if (res.httpStatus > 0) res.httpStatus else 500
+                    GeminiModelResolver.recordModelFailure(
+                        lane = ModelLane.CHAT,
+                        modelId = candidateModel,
+                        httpOrWsCode = recordedCode,
+                        detail = res.error
+                    )
                     JarvisPipelineDiagnostics.recordChatModelStatus(
                         modelId = candidateModel,
                         httpStatus = res.httpStatus,
@@ -275,7 +283,11 @@ class GeminiChatClient(
                         component = "GeminiChatClient",
                         message = "Chat failed on $candidateModel (HTTP ${res.httpStatus}): ${res.error}"
                     )
-                    if (res.isAuthError) {
+                    val isHardInvalidKey = res.httpStatus == 401 ||
+                        res.error.contains("api_key_invalid", ignoreCase = true) ||
+                        res.error.contains("api key not valid", ignoreCase = true) ||
+                        res.error.contains("invalid api key", ignoreCase = true)
+                    if (res.isAuthError && (isHardInvalidKey || modelQueue.isEmpty())) {
                         return@withContext ChatStreamResult(
                             finalText = accumulatedText.toString(),
                             toolLogs = accumulatedLogs,
@@ -1038,6 +1050,7 @@ class GeminiChatClient(
             val lowerModel = model.lowercase()
             val supportsThinkingConfig = lowerModel.contains("2.5") ||
                 lowerModel.contains("3.") ||
+                lowerModel.contains("4.") ||
                 lowerModel.contains("hydrogen") ||
                 lowerModel.contains("thinking")
             if (includeThinkingConfig && thinkingBudget != null && supportsThinkingConfig) {

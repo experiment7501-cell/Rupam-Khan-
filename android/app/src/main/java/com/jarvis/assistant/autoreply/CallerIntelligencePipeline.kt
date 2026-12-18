@@ -801,7 +801,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             readTimeoutMs: Int = 15_000,
             context: Context? = null
         ): ByteArray? {
-            val models = com.jarvis.assistant.voice.AssistantPersonality.TTS_MODEL_CANDIDATES
+            val models = com.jarvis.assistant.voice.GeminiModelResolver.resolveTtsModels(context, apiKey)
             val cleanSpokenText = normalizeTextForSpeech(text, maxChars = 650)
             if (cleanSpokenText.isEmpty()) return null
             val safeVoice = com.jarvis.assistant.voice.AssistantPersonality.sanitizePrebuiltVoiceName(voiceName)
@@ -1759,8 +1759,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
                 val queue = ArrayDeque(
                     com.jarvis.assistant.voice.GeminiModelResolver
-                        .resolveChatModels(context, apiKey)
-                        .ifEmpty { com.jarvis.assistant.voice.AssistantPersonality.AUTO_REPLY_MODEL_CANDIDATES }
+                        .resolveBackgroundModels(context, apiKey)
                 )
                 val attempted = mutableSetOf<String>()
                 var refreshedAfter404 = false
@@ -1805,17 +1804,29 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
                     if (outcome.json == null) {
                         errorTraces.add("$model: ${outcome.errorSummary}")
+                        if (outcome.httpStatus > 0) {
+                            com.jarvis.assistant.voice.GeminiModelResolver.recordModelFailure(
+                                lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                                modelId = model,
+                                httpOrWsCode = outcome.httpStatus,
+                                detail = outcome.errorSummary
+                            )
+                        }
                         if (outcome.httpStatus == 404 && !refreshedAfter404) {
                             refreshedAfter404 = true
                             val refreshed = com.jarvis.assistant.voice.GeminiModelResolver
-                                .refreshChatModelsAfter404(context, apiKey, model)
+                                .refreshBackgroundModelsAfter404(context, apiKey, model)
                             refreshed.forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
                         }
-                        if (outcome.httpStatus == 401 || outcome.httpStatus == 403) {
+                        if (outcome.httpStatus == 401 || (outcome.httpStatus == 403 && queue.isEmpty())) {
                             break
                         }
                         continue
                     }
+                    com.jarvis.assistant.voice.GeminiModelResolver.recordModelSuccess(
+                        lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                        modelId = model
+                    )
 
                     val rawText = extractNonThoughtText(outcome.json)
                     if (rawText.isEmpty()) {

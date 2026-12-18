@@ -41,6 +41,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -1149,6 +1150,20 @@ class JarvisPcDaemonServer:
 
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_METHOD:{method}"}
 
+    def _save_one_soul_state_atomically(self) -> bool:
+        try:
+            target_path = os.path.join(self.exec_ctx.workspace_root or os.getcwd(), ".jarvis_one_soul_state.json")
+            dirname = os.path.dirname(os.path.abspath(target_path)) or "."
+            os.makedirs(dirname, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix="one_soul_", suffix=".tmp", dir=dirname)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.one_soul_state, f, indent=2)
+            os.replace(tmp_path, target_path)
+            return True
+        except Exception as exc:
+            LOGGER.warning("Atomic One-Soul save failed: %s", exc)
+            return False
+
     def _handle_one_soul_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Stores Android-pushed One-Soul state (3-language mode/register, mood, bond, vaults) and updates PTT pill."""
         lang_mode = str(payload.get("languageMode") or self.one_soul_state.get("languageMode") or "auto")
@@ -1164,6 +1179,7 @@ class JarvisPcDaemonServer:
             "bondStage": bond_stage,
             "syncedAtMs": int(time.time() * 1000),
         }
+        self._save_one_soul_state_atomically()
         self.ptt_overlay.apply_one_soul_state(
             language_mode=lang_mode,
             active_register=active_reg,
@@ -1205,6 +1221,19 @@ class JarvisPcDaemonServer:
             if existing is None or int(sk.get("updatedAtMs") or 0) >= int(existing.get("updatedAtMs") or 0):
                 self._synced_skills[sid] = dict(sk)
 
+        one_soul = payload.get("oneSoul")
+        if isinstance(one_soul, dict) and one_soul:
+            self.one_soul_state = {
+                **self.one_soul_state,
+                **one_soul,
+                "syncedAtMs": int(time.time() * 1000),
+            }
+            self._save_one_soul_state_atomically()
+
+        context_snap = self.context_sensor.inspect()
+        shield_active = self.audio_shield.stats().get("shield_active", False)
+        media_busy = context_snap.category == "MEDIA"
+
         return {
             "type": "sync_response",
             "requestId": req_id,
@@ -1216,6 +1245,8 @@ class JarvisPcDaemonServer:
             "telemetry": {
                 "activeWindowTitle": self.exec_ctx.get_foreground_window_title(),
                 "osLabel": platform.system(),
+                "idleSeconds": round(context_snap.idle_seconds, 1),
+                "audioBusy": bool(shield_active or media_busy),
             },
         }
 

@@ -461,19 +461,8 @@ class DailyLiveMemoryManager(
                 }
             )
         }
-        val fallbackCandidates = listOf(
-            AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
-            AssistantPersonality.ModelConfig.PRIMARY_MODEL,
-            AssistantPersonality.PRIMARY_CHAT_MODEL,
-            AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
-        ).distinct()
-        val resolved = if (baseUrl == "https://generativelanguage.googleapis.com") {
-            com.jarvis.assistant.voice.GeminiModelResolver
-                .resolveChatModels(null, apiKey)
-                .ifEmpty { fallbackCandidates }
-        } else {
-            fallbackCandidates
-        }
+        val resolved = com.jarvis.assistant.voice.GeminiModelResolver
+            .resolveBackgroundModels(null, apiKey)
         val queue = ArrayDeque(resolved)
         val attempted = mutableSetOf<String>()
         var refreshedAfter404 = false
@@ -499,6 +488,12 @@ class DailyLiveMemoryManager(
             response.use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    com.jarvis.assistant.voice.GeminiModelResolver.recordModelFailure(
+                        lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                        modelId = cleanModel,
+                        httpOrWsCode = resp.code,
+                        detail = "Compaction HTTP ${resp.code}"
+                    )
                     if (resp.code == 404) hit404 = true
                     runCatching {
                         android.util.Log.e(
@@ -508,6 +503,10 @@ class DailyLiveMemoryManager(
                     }
                     return@use
                 }
+                com.jarvis.assistant.voice.GeminiModelResolver.recordModelSuccess(
+                    lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                    modelId = cleanModel
+                )
                 val text = runCatching {
                     JSONObject(body)
                         .optJSONArray("candidates")
@@ -524,7 +523,7 @@ class DailyLiveMemoryManager(
             if (hit404 && !refreshedAfter404 && baseUrl == "https://generativelanguage.googleapis.com") {
                 refreshedAfter404 = true
                 com.jarvis.assistant.voice.GeminiModelResolver
-                    .refreshChatModelsAfter404(null, apiKey, cleanModel)
+                    .refreshBackgroundModelsAfter404(null, apiKey, cleanModel)
                     .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
         }

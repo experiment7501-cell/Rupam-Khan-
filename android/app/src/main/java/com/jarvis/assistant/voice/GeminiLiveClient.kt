@@ -129,14 +129,7 @@ class GeminiLiveClient(
     @Volatile
     private var lastLiveSessionEndedAtMs: Long = 0L
     private val resolvedLiveCandidates = AtomicReference<List<LiveModelCandidate>>(
-        AssistantPersonality.LIVE_MODEL_CANDIDATES.map { modelId ->
-            LiveModelCandidate(
-                modelId = modelId,
-                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
-                supportsNativeAudio = modelId.contains("native-audio", ignoreCase = true),
-                fromListModels = false
-            )
-        }
+        GeminiModelResolver.fallbackLiveCandidatesForInit()
     )
 
     val isAffectiveDialogEnabled: Boolean
@@ -316,16 +309,7 @@ class GeminiLiveClient(
         reconnectJob?.cancel()
 
         if (!wsUrlOverride.isNullOrBlank()) {
-            resolvedLiveCandidates.set(
-                AssistantPersonality.LIVE_MODEL_CANDIDATES.map { modelId ->
-                    LiveModelCandidate(
-                        modelId = modelId,
-                        discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
-                        supportsNativeAudio = modelId.contains("native-audio", ignoreCase = true),
-                        fromListModels = false
-                    )
-                }
-            )
+            resolvedLiveCandidates.set(GeminiModelResolver.fallbackLiveCandidatesForInit())
             openSocketInternal()
         } else {
             callbacks.onStateChanged(LiveConnectionState.CONNECTING, "Resolving Gemini Live model...")
@@ -539,12 +523,7 @@ class GeminiLiveClient(
 
         val candidates = resolvedLiveCandidates.get()
         val candidate = candidates.getOrElse(modelCandidateIndex.get()) {
-            LiveModelCandidate(
-                modelId = AssistantPersonality.LIVE_MODEL_ID,
-                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
-                supportsNativeAudio = true,
-                fromListModels = false
-            )
+            GeminiModelResolver.fallbackPrimaryLiveCandidate()
         }
         val selectedModel = candidate.modelId
         val useAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
@@ -619,6 +598,19 @@ class GeminiLiveClient(
 
                     val lowerReason = reason.lowercase()
                     if (isAuthFailureReason(code, lowerReason)) {
+                        val isInvalidKey = lowerReason.contains("api_key_invalid") ||
+                            lowerReason.contains("api key not valid") ||
+                            lowerReason.contains("invalid api key") ||
+                            lowerReason.contains("unauthenticated") ||
+                            code == 401
+                        if (!isInvalidKey && code == 403 && !wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini Live model restricted ($selectedModel: $reason).",
+                                reasonCode = 403
+                            )
+                            return
+                        }
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.AUTH_ERROR,
@@ -627,6 +619,20 @@ class GeminiLiveClient(
                         return
                     }
                     if (isQuotaFailureReason(code, lowerReason)) {
+                        if (!wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini API quota or rate limit reached on $selectedModel.",
+                                reasonCode = 429
+                            )
+                            return
+                        }
+                        GeminiModelResolver.recordModelFailure(
+                            lane = ModelLane.LIVE,
+                            modelId = selectedModel,
+                            httpOrWsCode = 429,
+                            detail = reason.ifBlank { "Quota / rate limit reached" }
+                        )
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.QUOTA_ERROR,
@@ -683,6 +689,18 @@ class GeminiLiveClient(
                         t
                     )
                     if (isAuthFailureReason(httpCode, errMsg)) {
+                        val isInvalidKey = errMsg.contains("api_key_invalid") ||
+                            errMsg.contains("api key not valid") ||
+                            errMsg.contains("invalid api key") ||
+                            errMsg.contains("unauthenticated") ||
+                            httpCode == 401
+                        if (!isInvalidKey && httpCode == 403 && !wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini Live model restricted ($selectedModel: HTTP 403).",
+                                reasonCode = 403
+                            )
+                            return
+                        }
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.AUTH_ERROR,
@@ -691,6 +709,19 @@ class GeminiLiveClient(
                         return
                     }
                     if (httpCode == 429 || isQuotaFailureReason(httpCode, errMsg)) {
+                        if (!wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini Live rate limit reached on $selectedModel (HTTP 429).",
+                                reasonCode = 429
+                            )
+                            return
+                        }
+                        GeminiModelResolver.recordModelFailure(
+                            lane = ModelLane.LIVE,
+                            modelId = selectedModel,
+                            httpOrWsCode = 429,
+                            detail = errMsg.ifBlank { "HTTP 429 rate limit" }
+                        )
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.QUOTA_ERROR,
@@ -761,9 +792,20 @@ class GeminiLiveClient(
         return triedCompatOnCurrentCandidate.compareAndSet(false, true)
     }
 
-    private fun advanceCandidateOrRefreshAndRetry(failureDetail: String) {
+    private fun advanceCandidateOrRefreshAndRetry(
+        failureDetail: String,
+        reasonCode: Int = 1008
+    ) {
         val currentList = resolvedLiveCandidates.get()
         val failedModel = currentList.getOrNull(modelCandidateIndex.get())?.modelId.orEmpty()
+        if (failedModel.isNotBlank()) {
+            GeminiModelResolver.recordModelFailure(
+                lane = ModelLane.LIVE,
+                modelId = failedModel,
+                httpOrWsCode = reasonCode,
+                detail = failureDetail
+            )
+        }
         val nextIdx = modelCandidateIndex.incrementAndGet()
         triedCompatOnCurrentCandidate.set(false)
         if (nextIdx < currentList.size) {
@@ -791,13 +833,19 @@ class GeminiLiveClient(
                     openSocketInternal()
                 } else {
                     intentionallyClosed.set(true)
-                    callbacks.onStateChanged(LiveConnectionState.ERROR, failureDetail)
+                    callbacks.onStateChanged(
+                        if (reasonCode == 429) LiveConnectionState.QUOTA_ERROR else LiveConnectionState.ERROR,
+                        failureDetail
+                    )
                 }
             }
             return
         }
         intentionallyClosed.set(true)
-        callbacks.onStateChanged(LiveConnectionState.ERROR, failureDetail)
+        callbacks.onStateChanged(
+            if (reasonCode == 429) LiveConnectionState.QUOTA_ERROR else LiveConnectionState.ERROR,
+            failureDetail
+        )
     }
 
     /**
@@ -894,25 +942,44 @@ class GeminiLiveClient(
             val code = errObj.optInt("code", 0)
             val errMessage = errObj.optString("message", "JARVIS Live error")
             val lower = errMessage.lowercase()
+            val activeList = resolvedLiveCandidates.get()
+            val curCandidate = activeList.getOrNull(modelCandidateIndex.get())
+                ?: GeminiModelResolver.fallbackPrimaryLiveCandidate()
             if (isAuthFailureReason(code, lower)) {
+                val isInvalidKey = lower.contains("api_key_invalid") ||
+                    lower.contains("api key not valid") ||
+                    lower.contains("invalid api key") ||
+                    lower.contains("unauthenticated") ||
+                    code == 401
+                if (!isInvalidKey && code == 403 && !setupComplete.get() && modelCandidateIndex.get() + 1 < activeList.size) {
+                    strippedOptionalSetupFields.clear()
+                    runCatching { ws.close(1000, "Model restricted, failing over") }
+                    advanceCandidateOrRefreshAndRetry("Live model restricted: $errMessage", reasonCode = 403)
+                    return
+                }
                 intentionallyClosed.set(true)
                 ws.close(1000, "Auth error")
                 callbacks.onStateChanged(LiveConnectionState.AUTH_ERROR, errMessage)
                 return
             }
             if (isQuotaFailureReason(code, lower)) {
+                if (!setupComplete.get() && modelCandidateIndex.get() + 1 < activeList.size) {
+                    strippedOptionalSetupFields.clear()
+                    runCatching { ws.close(1000, "Quota exceeded, failing over") }
+                    advanceCandidateOrRefreshAndRetry("Live quota reached: $errMessage", reasonCode = 429)
+                    return
+                }
+                GeminiModelResolver.recordModelFailure(
+                    lane = ModelLane.LIVE,
+                    modelId = curCandidate.modelId,
+                    httpOrWsCode = 429,
+                    detail = errMessage
+                )
                 intentionallyClosed.set(true)
                 ws.close(1000, "Quota error")
                 callbacks.onStateChanged(LiveConnectionState.QUOTA_ERROR, errMessage)
                 return
             }
-            val activeList = resolvedLiveCandidates.get()
-            val curCandidate = activeList.getOrNull(modelCandidateIndex.get()) ?: LiveModelCandidate(
-                modelId = AssistantPersonality.LIVE_MODEL_ID,
-                discoveredApiVersions = setOf(LIVE_API_VERSION_AFFECTIVE, LIVE_API_VERSION_COMPAT),
-                supportsNativeAudio = true,
-                fromListModels = false
-            )
             val currentlyAffective = affectiveDialogEnabledForSession.get() && !triedCompatOnCurrentCandidate.get()
             if (!setupComplete.get() && wasResumingWithHandleOnCurrentSocket.getAndSet(false) && !latestResumptionHandle.isNullOrBlank()) {
                 latestResumptionHandle = null
@@ -979,6 +1046,13 @@ class GeminiLiveClient(
         }
 
         if (msg.has("setupComplete")) {
+            val activeModelId = resolvedLiveCandidates.get()
+                .getOrNull(modelCandidateIndex.get())
+                ?.modelId
+                .orEmpty()
+            if (activeModelId.isNotBlank()) {
+                GeminiModelResolver.recordModelSuccess(ModelLane.LIVE, activeModelId)
+            }
             val resumedSession = wasResumingWithHandleOnCurrentSocket.getAndSet(false)
             setupComplete.set(true)
             currentlyInSpeakingState.set(false)
@@ -1217,7 +1291,7 @@ class GeminiLiveClient(
             functionDeclarations: JSONArray = JSONArray(),
             webSearchEnabled: Boolean = true,
             visionEnabled: Boolean = false,
-            modelId: String = AssistantPersonality.LIVE_MODEL_ID,
+            modelId: String = GeminiModelResolver.fallbackPrimaryLiveCandidate().modelId,
             voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
             enableAffectiveDialog: Boolean = true,
             temperature: Double = DEFAULT_LIVE_TEMPERATURE,

@@ -1,5 +1,7 @@
 package com.jarvis.assistant.ui.sheets
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +22,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -132,6 +137,8 @@ fun DeveloperVaultSheet(
     onExecuteFreshStartWipe: () -> Unit = {},
     resolvedModelsState: com.jarvis.assistant.voice.ResolvedModelsSnapshot =
         com.jarvis.assistant.voice.ResolvedModelsSnapshot(),
+    modelRuntimeState: com.jarvis.assistant.voice.ModelRuntimeState =
+        com.jarvis.assistant.voice.ModelRuntimeState(),
     onSaveModelOverrides: (liveModel: String, chatModel: String) -> Unit = { _, _ -> },
     onRefreshResolvedModels: () -> Unit = {},
     pcAutomationLabSnapshot: com.jarvis.assistant.pcautomation.PcAutomationLabSnapshot =
@@ -908,6 +915,76 @@ fun DeveloperVaultSheet(
             var chatOverrideInput by remember(resolvedModelsState.manualChatOverride) {
                 mutableStateOf(resolvedModelsState.manualChatOverride)
             }
+            var expandLiveModels by remember { mutableStateOf(true) }
+            var expandChatModels by remember { mutableStateOf(true) }
+            var expandBgModels by remember { mutableStateOf(false) }
+
+            val liveViews = remember(modelRuntimeState.liveLane, resolvedModelsState) {
+                if (modelRuntimeState.liveLane.models.isNotEmpty()) {
+                    modelRuntimeState.liveLane.models
+                } else {
+                    val activeShort = com.jarvis.assistant.voice.GeminiModelResolver
+                        .normalizeShortModelId(resolvedModelsState.activeLiveModel)
+                    val defaultShort = com.jarvis.assistant.voice.GeminiModelResolver.normalizeShortModelId(
+                        resolvedModelsState.liveCandidates.firstOrNull { !it.isManualOverride }?.modelId
+                            ?: resolvedModelsState.activeLiveModel
+                    )
+                    resolvedModelsState.liveCandidates.map { cand ->
+                        val short = com.jarvis.assistant.voice.GeminiModelResolver.normalizeShortModelId(cand.modelId)
+                        com.jarvis.assistant.voice.DiscoveredModelHealthView(
+                            modelId = short,
+                            displayName = short,
+                            discoveredApiVersions = cand.discoveredApiVersions,
+                            supportedMethods = setOf("bidiGenerateContent"),
+                            isDefaultModel = short.equals(defaultShort, ignoreCase = true),
+                            isActiveModel = short.equals(activeShort, ignoreCase = true),
+                            isManualOverride = cand.isManualOverride
+                        )
+                    }
+                }
+            }
+            val chatViews = remember(modelRuntimeState.chatLane, resolvedModelsState) {
+                if (modelRuntimeState.chatLane.models.isNotEmpty()) {
+                    modelRuntimeState.chatLane.models
+                } else {
+                    val activeShort = resolvedModelsState.activeChatModel
+                    val defaultShort = resolvedModelsState.chatCandidates.firstOrNull() ?: activeShort
+                    resolvedModelsState.chatCandidates.map { short ->
+                        com.jarvis.assistant.voice.DiscoveredModelHealthView(
+                            modelId = short,
+                            displayName = short,
+                            discoveredApiVersions = setOf(com.jarvis.assistant.voice.GeminiLiveClient.LIVE_API_VERSION_COMPAT),
+                            supportedMethods = setOf("generateContent"),
+                            isDefaultModel = short.equals(defaultShort, ignoreCase = true),
+                            isActiveModel = short.equals(activeShort, ignoreCase = true),
+                            isManualOverride = resolvedModelsState.manualChatOverride.isNotBlank() &&
+                                short.equals(resolvedModelsState.manualChatOverride, ignoreCase = true)
+                        )
+                    }
+                }
+            }
+            val bgViews = remember(modelRuntimeState.backgroundLane, resolvedModelsState) {
+                if (modelRuntimeState.backgroundLane.models.isNotEmpty()) {
+                    modelRuntimeState.backgroundLane.models
+                } else {
+                    val activeShort = resolvedModelsState.activeBackgroundModel
+                    val defaultShort = resolvedModelsState.backgroundCandidates.firstOrNull() ?: activeShort
+                    resolvedModelsState.backgroundCandidates.map { short ->
+                        com.jarvis.assistant.voice.DiscoveredModelHealthView(
+                            modelId = short,
+                            displayName = short,
+                            discoveredApiVersions = setOf(com.jarvis.assistant.voice.GeminiLiveClient.LIVE_API_VERSION_COMPAT),
+                            supportedMethods = setOf("generateContent"),
+                            isDefaultModel = short.equals(defaultShort, ignoreCase = true),
+                            isActiveModel = short.equals(activeShort, ignoreCase = true)
+                        )
+                    }
+                }
+            }
+            val isEffectiveUnconfigured =
+                resolvedModelsState.effectiveStatus == com.jarvis.assistant.voice.ModelResolverStatus.UNCONFIGURED &&
+                    modelRuntimeState.status == com.jarvis.assistant.voice.ModelResolverStatus.UNCONFIGURED
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -938,13 +1015,16 @@ fun DeveloperVaultSheet(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
-                            val resolverSubtitle = when (resolvedModelsState.effectiveStatus) {
-                                com.jarvis.assistant.voice.ModelResolverStatus.LIST_MODELS_LIVE ->
-                                    "ListModels active (${resolvedModelsState.liveCandidates.size} Live · ${resolvedModelsState.chatCandidates.size} Chat)"
-                                com.jarvis.assistant.voice.ModelResolverStatus.LOCAL_FALLBACK ->
-                                    "Local fallback active (${resolvedModelsState.liveCandidates.size} Live · ${resolvedModelsState.chatCandidates.size} Chat) · refreshes automatically on 404/1008"
-                                com.jarvis.assistant.voice.ModelResolverStatus.UNCONFIGURED ->
+                            val liveCount = liveViews.size
+                            val chatCount = chatViews.size
+                            val bgCount = bgViews.size
+                            val resolverSubtitle = when {
+                                isEffectiveUnconfigured ->
                                     "Unconfigured (add API key) · 0 Live · 0 Chat"
+                                resolvedModelsState.resolvedFromListModels || modelRuntimeState.resolvedFromListModels ->
+                                    "ListModels active ($liveCount Live · $chatCount Chat · $bgCount Bg)"
+                                else ->
+                                    "Local fallback active ($liveCount Live · $chatCount Chat · $bgCount Bg) · refreshes automatically on 404/1008"
                             }
                             Text(
                                 text = resolverSubtitle,
@@ -955,6 +1035,7 @@ fun DeveloperVaultSheet(
                     }
                     ClayButtonContainer(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .height(36.dp)
                             .testTag("dev_vault_refresh_models_button"),
                         tone = ClayTone.SOFT,
@@ -984,19 +1065,69 @@ fun DeveloperVaultSheet(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val activeLiveDisplay = resolvedModelsState.activeLiveModel.ifBlank {
+                        modelRuntimeState.liveLane.activeModelId.let {
+                            if (it.isBlank()) "" else "models/$it"
+                        }
+                    }
+                    val activeChatDisplay = resolvedModelsState.activeChatModel.ifBlank {
+                        modelRuntimeState.chatLane.activeModelId
+                    }
+                    val activeBgDisplay = resolvedModelsState.activeBackgroundModel.ifBlank {
+                        modelRuntimeState.backgroundLane.activeModelId
+                    }
                     DevTelemetryLine(
                         "Resolved Live",
-                        if (resolvedModelsState.activeLiveModel.isBlank()) {
+                        if (activeLiveDisplay.isBlank()) {
                             "None (unconfigured)"
                         } else {
-                            "${resolvedModelsState.activeLiveModel} (${resolvedModelsState.activeLiveApiVersion})"
+                            "$activeLiveDisplay (${resolvedModelsState.activeLiveApiVersion})"
                         }
                     )
                     DevTelemetryLine(
                         "Resolved Chat",
-                        resolvedModelsState.activeChatModel.ifBlank { "None (unconfigured)" }
+                        activeChatDisplay.ifBlank { "None (unconfigured)" }
                     )
+                    if (activeBgDisplay.isNotBlank()) {
+                        DevTelemetryLine("Resolved Background", activeBgDisplay)
+                    }
+                    modelRuntimeState.lastFailoverEvent?.let { failover ->
+                        DevTelemetryLine(
+                            "Last Failover",
+                            "${failover.lane.wireValue} HTTP ${failover.reasonCode}: ${failover.fromModel} -> ${failover.toModel}"
+                        )
+                    }
                 }
+
+                ExpandableModelLaneSection(
+                    title = "Live Models (${liveViews.size})",
+                    toggleTag = "dev_vault_live_models_toggle",
+                    listTag = "dev_vault_live_models_list",
+                    expanded = expandLiveModels,
+                    onToggle = { expandLiveModels = !expandLiveModels },
+                    models = liveViews,
+                    emptyText = "Connect or add API key to inspect live voice models."
+                )
+
+                ExpandableModelLaneSection(
+                    title = "Chat Models (${chatViews.size})",
+                    toggleTag = "dev_vault_chat_models_toggle",
+                    listTag = "dev_vault_chat_models_list",
+                    expanded = expandChatModels,
+                    onToggle = { expandChatModels = !expandChatModels },
+                    models = chatViews,
+                    emptyText = "Connect or add API key to inspect chat models."
+                )
+
+                ExpandableModelLaneSection(
+                    title = "Background Utility (${bgViews.size})",
+                    toggleTag = "dev_vault_bg_models_toggle",
+                    listTag = "dev_vault_bg_models_list",
+                    expanded = expandBgModels,
+                    onToggle = { expandBgModels = !expandBgModels },
+                    models = bgViews,
+                    emptyText = "Connect or add API key to inspect background utility models."
+                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -1012,7 +1143,7 @@ fun DeveloperVaultSheet(
                     ) {
                         if (liveOverrideInput.isEmpty()) {
                             Text(
-                                text = "e.g. gemini-2.5-flash-native-audio-preview-12-2025",
+                                text = "Optional custom Live model ID (blank = auto)",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                 color = palette.inkMuted.copy(alpha = 0.65f)
                             )
@@ -1045,7 +1176,7 @@ fun DeveloperVaultSheet(
                     ) {
                         if (chatOverrideInput.isEmpty()) {
                             Text(
-                                text = "e.g. gemini-2.5-flash",
+                                text = "Optional custom Chat model ID (blank = auto)",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                 color = palette.inkMuted.copy(alpha = 0.65f)
                             )
@@ -1475,6 +1606,157 @@ fun DeveloperVaultSheet(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExpandableModelLaneSection(
+    title: String,
+    toggleTag: String,
+    listTag: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    models: List<com.jarvis.assistant.voice.DiscoveredModelHealthView>,
+    emptyText: String
+) {
+    val palette = JarvisTheme.clay
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clayInset(palette, cornerRadius = 14.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .testTag(toggleTag),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.ink
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = palette.inkMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(listTag),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (models.isEmpty()) {
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkMuted,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                } else {
+                    models.forEach { item ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.softTop.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = item.modelId,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                ),
+                                color = palette.ink
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (item.isDefaultModel) {
+                                    ModelBadgeChip(
+                                        label = "DEFAULT",
+                                        containerColor = palette.tealMid.copy(alpha = 0.16f),
+                                        textColor = palette.tealAccentText
+                                    )
+                                }
+                                if (item.isActiveModel) {
+                                    ModelBadgeChip(
+                                        label = "ACTIVE",
+                                        containerColor = palette.successSurface,
+                                        textColor = palette.successInk
+                                    )
+                                }
+                                if (item.isManualOverride) {
+                                    ModelBadgeChip(
+                                        label = "OVERRIDE",
+                                        containerColor = palette.terracottaMid.copy(alpha = 0.18f),
+                                        textColor = palette.terracottaAccentText
+                                    )
+                                }
+                                if (item.healthStatus != com.jarvis.assistant.voice.ModelHealthStatus.HEALTHY) {
+                                    val cooldownSec = (item.cooldownRemainingMs / 1000L).coerceAtLeast(0L)
+                                    val statusText = if (cooldownSec > 0L) {
+                                        "${item.healthStatus.badgeLabel} · ${cooldownSec}s"
+                                    } else {
+                                        item.healthStatus.badgeLabel
+                                    }
+                                    ModelBadgeChip(
+                                        label = statusText,
+                                        containerColor = palette.warningSurface,
+                                        textColor = palette.warningInk
+                                    )
+                                }
+                            }
+                            if (item.discoveredApiVersions.isNotEmpty() || item.supportedMethods.isNotEmpty()) {
+                                Text(
+                                    text = "${item.discoveredApiVersions.joinToString("/")} · ${item.supportedMethods.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = palette.inkMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelBadgeChip(
+    label: String,
+    containerColor: Color,
+    textColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .background(containerColor, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp
+            ),
+            color = textColor
+        )
     }
 }
 

@@ -27,12 +27,6 @@ import java.util.concurrent.TimeUnit
  */
 object SessionTitleGenerator {
 
-    private val GEMINI_TITLE_MODEL_CANDIDATES = listOf(
-        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
-        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.PRIMARY_MODEL,
-        com.jarvis.assistant.voice.AssistantPersonality.PRIMARY_CHAT_MODEL,
-        com.jarvis.assistant.voice.AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
-    ).distinct()
     private const val MAX_TITLE_CHARS = 52
     private const val MAX_PREVIEW_CHARS = 140
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -152,8 +146,7 @@ object SessionTitleGenerator {
 
         val queue = ArrayDeque(
             com.jarvis.assistant.voice.GeminiModelResolver
-                .resolveChatModels(null, cleanKey)
-                .ifEmpty { GEMINI_TITLE_MODEL_CANDIDATES }
+                .resolveBackgroundModels(null, cleanKey)
         )
         val attempted = mutableSetOf<String>()
         var refreshedAfter404 = false
@@ -173,6 +166,12 @@ object SessionTitleGenerator {
                 httpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        com.jarvis.assistant.voice.GeminiModelResolver.recordModelFailure(
+                            lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                            modelId = modelId,
+                            httpOrWsCode = resp.code,
+                            detail = "Title refine HTTP ${resp.code}"
+                        )
                         if (resp.code == 404) hit404 = true
                         runCatching {
                             android.util.Log.w(
@@ -182,6 +181,10 @@ object SessionTitleGenerator {
                         }
                         return@use null
                     }
+                    com.jarvis.assistant.voice.GeminiModelResolver.recordModelSuccess(
+                        lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                        modelId = modelId
+                    )
                     if (body.isBlank()) return@use null
                     val root = JSONObject(body)
                     val candidates = root.optJSONArray("candidates") ?: return@use null
@@ -204,7 +207,7 @@ object SessionTitleGenerator {
             if (hit404 && !refreshedAfter404) {
                 refreshedAfter404 = true
                 com.jarvis.assistant.voice.GeminiModelResolver
-                    .refreshChatModelsAfter404(null, cleanKey, modelId)
+                    .refreshBackgroundModelsAfter404(null, cleanKey, modelId)
                     .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
             if (!refined.isNullOrBlank()) return@withContext refined

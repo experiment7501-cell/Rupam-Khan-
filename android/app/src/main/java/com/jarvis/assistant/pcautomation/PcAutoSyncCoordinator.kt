@@ -111,6 +111,7 @@ object PcAutoSyncCoordinator {
             put("ambientVibe", JSONObject().apply {
                 put("quietCoWorkingActive", quietMode)
             })
+            put("oneSoul", com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge.exportOneSoulSyncJson(appCtx))
             put("queuedHandoffs", JSONArray().apply {
                 pendingSnapshot.forEach { ev ->
                     put(
@@ -196,6 +197,8 @@ object PcAutoSyncCoordinator {
                             charging = health.optBoolean("charging", false),
                             activeWindowTitle = health.optString("activeWindowTitle", ""),
                             osLabel = health.optString("osLabel", "Windows"),
+                            idleSeconds = health.optDouble("idleSeconds", 0.0).toFloat(),
+                            audioBusy = health.optBoolean("audioBusy", false) || health.optBoolean("pc_audio_busy", false),
                             updatedAtMs = nowMs
                         )
                     )

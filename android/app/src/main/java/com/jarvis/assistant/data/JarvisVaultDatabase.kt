@@ -35,6 +35,8 @@ import java.util.concurrent.Executors
 class JarvisVaultDatabase private constructor(private val appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
+    internal fun applicationContextForBackup(): Context = appContext
+
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val singleWriterExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "jarvis-vault-writer").apply { isDaemon = true }

@@ -4,7 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisSettingsStore
-import com.jarvis.assistant.voice.AssistantPersonality
+import com.jarvis.assistant.voice.GeminiModelResolver
+import com.jarvis.assistant.voice.ModelLane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,13 +29,6 @@ object ProactiveCompanionGeminiClient {
 
     private const val TAG = "ProactiveGeminiClient"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-
-    private val BANTER_MODEL_CANDIDATES = listOf(
-        AssistantPersonality.ModelConfig.PRIMARY_MODEL,
-        AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL,
-        AssistantPersonality.PRIMARY_CHAT_MODEL,
-        AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL
-    ).distinct()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -84,9 +78,7 @@ object ProactiveCompanionGeminiClient {
         }
 
         val queue = ArrayDeque(
-            com.jarvis.assistant.voice.GeminiModelResolver
-                .resolveChatModels(context.applicationContext, cleanKey)
-                .ifEmpty { BANTER_MODEL_CANDIDATES }
+            GeminiModelResolver.resolveBackgroundModels(context.applicationContext, cleanKey)
         )
         val attempted = mutableSetOf<String>()
         var refreshedAfter404 = false
@@ -107,6 +99,12 @@ object ProactiveCompanionGeminiClient {
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        GeminiModelResolver.recordModelFailure(
+                            lane = ModelLane.BACKGROUND,
+                            modelId = modelId,
+                            httpOrWsCode = resp.code,
+                            detail = "Proactive banter HTTP ${resp.code}"
+                        )
                         if (resp.code == 429) {
                             hitRateLimit429 = true
                             ProactivePresenceEngine.recordHttp429RateLimit()
@@ -118,6 +116,7 @@ object ProactiveCompanionGeminiClient {
                         }
                         return@use null
                     }
+                    GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, modelId)
                     ProactivePresenceEngine.clearHttp429Backoff()
                     extractTextFromGenerateContentBody(body)
                 }
@@ -128,13 +127,13 @@ object ProactiveCompanionGeminiClient {
                 null
             }
 
-            if (hitRateLimit429) {
+            if (hitRateLimit429 && queue.isEmpty()) {
                 return@withContext null
             }
             if (hitNotFound404 && !refreshedAfter404) {
                 refreshedAfter404 = true
-                com.jarvis.assistant.voice.GeminiModelResolver
-                    .refreshChatModelsAfter404(context.applicationContext, cleanKey, modelId)
+                GeminiModelResolver
+                    .refreshBackgroundModelsAfter404(context.applicationContext, cleanKey, modelId)
                     .forEach { cand -> if (cand !in attempted) queue.addLast(cand) }
             }
             if (!candidateText.isNullOrBlank()) {
