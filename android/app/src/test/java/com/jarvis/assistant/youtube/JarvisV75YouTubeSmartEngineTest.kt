@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
@@ -255,6 +256,9 @@ class JarvisV75YouTubeSmartEngineTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("developer_vault_sheet")
             .performScrollToNode(hasTestTag("dev_vault_yt_auto_ad_skip_row"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dev_vault_yt_auto_ad_skip_row").performScrollTo()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("dev_vault_yt_auto_ad_skip_row").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Play=2 · A11y=1", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(composeRule.onAllNodesWithText("State=10", substring = true).fetchSemanticsNodes().isNotEmpty())
