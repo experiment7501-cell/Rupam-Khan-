@@ -890,6 +890,60 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 )
                             }
                         }
+                    } else if (com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                            .resolveLatestPendingApproval(cleanIncoming)
+                    ) {
+                        // Resolved strictly ONE latest non-expired pending approval (Wave 4.5 local OR Wave 5 PC).
+                        viewModelScope.launch(Dispatchers.IO) {
+                            liveClient.sendSystemStatusUpdate("[UNIFIED_APPROVAL_HANDLED] Decision recorded.")
+                        }
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        Regex(
+                            "(?:\\b(?:ye|yeh|this|current)\\s+(?:video|link|gaana|song|tab|page)\\b.*\\b(?:pc|laptop|computer|desktop)\\b|\\b(?:pc|laptop|computer|desktop)\\s+wala\\b.*\\b(?:phone|mobile|yahan|idhar)\\b|\\bsend\\s+this\\s+to\\s+pc\\b|\\bpull\\s+from\\s+pc\\b|\\b(?:teleport|handoff)\\b)",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(cleanIncoming)
+                    ) {
+                        val lowHo = cleanIncoming.lowercase()
+                        val pullToPhone = Regex(
+                            "(?:\\b(?:pc|laptop|computer|desktop)\\s+wala\\b|\\bpull\\s+from\\s+pc\\b|\\bphone\\s+(?:pe|par|mein|me)\\b|\\bmobile\\s+(?:pe|par|mein|me)\\b|\\byahan\\s+(?:bhejo|lao|chalao)\\b)",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(lowHo)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                            val ok = if (pullToPhone) {
+                                rt.requestPullFromPc(kind = if (lowHo.contains("file")) "file" else "auto")
+                            } else {
+                                rt.sendTeleportToPc(
+                                    kind = if (lowHo.contains("link") || lowHo.contains("page") || lowHo.contains("tab")) "url" else "youtube"
+                                )
+                            }
+                            liveClient.sendSystemStatusUpdate(
+                                if (ok) "[HANDOFF_TELEPORT_SENT] Dispatching seamlessly." else "[HANDOFF_TELEPORT_FAILED] PC tunnel unavailable."
+                            )
+                        }
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        Regex(
+                            "(?:\\b(?:download|render|build|export)\\s+(?:complete|khatam|finish|done|ho\\s+jaye|hote\\s+hi)\\b|\\bwatch\\s+download\\b|\\bcancel\\s+watcher\\b|\\bwatcher\\s+(?:band|stop|hatado|cancel)\\b)",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(cleanIncoming)
+                    ) {
+                        val cancelWatcher = Regex("\\b(?:cancel\\s+watcher|watcher\\s+(?:band|stop|hatado|cancel))\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                            val ok = if (cancelWatcher) {
+                                rt.disarmPcTaskWatcher("*")
+                            } else {
+                                rt.armPcTaskWatcher(mode = "download_dir", target = "", label = "Downloads")
+                            }
+                            liveClient.sendSystemStatusUpdate(
+                                if (ok) {
+                                    if (cancelWatcher) "[TASK_WATCHER_DISARMED] PC watcher stopped." else "[TASK_WATCHER_ARMED] Watching PC Downloads."
+                                } else {
+                                    "[TASK_WATCHER_FAILED] PC tunnel unavailable."
+                                }
+                            )
+                        }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(text) != null
                     ) {
@@ -904,17 +958,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 if (ytRes.optBoolean("ok", false)) "PC YouTube command done." else ytRes.optString("error", "PC YouTube error")
                             }
                             liveClient.sendSystemStatusUpdate("[PC_YOUTUBE_RESULT] $msg")
-                        }
-                    } else if (com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent.currentPendingConfirmation() != null &&
-                        Regex("^(?:haan|ha|yes|yep|yeah|ok|okay|kar\\s+do|kardo|confirm|proceed|theek\\s+hai|nahi|na|no|cancel|mat\\s+karo|ruk\\s+jao|stop)\\b", RegexOption.IGNORE_CASE)
-                            .containsMatchIn(cleanIncoming.trim())
-                    ) {
-                        val approved = !Regex("\\b(?:nahi|na|no|cancel|mat\\s+karo|ruk\\s+jao|stop)\\b", RegexOption.IGNORE_CASE)
-                            .containsMatchIn(cleanIncoming.trim())
-                        viewModelScope.launch(Dispatchers.IO) {
-                            val outcome = com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent
-                                .resolvePendingConfirmation(approved)
-                            liveClient.sendSystemStatusUpdate("[ANDROID_TIER_C_RESULT] ${outcome.message}")
                         }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         Regex("\\bpc\\s+(?:pe|par|me(?:in)?|on\\s+pc)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanIncoming) &&
@@ -1570,9 +1613,51 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         )
 
-        // Arm V5.6 Zero-Touch Local E2EE PC Tunnel Background Guardian & auto-reconnect if paired
+        // Arm V5.6 Zero-Touch Local E2EE PC Tunnel Background Guardian & Wave 5 OneSoulHandoffRuntime
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
+                val handoffRuntime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                handoffRuntime.setLocalBridges(
+                    onFallbackCommandUtterance = { utterance ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            liveClient.sendSystemStatusUpdate("[PROACTIVE_REPLY] $utterance")
+                        }
+                    },
+                    onPauseLocalYouTube = {
+                        com.jarvis.assistant.youtube.YouTubeSmartController.controlActivePlayback(
+                            context = appContext,
+                            action = "pause"
+                        )
+                    },
+                    onPlayLocalYouTube = { videoId, timestampSec, title ->
+                        val url = "https://www.youtube.com/watch?v=$videoId" + if (timestampSec > 0) "&t=${timestampSec}s" else ""
+                        viewModelScope.launch(Dispatchers.IO) {
+                            com.jarvis.assistant.youtube.YouTubeSmartController.playSmart(
+                                context = appContext,
+                                rawQuery = url,
+                                startTimestampSec = timestampSec
+                            )
+                        }
+                        title.isNotBlank() || videoId.isNotBlank()
+                    },
+                    onExtractLocalYouTubeState = {
+                        val st = com.jarvis.assistant.youtube.YouTubeSmartController.extractActiveYouTubeState(appContext)
+                        if (st.videoId.isNotBlank()) st.videoId to st.timestampSec else null
+                    },
+                    onResolveLocalPendingApproval = { approved ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val outcome = com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent
+                                .resolvePendingConfirmation(approved)
+                            liveClient.sendSystemStatusUpdate("[ANDROID_TIER_C_RESULT] ${outcome.message}")
+                        }
+                        true
+                    },
+                    onGetLocalPendingConfirmation = {
+                        com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent
+                            .currentPendingConfirmation()
+                    }
+                )
+                handoffRuntime.attachToTunnel(zeroTouchPcTunnel)
                 PcTunnelBackgroundGuardian.armGuardian(appContext)
                 if (zeroTouchPcTunnel.currentCredentials() != null) {
                     zeroTouchPcTunnel.triggerZeroTouchReconnect(reason = "viewmodel_startup")
@@ -6011,7 +6096,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     .dispatchLiveWhisperIfIdle(liveClient, orchestrated)
             }
 
-            // 7. PC One-Soul Vault Sync
+            // 7. PC One-Soul Vault Sync (Wave 5 coalesced 1.5s live delta push)
+            runCatching {
+                com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                    .scheduleLiveDeltaPush(immediate = false)
+            }
             if (zeroTouchPcTunnel.snapshot.value.isConnected) {
                 runCatching {
                     val soulPayload = com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge

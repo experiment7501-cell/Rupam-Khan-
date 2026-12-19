@@ -323,7 +323,25 @@ class _StdlibPinnedWssClient:
             "payload": payload_str,
             "hmac": mac,
         })
-        return await self.recv_json()
+        while True:
+            msg = await self.recv_json()
+            if msg is None:
+                return None
+            if msg_type == "rpc_request":
+                if msg.get("requestId") == req_id:
+                    return msg
+                if msg.get("type") in (
+                    "sky_chain_progress",
+                    "pc_activity_snapshot",
+                    "sky_handoff_teleport",
+                    "sky_handoff_file_chunk",
+                    "sky_handoff_ack",
+                    "sky_approval_resolved",
+                ):
+                    continue
+            if msg_type == "one_soul_sync" and msg.get("type") in ("one_soul_sync", "sky_chain_progress", "pc_activity_snapshot"):
+                continue
+            return msg
 
     async def close(self) -> None:
         if self.writer is not None:
@@ -2020,8 +2038,13 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                         }
                     )
 
-                    # Same-socket non-deadlock: receive sky_approval_request WHILE chain awaits!
+                    # Same-socket non-deadlock: receive sky_approval_request (after live Wave 5 sky_chain_progress!)
+                    saw_progress = False
                     appr_push = await client.recv_json()
+                    while appr_push is not None and appr_push.get("type") == "sky_chain_progress":
+                        saw_progress = True
+                        appr_push = await client.recv_json()
+                    self.assertTrue(saw_progress)
                     self.assertEqual(appr_push["type"], "sky_approval_request")
                     aid = appr_push["approvalId"]
 
@@ -2036,12 +2059,19 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertTrue(appr_ack["resolved"])
 
                     # Receive deferred rpc_response for sky_execute_chain + bond-safe one_soul_sync push
-                    chain_resp = await client.recv_json()
-                    if chain_resp.get("type") == "one_soul_sync":
-                        chain_sync = chain_resp
-                        chain_resp = await client.recv_json()
-                    else:
-                        chain_sync = await client.recv_json()
+                    chain_resp = None
+                    chain_sync = None
+                    while chain_resp is None or chain_sync is None:
+                        nxt = await client.recv_json()
+                        if nxt is None:
+                            break
+                        ntype = nxt.get("type")
+                        if ntype in ("sky_chain_progress", "pc_activity_snapshot", "sky_approval_resolved"):
+                            continue
+                        if ntype == "one_soul_sync":
+                            chain_sync = nxt
+                        else:
+                            chain_resp = nxt
                     self.assertEqual(chain_resp["requestId"], req_chain_id)
                     self.assertTrue(chain_resp["ok"])
                     self.assertEqual(chain_resp["status"], "COMPLETED")
@@ -2061,7 +2091,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(doc_path.read_text(encoding="utf-8"), "INITIAL_DOC_V1")
                     _ = await client.recv_json()  # one_soul_sync push
 
-                    # Check sky_health_heartbeat (15 + 17 + 20 + 13 + 14 = 79 keys) and v6/status exact 15 keys!
+                    # Check sky_health_heartbeat (15 + 17 + 20 + 13 + 14 + 15 = 94 keys) and v6/status exact 15 keys!
                     hb = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"})
                     expected_20 = {
                         "sky_wave3_ready",
@@ -2088,7 +2118,8 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(set(hb["skyWave3Heartbeat"].keys()), expected_20)
                     self.assertEqual(len(hb["runtimeHeartbeat"]), 15)
                     self.assertEqual(len(hb["skyWave2Heartbeat"]), 17)
-                    self.assertEqual(len(hb["heartbeat"]), 79)
+                    self.assertEqual(len(hb["skyWave5Heartbeat"]), 15)
+                    self.assertEqual(len(hb["heartbeat"]), 94)
                     self.assertTrue(hb["skyWave3Heartbeat"]["sky_wave3_ready"])
                     self.assertGreaterEqual(hb["skyWave3Heartbeat"]["chains_completed"], 1)
                     self.assertGreaterEqual(hb["skyWave3Heartbeat"]["tier_c_approved_count"], 1)
@@ -2121,6 +2152,8 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                         }
                     )
                     disc_push = await client.recv_json()
+                    while disc_push is not None and disc_push.get("type") in ("sky_chain_progress", "pc_activity_snapshot"):
+                        disc_push = await client.recv_json()
                     self.assertEqual(disc_push["type"], "sky_approval_request")
                     await client.close()
                     await asyncio.sleep(0.15)
@@ -2537,7 +2570,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertTrue(chain_res.ok, f"Chain failed: {chain_res.to_dict()}")
                     self.assertEqual(chain_res.completed_steps, 3)
 
-                    # 5. Exact heartbeat counts: 15 (W1) + 17 (W2) + 20 (W3) + 13 (W4) + 14 (W4.5) = 79!
+                    # 5. Exact heartbeat counts: 15 (W1) + 17 (W2) + 20 (W3) + 13 (W4) + 14 (W4.5) + 15 (W5) = 94!
                     hb_r = await client.send_signed_envelope(
                         cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"}
                     )
@@ -2547,7 +2580,8 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(len(hb_r["skyWave3Heartbeat"]), 20)
                     self.assertEqual(len(hb_r["skyWave4Heartbeat"]), 13)
                     self.assertEqual(len(hb_r["skyWave45Heartbeat"]), 14)
-                    self.assertEqual(len(hb_r["heartbeat"]), 79)
+                    self.assertEqual(len(hb_r["skyWave5Heartbeat"]), 15)
+                    self.assertEqual(len(hb_r["heartbeat"]), 94)
                     self.assertTrue(hb_r["skyWave4Heartbeat"]["sky_wave4_ready"])
                     self.assertGreaterEqual(hb_r["skyWave4Heartbeat"]["wave4_router_dispatches"], 3)
 
@@ -2839,7 +2873,8 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(len(hb["skyWave3Heartbeat"]), 20)
                     self.assertEqual(len(hb["skyWave4Heartbeat"]), 13)
                     self.assertEqual(len(hb["skyWave45Heartbeat"]), 14)
-                    self.assertEqual(len(hb["heartbeat"]), 79)
+                    self.assertEqual(len(hb["skyWave5Heartbeat"]), 15)
+                    self.assertEqual(len(hb["heartbeat"]), 94)
                     self.assertTrue(hb["skyWave45Heartbeat"]["sky_wave45_ready"])
                     self.assertGreaterEqual(hb["skyWave45Heartbeat"]["wave45_router_dispatches"], 3)
 
@@ -2852,8 +2887,560 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
 
         asyncio.run(_run())
 
+    # =========================================================================
+    # Wave 5 — Gate 30: PcActivitySensor (32-bit wrap, lock handle cleanup,
+    # WASAPI peak excl self PID, COMError, firewall scrub, 2.0s loop & cancel)
+    # =========================================================================
+    def test_gate30_pc_activity_sensor_wrap_wasapi_firewall_and_loop(self) -> None:
+        from sky.pc_activity_sensor import (
+            PcActivitySensor,
+            compute_idle_seconds_wrap_safe,
+        )
+        from sky.pc_privacy_firewall import PcPrivacyFirewall
+
+        # 32-bit GetTickCount wrap-around (~49.7 days)
+        wrapped = compute_idle_seconds_wrap_safe(tick_count_ms=2500, last_input_ms=0xFFFFFFFF - 1499)
+        self.assertAlmostEqual(wrapped, 4.0, delta=0.05)
+
+        clock = {"t": 100.0, "wall": 1_700_000_000_000}
+
+        class _FakeActivityBackend:
+            def __init__(self) -> None:
+                self.unlocked = True
+                self.idle = 5.0
+                self.proc = "Code.exe"
+                self.title = "main.py - Visual Studio Code"
+
+            def sample_idle_seconds(self) -> float:
+                return self.idle
+
+            def is_desktop_unlocked(self) -> bool:
+                return self.unlocked
+
+            def get_active_window_info(self) -> Tuple[str, str]:
+                return self.proc, self.title
+
+        class _FakeAudioBackend:
+            def __init__(self) -> None:
+                self.sessions: List[Dict[str, Any]] = []
+                self.raise_com = False
+
+            def set_media_ducking(self, ducked: bool, reason: str = "") -> bool:
+                return True
+
+            def list_active_audio_sessions(self) -> List[Dict[str, Any]]:
+                if self.raise_com:
+                    raise OSError("COMError 0x800706BA")
+                return list(self.sessions)
+
+        ab = _FakeActivityBackend()
+        aud = _FakeAudioBackend()
+        fw = PcPrivacyFirewall()
+        emitted_snaps: List[Dict[str, Any]] = []
+        focused_events: List[Tuple[str, str, float]] = []
+
+        sensor = PcActivitySensor(
+            activity_backend=ab,
+            audio_backend=aud,
+            firewall=fw,
+            own_pid=9999,
+            poll_interval_sec=0.05,
+            sustained_app_sec=10.0,
+            clock_fn=lambda: clock["t"],
+            wall_ms_fn=lambda: clock["wall"],
+            on_snapshot_emit=lambda env: emitted_snaps.append(env),
+            on_sustained_app=lambda app, title, dur: focused_events.append((app, title, dur)),
+        )
+        sensor.register_ritual_media_pid(4444)
+
+        # Own PID and ritual PID must NOT trigger pc_audio_busy
+        aud.sessions = [
+            {"pid": 9999, "app_name": "python.exe", "state": 1, "peak": 0.9, "muted": False},
+            {"pid": 4444, "app_name": "chrome.exe", "state": 1, "peak": 0.5, "muted": False},
+            {"pid": 1234, "app_name": "spotify.exe", "state": 1, "peak": 0.0005, "muted": False},
+        ]
+        s1 = sensor.sample()
+        self.assertTrue(s1.pc_unlocked)
+        self.assertFalse(s1.pc_audio_busy)
+        self.assertFalse(s1.pc_voice_endpoint_active)
+        self.assertEqual(s1.active_window_app, "Code.exe")
+
+        # External peak > 0.001 triggers pc_audio_busy
+        aud.sessions.append({"pid": 1234, "app_name": "spotify.exe", "state": 1, "peak": 0.12, "muted": False})
+        sensor.set_voice_endpoint_active(True)
+        s2 = sensor.sample()
+        self.assertTrue(s2.pc_audio_busy)
+        self.assertTrue(s2.pc_voice_endpoint_active)
+
+        # COMError fails gracefully
+        aud.raise_com = True
+        s3 = sensor.sample()
+        self.assertFalse(s3.pc_audio_busy)
+        aud.raise_com = False
+
+        # Privacy firewall scrubs blocked banking/password manager title/app
+        ab.proc = "1password.exe"
+        ab.title = "1Password Vault - Bank Login"
+        s4 = sensor.sample()
+        self.assertEqual(s4.active_window_app, "")
+
+        # Sustained focus >= 10s emits callback once per sustained window
+        ab.proc = "Code.exe"
+        ab.title = "project.py"
+        clock["t"] = 200.0
+        sensor.poll_once(force_emit=True)
+        clock["t"] = 206.0
+        sensor.poll_once(force_emit=False)
+        self.assertEqual(len(focused_events), 0)
+        clock["t"] = 211.0
+        sensor.poll_once(force_emit=False)
+        self.assertEqual(len(focused_events), 1)
+        self.assertEqual(focused_events[0][0], "Code.exe")
+        self.assertGreaterEqual(len(emitted_snaps), 1)
+
+        # Cancelable async loop shuts down cleanly
+        async def _loop_check() -> None:
+            task = sensor.start_monitor_loop()
+            self.assertIsNotNone(task)
+            self.assertTrue(sensor.is_loop_running)
+            await asyncio.sleep(0.08)
+            await sensor.stop_monitor_loop()
+            self.assertFalse(sensor.is_loop_running)
+
+        asyncio.run(_loop_check())
+
+    # =========================================================================
+    # Wave 5 — Gate 31: PcRitualBridge (single-arbitrator dedup, Tier-B cap,
+    # Wave 4.5 yield, 1s buffer vs genuine 15s friction, firewall & rate limit)
+    # =========================================================================
+    def test_gate31_pc_ritual_bridge_arbitration_tier_cap_friction_and_patterns(self) -> None:
+        from sky.pc_privacy_firewall import PcPrivacyFirewall
+        from sky.risk_gate_and_undo import RiskGateClassifier
+        from sky.ritual_bridge import PcRitualBridge
+
+        clock = {"t": 500.0, "wall": 1_700_000_100_000}
+        emitted: List[Dict[str, Any]] = []
+        yt_calls: List[str] = []
+
+        class _FakeSensor:
+            def __init__(self) -> None:
+                self.unlocked = True
+                self.audio = False
+                self.registered_pids: List[int] = []
+
+            def sample(self) -> Any:
+                return type(
+                    "Snap",
+                    (),
+                    {
+                        "pc_unlocked": self.unlocked,
+                        "pc_audio_busy": self.audio,
+                        "active_window_app": "chrome.exe",
+                    },
+                )()
+
+            def register_ritual_media_pid(self, pid: int) -> None:
+                self.registered_pids.append(pid)
+
+        class _FakeYield:
+            def __init__(self) -> None:
+                self.paused = False
+
+            @property
+            def is_yielded(self) -> bool:
+                return self.paused
+
+        class _FakeYt:
+            def play_sync(self, query: str, browser: Optional[str] = None, start_timestamp_sec: int = 0) -> Dict[str, Any]:
+                yt_calls.append(query)
+                return {"ok": True, "pid": 5555, "videoId": "dQw4w9WgXcQ"}
+
+            def extract_active_youtube_state(self) -> Dict[str, Any]:
+                return {"state": "paused", "muted": False, "buffering": False}
+
+        samples = [
+            {"status": "playing", "video_id": "dQw4w9WgXcQ"},
+            {"status": "buffering", "video_id": "dQw4w9WgXcQ"},
+            {"status": "paused", "video_id": "dQw4w9WgXcQ"},
+            {"status": "paused", "video_id": "dQw4w9WgXcQ"},
+            {"status": "paused", "video_id": "dQw4w9WgXcQ"},
+            {"status": "paused", "video_id": "dQw4w9WgXcQ"},
+        ]
+        s_idx = {"i": 0}
+
+        def _sample_state(_app: str) -> Dict[str, Any]:
+            s = samples[min(s_idx["i"], len(samples) - 1)]
+            s_idx["i"] += 1
+            return s
+
+        async def _fake_sleep(dt: float) -> None:
+            clock["t"] += max(1.0, dt)
+
+        sensor = _FakeSensor()
+        ym = _FakeYield()
+        bridge = PcRitualBridge(
+            activity_sensor=sensor,
+            firewall=PcPrivacyFirewall(),
+            risk_classifier=RiskGateClassifier(),
+            youtube_engine=_FakeYt(),
+            yield_monitor=ym,
+            on_event_emit=lambda e: emitted.append(e),
+            playback_state_fn=_sample_state,
+            clock_fn=lambda: clock["t"],
+            wall_ms_fn=lambda: clock["wall"],
+            sleep_fn=_fake_sleep,
+            friction_window_sec=15.0,
+        )
+
+        async def _run() -> None:
+            # 1. Wrong target rejected
+            r_bad_target = await bridge.execute_ritual({"ritual_id": "r0", "arbitration_id": "a0", "preferred_target": "PHONE"})
+            self.assertFalse(r_bad_target["ok"])
+
+            # 2. Tier-C step strictly blocked (TIER_CAP_EXCEEDED)
+            r_tier_c = await bridge.execute_ritual(
+                {
+                    "ritual_id": "r_c",
+                    "arbitration_id": "a_c",
+                    "preferred_target": "PC",
+                    "steps": [{"action": "comm_send_email", "args": {"to": "x@y.com"}}],
+                }
+            )
+            self.assertFalse(r_tier_c["ok"])
+            self.assertEqual(r_tier_c["error"], "TIER_CAP_EXCEEDED")
+
+            # 3. Yield pause blocks ritual preflight
+            ym.paused = True
+            r_yield = await bridge.execute_ritual(
+                {"ritual_id": "r_y", "arbitration_id": "a_y", "preferred_target": "PC", "media_query": "lofi"}
+            )
+            self.assertFalse(r_yield["ok"])
+            ym.paused = False
+
+            # 4. Valid PC ritual runs once and deduplicates duplicate arbitration_id
+            r_ok = await bridge.execute_ritual(
+                {
+                    "ritual_id": "r_study",
+                    "arbitration_id": "arb_1",
+                    "preferred_target": "PC",
+                    "media_query": "study beats",
+                    "spawn_friction_monitor": False,
+                }
+            )
+            self.assertTrue(r_ok["ok"])
+            self.assertEqual(len(yt_calls), 1)
+            r_dup = await bridge.execute_ritual(
+                {
+                    "ritual_id": "r_study",
+                    "arbitration_id": "arb_1",
+                    "preferred_target": "PC",
+                    "media_query": "study beats",
+                }
+            )
+            self.assertTrue(r_dup["ok"])
+            self.assertTrue(r_dup.get("deduplicated"))
+            self.assertEqual(len(yt_calls), 1)
+
+            # 5. Buffering ignored; genuine >= 2s pause emits ritual_friction_skip
+            fr = await bridge.monitor_friction_once(
+                ritual_id="r_study",
+                arb_id="arb_1",
+                active_app="chrome.exe",
+            )
+            self.assertTrue(fr)
+            self.assertTrue(any(e.get("type") == "ritual_friction_skip" for e in emitted))
+
+            # 6. Firewall drops sensitive app patterns; safe app rate-limited to 1/app/hour
+            self.assertFalse(bridge.observe_app_session("1password.exe", "Vault", 60.0))
+            self.assertGreaterEqual(bridge.stats()["pc_pattern_firewall_drops"], 1)
+            self.assertTrue(bridge.observe_app_session("Code.exe", "main.py", 60.0))
+            self.assertFalse(bridge.observe_app_session("Code.exe", "main.py", 60.0))
+            clock["t"] += 3601.0
+            self.assertTrue(bridge.observe_app_session("Code.exe", "main.py", 60.0))
+
+        asyncio.run(_run())
+
+    # =========================================================================
+    # Wave 5 — Gate 32: DebouncedTaskWatcher (dynamic Downloads, .crdownload,
+    # dedup, sensitive block, 3.0s stability, PID reuse guard, Esc x 2 cancel)
+    # =========================================================================
+    def test_gate32_task_watcher_3mode_dedup_stability_pid_reuse_and_cancel(self) -> None:
+        from sky.task_watcher import DebouncedTaskWatcher, resolve_downloads_folder_dynamic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dl = Path(tmp) / "Downloads"
+            dl.mkdir()
+            clock = {"t": 1000.0, "wall": 1_700_000_200_000}
+            events: List[Dict[str, Any]] = []
+
+            class _FakeProcBackend:
+                def __init__(self) -> None:
+                    self.procs: Dict[int, float] = {4242: 100.5}
+
+                def list_processes(self) -> List[Dict[str, Any]]:
+                    return [{"pid": p, "name": "render.exe", "create_time": ct} for p, ct in self.procs.items()]
+
+                def get_process_create_time(self, pid: int) -> Optional[float]:
+                    return self.procs.get(pid)
+
+                def is_process_alive(self, pid: int, expected_create_time: Optional[float] = None) -> bool:
+                    if pid not in self.procs:
+                        return False
+                    if expected_create_time is not None and abs(self.procs[pid] - expected_create_time) > 1e-3:
+                        return False
+                    return True
+
+            # Dynamic Downloads resolver must return a non-empty Path
+            self.assertTrue(str(resolve_downloads_folder_dynamic()))
+
+            pb = _FakeProcBackend()
+            watcher = DebouncedTaskWatcher(
+                process_backend=pb,
+                downloads_resolver=lambda: dl,
+                on_event_emit=lambda e: events.append(e),
+                stability_sec=3.0,
+                poll_interval_sec=0.05,
+                clock_fn=lambda: clock["t"],
+                wall_ms_fn=lambda: clock["wall"],
+            )
+
+            # Sensitive path blocked
+            bad = watcher.arm(mode="exact_file", target=str(Path(tmp) / "Windows" / "System32" / "cmd.exe"), start_thread=False)
+            self.assertFalse(bad["ok"])
+
+            # Mode 1: download_dir ignores .crdownload and fires after 3.0s stability once finalized
+            a1 = watcher.arm(mode="download_dir", target="", label="dl_watch", start_thread=False)
+            self.assertTrue(a1["ok"])
+            a1_dup = watcher.arm(mode="download_dir", target="", label="dl_dup", start_thread=False)
+            self.assertTrue(a1_dup["ok"])
+            self.assertTrue(a1_dup.get("deduplicated"))
+            self.assertEqual(a1["watcher_id"], a1_dup["watcher_id"])
+
+            part = dl / "report.pdf.crdownload"
+            part.write_bytes(b"partial")
+            self.assertIsNone(watcher.poll_watcher(a1["watcher_id"]))
+            clock["t"] += 5.0
+            self.assertIsNone(watcher.poll_watcher(a1["watcher_id"]))
+
+            final_pdf = dl / "report.pdf"
+            part.rename(final_pdf)
+            final_pdf.write_bytes(b"%PDF-1.4 complete bytes")
+            self.assertIsNone(watcher.poll_watcher(a1["watcher_id"]))  # t0
+            clock["t"] += 1.5
+            self.assertIsNone(watcher.poll_watcher(a1["watcher_id"]))  # not yet 3.0s
+            clock["t"] += 2.0
+            ev = watcher.poll_watcher(a1["watcher_id"])  # >= 3.0s stable
+            self.assertIsNotNone(ev)
+            self.assertEqual(ev["type"], "sky_task_watcher_event")
+            self.assertEqual(ev["status"], "completed")
+            # Single-shot auto-disarm
+            self.assertNotIn(a1["watcher_id"], watcher.active_watcher_ids())
+
+            # Mode 3: PID reuse guard — recycled PID with new create_time counts as exited!
+            ap = watcher.arm(mode="process_exit", target="4242", label="render_job", start_thread=False)
+            self.assertTrue(ap["ok"])
+            self.assertIsNone(watcher.poll_watcher(ap["watcher_id"]))
+            pb.procs[4242] = 999.9  # OS reused PID 4242 for a new process!
+            ev_p = watcher.poll_watcher(ap["watcher_id"])
+            self.assertIsNotNone(ev_p)
+            self.assertEqual(ev_p["status"], "completed")
+
+            # Esc x 2 cancel_all disarms active watchers cleanly
+            target_f = dl / "export.zip"
+            a_f = watcher.arm(mode="exact_file", target=str(target_f), start_thread=False)
+            self.assertTrue(a_f["ok"])
+            cancelled = watcher.cancel_all(reason="ESC_DOUBLE_TAP")
+            self.assertEqual(cancelled, 1)
+            self.assertEqual(len(watcher.active_watcher_ids()), 0)
+
+    # =========================================================================
+    # Wave 5 — Gate 33: Live Daemon Router (supportsPush, live delta push,
+    # persisted pc_revision, outbox, Wave 3 progress & atomic approval resolve,
+    # RiskGate Tier A/B, locked/elevated blocks, chunked SHA-256, pause ACK,
+    # 15-key runtimeHeartbeat, 15-key skyWave5Heartbeat, 6.5.0, 113)
+    # =========================================================================
+    def test_gate33_live_daemon_wave5_router_handoff_security_and_94_key_heartbeat(self) -> None:
+        from sky.handoff_engine import PcOneSoulHandoffEngine, validate_handoff_file_path
+        from sky.risk_gate_and_undo import ApprovalCoordinator, RiskGateClassifier
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                cfg = daemon.ensure_pairing_state(base, wss_port=0)
+                state_path = base / "handoff_state.json"
+
+                # Persisted pc_revision across restart + outbox hygiene
+                he1 = PcOneSoulHandoffEngine(state_path=state_path)
+                he1.enqueue_outbox_event({"type": "one_soul_sync", "origin_device": "pc", "note": "<ctrl95> clean hello"})
+                rev1 = he1.bump_revision()
+                self.assertGreaterEqual(rev1, 1)
+                he2 = PcOneSoulHandoffEngine(state_path=state_path)
+                self.assertGreaterEqual(he2.pc_revision, rev1)
+                self.assertEqual(he2.outbox_depth, 1)
+
+                # Executable blocklist vs safe file types
+                bad_exe = base / "installer.exe"
+                bad_exe.write_bytes(b"MZ")
+                ok_exe, reason_exe, _ = validate_handoff_file_path(bad_exe)
+                self.assertFalse(ok_exe)
+                self.assertIn("BLOCKED", reason_exe.upper())
+
+                good_pdf = base / "deck.pdf"
+                pdf_bytes = b"%PDF-1.4\n" + (b"A" * 300_000)  # > 1 chunk (256KB)
+                good_pdf.write_bytes(pdf_bytes)
+                ok_pdf, _, _ = validate_handoff_file_path(good_pdf)
+                self.assertTrue(ok_pdf)
+
+                # RiskGate Tier A vs Tier B classification for Wave 5
+                rg = RiskGateClassifier()
+                self.assertEqual(rg.classify("sky_pc_activity_snapshot", {}).tier, "TIER_A")
+                self.assertEqual(rg.classify("sky_task_watcher_arm", {"mode": "download_dir"}).tier, "TIER_A")
+                self.assertEqual(rg.classify("sky_task_watcher_disarm", {"watcher_id": "w1"}).tier, "TIER_A")
+                self.assertEqual(rg.classify("sky_execute_ritual", {"ritual_id": "r1"}).tier, "TIER_A")
+                self.assertEqual(rg.classify("sky_handoff_pull_request", {"kind": "youtube"}).tier, "TIER_A")
+                self.assertEqual(
+                    rg.classify("sky_handoff_teleport", {"direction": "phone_to_pc", "kind": "youtube"}).tier,
+                    "TIER_A",
+                )
+                self.assertEqual(
+                    rg.classify("sky_handoff_teleport", {"direction": "phone_to_pc", "kind": "text", "text": "hi"}).tier,
+                    "TIER_B",
+                )
+
+                # Atomic First-Writer-Wins approval resolution callback
+                resolved_events: List[Dict[str, Any]] = []
+                pending_ev: List[Dict[str, Any]] = []
+                coord = ApprovalCoordinator(
+                    phone_push_cb=lambda ev: pending_ev.append(ev),
+                    phone_resolved_cb=lambda ev: resolved_events.append(ev),
+                    has_active_phone_tunnel_fn=lambda: True,
+                )
+                wait_task = asyncio.create_task(
+                    coord.await_approval("Send mail", timeout_sec=5.0, metadata={"chain_id": "ch_w5", "step_id": "s1"})
+                )
+                await asyncio.sleep(0.05)
+                self.assertTrue(len(pending_ev) >= 1)
+                aid = pending_ev[0]["approval_id"]
+                self.assertTrue(coord.resolve(aid, "APPROVED", source="phone"))
+                self.assertFalse(coord.resolve(aid, "CANCELLED", source="pc_hud"))
+                _, decision = await wait_task
+                self.assertEqual(decision, "APPROVED")
+                self.assertEqual(len(resolved_events), 1)
+                self.assertEqual(resolved_events[0]["type"], "sky_approval_resolved")
+                self.assertEqual(resolved_events[0]["resolved_by"], "phone")
+
+                # Boot live daemon server
+                server = daemon.JarvisPcDaemonServer(
+                    config=cfg,
+                    host="127.0.0.1",
+                    wss_port=0,
+                    workspace_root=base,
+                    dry_run_os_effects=True,
+                    install_os_hooks=False,
+                    enable_udp_discovery=False,
+                    enable_mdns=False,
+                )
+                server.handoff_engine._state_path = base / "daemon_handoff_state.json"
+                paused_calls: List[str] = []
+
+                server.youtube_engine.play_sync = lambda query, browser=None, start_timestamp_sec=0: {
+                    "ok": True, "videoId": "abcDEF12345", "timestampSec": start_timestamp_sec
+                }
+                server.youtube_engine.control_sync = lambda action, **kw: (
+                    paused_calls.append(action) or {"ok": True, "action": action}
+                )
+                server.youtube_engine.extract_active_youtube_state = lambda: {
+                    "videoId": "abcDEF12345",
+                    "timestampSec": 142,
+                    "title": "Demo Lecture",
+                    "browser": "chrome",
+                    "url": "https://www.youtube.com/watch?v=abcDEF12345&t=142s",
+                }
+                await server.start()
+                client = _StdlibPinnedWssClient("127.0.0.1", server.actual_wss_port, cfg["certPin"])
+                try:
+                    await client.connect()
+                    await client.authenticate(cfg["deviceId"], cfg["token"], supports_push=True)
+                    _ = await client.recv_json()  # request_one_soul_snapshot
+
+                    # 1. sky_pc_activity_snapshot
+                    snap_r = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_pc_activity_snapshot"}
+                    )
+                    self.assertTrue(snap_r["ok"])
+                    self.assertEqual(len(snap_r["skyWave5Heartbeat"]), 15)
+
+                    # 2. sky_handoff_pull_request (YouTube exact timestamp)
+                    pull_r = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_handoff_pull_request", "kind": "youtube"}
+                    )
+                    self.assertTrue(pull_r["ok"])
+                    self.assertEqual(pull_r["video_id"], "abcDEF12345")
+                    self.assertEqual(pull_r["timestamp_sec"], 142)
+
+                    # 3. sky_handoff_ack deduped -> explicit "pause" ONCE (never toggle)
+                    ack1 = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_handoff_ack", "handoff_id": pull_r["handoff_id"], "status": "ok"},
+                    )
+                    self.assertTrue(ack1["ok"])
+                    self.assertFalse(ack1["deduplicated"])
+                    self.assertTrue(ack1["paused"])
+                    ack2 = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_handoff_ack", "handoff_id": pull_r["handoff_id"], "status": "ok"},
+                    )
+                    self.assertTrue(ack2["deduplicated"])
+                    self.assertEqual(paused_calls, ["pause"])
+
+                    # 4. Locked-PC guard blocks Phone -> PC teleport
+                    orig_sample = server.activity_sensor.sample
+                    server.activity_sensor.sample = lambda: type("S", (), {"pc_unlocked": False, "user_audio_playing": False})()
+                    try:
+                        locked_r = await client.send_signed_envelope(
+                            cfg["token"], cfg["deviceId"], "rpc_request",
+                            {"method": "sky_handoff_teleport", "kind": "youtube", "video_id": "abcDEF12345", "timestamp_sec": 30},
+                        )
+                        self.assertFalse(locked_r["ok"])
+                        self.assertEqual(locked_r["reason"], "PC_LOCKED_BLOCKED")
+                    finally:
+                        server.activity_sensor.sample = orig_sample
+
+                    # 5. Chunked safe file transfer > 256KB + executable blocked
+                    exe_r = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_handoff_send_file", "path": str(bad_exe)},
+                    )
+                    self.assertFalse(exe_r["ok"])
+                    pdf_r = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_handoff_send_file", "path": str(good_pdf)},
+                    )
+                    self.assertTrue(pdf_r["ok"])
+                    self.assertEqual(pdf_r["total_chunks"], 2)
+                    self.assertEqual(pdf_r["expected_sha256"], hashlib.sha256(pdf_bytes).hexdigest())
+
+                    # 6. Drain push frames and verify v6/status invariants + 94-key combined heartbeat
+                    st = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"})
+                    self.assertEqual(st["daemonVersion"], "6.5.0")
+                    self.assertEqual(st["capabilitiesCount"], 113)
+                    self.assertEqual(st["v6ModulesCount"], 7)
+                    self.assertEqual(len(st["runtimeHeartbeat"]), 15)
+                    self.assertEqual(len(st["skyWave5Heartbeat"]), 15)
+                    self.assertTrue(st["skyWave5Heartbeat"]["sky_wave5_ready"])
+
+                    hb = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"})
+                    self.assertEqual(len(hb["heartbeat"]), 94)
+                    self.assertEqual(len(hb["skyWave5Heartbeat"]), 15)
+                finally:
+                    await client.close()
+                    await server.stop()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 

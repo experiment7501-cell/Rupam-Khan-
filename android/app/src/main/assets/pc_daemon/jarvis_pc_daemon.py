@@ -65,14 +65,18 @@ from sky import (
     ApprovalCoordinator,
     CrossAppPlanActVerifyEngine,
     DEFAULT_APPROVAL_TIMEOUT_SEC,
+    DebouncedTaskWatcher,
     DefaultStepExecutor,
     FloatingSkyOverlay,
     GlobalHotkeyHub,
     HumanInputYieldMonitor,
+    PcActivitySensor,
     PcContinuityEngine,
     PcGeminiModelResolver,
     PcModelOfflineError,
+    PcOneSoulHandoffEngine,
     PcPrivacyFirewall,
+    PcRitualBridge,
     Rect,
     RiskGateClassifier,
     UnifiedUndoStack,
@@ -713,6 +717,10 @@ class JarvisPcDaemonServer:
         youtube_engine: Optional[YouTubeSmartEngine] = None,
         yield_monitor: Optional[HumanInputYieldMonitor] = None,
         shortcut_turbo: Optional[WindowsShortcutTurbo] = None,
+        activity_sensor: Optional[PcActivitySensor] = None,
+        ritual_bridge: Optional[PcRitualBridge] = None,
+        task_watcher: Optional[DebouncedTaskWatcher] = None,
+        handoff_engine: Optional[PcOneSoulHandoffEngine] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -821,6 +829,7 @@ class JarvisPcDaemonServer:
         self.approval_coordinator.set_phone_callbacks(
             push_cb=self._on_approval_request_phone_push_sync,
             has_tunnel_fn=lambda: bool(self._push_clients),
+            resolved_cb=self._on_approval_request_phone_push_sync,
         )
         self.youtube_engine: YouTubeSmartEngine = youtube_engine or YouTubeSmartEngine(
             uia_engine=self.uia_engine,
@@ -867,8 +876,55 @@ class JarvisPcDaemonServer:
         )
         self._sky_router_commands_dispatched: int = 0
         self._wave3_router_dispatches: int = 0
+        self._wave5_router_dispatches: int = 0
         self._sky_wave2_started: bool = False
         self._sky_wave3_started: bool = False
+        self._sky_wave5_started: bool = False
+
+        # V7.5 Sky-Mode Wave 5: Activity Sensor, Ritual Bridge, 3-Mode Task Watcher & One-Soul Handoff
+        self.activity_sensor: PcActivitySensor = activity_sensor or PcActivitySensor(
+            firewall=self.privacy_firewall,
+            on_snapshot_emit=self._on_wave5_push_event_sync,
+        )
+        self.handoff_engine: PcOneSoulHandoffEngine = handoff_engine or PcOneSoulHandoffEngine(
+            state_path=Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_wave5_handoff_state.json",
+            firewall=self.privacy_firewall,
+            activity_sensor=self.activity_sensor,
+            youtube_engine=self.youtube_engine,
+            shortcut_turbo=self.shortcut_turbo,
+            undo_stack=self.unified_undo_stack,
+            uia_engine=self.uia_engine,
+            integrity_backend=getattr(self.uia_engine, "backend", None),
+            continuity_engine=self.continuity_engine,
+            on_push_emit=self._on_wave5_push_event_sync,
+            has_push_client_fn=lambda: bool(self._push_clients),
+        )
+        self.handoff_engine.set_push_transport(
+            emit_cb=self._on_wave5_push_event_sync,
+            has_client_fn=lambda: bool(self._push_clients),
+        )
+        self.ritual_bridge: PcRitualBridge = ritual_bridge or PcRitualBridge(
+            activity_sensor=self.activity_sensor,
+            youtube_engine=self.youtube_engine,
+            chainer=self.cross_app_chainer,
+            shortcut_turbo=self.shortcut_turbo,
+            yield_monitor=self.yield_monitor,
+            risk_classifier=self.risk_classifier,
+            firewall=self.privacy_firewall,
+            on_event_emit=self._on_wave5_event_or_outbox_sync,
+        )
+        self.ritual_bridge.set_event_emitter(self._on_wave5_event_or_outbox_sync)
+        self.activity_sensor.set_callbacks(
+            on_snapshot_emit=self._on_wave5_push_event_sync,
+            on_sustained_app=lambda app, title, dur: self.ritual_bridge.observe_app_session(app, title, dur),
+        )
+        self.task_watcher: DebouncedTaskWatcher = task_watcher or DebouncedTaskWatcher(
+            firewall=self.privacy_firewall,
+            on_event_emit=self._on_wave5_event_or_outbox_sync,
+        )
+        self.task_watcher.set_event_emitter(self._on_wave5_event_or_outbox_sync)
+        self.cross_app_chainer.set_step_progress_callback(self._on_wave5_push_event_sync)
+
         self.hotkey_hub.add_summon_listener(self._on_sky_summon_from_hotkey)
         self.hotkey_hub.set_overlay_dismiss_callback(lambda: self.floating_overlay.hide(reason="ESC_DOUBLE_TAP"))
         self.hotkey_hub.set_timeline_kill_callback(self._on_sky_kill_switch_timeline)
@@ -904,8 +960,10 @@ class JarvisPcDaemonServer:
         )
         self._sky_wave2_started = True
         self._sky_wave3_started = True
+        self._sky_wave5_started = True
         self.youtube_engine.mark_ready(True)
         self.shortcut_turbo.mark_ready(True)
+        self.activity_sensor.start_monitor_loop()
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -981,6 +1039,11 @@ class JarvisPcDaemonServer:
             self._stdlib_server = None
         self._sky_wave2_started = False
         self._sky_wave3_started = False
+        self._sky_wave5_started = False
+        await self.activity_sensor.stop_monitor_loop()
+        await self.ritual_bridge.cancel_all_tasks()
+        self.task_watcher.cancel_all(reason="DAEMON_STOP")
+        await self.handoff_engine.stop()
         self.shortcut_turbo.mark_ready(False)
         self.yield_monitor.cancel_yield()
         self.unified_undo_stack.clear()
@@ -1078,12 +1141,37 @@ class JarvisPcDaemonServer:
             memory_hygiene_drops=int(hygiene.get("pc_memory_hygiene_drops", 0)),
         )
 
+    def get_wave5_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 15 exact live atomic Wave 5 Activity/Ritual/Watcher/Handoff telemetry counters."""
+        a_stats = self.activity_sensor.stats()
+        r_stats = self.ritual_bridge.stats()
+        w_stats = self.task_watcher.stats()
+        h_stats = self.handoff_engine.stats()
+        return {
+            "sky_wave5_ready": bool(self._sky_wave5_started),
+            "pc_activity_snapshots_sent": int(a_stats["pc_activity_snapshots_sent"]),
+            "pc_rituals_executed": int(r_stats["pc_rituals_executed"]),
+            "pc_rituals_preflight_blocked": int(r_stats["pc_rituals_preflight_blocked"]),
+            "pc_rituals_tier_c_blocked": int(r_stats["pc_rituals_tier_c_blocked"]),
+            "pc_ritual_friction_skips": int(r_stats["pc_ritual_friction_skips"]),
+            "pc_pattern_signals_emitted": int(r_stats["pc_pattern_signals_emitted"]),
+            "pc_pattern_firewall_drops": int(r_stats["pc_pattern_firewall_drops"]),
+            "task_watchers_armed": int(w_stats["task_watchers_armed"]),
+            "task_watchers_fired": int(w_stats["task_watchers_fired"]),
+            "task_watchers_cancelled": int(w_stats["task_watchers_cancelled"]),
+            "handoff_teleports_pc_to_phone": int(h_stats["handoff_teleports_pc_to_phone"]),
+            "handoff_teleports_phone_to_pc": int(h_stats["handoff_teleports_phone_to_pc"]),
+            "handoff_youtube_timestamps": int(h_stats["handoff_youtube_timestamps"]),
+            "wave5_router_dispatches": int(self._wave5_router_dispatches),
+        }
+
     def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
         combined = dict(self.get_runtime_heartbeat())
         combined.update(self.get_wave2_heartbeat())
         combined.update(self.get_wave3_heartbeat())
         combined.update(self.get_wave4_heartbeat())
         combined.update(self.get_wave45_heartbeat())
+        combined.update(self.get_wave5_heartbeat())
         return combined
 
     def _execute_unified_undo_sync(self, force: bool = False, force_exdev: bool = False) -> Dict[str, Any]:
@@ -1136,7 +1224,31 @@ class JarvisPcDaemonServer:
         hud_ctx = self.continuity_engine.build_sky_hud_context()
         self.floating_overlay.show(action_kind="summon", hud_context=hud_ctx)
 
+    def _on_wave5_push_event_sync(self, wire_payload: Dict[str, Any]) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed() or not self._push_clients:
+            return
+        asyncio.run_coroutine_threadsafe(self._push_frame_to_push_clients(wire_payload), loop)
+
+    def _on_wave5_event_or_outbox_sync(self, wire_payload: Dict[str, Any]) -> None:
+        if self._push_clients and self._loop is not None and not self._loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self._push_frame_to_push_clients(wire_payload), self._loop)
+        else:
+            self.handoff_engine.enqueue_outbox_event(wire_payload)
+
     async def _on_sky_kill_switch_timeline(self, reason: str) -> None:
+        self.task_watcher.cancel_all(reason=reason)
+        await self.ritual_bridge.cancel_all_tasks()
+        self.handoff_engine.cancel_active_transfers()
+        if self._push_clients:
+            await self._push_frame_to_push_clients(
+                {
+                    "type": "kill_switch_triggered",
+                    "source": "pc_hotkey",
+                    "reason": str(reason or "ESC_DOUBLE_TAP"),
+                    "timestamp_ms": int(time.time() * 1000),
+                }
+            )
         await self._emit_wave2_pc_action(
             summary=f"kill_switch_triggered ({reason})",
             code_name="kill_switch_triggered",
@@ -1213,6 +1325,7 @@ class JarvisPcDaemonServer:
         await self._flush_continuity_outbox_to_clients(
             target_clients=list(self._push_clients) if self._push_clients else list(self._active_clients)
         )
+        self.handoff_engine.schedule_live_delta_push(immediate=True)
         return pkt
 
     # ------------------------------------------------------------------
@@ -1285,7 +1398,9 @@ class JarvisPcDaemonServer:
                 await ws.close(4001, "Invalid clientNonce")
                 return
             supports_push = bool(
-                hello.get("supportsOneSoulPush") or hello.get("supportsUnsolicitedContinuity")
+                hello.get("supportsPush")
+                or hello.get("supportsOneSoulPush")
+                or hello.get("supportsUnsolicitedContinuity")
             )
 
             # Step 2: Send signed auth_challenge
@@ -1369,6 +1484,7 @@ class JarvisPcDaemonServer:
             if supports_push:
                 await ws.send(json.dumps(req_snapshot_pkt, separators=(",", ":")))
                 await self._flush_continuity_outbox_to_clients(target_clients=[ws])
+                self.handoff_engine.flush_outbox()
 
             # Step 5: Process authenticated signed RPC & Delta Sync envelopes
             # Long-running Wave 3 chains and approval waits run as tracked background tasks
@@ -1621,6 +1737,7 @@ class JarvisPcDaemonServer:
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
+                "skyWave5Heartbeat": self.get_wave5_heartbeat(),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1758,6 +1875,7 @@ class JarvisPcDaemonServer:
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
+                "skyWave5Heartbeat": self.get_wave5_heartbeat(),
             }
 
         if method == "sky_zero_copy_transform":
@@ -2153,6 +2271,102 @@ class JarvisPcDaemonServer:
             out["requestId"] = req_id
             out["oneSoulSync"] = pkt
             out["skyWave45Heartbeat"] = self.get_wave45_heartbeat()
+            return out
+
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 5 Activity / Ritual / Watcher / Handoff RPCs
+        # ------------------------------------------------------------------
+
+        if method == "sky_pc_activity_snapshot":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            snap = await asyncio.to_thread(self.activity_sensor.sample)
+            self.activity_sensor.mark_snapshot_sent()
+            out = snap.to_envelope()
+            out["ok"] = True
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_execute_ritual":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = await self.ritual_bridge.execute_ritual(payload)
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_task_watcher_arm":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = self.task_watcher.arm(
+                mode=str(payload.get("mode") or ""),
+                target=str(payload.get("target") or ""),
+                label=str(payload.get("label") or ""),
+                watcher_id=str(payload.get("watcher_id") or "") or None,
+                start_thread=bool(payload.get("start_thread", True)),
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_task_watcher_disarm":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = self.task_watcher.disarm(str(payload.get("watcher_id") or "*"))
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_handoff_pull_request":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = await asyncio.to_thread(self.handoff_engine.handle_pull_request, payload)
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_handoff_teleport":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = await asyncio.to_thread(self.handoff_engine.handle_incoming_teleport, payload)
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_handoff_ack":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            res = await asyncio.to_thread(self.handoff_engine.handle_handoff_ack, payload)
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
+            return out
+
+        if method == "sky_handoff_send_file":
+            self._sky_router_commands_dispatched += 1
+            self._wave5_router_dispatches += 1
+            raw_fp = str(payload.get("path") or "").strip()
+            res = await self.handoff_engine.send_file_to_phone(
+                Path(raw_fp),
+                handoff_id=str(payload.get("handoff_id") or "") or None,
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
             return out
 
         if method == "v6/clipboard_sync":

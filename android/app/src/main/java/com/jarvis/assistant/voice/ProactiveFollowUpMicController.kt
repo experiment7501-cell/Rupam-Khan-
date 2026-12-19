@@ -64,6 +64,7 @@ data class ProactiveFollowUpSnapshot(
 object ProactiveFollowUpMicController {
 
     const val PROACTIVE_WINDOW_MS = 10_000L
+    const val MAX_EXTENDED_WINDOW_MS = 30_000L
     const val CHANNEL_ID = "jarvis_proactive_reply_v2"
     const val NOTIFICATION_ID = 4720
     const val EXTRA_OPEN_DIRECT_LIVE_MIC = "jarvis_open_direct_live_mic_v7"
@@ -91,6 +92,9 @@ object ProactiveFollowUpMicController {
 
     @Volatile
     private var onPromoteToActiveCallback: (() -> Unit)? = null
+
+    @Volatile
+    private var onCapturedUtteranceCallback: ((utterance: String) -> Unit)? = null
 
     @Volatile
     private var windowOpenedAtMs: Long = 0L
@@ -162,8 +166,10 @@ object ProactiveFollowUpMicController {
         windowMs: Long = PROACTIVE_WINDOW_MS,
         openMicSession: (() -> Unit)? = null,
         onPromoteToActive: (() -> Unit)? = null,
-        onExpireOrCancel: ((reason: String) -> Unit)? = null
+        onExpireOrCancel: ((reason: String) -> Unit)? = null,
+        onCapturedUtterance: ((utterance: String) -> Unit)? = null
     ): ProactiveFollowUpSnapshot {
+        onCapturedUtterance?.let { onCapturedUtteranceCallback = it }
         val appCtx = context.applicationContext
         val canOverlay = canDrawOverlaysOverride ?: ProactivePulseOverlayManager.canShowOverlay(appCtx)
         val preemption = ensurePreemptionMonitor(appCtx)
@@ -543,12 +549,74 @@ object ProactiveFollowUpMicController {
         }
     }
 
+    /**
+     * Extends the active proactive follow-up listening window when the user starts speaking
+     * near the `10.0s` deadline, capped strictly at [MAX_EXTENDED_WINDOW_MS] (`30.0s`).
+     */
+    fun extendListeningWindowForSpeech(extraMs: Long = 5_000L): Boolean {
+        synchronized(lock) {
+            if (_snapshot.value.state != ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING) {
+                return false
+            }
+            val nextDur = (windowDurationMs + extraMs.coerceAtLeast(1_000L)).coerceAtMost(MAX_EXTENDED_WINDOW_MS)
+            if (nextDur == windowDurationMs) return false
+            windowDurationMs = nextDur
+            val newEnd = windowOpenedAtMs + windowDurationMs
+            val remSec = (((newEnd - nowMs()).coerceAtLeast(0L) + 999L) / 1000L).toInt().coerceIn(1, 30)
+            _snapshot.value = _snapshot.value.copy(
+                remainingSeconds = remSec,
+                windowEndsAtMs = newEnd
+            )
+        }
+        JarvisPipelineDiagnostics.updateLastTurn {
+            it.copy(proactiveAutoMicSpeechExtensions = it.proactiveAutoMicSpeechExtensions + 1L)
+        }
+        return true
+    }
+
+    /**
+     * Delivers a captured user utterance from the `10.0s` proactive mic directly to the
+     * unified confirmation arbiter / command router end-to-end.
+     */
+    fun deliverCapturedUtterance(utterance: String) {
+        val clean = utterance.trim()
+        if (clean.isEmpty()) return
+        onCapturedUtteranceCallback?.invoke(clean)
+    }
+
+    /**
+     * Fails gracefully to a `FLAG_IMMUTABLE` actionable notification if the OS throws
+     * `SecurityException` or yields `500ms` of all-zero silent PCM during background capture.
+     */
+    fun handleMicCaptureFailureFallback(
+        context: Context,
+        spokenText: String,
+        reason: String = "silent_pcm_or_security_exception"
+    ): Boolean {
+        val posted = postReplyToJarvisNotification(context.applicationContext, spokenText)
+        synchronized(lock) {
+            watchdogJob?.cancel()
+            watchdogJob = null
+            _snapshot.value = ProactiveFollowUpSnapshot(
+                state = ProactiveFollowUpState.STANDBY,
+                activePath = ProactiveMicLaunchPath.PATH_C_NOTIFICATION_TAP,
+                remainingSeconds = 0,
+                windowEndsAtMs = 0L,
+                lastStopReason = "fallback:$reason",
+                overlayShown = false,
+                notificationPosted = posted
+            )
+        }
+        return posted
+    }
+
     fun clearForTesting(context: Context? = null) {
         clockOverrideForTesting = null
         watchdogJob?.cancel()
         watchdogJob = null
         onExpireOrCancelCallback = null
         onPromoteToActiveCallback = null
+        onCapturedUtteranceCallback = null
         speechPromoted.set(false)
         sustainedFollowUpSpeechMs = 0L
         windowOpenedAtMs = 0L

@@ -527,6 +527,7 @@ class CrossAppPlanActVerifyEngine:
         default_executor: Optional[DefaultStepExecutor] = None,
         shortcut_turbo: Any = None,
         hud_update_cb: Optional[Callable[[str, str], None]] = None,
+        step_progress_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
         vision_heal_cb: Optional[Callable[[ChainStepSpec, str, str, int], StepOutcome]] = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -543,6 +544,7 @@ class CrossAppPlanActVerifyEngine:
         self.shortcut_turbo = shortcut_turbo if shortcut_turbo is not None else getattr(default_executor, "shortcut_turbo", None)
         self.default_executor = default_executor or DefaultStepExecutor(undo_stack=self.undo_stack, shortcut_turbo=self.shortcut_turbo)
         self._hud_update_cb = hud_update_cb
+        self._step_progress_cb = step_progress_cb
         self._vision_heal_cb = vision_heal_cb
 
         self._active_chain_id: Optional[str] = None
@@ -592,6 +594,37 @@ class CrossAppPlanActVerifyEngine:
                 "chains_rejected_busy": self._chains_rejected_busy,
                 "chain_kill_switch_aborts": self._chain_kill_switch_aborts,
             }
+
+    def set_step_progress_callback(self, cb: Optional[Callable[[Dict[str, Any]], Any]]) -> None:
+        with self._lock:
+            self._step_progress_cb = cb
+
+    def _emit_step_progress(
+        self,
+        *,
+        chain_id: str,
+        step_index: int,
+        total_steps: int,
+        status: str,
+        summary: str,
+    ) -> None:
+        with self._lock:
+            cb = self._step_progress_cb
+        if cb is not None:
+            try:
+                cb(
+                    {
+                        "type": "sky_chain_progress",
+                        "chain_id": str(chain_id),
+                        "step_index": int(step_index),
+                        "total_steps": int(total_steps),
+                        "status": str(status),
+                        "summary": self.firewall.scrub_text(str(summary or "")).sanitized_text,
+                        "timestamp_ms": int(time.time() * 1000),
+                    }
+                )
+            except Exception:
+                pass
 
     def _notify_hud(self, message: str, status: str) -> None:
         if self._hud_update_cb is not None:
@@ -776,6 +809,13 @@ class CrossAppPlanActVerifyEngine:
                 speculative_streak = 0
 
             for step_idx, step in enumerate(parsed_steps):
+                self._emit_step_progress(
+                    chain_id=cid,
+                    step_index=step_idx,
+                    total_steps=len(parsed_steps),
+                    status="running",
+                    summary=f"Step {step_idx + 1}/{len(parsed_steps)}: {step.action}",
+                )
                 # Gate 0: Race-free Human-Input Auto-Yield check (< 100ms pause)
                 if self.shortcut_turbo is not None and self.shortcut_turbo.yield_monitor.is_yielded:
                     _flush_speculative_streak()

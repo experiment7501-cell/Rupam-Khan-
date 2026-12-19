@@ -938,6 +938,14 @@ fun DeveloperVaultSheet(
                         "Scroll=${lastTurnDiagnostics.androidGestureScrolls} · Gestures=${lastTurnDiagnostics.androidUniversalGestures} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Verify=${lastTurnDiagnostics.androidPostActionVerifications} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
                     )
                     DevTelemetryLine(
+                        "Wave 5 Sync",
+                        "Inbound=${lastTurnDiagnostics.oneSoulInboundPcMerges} · AutoPush=${lastTurnDiagnostics.oneSoulConnectAutoPushes} · EchoSkip=${lastTurnDiagnostics.oneSoulEchoLoopsPrevented} · Outbox=${lastTurnDiagnostics.oneSoulOutboxFlushes} · PcRoute=${lastTurnDiagnostics.ritualArbitratorPcRoutes} · PhoneFallback=${lastTurnDiagnostics.ritualArbitratorPhoneFallbacks} · Friction=${lastTurnDiagnostics.ritualPcFrictionSkips} · Patterns=${lastTurnDiagnostics.pcPatternProposalsQueued}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 5 Handoff",
+                        "Rx=${lastTurnDiagnostics.handoffTeleportsReceived} · Tx=${lastTurnDiagnostics.handoffTeleportsSent} · Sha256=${lastTurnDiagnostics.handoffFilesSha256Verified} · WatchAnnounce=${lastTurnDiagnostics.taskWatcherAnnouncements} · WatchShield=${lastTurnDiagnostics.taskWatcherShieldBlocks} · MicOpen=${lastTurnDiagnostics.proactiveAutoMicOpens} · MicExt=${lastTurnDiagnostics.proactiveAutoMicSpeechExtensions} · XDevCancel=${lastTurnDiagnostics.approvalCrossDeviceCancels}"
+                    )
+                    DevTelemetryLine(
                         "Guards",
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
                     )

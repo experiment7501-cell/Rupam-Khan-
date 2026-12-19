@@ -73,6 +73,26 @@ class ZeroTouchPcTunnel private constructor(
     @Volatile
     var onConnectedAutoSync: (suspend () -> Unit)? = null
 
+    /** Wave 5 canonical inbound envelope + lifecycle hooks wired by `OneSoulHandoffRuntime`. */
+    @Volatile
+    private var onWave5CanonicalEnvelope: ((JSONObject) -> Unit)? = null
+
+    @Volatile
+    private var onWave5Connected: (() -> Unit)? = null
+
+    @Volatile
+    private var onWave5Disconnected: ((String) -> Unit)? = null
+
+    fun setWave5InboundHooks(
+        onCanonicalEnvelope: (JSONObject) -> Unit,
+        onTunnelConnected: () -> Unit,
+        onTunnelDisconnected: (String) -> Unit
+    ) {
+        onWave5CanonicalEnvelope = onCanonicalEnvelope
+        onWave5Connected = onTunnelConnected
+        onWave5Disconnected = onTunnelDisconnected
+    }
+
     /** Optional test hook to intercept outbound WSS connect attempts without real sockets. */
     @Volatile
     internal var testConnectHook: ((PcTunnelCredentials, PcDiscoveryLayer) -> Boolean)? = null
@@ -314,6 +334,8 @@ class ZeroTouchPcTunnel private constructor(
                             put("deviceId", creds.deviceId)
                             put("clientNonce", pendingClientNonce)
                             put("ts", System.currentTimeMillis() / 1000L)
+                            put("supportsPush", true)
+                            put("supportsOneSoulPush", true)
                         }
                         webSocket.send(hello.toString())
                     }
@@ -386,6 +408,8 @@ class ZeroTouchPcTunnel private constructor(
                     put("serverNonce", serverNonce)
                     put("ts", clientTs)
                     put("clientMac", clientMac)
+                    put("supportsPush", true)
+                    put("supportsOneSoulPush", true)
                 }
                 webSocket?.send(reply.toString())
             }
@@ -441,6 +465,22 @@ class ZeroTouchPcTunnel private constructor(
                         updatedAtMs = System.currentTimeMillis()
                     )
                 )
+            }
+
+            "one_soul_sync",
+            "request_one_soul_snapshot",
+            "pc_activity_snapshot",
+            "ritual_friction_skip",
+            "pc_pattern_signal",
+            "sky_task_watcher_event",
+            "sky_handoff_teleport",
+            "sky_handoff_file_chunk",
+            "sky_handoff_ack",
+            "sky_approval_request",
+            "sky_approval_resolved",
+            "sky_chain_progress",
+            "kill_switch_triggered" -> {
+                onWave5CanonicalEnvelope?.invoke(msg)
             }
         }
     }
@@ -510,6 +550,7 @@ class ZeroTouchPcTunnel private constructor(
         )
 
         // Trigger silent idempotent auto-sync immediately + every 5 minutes while connected
+        runCatching { onWave5Connected?.invoke() }
         periodicSyncJob?.cancel()
         periodicSyncJob = scope.launch {
             runCatching { onConnectedAutoSync?.invoke() }
@@ -528,6 +569,7 @@ class ZeroTouchPcTunnel private constructor(
         periodicSyncJob?.cancel()
         periodicSyncJob = null
         activeWebSocket = null
+        runCatching { onWave5Disconnected?.invoke(reason) }
 
         val errJson = JSONObject().apply {
             put("ok", false)
@@ -823,6 +865,31 @@ class ZeroTouchPcTunnel private constructor(
             }
         }
         return sendSignedRpc("rpc_request", payload, timeoutMs = timeoutMs)
+    }
+
+    /**
+     * Fire-and-forget signed Wave 5 push envelope (`one_soul_sync`, `sky_handoff_teleport`,
+     * `sky_handoff_ack`, `sky_execute_ritual`, `sky_task_watcher_*`, `sky_approval_response`).
+     */
+    fun sendPushEnvelope(payloadObj: JSONObject): Boolean {
+        val creds = currentCredentials() ?: return false
+        val ws = activeWebSocket ?: return false
+        if (!handshakeAuthenticated) return false
+        val envType = payloadObj.optString("type", "rpc_request").ifBlank { "rpc_request" }
+        val wireType = if (envType == "one_soul_sync") "one_soul_sync" else "rpc_request"
+        val reqId = "w5_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val ts = System.currentTimeMillis() / 1000L
+        val payloadStr = payloadObj.toString()
+        val mac = PcTunnelCrypto.signEnvelopePayload(creds.token, reqId, ts, payloadStr)
+        val envelope = JSONObject().apply {
+            put("type", wireType)
+            put("requestId", reqId)
+            put("deviceId", creds.deviceId)
+            put("ts", ts)
+            put("payload", payloadStr)
+            put("hmac", mac)
+        }
+        return runCatching { ws.send(envelope.toString()) }.getOrDefault(false)
     }
 
     fun enqueueOrSendPriorityAction(

@@ -261,6 +261,15 @@ public class JarvisVoiceService extends Service {
         activeServiceInstance = this;
         createNotificationChannel();
         acquireWakeLock();
+        try {
+            com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel tunnel =
+                    com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.Companion.getInstance(this);
+            com.jarvis.assistant.handoff.OneSoulHandoffRuntime.Companion.getInstance(this)
+                    .attachToTunnel(tunnel);
+        } catch (Throwable t) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.INSTANCE
+                    .recordError("JarvisVoiceService", "OneSoulHandoffRuntime attach deferred", t, System.currentTimeMillis());
+        }
     }
 
     @Override

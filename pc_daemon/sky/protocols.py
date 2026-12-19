@@ -282,16 +282,33 @@ class ProcessWatcherBackend(Protocol):
     def list_processes(self) -> List[Dict[str, Any]]:
         ...
 
+    def get_process_create_time(self, pid: int) -> Optional[float]:
+        ...
+
+    def is_process_alive(self, pid: int, expected_create_time: Optional[float] = None) -> bool:
+        ...
+
 
 @runtime_checkable
 class ActivityTelemetryBackend(Protocol):
     def sample_idle_seconds(self) -> float:
         ...
 
+    def is_desktop_unlocked(self) -> bool:
+        ...
+
+    def get_active_window_info(self) -> Tuple[str, str]:
+        """Returns `(app_name, window_title)` for foreground window."""
+        ...
+
 
 @runtime_checkable
 class AudioSessionBackend(Protocol):
     def set_media_ducking(self, ducked: bool, reason: str = "") -> bool:
+        ...
+
+    def list_active_audio_sessions(self) -> List[Dict[str, Any]]:
+        """Returns list of `{pid, app_name, state, peak, muted}` dicts."""
         ...
 
 

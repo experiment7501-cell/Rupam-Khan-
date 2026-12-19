@@ -937,6 +937,54 @@ object AssistantPersonality {
             )
         )
 
+        // Wave 5 Cross-Device Handoff, PC Task Watcher & Multi-Step PC Chain Tools
+        arr.put(
+            fn(
+                name = "handoff_teleport",
+                description = "Teleport the active YouTube video (exact timestamp), webpage URL, or selected text seamlessly between Phone and PC.",
+                properties = mapOf(
+                    "direction" to prop("string", "Teleport direction", enumValues = listOf("phone_to_pc", "pc_to_phone")),
+                    "kind" to prop("string", "Payload kind", enumValues = listOf("auto", "youtube", "url", "text")),
+                    "url" to prop("string", "Optional URL to teleport"),
+                    "text" to prop("string", "Optional text to type at PC cursor (Tier B)")
+                ),
+                required = listOf("direction")
+            )
+        )
+        arr.put(
+            fn(
+                name = "arm_pc_task_watcher",
+                description = "Watch a PC download folder, exact file path, or running process PID and proactively speak when it finishes.",
+                properties = mapOf(
+                    "mode" to prop("string", "Watcher mode", enumValues = listOf("download_dir", "exact_file", "process_exit")),
+                    "target" to prop("string", "File path or PID (leave empty for download_dir)"),
+                    "label" to prop("string", "Short human label for the watched task")
+                ),
+                required = listOf("mode")
+            )
+        )
+        arr.put(
+            fn(
+                name = "disarm_pc_task_watcher",
+                description = "Cancel an active PC task watcher by ID or '*' to cancel all.",
+                properties = mapOf(
+                    "watcher_id" to prop("string", "Watcher ID to cancel or '*' for all")
+                ),
+                required = listOf("watcher_id")
+            )
+        )
+        arr.put(
+            fn(
+                name = "run_pc_chain",
+                description = "Run a multi-step verified workflow chain on the paired Windows PC with live progress and phone-or-PC Tier-C approvals.",
+                properties = mapOf(
+                    "goal" to prop("string", "Natural language description of the PC workflow"),
+                    "steps_json" to prop("string", "JSON array of step objects with action and arguments")
+                ),
+                required = listOf("goal")
+            )
+        )
+
         // Expose up to 20 discovered PC Companion MCP tools directly with Gemini-safe schemas
         pcTools.take(20).forEach { tool ->
             val safeName = "pc_${tool.name.replace(Regex("[^a-zA-Z0-9_]"), "_")}"

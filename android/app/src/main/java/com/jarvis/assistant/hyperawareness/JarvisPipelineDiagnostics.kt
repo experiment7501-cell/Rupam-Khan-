@@ -96,7 +96,24 @@ data class LastTurnPipelineSnapshot(
     val androidZeroLieRetries: Long = 0L,
     val androidScrollAndFindRuns: Long = 0L,
     val androidAutonomousGoalsRun: Long = 0L,
-    val androidTierCConfirmBlocks: Long = 0L
+    val androidTierCConfirmBlocks: Long = 0L,
+    // Wave 5 — Live 2-Way One-Soul, Ritual Arbitrator, Handoff, Task Watcher & Proactive Auto-Mic
+    val oneSoulInboundPcMerges: Long = 0L,
+    val oneSoulConnectAutoPushes: Long = 0L,
+    val oneSoulEchoLoopsPrevented: Long = 0L,
+    val oneSoulOutboxFlushes: Long = 0L,
+    val ritualArbitratorPcRoutes: Long = 0L,
+    val ritualArbitratorPhoneFallbacks: Long = 0L,
+    val ritualPcFrictionSkips: Long = 0L,
+    val pcPatternProposalsQueued: Long = 0L,
+    val handoffTeleportsReceived: Long = 0L,
+    val handoffTeleportsSent: Long = 0L,
+    val handoffFilesSha256Verified: Long = 0L,
+    val taskWatcherAnnouncements: Long = 0L,
+    val taskWatcherShieldBlocks: Long = 0L,
+    val proactiveAutoMicOpens: Long = 0L,
+    val proactiveAutoMicSpeechExtensions: Long = 0L,
+    val approvalCrossDeviceCancels: Long = 0L
 )
 
 /**

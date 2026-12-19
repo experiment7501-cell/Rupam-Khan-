@@ -82,6 +82,12 @@ SKY_PRIMITIVE_ACTIONS = frozenset(
         "sky_execute_shortcut",
         "sky_mouse_keyboard_act",
         "sky_resume_yielded_chain",
+        "sky_pc_activity_snapshot",
+        "sky_task_watcher_arm",
+        "sky_task_watcher_disarm",
+        "sky_execute_ritual",
+        "sky_handoff_pull_request",
+        "sky_handoff_teleport",
     }
 )
 
@@ -520,6 +526,25 @@ class RiskGateClassifier:
             elif action_lower == "sky_resume_yielded_chain":
                 tier = TIER_A
                 reasons.append("sky_resume_yielded_chain_tier_a")
+            elif action_lower in (
+                "sky_pc_activity_snapshot",
+                "sky_task_watcher_arm",
+                "sky_task_watcher_disarm",
+                "sky_execute_ritual",
+                "sky_handoff_pull_request",
+            ):
+                tier = TIER_A
+                reasons.append(f"sky_wave5_tier_a:{action_lower}")
+            elif action_lower == "sky_handoff_teleport":
+                ho_dir = str(raw_args.get("direction") or "").strip().lower()
+                ho_kind = str(raw_args.get("kind") or "").strip().lower()
+                if ho_dir == "phone_to_pc" and ho_kind == "text":
+                    tier = TIER_B
+                    reversible = True
+                    reasons.append("sky_handoff_text_inject_tier_b")
+                else:
+                    tier = TIER_A
+                    reasons.append("sky_handoff_teleport_tier_a")
             else:
                 # uia_act / vision_som_act / sky_youtube_* start at TIER_A, upgraded by D2-D5 below
                 sub_op = str(raw_args.get("pattern") or raw_args.get("op") or "invoke").strip().lower()
@@ -643,6 +668,7 @@ class ApprovalCoordinator:
         hud_prompt_cb: Optional[Callable[[str, str, float, Dict[str, Any]], None]] = None,
         hud_resolved_cb: Optional[Callable[[str, str], None]] = None,
         phone_push_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        phone_resolved_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
         has_active_phone_tunnel_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -652,6 +678,7 @@ class ApprovalCoordinator:
         self._hud_prompt_cb = hud_prompt_cb
         self._hud_resolved_cb = hud_resolved_cb
         self._phone_push_cb = phone_push_cb
+        self._phone_resolved_cb = phone_resolved_cb
         self._has_active_phone_tunnel_fn = has_active_phone_tunnel_fn
 
         self._pending: Dict[str, _PendingApproval] = {}
@@ -674,10 +701,13 @@ class ApprovalCoordinator:
         self,
         push_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
         has_tunnel_fn: Optional[Callable[[], bool]] = None,
+        resolved_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> None:
         with self._lock:
             self._phone_push_cb = push_cb
             self._has_active_phone_tunnel_fn = has_tunnel_fn
+            if resolved_cb is not None:
+                self._phone_resolved_cb = resolved_cb
 
     @property
     def timeouts_count(self) -> int:
@@ -745,8 +775,14 @@ class ApprovalCoordinator:
         wire_payload = {
             "type": "sky_approval_request",
             "approvalId": aid,
+            "approval_id": aid,
+            "chain_id": str(clean_meta.get("chain_id") or ""),
             "prompt": clean_prompt,
+            "summary": clean_prompt,
+            "tier": str(clean_meta.get("tier") or TIER_C),
             "timeoutSec": eff_timeout,
+            "expires_in_sec": eff_timeout,
+            "timestamp_ms": int(time.time() * 1000),
             "buttons": ["Approve", "Cancel"],
             "metadata": clean_meta,
         }
@@ -844,6 +880,7 @@ class ApprovalCoordinator:
             timer = pending.timer
             pending.timer = None
             resolved_cb = self._hud_resolved_cb
+            phone_resolved_cb = self._phone_resolved_cb
 
         if timer is not None:
             timer.cancel()
@@ -862,6 +899,19 @@ class ApprovalCoordinator:
         if resolved_cb is not None:
             try:
                 resolved_cb(target_id, norm)
+            except Exception:
+                pass
+        if phone_resolved_cb is not None:
+            try:
+                phone_resolved_cb(
+                    {
+                        "type": "sky_approval_resolved",
+                        "approval_id": target_id,
+                        "status": norm.lower(),
+                        "resolved_by": source,
+                        "timestamp_ms": int(time.time() * 1000),
+                    }
+                )
             except Exception:
                 pass
         return True

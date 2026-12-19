@@ -769,6 +769,70 @@ class NativeToolExecutor(
                     .put("tree", snap.toPromptTree())
             }
 
+            "handoff_teleport" -> {
+                val runtime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val direction = args.optString("direction", "phone_to_pc").trim().lowercase()
+                val kind = args.optString("kind", "auto").trim().lowercase()
+                if (direction == "pc_to_phone") {
+                    val ok = runtime.requestPullFromPc(kind = kind)
+                    JSONObject()
+                        .put("ok", ok)
+                        .put("direction", "pc_to_phone")
+                        .put("kind", kind)
+                        .put("message", if (ok) "PC se pull request bhej diya." else "PC tunnel connected nahi hai.")
+                } else {
+                    val ok = runtime.sendTeleportToPc(
+                        kind = kind,
+                        url = args.optString("url", ""),
+                        text = args.optString("text", "")
+                    )
+                    JSONObject()
+                        .put("ok", ok)
+                        .put("direction", "phone_to_pc")
+                        .put("kind", kind)
+                        .put("message", if (ok) "PC pe teleport bhej diya." else "PC tunnel connected nahi hai.")
+                }
+            }
+
+            "arm_pc_task_watcher" -> {
+                val runtime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val mode = args.optString("mode", "download_dir").trim().lowercase()
+                val target = args.optString("target", "").trim()
+                val label = args.optString("label", mode).trim()
+                val ok = runtime.armPcTaskWatcher(mode = mode, target = target, label = label)
+                JSONObject()
+                    .put("ok", ok)
+                    .put("mode", mode)
+                    .put("label", label)
+                    .put("message", if (ok) "PC task watcher set kar diya — finish hote hi bata dunga." else "PC tunnel connected nahi hai.")
+            }
+
+            "disarm_pc_task_watcher" -> {
+                val runtime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val watcherId = args.optString("watcher_id", "*").trim().ifBlank { "*" }
+                val ok = runtime.disarmPcTaskWatcher(watcherId)
+                JSONObject()
+                    .put("ok", ok)
+                    .put("watcher_id", watcherId)
+                    .put("message", if (ok) "PC task watcher band kar diya." else "PC tunnel connected nahi hai.")
+            }
+
+            "run_pc_chain" -> {
+                val runtime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val goal = args.optString("goal", "").trim()
+                val rawSteps = args.optString("steps_json", "[]").trim()
+                val stepsArr = runCatching { org.json.JSONArray(rawSteps) }.getOrDefault(org.json.JSONArray())
+                val chainPayload = JSONObject()
+                    .put("chainId", "mob_ch_${System.currentTimeMillis()}")
+                    .put("goal", goal)
+                    .put("steps", stepsArr)
+                val ok = runtime.runPcChain(chainPayload)
+                JSONObject()
+                    .put("ok", ok)
+                    .put("goal", goal)
+                    .put("message", if (ok) "PC pe multi-step workflow start kar diya." else "PC tunnel connected nahi hai.")
+            }
+
             "execute_macro_plan" -> {
                 val cmd = args.optString("command", args.optString("goal", "")).trim()
                 val summary = args.optString("summary", "").trim()
