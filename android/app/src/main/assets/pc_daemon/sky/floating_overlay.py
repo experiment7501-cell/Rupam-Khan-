@@ -6,9 +6,10 @@ Architecture guarantees:
 - Warm Terracotta Clay Sky Bar with Win32 `WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`.
 - Snapshots `last_target_hwnd`, element, and selection BEFORE displaying the HUD.
 - Clamps overlay strictly inside active monitor work area (dual/negative-X/150%/200% DPI).
-- Deadlock-proof Tier C `Approve / Cancel` returning a non-blocking `concurrent.futures.Future`
-  (default `30s` bounded timeout, injectable, instant `CANCELLED` on `Esc x 2` / shutdown).
-- Bounded in-RAM `UndoStack` (max 10 entries, 10m TTL, firewall-scrubbed, cleared on stop).
+- Delegates Tier C `Approve / Cancel` directly to the single process-wide
+  `ApprovalCoordinator` (`45.0s` fail-safe, instant `CANCELLED` on `Esc x 2` / shutdown)
+  and delegates all undo operations directly to the single process-wide
+  `UnifiedUndoStack` (max 20 entries, 15m TTL, cleared on stop).
 - `ZeroCopyTransformService`:
   * UIPI + Layer 1-3 privacy gate BEFORE touching Gemini or clipboard.
   * Primary UIA `TextPattern` / `ValuePattern` path (ZERO clipboard touch!).
@@ -24,17 +25,15 @@ Architecture guarantees:
 
 from __future__ import annotations
 
-from collections import deque
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import logging
 import queue
 import re
-import secrets
 import sys
 import threading
 import time
-from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from .continuity_engine import (
     CONTINUITY_BAN_REGEX,
@@ -57,10 +56,14 @@ from .protocols import (
     Rect,
     ResilientClipboardBackend,
     UiaBackend,
-    UndoEntry,
     VisionModelTransport,
     WindowIntegrityBackend,
     WindowSnapshot,
+)
+from .risk_gate_and_undo import (
+    ApprovalCoordinator,
+    DEFAULT_APPROVAL_TIMEOUT_SEC,
+    UnifiedUndoStack,
 )
 from .uia_engine import LazyWindowIntegrityBackend
 from .vision_som_engine import UrllibGeminiGenerateTransport
@@ -84,10 +87,7 @@ SKY_BAR_WARN = "#D98A3C"
 SKY_BAR_ABORT = "#B84A39"
 
 DEFAULT_OVERLAY_WIDTH = 460
-DEFAULT_OVERLAY_HEIGHT = 76
-DEFAULT_APPROVAL_TIMEOUT_SEC = 30.0
-DEFAULT_UNDO_MAX_ENTRIES = 10
-DEFAULT_UNDO_TTL_SEC = 600.0
+DEFAULT_OVERLAY_HEIGHT = 84
 DEFAULT_MODIFIER_WAIT_SEC = 0.120
 DEFAULT_CLIPBOARD_RETRIES = 5
 DEFAULT_CLIPBOARD_RETRY_BACKOFF_SEC = 0.025
@@ -375,79 +375,14 @@ class LazyWin32ClipboardBackend:
         return True
 
 
-class UndoStack:
-    """Bounded in-RAM UndoStack (max 10 entries, 10m TTL, firewall-scrubbed, cleared on stop)."""
-
-    def __init__(
-        self,
-        max_entries: int = DEFAULT_UNDO_MAX_ENTRIES,
-        ttl_sec: float = DEFAULT_UNDO_TTL_SEC,
-        firewall: Optional[PcPrivacyFirewall] = None,
-        clock_fn: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._lock = threading.RLock()
-        self._max_entries = max(1, int(max_entries))
-        self._ttl_sec = max(1.0, float(ttl_sec))
-        self._firewall = firewall or PcPrivacyFirewall()
-        self._clock_fn = clock_fn
-        self._entries: Deque[UndoEntry] = deque(maxlen=self._max_entries)
-
-    def _prune_expired_locked(self) -> None:
-        now = self._clock_fn()
-        kept = [e for e in self._entries if (now - e.created_at_mono) <= self._ttl_sec]
-        self._entries.clear()
-        for e in kept[-self._max_entries:]:
-            self._entries.append(e)
-
-    def push(
-        self,
-        hwnd: int,
-        window_title: str,
-        previous_text: str,
-        new_text: str,
-        method_used: str,
-        target_node_id: Optional[int] = None,
-    ) -> UndoEntry:
-        clean_prev = self._firewall.scrub_text(previous_text).sanitized_text
-        clean_new = self._firewall.scrub_text(new_text).sanitized_text
-        clean_title = self._firewall.scrub_text(window_title).sanitized_text
-        entry = UndoEntry(
-            entry_id=f"undo_{secrets.token_hex(4)}",
-            hwnd=int(hwnd),
-            window_title=clean_title,
-            previous_text=clean_prev,
-            new_text=clean_new,
-            method_used=method_used,
-            created_at_mono=self._clock_fn(),
-            created_at_ms=int(time.time() * 1000),
-            target_node_id=target_node_id,
-        )
-        with self._lock:
-            self._prune_expired_locked()
-            self._entries.append(entry)
-        return entry
-
-    def pop_latest(self) -> Optional[UndoEntry]:
-        with self._lock:
-            self._prune_expired_locked()
-            if not self._entries:
-                return None
-            return self._entries.pop()
-
-    def size(self) -> int:
-        with self._lock:
-            self._prune_expired_locked()
-            return len(self._entries)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-
 class FloatingSkyOverlay:
     """
     Thread-safe warm Terracotta Clay Floating Sky Bar driven EXCLUSIVELY by `queue.Queue`
     on one dedicated `OverlayThread` (ZERO cross-thread Tk calls).
+
+    Strictly delegates:
+    - All Tier C Approve/Cancel waits to the single process-wide `ApprovalCoordinator` (`45.0s` fail-safe).
+    - All Undo entries to the single process-wide `UnifiedUndoStack` (max 20 entries, 15m TTL).
     """
 
     def __init__(
@@ -459,6 +394,9 @@ class FloatingSkyOverlay:
         approval_timeout_sec: float = DEFAULT_APPROVAL_TIMEOUT_SEC,
         enable_tk: bool = False,
         clock_fn: Callable[[], float] = time.monotonic,
+        undo_stack: Optional[UnifiedUndoStack] = None,
+        approval_coordinator: Optional[ApprovalCoordinator] = None,
+        undo_action_cb: Optional[Callable[..., Dict[str, Any]]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.backend: OverlayWindowBackend = backend or LazyWin32OverlayBackend()
@@ -468,6 +406,7 @@ class FloatingSkyOverlay:
         self._approval_timeout_sec = max(0.05, float(approval_timeout_sec))
         self._enable_tk = bool(enable_tk) and sys.platform == "win32"
         self._clock_fn = clock_fn
+        self._undo_action_cb = undo_action_cb
 
         self._cmd_queue: "queue.Queue[Tuple[str, Dict[str, Any]]]" = queue.Queue()
         self._thread: Optional[threading.Thread] = None
@@ -480,18 +419,65 @@ class FloatingSkyOverlay:
         self._last_snapshot: Optional[WindowSnapshot] = None
         self._visible: bool = False
 
-        self._pending_approval_lock = threading.RLock()
-        self._pending_approval_future: Optional[Future[str]] = None
-        self._pending_approval_timer: Optional[threading.Timer] = None
-        self._approval_timeouts_count: int = 0
+        # Single unified undo stack & single approval coordinator (injected by daemon in production)
+        self.unified_undo_stack: UnifiedUndoStack = undo_stack or UnifiedUndoStack(
+            firewall=self.firewall,
+            clock_fn=self._clock_fn,
+        )
+        self.approval_coordinator: ApprovalCoordinator = approval_coordinator or ApprovalCoordinator(
+            firewall=self.firewall,
+            timeout_sec=self._approval_timeout_sec,
+            clock_fn=self._clock_fn,
+        )
+        self.approval_coordinator.set_hud_callbacks(
+            prompt_cb=self._on_coordinator_approval_prompt,
+            resolved_cb=self._on_coordinator_approval_resolved,
+        )
 
-        self.undo_stack = UndoStack(firewall=self.firewall, clock_fn=self._clock_fn)
         self._cancel_cb = self._on_abort_signal
         self.abort_token.add_cancel_listener(self._cancel_cb)
 
+    def _on_coordinator_approval_prompt(
+        self,
+        approval_id: str,
+        clean_prompt: str,
+        eff_timeout: float,
+        metadata: Dict[str, Any],
+    ) -> None:
+        self._enqueue(
+            "show_approval",
+            {
+                "payload": {
+                    "status": "approval_required",
+                    "approvalId": approval_id,
+                    "message": clean_prompt,
+                    "buttons": ["Approve", "Cancel", "Undo Last"],
+                    "accent": SKY_BAR_WARN,
+                    "timeoutSec": eff_timeout,
+                    "metadata": metadata,
+                }
+            },
+        )
+
+    def _on_coordinator_approval_resolved(self, approval_id: str, decision: str) -> None:
+        self._enqueue(
+            "update_hud",
+            {
+                "payload": {
+                    "status": f"approval_{decision.lower()}",
+                    "approvalId": approval_id,
+                    "message": decision,
+                }
+            },
+        )
+
     def _on_abort_signal(self, generation: int, reason: str) -> None:
-        self.resolve_pending_approval("CANCELLED", from_timeout=False)
+        self.approval_coordinator.cancel_all(reason="CANCELLED", source="esc_abort")
         self.hide(reason=reason)
+
+    def set_undo_action_callback(self, cb: Optional[Callable[..., Dict[str, Any]]]) -> None:
+        with self._lock:
+            self._undo_action_cb = cb
 
     def start(self) -> None:
         with self._lock:
@@ -502,8 +488,8 @@ class FloatingSkyOverlay:
             self._thread.start()
 
     def stop(self) -> None:
-        self.resolve_pending_approval("CANCELLED", from_timeout=False)
-        self.undo_stack.clear()
+        self.approval_coordinator.cancel_all(reason="CANCELLED", source="overlay_stop")
+        self.unified_undo_stack.clear()
         with self._lock:
             if not self._running and self._thread is None:
                 return
@@ -557,9 +543,15 @@ class FloatingSkyOverlay:
             return self._visible
 
     @property
+    def undo_stack(self) -> UnifiedUndoStack:
+        """Direct alias to the single process-wide `UnifiedUndoStack` (zero shadow stack)."""
+        return self.unified_undo_stack
+
+    @property
     def approval_timeouts_count(self) -> int:
-        with self._pending_approval_lock:
-            return self._approval_timeouts_count
+        return self.approval_coordinator.timeouts_count
+
+
 
     def _enqueue(self, cmd: str, payload: Optional[Dict[str, Any]] = None) -> None:
         self._cmd_queue.put((cmd, dict(payload or {})))
@@ -648,59 +640,41 @@ class FloatingSkyOverlay:
         self,
         prompt: str,
         timeout_sec: Optional[float] = None,
+        approval_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Future[str]:
-        """
-        Non-blocking Tier C Approve/Cancel request returning `concurrent.futures.Future[str]`.
-        Resolves to `"APPROVED"`, `"CANCELLED"`, or `"TIMEOUT"` — caller awaits via
-        `asyncio.wrap_future(fut)` on the event loop (NEVER blocking `.result()` on loop thread!).
-        """
-        self.resolve_pending_approval("CANCELLED", from_timeout=False)
-        eff_timeout = self._approval_timeout_sec if timeout_sec is None else max(0.02, float(timeout_sec))
-        fut: Future[str] = Future()
-        clean_prompt = self.firewall.scrub_text(prompt).sanitized_text
-
-        def _on_timeout() -> None:
-            self.resolve_pending_approval("TIMEOUT", from_timeout=True)
-
-        timer = threading.Timer(eff_timeout, _on_timeout)
-        timer.daemon = True
-        with self._pending_approval_lock:
-            self._pending_approval_future = fut
-            self._pending_approval_timer = timer
-        timer.start()
-
-        self._enqueue(
-            "show_approval",
-            {
-                "payload": {
-                    "status": "approval_required",
-                    "message": clean_prompt,
-                    "buttons": ["Approve", "Cancel"],
-                    "accent": SKY_BAR_WARN,
-                    "timeoutSec": eff_timeout,
-                }
-            },
+        """Delegates directly to the single process-wide `ApprovalCoordinator` (45.0s fail-safe)."""
+        return self.approval_coordinator.request_approval_future(
+            prompt,
+            timeout_sec=self._approval_timeout_sec if timeout_sec is None else timeout_sec,
+            approval_id=approval_id,
+            metadata=metadata,
         )
-        return fut
 
-    def resolve_pending_approval(self, decision: str, from_timeout: bool = False) -> bool:
-        norm = str(decision or "CANCELLED").strip().upper()
-        if norm not in ("APPROVED", "CANCELLED", "TIMEOUT"):
-            norm = "CANCELLED"
-        with self._pending_approval_lock:
-            fut = self._pending_approval_future
-            timer = self._pending_approval_timer
-            self._pending_approval_future = None
-            self._pending_approval_timer = None
-            if from_timeout and fut is not None and not fut.done():
-                self._approval_timeouts_count += 1
-        if timer is not None:
-            timer.cancel()
-        if fut is not None and not fut.done():
-            fut.set_result(norm)
-            self._enqueue("update_hud", {"payload": {"status": f"approval_{norm.lower()}", "message": norm}})
-            return True
-        return False
+    def resolve_pending_approval(
+        self,
+        decision: str,
+        approval_id: Optional[str] = None,
+        source: str = "pc_hud",
+    ) -> bool:
+        """Resolves the active `ApprovalCoordinator` prompt directly (atomic single-winner)."""
+        return self.approval_coordinator.resolve(approval_id, decision, source=source)
+
+    def trigger_hud_approve(self, approval_id: Optional[str] = None) -> bool:
+        """Wired to the floating HUD `Approve` button (`source='pc_hud'`)."""
+        return self.approval_coordinator.resolve(approval_id, "APPROVED", source="pc_hud")
+
+    def trigger_hud_cancel(self, approval_id: Optional[str] = None) -> bool:
+        """Wired to the floating HUD `Cancel` button (`source='pc_hud'`)."""
+        return self.approval_coordinator.resolve(approval_id, "CANCELLED", source="pc_hud")
+
+    def trigger_hud_undo_last(self, force: bool = False) -> Dict[str, Any]:
+        """Wired to the floating HUD `Undo Last` button driving the single `UnifiedUndoStack`."""
+        with self._lock:
+            cb = self._undo_action_cb
+        if cb is not None:
+            return cb(force=force)
+        return self.unified_undo_stack.undo_last(force=force)
 
     def flush_queue_for_sync(self, timeout_sec: float = 0.5) -> bool:
         """Deterministic barrier helper (used in tests) ensuring all queued overlay commands ran."""
@@ -722,12 +696,41 @@ class FloatingSkyOverlay:
                 tk_root.overrideredirect(True)
                 tk_root.attributes("-topmost", True)
                 tk_root.configure(bg=SKY_BAR_BG)
-                tk_label = tk.Label(tk_root, text="", bg=SKY_BAR_BG, fg=SKY_BAR_TEXT, padx=14, pady=8)
-                tk_label.pack(fill="both", expand=True)
+                row = tk.Frame(tk_root, bg=SKY_BAR_BG)
+                row.pack(fill="both", expand=True, padx=10, pady=6)
+                tk_label = tk.Label(row, text="", bg=SKY_BAR_BG, fg=SKY_BAR_TEXT, anchor="w")
+                tk_label.pack(side="left", fill="both", expand=True, padx=(0, 8))
+                btn_row = tk.Frame(row, bg=SKY_BAR_BG)
+                btn_row.pack(side="right")
+                tk.Button(
+                    btn_row,
+                    text="Approve",
+                    bg=SKY_BAR_ACCENT,
+                    fg=SKY_BAR_TEXT,
+                    relief="flat",
+                    command=self.trigger_hud_approve,
+                ).pack(side="left", padx=2)
+                tk.Button(
+                    btn_row,
+                    text="Cancel",
+                    bg=SKY_BAR_SURFACE,
+                    fg=SKY_BAR_SUBTEXT,
+                    relief="flat",
+                    command=self.trigger_hud_cancel,
+                ).pack(side="left", padx=2)
+                tk.Button(
+                    btn_row,
+                    text="Undo Last",
+                    bg=SKY_BAR_SURFACE,
+                    fg=SKY_BAR_TEXT,
+                    relief="flat",
+                    command=self.trigger_hud_undo_last,
+                ).pack(side="left", padx=2)
                 tk_root.withdraw()
             except Exception as exc:
                 LOGGER.debug("Tk unavailable on OverlayThread; continuing with backend mode: %s", exc)
                 tk_root = None
+
 
         try:
             while True:
@@ -1169,45 +1172,23 @@ class ZeroCopyTransformService:
             if orig_clipboard is not None:
                 self._restore_clipboard_safely(orig_clipboard)
 
-    def undo_last(self) -> Dict[str, Any]:
-        entry = self.overlay.undo_stack.pop_latest()
-        if entry is None:
-            return {"ok": False, "error": "UNDO_STACK_EMPTY"}
-
-        if entry.method_used == "uia" and self.uia_backend is not None and entry.target_node_id is not None:
-            res = self.uia_backend.invoke_semantic_pattern(
-                entry.hwnd,
-                entry.target_node_id,
-                "ValuePattern",
-                value=entry.previous_text,
-            )
-            if res.ok:
-                with self._lock:
-                    self._undo_actions_completed += 1
-                msg = self.overlay.show_feedback("undo_done")
-                return {"ok": True, "entryId": entry.entry_id, "methodUsed": "uia", "hudMessage": msg}
-
-        # Fallback clipboard undo restoring original clipboard afterward
-        orig: Optional[ClipboardSnapshot] = None
-        if not self.overlay.backend.is_window_valid(entry.hwnd) or int(self.overlay.backend.get_active_hwnd()) != entry.hwnd:
+    def undo_last(self, force: bool = False) -> Dict[str, Any]:
+        """Delegates directly to the single process-wide `UnifiedUndoStack`."""
+        res = self.overlay.unified_undo_stack.undo_last(
+            force=force,
+            uia_backend=self.uia_backend,
+            clipboard_backend=self.clipboard_backend,
+            input_backend=self.input_backend,
+            active_hwnd_fn=self.overlay.backend.get_active_hwnd,
+            is_window_valid_fn=self.overlay.backend.is_window_valid,
+            restore_clipboard_fn=self._restore_clipboard_safely,
+            open_clipboard_fn=self._open_clipboard_with_retry,
+        )
+        if res.get("wrongWindowPrevented"):
             with self._lock:
                 self._wrong_window_paste_prevented += 1
-            return {"ok": False, "entryId": entry.entry_id, "wrongWindowPrevented": True, "error": "WRONG_WINDOW_ACTIVE"}
-
-        try:
-            if not self._open_clipboard_with_retry():
-                return {"ok": False, "entryId": entry.entry_id, "error": "CLIPBOARD_OPEN_FAILED"}
-            try:
-                orig = self.clipboard_backend.read_snapshot()
-                self.clipboard_backend.write_unicode_text(entry.previous_text)
-            finally:
-                self.clipboard_backend.close_clipboard()
-            if self.input_backend is not None:
-                self.input_backend.send_hotkey(("ctrl", "v"))
+        if res.get("ok"):
             with self._lock:
                 self._undo_actions_completed += 1
-            msg = self.overlay.show_feedback("undo_done")
-            return {"ok": True, "entryId": entry.entry_id, "methodUsed": "clipboard", "hudMessage": msg}
-        finally:
-            if orig is not None:
-                self._restore_clipboard_safely(orig)
+            res["hudMessage"] = self.overlay.show_feedback("undo_done")
+        return res

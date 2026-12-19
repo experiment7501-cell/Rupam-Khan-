@@ -62,6 +62,10 @@ from kill_switch import KillSwitchController, KillSwitchEvent
 from ptt_overlay import PttOverlayController
 from sky import (
     AbortToken,
+    ApprovalCoordinator,
+    CrossAppPlanActVerifyEngine,
+    DEFAULT_APPROVAL_TIMEOUT_SEC,
+    DefaultStepExecutor,
     FloatingSkyOverlay,
     GlobalHotkeyHub,
     PcContinuityEngine,
@@ -69,6 +73,9 @@ from sky import (
     PcModelOfflineError,
     PcPrivacyFirewall,
     Rect,
+    RiskGateClassifier,
+    UnifiedUndoStack,
+    UntrustedUiSanitizer,
     VisionSomEngine,
     WindowsUiaEngine,
     ZeroCopyTransformService,
@@ -695,6 +702,11 @@ class JarvisPcDaemonServer:
         hotkey_hub: Optional[GlobalHotkeyHub] = None,
         floating_overlay: Optional[FloatingSkyOverlay] = None,
         transform_service: Optional[ZeroCopyTransformService] = None,
+        unified_undo_stack: Optional[UnifiedUndoStack] = None,
+        ui_sanitizer: Optional[UntrustedUiSanitizer] = None,
+        risk_classifier: Optional[RiskGateClassifier] = None,
+        approval_coordinator: Optional[ApprovalCoordinator] = None,
+        cross_app_chainer: Optional[CrossAppPlanActVerifyEngine] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -744,6 +756,8 @@ class JarvisPcDaemonServer:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._active_clients: Set[Any] = set()
         self._push_clients: Set[Any] = set()
+        self._client_send_locks: Dict[Any, asyncio.Lock] = {}
+        self._background_chain_tasks: Set[asyncio.Task[Any]] = set()
         self._synced_skills: Dict[str, Dict[str, Any]] = {}
         self._processed_event_ids: Set[str] = set()
         self._ws_server: Any = None
@@ -755,16 +769,38 @@ class JarvisPcDaemonServer:
         self.actual_wss_port: int = self.wss_port
         self.actual_udp_port: int = self.udp_port
 
-        # V7.5 Sky-Mode Wave 2 Runtime Stack (shared AbortToken, 1 keyboard hook, queue Tk thread)
+        # V7.5 Sky-Mode Wave 2 + Wave 3 Single Process-Wide Runtime Stack
         self.abort_token: AbortToken = abort_token or AbortToken()
+        self.ui_sanitizer: UntrustedUiSanitizer = ui_sanitizer or UntrustedUiSanitizer(firewall=self.privacy_firewall)
+        self.risk_classifier: RiskGateClassifier = risk_classifier or RiskGateClassifier()
+        if floating_overlay is not None:
+            self.floating_overlay = floating_overlay
+            self.unified_undo_stack: UnifiedUndoStack = unified_undo_stack or floating_overlay.unified_undo_stack
+            self.approval_coordinator: ApprovalCoordinator = approval_coordinator or floating_overlay.approval_coordinator
+            self.floating_overlay.unified_undo_stack = self.unified_undo_stack
+            self.floating_overlay.approval_coordinator = self.approval_coordinator
+            self.approval_coordinator.set_hud_callbacks(
+                prompt_cb=self.floating_overlay._on_coordinator_approval_prompt,
+                resolved_cb=self.floating_overlay._on_coordinator_approval_resolved,
+            )
+        else:
+            self.unified_undo_stack = unified_undo_stack or UnifiedUndoStack(firewall=self.privacy_firewall)
+            self.approval_coordinator = approval_coordinator or ApprovalCoordinator(
+                firewall=self.privacy_firewall,
+                timeout_sec=DEFAULT_APPROVAL_TIMEOUT_SEC,
+            )
+            self.floating_overlay = FloatingSkyOverlay(
+                continuity_engine=self.continuity_engine,
+                firewall=self.privacy_firewall,
+                abort_token=self.abort_token,
+                approval_timeout_sec=DEFAULT_APPROVAL_TIMEOUT_SEC,
+                undo_stack=self.unified_undo_stack,
+                approval_coordinator=self.approval_coordinator,
+            )
+
         self.vision_engine: VisionSomEngine = vision_engine or VisionSomEngine(
             firewall=self.privacy_firewall,
             model_resolver=self.model_resolver,
-            abort_token=self.abort_token,
-        )
-        self.floating_overlay: FloatingSkyOverlay = floating_overlay or FloatingSkyOverlay(
-            continuity_engine=self.continuity_engine,
-            firewall=self.privacy_firewall,
             abort_token=self.abort_token,
         )
         self.transform_service: ZeroCopyTransformService = transform_service or ZeroCopyTransformService(
@@ -775,11 +811,37 @@ class JarvisPcDaemonServer:
             uia_backend=getattr(self.uia_engine, "backend", None),
             abort_token=self.abort_token,
         )
+        self.floating_overlay.set_undo_action_callback(self._execute_unified_undo_sync)
+        self.approval_coordinator.set_phone_callbacks(
+            push_cb=self._on_approval_request_phone_push_sync,
+            has_tunnel_fn=lambda: bool(self._push_clients),
+        )
+        self.default_step_executor: DefaultStepExecutor = DefaultStepExecutor(
+            exec_ctx=self.exec_ctx,
+            undo_stack=self.unified_undo_stack,
+            uia_engine=self.uia_engine,
+            vision_engine=self.vision_engine,
+            transform_service=self.transform_service,
+        )
+        self.cross_app_chainer: CrossAppPlanActVerifyEngine = cross_app_chainer or CrossAppPlanActVerifyEngine(
+            firewall=self.privacy_firewall,
+            sanitizer=self.ui_sanitizer,
+            risk_classifier=self.risk_classifier,
+            approval_coordinator=self.approval_coordinator,
+            undo_stack=self.unified_undo_stack,
+            model_resolver=self.model_resolver,
+            continuity_engine=self.continuity_engine,
+            abort_token=self.abort_token,
+            default_executor=self.default_step_executor,
+            hud_update_cb=lambda msg, st: self.floating_overlay.update_hud(msg, status=st),
+        )
         self.hotkey_hub: GlobalHotkeyHub = hotkey_hub or GlobalHotkeyHub(
             abort_token=self.abort_token,
         )
         self._sky_router_commands_dispatched: int = 0
+        self._wave3_router_dispatches: int = 0
         self._sky_wave2_started: bool = False
+        self._sky_wave3_started: bool = False
         self.hotkey_hub.add_summon_listener(self._on_sky_summon_from_hotkey)
         self.hotkey_hub.set_overlay_dismiss_callback(lambda: self.floating_overlay.hide(reason="ESC_DOUBLE_TAP"))
         self.hotkey_hub.set_timeline_kill_callback(self._on_sky_kill_switch_timeline)
@@ -804,6 +866,7 @@ class JarvisPcDaemonServer:
             install_keyboard_hook=not self.hotkey_hub.is_running,
         )
         self._sky_wave2_started = True
+        self._sky_wave3_started = True
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -857,8 +920,18 @@ class JarvisPcDaemonServer:
                 await client.close(1000, "daemon_shutdown")
             except Exception:
                 pass
+        # Guard #2: cleanly abort active chain, cancel pending approvals, and drain tracked background tasks
+        self.cross_app_chainer.cancel_active_chain(reason="DAEMON_STOP", from_kill_switch=False)
+        self.approval_coordinator.cancel_all(reason="CANCELLED", source="daemon_stop")
+        pending_tasks = [t for t in list(self._background_chain_tasks) if not t.done()]
+        for task in pending_tasks:
+            task.cancel()
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
+        self._background_chain_tasks.clear()
         self._active_clients.clear()
         self._push_clients.clear()
+        self._client_send_locks.clear()
         if self._ws_server is not None:
             self._ws_server.close()
             await self._ws_server.wait_closed()
@@ -868,6 +941,8 @@ class JarvisPcDaemonServer:
             await self._stdlib_server.wait_closed()
             self._stdlib_server = None
         self._sky_wave2_started = False
+        self._sky_wave3_started = False
+        self.unified_undo_stack.clear()
         self.hotkey_hub.stop()
         self.floating_overlay.stop()
         self.uia_engine.stop()
@@ -921,10 +996,86 @@ class JarvisPcDaemonServer:
             "sky_router_commands_dispatched": int(self._sky_router_commands_dispatched),
         }
 
+    def get_wave3_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 20 exact live atomic Wave 3 Sky-Mode runtime telemetry counters."""
+        c_stats = self.cross_app_chainer.stats()
+        r_stats = self.risk_classifier.stats()
+        a_stats = self.approval_coordinator.stats()
+        u_stats = self.unified_undo_stack.stats()
+        return {
+            "sky_wave3_ready": bool(self._sky_wave3_started),
+            "chains_executed": int(c_stats["chains_executed"]),
+            "chains_completed": int(c_stats["chains_completed"]),
+            "chains_self_healed": int(c_stats["chains_self_healed"]),
+            "chains_paused_blocked": int(c_stats["chains_paused_blocked"]),
+            "chains_rejected_busy": int(c_stats["chains_rejected_busy"]),
+            "chain_kill_switch_aborts": int(c_stats["chain_kill_switch_aborts"]),
+            "prompt_injections_blocked": int(self.ui_sanitizer.prompt_injections_blocked),
+            "plan_taint_escalations": int(r_stats["plan_taint_escalations"]),
+            "tier_a_auto_count": int(r_stats["tier_a_auto_count"]),
+            "tier_b_undoable_count": int(r_stats["tier_b_undoable_count"]),
+            "tier_c_approved_count": int(a_stats["tier_c_approved_count"]),
+            "tier_c_denied_count": int(a_stats["tier_c_denied_count"]),
+            "tier_c_timeout_cancels": int(a_stats["tier_c_timeout_cancels"]),
+            "tier_c_disconnect_aborts": int(a_stats["tier_c_disconnect_aborts"]),
+            "tier_cap_rejections": int(r_stats["tier_cap_rejections"]),
+            "undo_stack_depth": int(u_stats["undo_stack_depth"]),
+            "undo_restorations_count": int(u_stats["undo_restorations_count"]),
+            "undo_external_edit_guards": int(u_stats["undo_external_edit_guards"]),
+            "wave3_router_dispatches": int(self._wave3_router_dispatches),
+        }
+
     def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
         combined = dict(self.get_runtime_heartbeat())
         combined.update(self.get_wave2_heartbeat())
+        combined.update(self.get_wave3_heartbeat())
         return combined
+
+    def _execute_unified_undo_sync(self, force: bool = False, force_exdev: bool = False) -> Dict[str, Any]:
+        """Single unified undo entry point shared by HUD button, `sky_undo_last`, and `sky_undo_last_action`."""
+        top = self.unified_undo_stack.peek_latest()
+        if top is not None and top.kind in ("text_uia", "text_clipboard") and not force_exdev:
+            return self.transform_service.undo_last(force=force)
+        return self.unified_undo_stack.undo_last(
+            force=force,
+            force_exdev=force_exdev,
+            uia_backend=getattr(self.uia_engine, "backend", None),
+            clipboard_backend=self.transform_service.clipboard_backend,
+            input_backend=self.transform_service.input_backend,
+            active_hwnd_fn=self.floating_overlay.backend.get_active_hwnd,
+            is_window_valid_fn=self.floating_overlay.backend.is_window_valid,
+            restore_clipboard_fn=self.transform_service._restore_clipboard_safely,
+            open_clipboard_fn=self.transform_service._open_clipboard_with_retry,
+        )
+
+    def _on_approval_request_phone_push_sync(self, wire_payload: Dict[str, Any]) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed() or not self._push_clients:
+            return
+        asyncio.run_coroutine_threadsafe(self._push_frame_to_push_clients(wire_payload), loop)
+
+    async def _push_frame_to_push_clients(self, payload_obj: Dict[str, Any]) -> int:
+        raw = json.dumps(payload_obj, separators=(",", ":"), ensure_ascii=False)
+        delivered = 0
+        for cli in list(self._push_clients):
+            if await self._safe_send_raw(cli, raw):
+                delivered += 1
+        return delivered
+
+    async def _safe_send_raw(self, ws: Any, raw_text: str) -> bool:
+        lock = self._client_send_locks.setdefault(ws, asyncio.Lock())
+        try:
+            async with lock:
+                await ws.send(raw_text)
+            return True
+        except Exception as exc:
+            LOGGER.debug("Safe WS send skipped (client closed/disconnected): %s", exc)
+            self._push_clients.discard(ws)
+            return False
+
+    async def _safe_send_json(self, ws: Any, payload_obj: Dict[str, Any]) -> bool:
+        raw = json.dumps(payload_obj, separators=(",", ":"), ensure_ascii=False)
+        return await self._safe_send_raw(ws, raw)
 
     def _on_sky_summon_from_hotkey(self) -> None:
         hud_ctx = self.continuity_engine.build_sky_hud_context()
@@ -972,11 +1123,8 @@ class JarvisPcDaemonServer:
             raw = json.dumps(pkt, separators=(",", ":"), ensure_ascii=False)
             delivered = 0
             for cli in list(clients):
-                try:
-                    await cli.send(raw)
+                if await self._safe_send_raw(cli, raw):
                     delivered += 1
-                except Exception:
-                    self._push_clients.discard(cli)
             return delivered > 0
 
         return await self.continuity_engine.flush_outbox_async(_send_pkt)
@@ -1168,15 +1316,72 @@ class JarvisPcDaemonServer:
                 await self._flush_continuity_outbox_to_clients(target_clients=[ws])
 
             # Step 5: Process authenticated signed RPC & Delta Sync envelopes
+            # Long-running Wave 3 chains and approval waits run as tracked background tasks
+            # so `ws.recv()` stays free for same-socket `sky_approval_response` & `sky_cancel_active_chain`!
+            self._client_send_locks.setdefault(ws, asyncio.Lock())
+            session_tasks: Set[asyncio.Task[Any]] = set()
+
             while True:
                 raw_msg = await ws.recv()
                 if raw_msg is None:
                     break
                 if isinstance(raw_msg, bytes):
                     raw_msg = raw_msg.decode("utf-8", errors="ignore")
-                reply = await self._process_signed_envelope(raw_msg)
+
+                # Peek only to decide whether to run on a detached background task after full HMAC verification
+                verified_env = self._verify_and_parse_envelope(raw_msg)
+                if isinstance(verified_env, dict) and verified_env.get("type") == "rpc_response":
+                    await self._safe_send_json(ws, verified_env)
+                    continue
+
+                v_type, v_req_id, v_payload = verified_env
+                v_method = str(v_payload.get("method") or "") if v_type == "rpc_request" else ""
+                is_deferred = (
+                    v_type == "rpc_request"
+                    and (
+                        v_method in ("sky_execute_chain", "sky_cross_app_chain")
+                        or (
+                            v_method == "sky_overlay_command"
+                            and str(v_payload.get("action") or "").strip().lower() == "request_approval"
+                        )
+                    )
+                )
+                if is_deferred:
+                    async def _run_verified_deferred(
+                        _req_id: str = v_req_id,
+                        _payload: Dict[str, Any] = v_payload,
+                        _method: str = v_method,
+                    ) -> None:
+                        try:
+                            reply_obj = await self._handle_rpc_request(_req_id, _payload)
+                            sent = await self._safe_send_json(ws, reply_obj)
+                            if not sent:
+                                LOGGER.debug(
+                                    "Deferred rpc_response (%s / %s) dropped after disconnect; outbox kept.",
+                                    _method,
+                                    _req_id,
+                                )
+                            if supports_push and self.continuity_engine.outbox_depth() > 0 and ws in self._push_clients:
+                                await self._flush_continuity_outbox_to_clients(target_clients=[ws])
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            LOGGER.debug("Deferred RPC (%s) failed: %s", _method, exc)
+
+                    task = asyncio.create_task(_run_verified_deferred())
+                    session_tasks.add(task)
+                    self._background_chain_tasks.add(task)
+
+                    def _cleanup_task(done_task: asyncio.Task[Any]) -> None:
+                        session_tasks.discard(done_task)
+                        self._background_chain_tasks.discard(done_task)
+
+                    task.add_done_callback(_cleanup_task)
+                    continue
+
+                reply = await self._dispatch_verified_envelope(v_type, v_req_id, v_payload)
                 if reply is not None:
-                    await ws.send(json.dumps(reply, separators=(",", ":")))
+                    await self._safe_send_json(ws, reply)
                 if supports_push and self.continuity_engine.outbox_depth() > 0:
                     await self._flush_continuity_outbox_to_clients(target_clients=[ws])
         except Exception as exc:
@@ -1184,13 +1389,23 @@ class JarvisPcDaemonServer:
         finally:
             if authenticated:
                 self._active_clients.discard(ws)
+                was_push = ws in self._push_clients
                 self._push_clients.discard(ws)
+                self._client_send_locks.pop(ws, None)
+                if was_push:
+                    self.approval_coordinator.on_tunnel_disconnected()
+            for task in list(locals().get("session_tasks", set())):
+                if not task.done():
+                    task.cancel()
+            pending_session = list(locals().get("session_tasks", set()))
+            if pending_session:
+                await asyncio.gather(*pending_session, return_exceptions=True)
             try:
                 await ws.close()
             except Exception:
                 pass
 
-    async def _process_signed_envelope(self, raw_msg: str) -> Optional[Dict[str, Any]]:
+    def _verify_and_parse_envelope(self, raw_msg: str) -> Any:
         try:
             env = json.loads(raw_msg)
         except Exception:
@@ -1218,7 +1433,9 @@ class JarvisPcDaemonServer:
 
         # Any authenticated signed envelope refreshes the Dead-Man's Switch heartbeat
         self.dead_man_switch.record_heartbeat()
+        return (msg_type, req_id, payload)
 
+    async def _dispatch_verified_envelope(self, msg_type: str, req_id: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if msg_type == "sync_request":
             return self._handle_delta_sync(req_id, payload)
         if msg_type == "one_soul_sync":
@@ -1226,6 +1443,13 @@ class JarvisPcDaemonServer:
         if msg_type == "rpc_request":
             return await self._handle_rpc_request(req_id, payload)
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_TYPE:{msg_type}"}
+
+    async def _process_signed_envelope(self, raw_msg: str) -> Optional[Dict[str, Any]]:
+        verified = self._verify_and_parse_envelope(raw_msg)
+        if isinstance(verified, dict):
+            return verified
+        msg_type, req_id, payload = verified
+        return await self._dispatch_verified_envelope(msg_type, req_id, payload)
 
     async def _handle_rpc_request(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         method = str(payload.get("method") or "")
@@ -1339,6 +1563,7 @@ class JarvisPcDaemonServer:
                 "oneSoulState": dict(self.one_soul_state),
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
+                "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1378,6 +1603,7 @@ class JarvisPcDaemonServer:
                 "ok": True,
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
+                "skyWave3Heartbeat": self.get_wave3_heartbeat(),
             }
 
         if method == "sky/uia_inspect":
@@ -1470,6 +1696,7 @@ class JarvisPcDaemonServer:
                 "heartbeat": combined,
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
+                "skyWave3Heartbeat": self.get_wave3_heartbeat(),
             }
 
         if method == "sky_zero_copy_transform":
@@ -1587,21 +1814,26 @@ class JarvisPcDaemonServer:
                 )
                 return {"type": "rpc_response", "requestId": req_id, "ok": True, "action": action}
             if action == "resolve_approval":
-                resolved = self.floating_overlay.resolve_pending_approval(str(payload.get("decision") or "CANCELLED"))
+                resolved = self.approval_coordinator.resolve(
+                    payload.get("approvalId") or payload.get("approval_id"),
+                    str(payload.get("decision") or "CANCELLED"),
+                    source=str(payload.get("source") or "android_ws"),
+                )
                 return {"type": "rpc_response", "requestId": req_id, "ok": True, "resolved": resolved}
             if action == "request_approval":
-                # Strictly non-blocking on asyncio event loop via asyncio.wrap_future!
-                timeout_s = float(payload.get("timeoutSec", 30.0))
-                fut = self.floating_overlay.request_approval(
+                # Strictly non-blocking on asyncio event loop via ApprovalCoordinator (45.0s fail-safe)!
+                timeout_s = float(payload.get("timeoutSec", DEFAULT_APPROVAL_TIMEOUT_SEC))
+                aid, decision = await self.approval_coordinator.await_approval(
                     prompt=str(payload.get("prompt") or "Confirm Tier C action?"),
                     timeout_sec=timeout_s,
+                    approval_id=payload.get("approvalId") or payload.get("approval_id"),
                 )
-                decision = await asyncio.wrap_future(fut)
                 return {
                     "type": "rpc_response",
                     "requestId": req_id,
                     "ok": True,
                     "action": action,
+                    "approvalId": aid,
                     "decision": decision,
                 }
             return {
@@ -1611,19 +1843,103 @@ class JarvisPcDaemonServer:
                 "error": f"UNKNOWN_OVERLAY_ACTION:{action}",
             }
 
-        if method == "sky_undo_last":
+        if method in ("sky_undo_last", "sky_undo_last_action"):
             self._sky_router_commands_dispatched += 1
-            undo_res = await asyncio.to_thread(self.transform_service.undo_last)
+            if method == "sky_undo_last_action":
+                self._wave3_router_dispatches += 1
+            undo_res = await asyncio.to_thread(
+                self._execute_unified_undo_sync,
+                bool(payload.get("force", False)),
+                bool(payload.get("forceExdev", False)),
+            )
             pkt = await self._emit_wave2_pc_action(
                 summary=f"Undo last action: {undo_res.get('methodUsed') or undo_res.get('error')}",
-                code_name="sky_undo_last",
+                code_name=method,
                 status="ok" if undo_res.get("ok") else "skipped",
+                capability_id="sky_wave3" if method == "sky_undo_last_action" else "sky_wave2",
             )
             undo_res["type"] = "rpc_response"
             undo_res["requestId"] = req_id
             undo_res["oneSoulSync"] = pkt
             undo_res["skyWave2Heartbeat"] = self.get_wave2_heartbeat()
+            undo_res["skyWave3Heartbeat"] = self.get_wave3_heartbeat()
             return undo_res
+
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 3 Live Command-Router RPCs
+        # ------------------------------------------------------------------
+
+        if method in ("sky_execute_chain", "sky_cross_app_chain"):
+            self._sky_router_commands_dispatched += 1
+            self._wave3_router_dispatches += 1
+            self.abort_token.reset()
+            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            raw_steps = payload.get("steps")
+            self.dead_man_switch.set_automation_active(True)
+            try:
+                chain_res = await self.cross_app_chainer.execute_chain(
+                    goal=str(payload.get("goal") or ""),
+                    steps=raw_steps if isinstance(raw_steps, list) else None,
+                    initial_ui_context=str(payload.get("initialUiContext") or payload.get("initial_ui_context") or ""),
+                    api_key=api_key,
+                    max_allowed_tier=str(payload.get("maxAllowedTier") or payload.get("max_allowed_tier") or "TIER_C"),
+                    chain_id=payload.get("chainId") or payload.get("chain_id"),
+                    approval_timeout_sec=(
+                        float(payload["approvalTimeoutSec"]) if payload.get("approvalTimeoutSec") is not None else None
+                    ),
+                )
+            finally:
+                self.dead_man_switch.set_automation_active(False)
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Cross-app chain ({chain_res.status}): {chain_res.completed_steps}/{chain_res.total_steps} steps",
+                code_name="sky_execute_chain",
+                status="ok" if chain_res.ok else chain_res.status.lower(),
+                capability_id="sky_wave3",
+            )
+            out = chain_res.to_dict()
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave3Heartbeat"] = self.get_wave3_heartbeat()
+            return out
+
+        if method == "sky_approval_response":
+            self._sky_router_commands_dispatched += 1
+            self._wave3_router_dispatches += 1
+            aid = payload.get("approvalId") or payload.get("approval_id")
+            decision = str(payload.get("decision") or "CANCELLED")
+            source = str(payload.get("source") or "android_ws")
+            resolved = self.approval_coordinator.resolve(aid, decision, source=source)
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "approvalId": aid or "",
+                "decision": decision,
+                "resolved": resolved,
+                "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+            }
+
+        if method == "sky_cancel_active_chain":
+            self._sky_router_commands_dispatched += 1
+            self._wave3_router_dispatches += 1
+            reason = str(payload.get("reason") or "ANDROID_CANCEL")
+            cancelled = self.cross_app_chainer.cancel_active_chain(reason=reason, from_kill_switch=False)
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Active chain cancel requested ({reason})",
+                code_name="sky_cancel_active_chain",
+                status="cancelled" if cancelled else "idle",
+                capability_id="sky_wave3",
+            )
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "cancelled": cancelled,
+                "reason": reason,
+                "oneSoulSync": pkt,
+                "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+            }
 
         if method == "v6/clipboard_sync":
             raw_text = str(payload.get("text") or "")
