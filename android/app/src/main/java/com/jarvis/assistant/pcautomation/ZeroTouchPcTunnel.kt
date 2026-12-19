@@ -805,6 +805,26 @@ class ZeroTouchPcTunnel private constructor(
         return sendSignedRpc("rpc_request", payload, timeoutMs = timeoutMs)
     }
 
+    /**
+     * JARVIS V7.5 Sky-Mode — Direct signed E2EE WSS RPC for `sky_*` methods
+     * (`sky_youtube_play`, `sky_youtube_control`, `sky_youtube_state`).
+     */
+    suspend fun sendSkyRpc(
+        method: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = 15_000L
+    ): JSONObject? {
+        val payload = JSONObject().apply {
+            put("method", method)
+            val keys = args.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, args.opt(k))
+            }
+        }
+        return sendSignedRpc("rpc_request", payload, timeoutMs = timeoutMs)
+    }
+
     fun enqueueOrSendPriorityAction(
         action: String,
         args: JSONObject = JSONObject()

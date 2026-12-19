@@ -78,6 +78,7 @@ from sky import (
     UntrustedUiSanitizer,
     VisionSomEngine,
     WindowsUiaEngine,
+    YouTubeSmartEngine,
     ZeroCopyTransformService,
 )
 from smart_clipboard import SmartClipboardGuard
@@ -707,6 +708,7 @@ class JarvisPcDaemonServer:
         risk_classifier: Optional[RiskGateClassifier] = None,
         approval_coordinator: Optional[ApprovalCoordinator] = None,
         cross_app_chainer: Optional[CrossAppPlanActVerifyEngine] = None,
+        youtube_engine: Optional[YouTubeSmartEngine] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -816,12 +818,21 @@ class JarvisPcDaemonServer:
             push_cb=self._on_approval_request_phone_push_sync,
             has_tunnel_fn=lambda: bool(self._push_clients),
         )
+        self.youtube_engine: YouTubeSmartEngine = youtube_engine or YouTubeSmartEngine(
+            uia_engine=self.uia_engine,
+            uia_backend=getattr(self.uia_engine, "backend", None),
+            input_backend=self.transform_service.input_backend,
+            vision_engine=self.vision_engine,
+            sanitizer=self.ui_sanitizer,
+            abort_token=self.abort_token,
+        )
         self.default_step_executor: DefaultStepExecutor = DefaultStepExecutor(
             exec_ctx=self.exec_ctx,
             undo_stack=self.unified_undo_stack,
             uia_engine=self.uia_engine,
             vision_engine=self.vision_engine,
             transform_service=self.transform_service,
+            youtube_engine=self.youtube_engine,
         )
         self.cross_app_chainer: CrossAppPlanActVerifyEngine = cross_app_chainer or CrossAppPlanActVerifyEngine(
             firewall=self.privacy_firewall,
@@ -867,6 +878,7 @@ class JarvisPcDaemonServer:
         )
         self._sky_wave2_started = True
         self._sky_wave3_started = True
+        self.youtube_engine.mark_ready(True)
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -1025,10 +1037,15 @@ class JarvisPcDaemonServer:
             "wave3_router_dispatches": int(self._wave3_router_dispatches),
         }
 
+    def get_wave4_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 13 exact live atomic Wave 4 YouTube Smart Engine telemetry counters."""
+        return self.youtube_engine.stats()
+
     def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
         combined = dict(self.get_runtime_heartbeat())
         combined.update(self.get_wave2_heartbeat())
         combined.update(self.get_wave3_heartbeat())
+        combined.update(self.get_wave4_heartbeat())
         return combined
 
     def _execute_unified_undo_sync(self, force: bool = False, force_exdev: bool = False) -> Dict[str, Any]:
@@ -1564,6 +1581,7 @@ class JarvisPcDaemonServer:
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+                "skyWave4Heartbeat": self.get_wave4_heartbeat(),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1604,6 +1622,7 @@ class JarvisPcDaemonServer:
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+                "skyWave4Heartbeat": self.get_wave4_heartbeat(),
             }
 
         if method == "sky/uia_inspect":
@@ -1697,6 +1716,7 @@ class JarvisPcDaemonServer:
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+                "skyWave4Heartbeat": self.get_wave4_heartbeat(),
             }
 
         if method == "sky_zero_copy_transform":
@@ -1940,6 +1960,78 @@ class JarvisPcDaemonServer:
                 "oneSoulSync": pkt,
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
             }
+
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 4 Symmetrical YouTube Smart Engine RPCs
+        # ------------------------------------------------------------------
+
+        if method == "sky_youtube_play":
+            self._sky_router_commands_dispatched += 1
+            self.youtube_engine.record_router_dispatch()
+            self.abort_token.reset()
+            query = str(payload.get("query") or payload.get("url") or "").strip()
+            browser_pref = payload.get("browser")
+            raw_ts = payload.get("startTimestampSec")
+            if raw_ts is None:
+                raw_ts = payload.get("start_timestamp_sec")
+            res = await self.youtube_engine.play_async(
+                query,
+                browser=str(browser_pref) if browser_pref else None,
+                start_timestamp_sec=int(raw_ts) if raw_ts is not None else None,
+                explicit_intent=str(payload["intentMode"]) if payload.get("intentMode") else None,
+                reuse_tab=bool(payload.get("reuseTab", True)),
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=str(res.get("message") or f"YouTube play ({'ok' if res.get('ok') else res.get('error')})"),
+                code_name="sky_youtube_play",
+                status="ok" if res.get("ok") else "error",
+                capability_id="sky_wave4",
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave4Heartbeat"] = self.get_wave4_heartbeat()
+            return out
+
+        if method == "sky_youtube_control":
+            self._sky_router_commands_dispatched += 1
+            self.youtube_engine.record_router_dispatch()
+            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            yt_action = str(payload.get("action") or "skip_ad").strip()
+            raw_sec = payload.get("seconds")
+            raw_ts = payload.get("timestampSec")
+            if raw_ts is None:
+                raw_ts = payload.get("timestamp_sec")
+            res = await self.youtube_engine.control_async(
+                yt_action,
+                seconds=float(raw_sec) if raw_sec is not None else None,
+                timestamp_sec=int(raw_ts) if raw_ts is not None else None,
+                wait_if_countdown=bool(payload.get("waitIfCountdown", True)),
+                api_key=api_key,
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"YouTube control '{yt_action}': {'ok' if res.get('ok') else res.get('error')}",
+                code_name="sky_youtube_control",
+                status="ok" if res.get("ok") else "blocked",
+                capability_id="sky_wave4",
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave4Heartbeat"] = self.get_wave4_heartbeat()
+            return out
+
+        if method == "sky_youtube_state":
+            self._sky_router_commands_dispatched += 1
+            self.youtube_engine.record_router_dispatch()
+            state = await asyncio.to_thread(self.youtube_engine.extract_active_youtube_state)
+            out = dict(state)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["skyWave4Heartbeat"] = self.get_wave4_heartbeat()
+            return out
 
         if method == "v6/clipboard_sync":
             raw_text = str(payload.get("text") or "")

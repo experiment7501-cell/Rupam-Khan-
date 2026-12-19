@@ -56,6 +56,7 @@ $DaemonFiles = @(
     "sky/risk_gate_and_undo.py",
     "sky/floating_overlay.py",
     "sky/cross_app_chainer.py",
+    "sky/youtube_smart_engine.py",
     "handlers/__init__.py",
     "handlers/base.py",
     "handlers/window_desktop.py",

@@ -308,6 +308,23 @@ class BrowserCdpBackend(Protocol):
 
 
 @runtime_checkable
+class BrowserLauncherBackend(Protocol):
+    def detect_installed_browsers(self) -> List[str]:
+        ...
+
+    def get_foreground_browser(self) -> Optional[str]:
+        ...
+
+    def open_or_reuse_youtube_url(
+        self,
+        url: str,
+        browser: str,
+        reuse_tab: bool = True,
+    ) -> Dict[str, Any]:
+        ...
+
+
+@runtime_checkable
 class ListModelsTransport(Protocol):
     def fetch_models(self, api_key: str, api_version: str) -> List[Dict[str, Any]]:
         ...

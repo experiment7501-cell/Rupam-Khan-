@@ -577,6 +577,17 @@ public class JarvisAccessibilityService extends AccessibilityService {
                         isTextChanged,
                         this::captureLightweightContextScreen
                     );
+                    // Wave 4 Guard #2: 0ms early-return for any package outside YouTube/Chrome/Brave
+                    if ("com.google.android.youtube".equals(evtPkg)
+                        || "com.android.chrome".equals(evtPkg)
+                        || "com.brave.browser".equals(evtPkg)) {
+                        com.jarvis.assistant.youtube.YouTubeSmartController.handleAccessibilityEventForAutoAdSkip(
+                            getApplicationContext(),
+                            evtPkg,
+                            this::getRootInActiveWindow,
+                            System.currentTimeMillis()
+                        );
+                    }
                 }
             } catch (Throwable ignored) {
                 // Never interfere with Accessibility event pipeline

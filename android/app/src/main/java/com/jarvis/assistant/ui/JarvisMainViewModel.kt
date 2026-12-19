@@ -884,6 +884,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             }
                         }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(text) != null
+                    ) {
+                        val pcYtCmd = com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(text)!!
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val ytRes = com.jarvis.assistant.youtube.YouTubeSmartController.routePcYouTubeCommand(
+                                context = appContext,
+                                cmd = pcYtCmd,
+                                tunnelOverride = zeroTouchPcTunnel
+                            )
+                            val msg = ytRes.optString("message").ifBlank {
+                                if (ytRes.optBoolean("ok", false)) "PC YouTube command done." else ytRes.optString("error", "PC YouTube error")
+                            }
+                            liveClient.sendSystemStatusUpdate("[PC_YOUTUBE_RESULT] $msg")
+                        }
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         PcAutomationOrchestrator.looksLikeDirectPcCommand(text)
                     ) {
                         viewModelScope.launch(Dispatchers.IO) {

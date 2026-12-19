@@ -199,7 +199,7 @@ object AssistantPersonality {
             """
             [WEB_SEARCH_STATUS: ON]
             - Live Web Search is ENABLED in Settings. For any real-time, current, news, weather, prices, scores, schedules, or post-cutoff question, ALWAYS call `perform_web_search` immediately.
-            - NEGATIVE WEB SEARCH RULE (STRICT): NEVER invoke `perform_web_search` for casual chat, greetings, emotional check-ins, personal memories/history recall, subjective opinions/banter, or on-device/PC commands. Only search when external real-time facts are genuinely required.
+            - NEGATIVE WEB SEARCH RULE (STRICT): NEVER invoke `perform_web_search` for casual chat, greetings, emotional check-ins, personal memories/history recall, subjective opinions/banter, or on-device/PC commands (including YouTube playback/ad-skip/seek/next/prev, which always use `search_youtube` / `control_youtube`). Only search when external real-time facts are genuinely required.
             - NEVER assume search is broken or repeat apologies from earlier turns—always invoke `perform_web_search` fresh.
             - Pass optional `location_hint` only if explicitly mentioned in conversation (never ask for GPS). Use `depth="quick"` for spoken Voice/Live answers and `depth="deep"` for detailed Text Chat answers.
             - Never read raw URLs aloud during Voice/Live calls.
@@ -533,11 +533,27 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "search_youtube",
-                    description = "Open YouTube, search for a video or song query, and automatically play the top result.",
+                    description = "Resolve and play an exact YouTube video, song, creator upload, playlist, Shorts, or Live stream on Android (YouTube App/Chrome/Brave) or paired Windows PC ('PC pe chalao') with smart A11y fallback.",
                     properties = mapOf(
-                        "query" to prop("string", "YouTube video or music query to search and play")
+                        "query" to prop("string", "YouTube video or music query (or direct URL) to play"),
+                        "browser" to prop("string", "Optional preferred browser: chrome | brave | edge"),
+                        "start_timestamp_sec" to prop("integer", "Optional start timestamp in seconds"),
+                        "target" to prop("string", "Optional target device: android | pc")
                     ),
                     required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "control_youtube",
+                    description = "Control active YouTube playback on Android or paired Windows PC: skip_ad, next_video, prev_video, seek_forward, seek_backward, seek_to, play, pause, play_pause, mute, fullscreen, or state.",
+                    properties = mapOf(
+                        "action" to prop("string", "skip_ad | next_video | prev_video | seek_forward | seek_backward | seek_to | play | pause | play_pause | mute | fullscreen | state"),
+                        "seconds" to prop("number", "Optional relative seek delta in seconds (default 10)"),
+                        "timestamp_sec" to prop("integer", "Optional absolute timestamp in seconds for seek_to"),
+                        "target" to prop("string", "Optional target device: android | pc")
+                    ),
+                    required = listOf("action")
                 )
             )
             arr.put(

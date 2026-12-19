@@ -72,7 +72,17 @@ data class LastTurnPipelineSnapshot(
     val liveMemoryLearnedCount: Long = 0L,
     val liveVaultSyncCount: Long = 0L,
     val wave6SchedulerLastTickMs: Long = 0L,
-    val wave6ShieldBlockCount: Long = 0L
+    val wave6ShieldBlockCount: Long = 0L,
+    val ytAndroidPlays: Long = 0L,
+    val ytAndroidA11yFallbacks: Long = 0L,
+    val ytAndroidAdSkips: Long = 0L,
+    val ytAndroidAutoAdSkips: Long = 0L,
+    val ytAndroidVideoSkipsNextPrev: Long = 0L,
+    val ytAndroidCountdownGuards: Long = 0L,
+    val ytAndroidMediaSessionSeeks: Long = 0L,
+    val ytAndroidGestureSeeks: Long = 0L,
+    val ytAndroidWebControlSeeks: Long = 0L,
+    val ytAndroidStateExtractions: Long = 0L
 )
 
 /**
@@ -305,6 +315,46 @@ object JarvisPipelineDiagnostics {
         updateLastTurn { cur ->
             cur.copy(wave6ShieldBlockCount = cur.wave6ShieldBlockCount + 1)
         }
+    }
+
+    fun recordYtAndroidPlay() {
+        updateLastTurn { cur -> cur.copy(ytAndroidPlays = cur.ytAndroidPlays + 1) }
+    }
+
+    fun recordYtAndroidA11yFallback() {
+        updateLastTurn { cur -> cur.copy(ytAndroidA11yFallbacks = cur.ytAndroidA11yFallbacks + 1) }
+    }
+
+    fun recordYtAndroidAdSkip() {
+        updateLastTurn { cur -> cur.copy(ytAndroidAdSkips = cur.ytAndroidAdSkips + 1) }
+    }
+
+    fun recordYtAndroidAutoAdSkip() {
+        updateLastTurn { cur -> cur.copy(ytAndroidAutoAdSkips = cur.ytAndroidAutoAdSkips + 1) }
+    }
+
+    fun recordYtAndroidVideoSkipNextPrev() {
+        updateLastTurn { cur -> cur.copy(ytAndroidVideoSkipsNextPrev = cur.ytAndroidVideoSkipsNextPrev + 1) }
+    }
+
+    fun recordYtAndroidCountdownGuard() {
+        updateLastTurn { cur -> cur.copy(ytAndroidCountdownGuards = cur.ytAndroidCountdownGuards + 1) }
+    }
+
+    fun recordYtAndroidMediaSessionSeek() {
+        updateLastTurn { cur -> cur.copy(ytAndroidMediaSessionSeeks = cur.ytAndroidMediaSessionSeeks + 1) }
+    }
+
+    fun recordYtAndroidGestureSeek() {
+        updateLastTurn { cur -> cur.copy(ytAndroidGestureSeeks = cur.ytAndroidGestureSeeks + 1) }
+    }
+
+    fun recordYtAndroidWebControlSeek() {
+        updateLastTurn { cur -> cur.copy(ytAndroidWebControlSeeks = cur.ytAndroidWebControlSeeks + 1) }
+    }
+
+    fun recordYtAndroidStateExtraction() {
+        updateLastTurn { cur -> cur.copy(ytAndroidStateExtractions = cur.ytAndroidStateExtractions + 1) }
     }
 
     fun syncFromUnifiedSoul(snapshot: UnifiedSoulSnapshot) {

@@ -67,7 +67,7 @@ DEFAULT_UNIFIED_UNDO_MAX_ENTRIES = 20
 DEFAULT_UNIFIED_UNDO_TTL_SEC = 900.0  # 15 minutes
 MAX_BACKUP_OVERWRITE_BYTES = 25 * 1024 * 1024  # 25 MB
 
-# Wave 1-3 canonical Sky step primitives (shared with CrossAppPlanActVerifyEngine)
+# Wave 1-4 canonical Sky step primitives (shared with CrossAppPlanActVerifyEngine)
 SKY_PRIMITIVE_ACTIONS = frozenset(
     {
         "uia_act",
@@ -76,6 +76,9 @@ SKY_PRIMITIVE_ACTIONS = frozenset(
         "file_rename",
         "file_move",
         "file_overwrite",
+        "sky_youtube_play",
+        "sky_youtube_control",
+        "sky_youtube_state",
     }
 )
 

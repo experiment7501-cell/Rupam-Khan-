@@ -894,6 +894,42 @@ fun DeveloperVaultSheet(
                         "Tick=${lastTurnDiagnostics.wave6SchedulerLastTickMs}ms · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
                     )
                     DevTelemetryLine(
+                        "YouTube Engine",
+                        "Play=${lastTurnDiagnostics.ytAndroidPlays} · A11y=${lastTurnDiagnostics.ytAndroidA11yFallbacks} · AdSkip=${lastTurnDiagnostics.ytAndroidAdSkips}/${lastTurnDiagnostics.ytAndroidAutoAdSkips} · SkipVid=${lastTurnDiagnostics.ytAndroidVideoSkipsNextPrev} · Guard=${lastTurnDiagnostics.ytAndroidCountdownGuards} · Seek=${lastTurnDiagnostics.ytAndroidMediaSessionSeeks}/${lastTurnDiagnostics.ytAndroidWebControlSeeks}/${lastTurnDiagnostics.ytAndroidGestureSeeks} · State=${lastTurnDiagnostics.ytAndroidStateExtractions}"
+                    )
+                    var ytAutoAdSkipEnabled by remember(context) {
+                        mutableStateOf(com.jarvis.assistant.youtube.YouTubeSmartPreferences.isAutoAdSkipEnabled(context))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("dev_vault_yt_auto_ad_skip_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "YouTube Auto-Ad-Skip",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (ytAutoAdSkipEnabled) "ON · Instant live A11y skip (YouTube/Chrome/Brave)" else "OFF · Manual skip only",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = ytAutoAdSkipEnabled,
+                            onCheckedChange = { enabled ->
+                                ytAutoAdSkipEnabled = enabled
+                                com.jarvis.assistant.youtube.YouTubeSmartPreferences.setAutoAdSkipEnabled(context, enabled)
+                            },
+                            modifier = Modifier.testTag("dev_vault_yt_auto_ad_skip_switch")
+                        )
+                    }
+                    DevTelemetryLine(
                         "Guards",
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
                     )

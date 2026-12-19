@@ -443,10 +443,59 @@ class NativeToolExecutor(
 
             "search_youtube" -> {
                 val query = args.optString("query", args.optString("text", "")).trim()
-                ScreenVisionGate.withAutomationGate("Opening YouTube") {
+                val browser = args.optString("browser", "").ifBlank { null }
+                val target = args.optString("target", "").trim().lowercase()
+                val startTs = if (args.has("start_timestamp_sec")) args.optInt("start_timestamp_sec", 0) else null
+                val pcCmd = if (target == "pc") {
+                    com.jarvis.assistant.youtube.ParsedPcYouTubeCommand(
+                        rpcMethod = "sky_youtube_play",
+                        query = query,
+                        browser = browser.orEmpty(),
+                        startTimestampSec = startTs
+                    )
+                } else {
+                    com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(query)
+                }
+                if (pcCmd != null) {
+                    com.jarvis.assistant.youtube.YouTubeSmartController.routePcYouTubeCommand(appContext, pcCmd)
+                } else {
+                    ScreenVisionGate.withAutomationGate("Opening YouTube") {
+                        withContext(automationDispatcher) {
+                            com.jarvis.assistant.youtube.YouTubeSmartController.playSmart(
+                                context = appContext,
+                                rawQuery = query,
+                                preferredBrowser = browser,
+                                startTimestampSec = startTs
+                            ).toToolJson()
+                        }
+                    }
+                }
+            }
+
+            "control_youtube" -> {
+                val action = args.optString("action", "skip_ad").trim()
+                val target = args.optString("target", "android").trim().lowercase()
+                val seconds = if (args.has("seconds")) args.optDouble("seconds", 10.0) else null
+                val timestampSec = if (args.has("timestamp_sec")) args.optInt("timestamp_sec", 0) else null
+                if (target == "pc") {
+                    val rpcMethod = if (action.equals("state", ignoreCase = true)) "sky_youtube_state" else "sky_youtube_control"
+                    val pcCmd = com.jarvis.assistant.youtube.ParsedPcYouTubeCommand(
+                        rpcMethod = rpcMethod,
+                        controlAction = action,
+                        seconds = seconds,
+                        startTimestampSec = timestampSec
+                    )
+                    com.jarvis.assistant.youtube.YouTubeSmartController.routePcYouTubeCommand(appContext, pcCmd)
+                } else if (action.equals("state", ignoreCase = true)) {
+                    com.jarvis.assistant.youtube.YouTubeSmartController.extractActiveYouTubeState(appContext).toJson()
+                } else {
                     withContext(automationDispatcher) {
-                        val (ok, msg) = deviceController.searchAndPlayYouTube(query)
-                        JSONObject().put("ok", ok).put("message", msg)
+                        com.jarvis.assistant.youtube.YouTubeSmartController.controlActivePlayback(
+                            context = appContext,
+                            action = action,
+                            seconds = seconds,
+                            timestampSec = timestampSec
+                        ).toToolJson()
                     }
                 }
             }
