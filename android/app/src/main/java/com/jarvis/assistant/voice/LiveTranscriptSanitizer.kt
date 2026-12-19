@@ -150,7 +150,7 @@ object LiveTranscriptSanitizer {
         }
 
         // 6. Delegate acoustic tag stripping to existing LiveCaptionSanitizer
-        val legacySanitized = LiveCaptionSanitizer.sanitize(working)
+        val legacySanitized = LiveCaptionSanitizer.sanitizeCaptionChunk(working)
         if (legacySanitized != working.trim() && legacySanitized.length < working.trim().length) {
             strippedCount++
         }

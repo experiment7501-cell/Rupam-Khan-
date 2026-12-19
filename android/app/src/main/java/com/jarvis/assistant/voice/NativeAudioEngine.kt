@@ -800,7 +800,7 @@ class NativeAudioEngine(private val appContext: Context) {
                 audioTrack = newTrack
                 attachSpeakerLoudnessEnhancer(
                     newTrack.audioSessionId,
-                    isHeadset = activeRouteProfile.isHeadset
+                    isHeadset = activeRouteProfile.isHeadsetOrEarbudsConnected
                 )
                 drainTracker.resetForNewUtterance(safeReadPlaybackHeadPosition(newTrack))
                 JarvisPipelineDiagnostics.recordAudioTrackAutoRebuild()
