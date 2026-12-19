@@ -136,9 +136,9 @@ _DANGEROUS_PAYLOAD_RE = re.compile(
 )
 
 _SYSTEM_PATH_RE = re.compile(
-    r"(?:^[a-z]:\\windows(?:\\|$)|^[a-z]:\\program\s+files(?: \(x86\))?(?:\\|$)|"
-    r"^[a-z]:\\system32(?:\\|$)|^/(?:etc|usr|bin|sbin|boot|sys|proc|lib)(?:/|$)|"
-    r"\\appdata\\roaming\\microsoft\\windows\\start menu\\programs\\startup)",
+    r"(?:^[a-z]:/(?:windows|program\s+files(?: \(x86\))?|system32|etc|usr|bin|sbin|boot|sys|proc|lib)(?:/|$)|"
+    r"^/(?:etc|usr|bin|sbin|boot|sys|proc|lib|windows|system32)(?:/|$)|"
+    r"/appdata/roaming/microsoft/windows/start menu/programs/startup)",
     re.IGNORECASE,
 )
 
@@ -275,11 +275,12 @@ def is_sensitive_or_system_path(raw_path: str) -> bool:
     p = (raw_path or "").strip()
     if not p:
         return False
-    if _SYSTEM_PATH_RE.search(p):
+    norm = p.replace("\\", "/")
+    if _SYSTEM_PATH_RE.search(norm):
         return True
-    if SECRET_EDITOR_TAB_RE.search(p):
+    if SECRET_EDITOR_TAB_RE.search(p) or SECRET_EDITOR_TAB_RE.search(norm):
         return True
-    lower = p.replace("\\", "/").lower()
+    lower = norm.lower()
     if any(tok in lower for tok in ("/.ssh/", "/.aws/", "/.gnupg/", "id_rsa", "id_ed25519", ".pem", ".key", ".pfx", ".kdbx")):
         return True
     return False
