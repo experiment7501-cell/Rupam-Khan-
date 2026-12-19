@@ -932,7 +932,8 @@ object AssistantPersonality {
             fn(
                 name = "android_screen_inspect",
                 description = "Inspect the current Android screen as a privacy-filtered numbered element tree (#1..#45) with active package and scroll containers.",
-                properties = mapOf()
+                properties = emptyMap(),
+                required = emptyList()
             )
         )
 
@@ -1037,7 +1038,7 @@ object AssistantPersonality {
         name: String,
         description: String,
         properties: Map<String, JSONObject>,
-        required: List<String>
+        required: List<String> = emptyList()
     ): JSONObject {
         return JSONObject().apply {
             put("name", name)
