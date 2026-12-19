@@ -70,6 +70,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * JARVIS V5 — 14-Scenario End-to-End Soul, Voice, Audio AEC, Day-0 Fresh-Start & Clean UI Audit Harness.
@@ -861,19 +862,49 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(0, wipeReport.bondScoreAfterWipe)
         assertEquals(CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE, autoDb.getCompanionBondState().roastTolerance)
 
-        // 5. Bundled V7 multi-file Python daemon & PowerShell assets are complete & zero-bloat (29 files)
-        val bundledFiles = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals(29, bundledFiles.size)
-        assertTrue(bundledFiles.contains("jarvis_pc_daemon.py"))
-        assertTrue(bundledFiles.contains("kill_switch.py"))
-        assertTrue(bundledFiles.contains("install_jarvis_pc.ps1"))
-        assertTrue(bundledFiles.contains("uninstall_jarvis_pc.ps1"))
-        assertTrue(bundledFiles.contains("audio_shield.py"))
-        assertTrue(bundledFiles.contains("ptt_overlay.py"))
-        assertTrue(bundledFiles.contains("handlers/__init__.py"))
-        assertTrue(bundledFiles.contains("handlers/vault_studio_sentinel.py"))
+        // 5. Bundled V7+ multi-file Python daemon & PowerShell assets match live pc_daemon/ 1:1 (>= 29 baseline, zero vault/)
+        val bundledFiles = PcDaemonBundleExporter.listBundledDaemonAssets(context).sorted()
+        val liveRuntimeFiles = listLivePcDaemonRuntimeFiles()
+        assertTrue("Expected >= 29 bundled daemon files, found ${bundledFiles.size}", bundledFiles.size >= 29)
+        assertEquals(
+            "Bundled assets/pc_daemon/ must maintain 1:1 parity with live pc_daemon/ runtime files",
+            liveRuntimeFiles,
+            bundledFiles
+        )
+        listOf(
+            "audio_shield.py",
+            "context_sensor.py",
+            "display_mapper.py",
+            "handlers/__init__.py",
+            "handlers/app_lifecycle.py",
+            "handlers/base.py",
+            "handlers/browser_research.py",
+            "handlers/code_ide_git.py",
+            "handlers/communication_mail.py",
+            "handlers/filesystem_archive.py",
+            "handlers/hybrid_uia_vision.py",
+            "handlers/media_audio_display.py",
+            "handlers/productivity_office.py",
+            "handlers/system_health_power.py",
+            "handlers/vault_studio_sentinel.py",
+            "handlers/window_desktop.py",
+            "health_guardian.py",
+            "install_jarvis_pc.ps1",
+            "jarvis_pc_daemon.py",
+            "kill_switch.py",
+            "ptt_overlay.py",
+            "requirements.txt",
+            "smart_clipboard.py",
+            "studio/__init__.py",
+            "studio/doc_converter.py",
+            "studio/excel_engine.py",
+            "studio/pptx_engine.py",
+            "studio/preview_renderer.py",
+            "uninstall_jarvis_pc.ps1"
+        ).forEach { coreFile ->
+            assertTrue("Missing legacy core daemon file: $coreFile", bundledFiles.contains(coreFile))
+        }
         assertFalse(bundledFiles.any { it.startsWith("vault/") })
-        assertTrue(bundledFiles.contains("studio/pptx_engine.py"))
 
         val daemonSource = PcDaemonBundleExporter.readBundledAssetText(context, "jarvis_pc_daemon.py")
         assertTrue(daemonSource.contains("DAEMON_VERSION = \"6.5.0\""))
@@ -936,5 +967,40 @@ class JarvisEndToEndSoulAuditTest {
         composeRule.onNodeWithTag("dev_vault_pc_kill_switch_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(true, killSwitchToggledTo.value)
+    }
+
+    private fun listLivePcDaemonRuntimeFiles(): List<String> {
+        var cursor: File? = File(".").canonicalFile
+        var pcDaemonDir: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, "pc_daemon")
+            if (candidate.isDirectory && File(candidate, "jarvis_pc_daemon.py").isFile) {
+                pcDaemonDir = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        val root = requireNotNull(pcDaemonDir) {
+            "Could not locate live pc_daemon/ directory from ${File(".").canonicalPath}"
+        }
+        val excludedDirs = setOf("tests", "__pycache__", ".pytest_cache", ".venv")
+        val out = mutableListOf<String>()
+        fun walk(dir: File, relPrefix: String) {
+            val children = dir.listFiles()?.sortedBy { it.name } ?: return
+            for (child in children) {
+                val name = child.name
+                if (child.isDirectory) {
+                    if (name in excludedDirs) continue
+                    val nextRel = if (relPrefix.isBlank()) name else "$relPrefix/$name"
+                    walk(child, nextRel)
+                } else if (child.isFile) {
+                    if (name.endsWith(".pyc") || name.endsWith(".log")) continue
+                    val rel = if (relPrefix.isBlank()) name else "$relPrefix/$name"
+                    out.add(rel)
+                }
+            }
+        }
+        walk(root, "")
+        return out.sorted()
     }
 }

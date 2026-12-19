@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.security.KeyPairGenerator
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
@@ -404,30 +405,59 @@ class JarvisZeroTouchPcTunnelTest {
         assertTrue(cmd.contains("install_jarvis_pc.ps1"))
         assertFalse(cmd.contains("vercel", ignoreCase = true))
 
-        val assets = PcDaemonBundleExporter.listBundledDaemonAssets(context)
-        assertEquals("All 29 modular PC daemon files must be bundled in Android assets", 29, assets.size)
-        assertTrue(assets.contains("install_jarvis_pc.ps1"))
-        assertTrue(assets.contains("uninstall_jarvis_pc.ps1"))
-        assertTrue(assets.contains("jarvis_pc_daemon.py"))
-        assertTrue(assets.contains("kill_switch.py"))
-        assertTrue(assets.contains("requirements.txt"))
-        assertTrue(assets.contains("audio_shield.py"))
-        assertTrue(assets.contains("context_sensor.py"))
-        assertTrue(assets.contains("display_mapper.py"))
-        assertTrue(assets.contains("health_guardian.py"))
-        assertTrue(assets.contains("ptt_overlay.py"))
-        assertTrue(assets.contains("smart_clipboard.py"))
-        assertTrue(assets.contains("handlers/__init__.py"))
-        assertTrue(assets.contains("handlers/hybrid_uia_vision.py"))
-        assertTrue(assets.contains("handlers/vault_studio_sentinel.py"))
+        val assets = PcDaemonBundleExporter.listBundledDaemonAssets(context).sorted()
+        val liveRuntimeFiles = listLivePcDaemonRuntimeFiles()
+        assertTrue("Expected >= 29 bundled daemon files, found ${assets.size}", assets.size >= 29)
+        assertEquals(
+            "Bundled Android assets/pc_daemon/ must maintain 1:1 parity with live pc_daemon/ runtime files",
+            liveRuntimeFiles,
+            assets
+        )
+        listOf(
+            "audio_shield.py",
+            "context_sensor.py",
+            "display_mapper.py",
+            "handlers/__init__.py",
+            "handlers/app_lifecycle.py",
+            "handlers/base.py",
+            "handlers/browser_research.py",
+            "handlers/code_ide_git.py",
+            "handlers/communication_mail.py",
+            "handlers/filesystem_archive.py",
+            "handlers/hybrid_uia_vision.py",
+            "handlers/media_audio_display.py",
+            "handlers/productivity_office.py",
+            "handlers/system_health_power.py",
+            "handlers/vault_studio_sentinel.py",
+            "handlers/window_desktop.py",
+            "health_guardian.py",
+            "install_jarvis_pc.ps1",
+            "jarvis_pc_daemon.py",
+            "kill_switch.py",
+            "ptt_overlay.py",
+            "requirements.txt",
+            "smart_clipboard.py",
+            "studio/__init__.py",
+            "studio/doc_converter.py",
+            "studio/excel_engine.py",
+            "studio/pptx_engine.py",
+            "studio/preview_renderer.py",
+            "uninstall_jarvis_pc.ps1"
+        ).forEach { coreFile ->
+            assertTrue("Missing legacy core daemon file: $coreFile", assets.contains(coreFile))
+        }
         assertFalse(assets.any { it.startsWith("vault/") })
-        assertTrue(assets.contains("studio/pptx_engine.py"))
 
         val bundle = PcDaemonBundleExporter.exportCompleteOfflineBundleZip(context)
         assertNotNull(bundle)
         assertTrue(bundle!!.file.exists())
         assertTrue(bundle.file.length() > 10_000L)
-        assertEquals(29, bundle.includedFiles.size)
+        assertTrue(bundle.includedFiles.size >= 29)
+        assertEquals(
+            "Offline bundle ZIP must include every synced runtime file 1:1",
+            liveRuntimeFiles,
+            bundle.includedFiles.sorted()
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -487,5 +517,40 @@ class JarvisZeroTouchPcTunnelTest {
             override fun getKeyUsage(): BooleanArray? = null
             override fun getBasicConstraints(): Int = -1
         }
+    }
+
+    private fun listLivePcDaemonRuntimeFiles(): List<String> {
+        var cursor: File? = File(".").canonicalFile
+        var pcDaemonDir: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, "pc_daemon")
+            if (candidate.isDirectory && File(candidate, "jarvis_pc_daemon.py").isFile) {
+                pcDaemonDir = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        val root = requireNotNull(pcDaemonDir) {
+            "Could not locate live pc_daemon/ directory from ${File(".").canonicalPath}"
+        }
+        val excludedDirs = setOf("tests", "__pycache__", ".pytest_cache", ".venv")
+        val out = mutableListOf<String>()
+        fun walk(dir: File, relPrefix: String) {
+            val children = dir.listFiles()?.sortedBy { it.name } ?: return
+            for (child in children) {
+                val name = child.name
+                if (child.isDirectory) {
+                    if (name in excludedDirs) continue
+                    val nextRel = if (relPrefix.isBlank()) name else "$relPrefix/$name"
+                    walk(child, nextRel)
+                } else if (child.isFile) {
+                    if (name.endsWith(".pyc") || name.endsWith(".log")) continue
+                    val rel = if (relPrefix.isBlank()) name else "$relPrefix/$name"
+                    out.add(rel)
+                }
+            }
+        }
+        walk(root, "")
+        return out.sorted()
     }
 }
